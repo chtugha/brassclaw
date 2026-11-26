@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F170):** These entries remain explicitly DRAFT/nonrunnable until real component identities, dispatch and evidence are qualified. R10 raw source returns an object with source_ref and text, not a bare string; retain both lineage and content. Directory list display strings do not satisfy structured record filters. Apply current A/S/transfer, visible construction choice and successful repair-queue handoff contracts; no extra APIs/exports are created by this document.
+
 # monty.composition — per-Recipe implementation instructions
 
 ## Reply/history migration review gate
@@ -1791,6 +1793,8 @@ result = usage_l005(inputs)
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP020. file-grep-invert
+
+> **Draft correction — 2026-11-26:** This draft performs substring filtering, not regex matching, and requires an actual complete-file acquisition step before the pure filter. Choose and qualify the exact supported contract before authoring.
 
 **Purpose:** Find files or lines that do NOT contain a given pattern (inverted grep).
 
@@ -6114,6 +6118,8 @@ result = usage_l044(inputs)
 
 ## RCP071. shell-wc-l
 
+> **Draft correction — 2026-11-26:** This draft only prepares a shell command. Add a separately selected approved shell dispatch usage and matching ToolSkill, then validate the result; preparation is not execution.
+
 **Purpose:** Count the number of lines in a file ('wc -l <filepath>').
 
 **Implementation and overlap disposition:** Bind this exact command/profile through the existing shell dispatch and quoting/argv helpers. Validate exit/output, secrets and effects; all shell Recipes are Tier1, including fixed diagnostic commands.
@@ -6487,6 +6493,8 @@ result = usage_l048(inputs)
 
 ## RCP076. shell-git-fetch
 
+> **Draft correction — 2026-11-26:** git fetch mutates local repository refs/objects: classify as Tier 1 under the current contract, not read-only Tier 0.
+
 **Purpose:** Fetch all remote branches without merging (git fetch --all). Tier 0 — read-only.
 
 **Implementation and overlap disposition:** Bind this exact command/profile through the existing shell dispatch and quoting/argv helpers. Validate exit/output, secrets and effects; all shell Recipes are Tier1, including fixed diagnostic commands.
@@ -6820,6 +6828,8 @@ result = {"request": inputs["request"], "source_text": inputs["source_text"]}
 
 ## RCP079. shell-git-add
 
+> **Draft correction — 2026-11-26:** The shown preparation is not git add execution. A separately qualified dispatch, result validation and retained effect receipt are required.
+
 **Purpose:** Stage files for commit with git add (LLM confirms paths with user).
 
 **Implementation and overlap disposition:** Bind this exact command/profile through the existing shell dispatch and quoting/argv helpers. Validate exit/output, secrets and effects; all shell Recipes are Tier1, including fixed diagnostic commands.
@@ -6884,6 +6894,8 @@ result = "git add -- " + " ".join(inputs["quoted_arguments"])
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP080. shell-git-commit
+
+> **Draft correction — 2026-11-26:** The shown preparation is not git commit execution. A separately qualified dispatch, result validation and retained effect receipt are required.
 
 **Purpose:** Commit staged changes with a user-confirmed message.
 
@@ -6950,6 +6962,8 @@ result = "git commit -m " + inputs["quoted_arguments"][0]
 
 ## RCP081. shell-git-push
 
+> **Draft correction — 2026-11-26:** The shown preparation is not git push execution. Retain the explicit authorized remote/ref and actual dispatch receipt; command construction is insufficient.
+
 **Purpose:** Push local commits to a remote repository branch.
 
 **Implementation and overlap disposition:** Bind this exact command/profile through the existing shell dispatch and quoting/argv helpers. Validate exit/output, secrets and effects; all shell Recipes are Tier1, including fixed diagnostic commands.
@@ -7014,6 +7028,8 @@ result = "git push " + " ".join(inputs["quoted_arguments"])
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP082. shell-git-pull
+
+> **Draft correction — 2026-11-26:** The shown preparation is not git pull execution. Retain actual dispatch/effect evidence and reconcile unknown outcomes.
 
 **Purpose:** Pull remote changes and merge into the current branch.
 
@@ -7988,6 +8004,8 @@ result = usage_r04(inputs)
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP092. trigger-remove
+
+> **Draft correction — 2026-11-26:** The current removal usage takes a name. Removal by ID needs an actual complete lookup/filter/unique-resolution step before the supported operation; do not pass an ID under a name contract.
 
 **Purpose:** Remove a configured trigger by name, with user confirmation.
 
@@ -9143,6 +9161,8 @@ result = usage_l075(inputs)
 
 ## RCP106. commit-workflow
 
+> **Draft correction — 2026-11-26:** The draft lacks actual git add and git commit dispatch steps. A prepared command or diff alone is not a commit workflow.
+
 **Purpose:** Full guided commit: git status → diff --cached → log style → LLM drafts message → user confirms → git add (specific files) → git commit.
 
 **Implementation and overlap disposition:** Wire separately bound status/diff/log/model/add/commit usages, exact reviewed path selection and durable receipts. Shell makes this Tier1; remove implicit add-all or whole-workflow replay.
@@ -9347,6 +9367,8 @@ result = usage_l036(inputs)
 
 ## RCP107. github-list-issues
 
+> **Draft correction — 2026-11-26:** URL preparation alone does not list issues. Add the actual qualified HTTP GET and typed result handling before claiming a list.
+
 **Purpose:** List open issues for a GitHub repository.
 
 **Implementation and overlap disposition:** Reuse `pc-github-list-issues`; fix the precise selector/default and result-layout contract, split grouped includes if present, and complete the matching Skill/binding association.
@@ -9411,6 +9433,8 @@ result = "https://api.github.com" + inputs["relative_path"]
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP108. github-list-prs
+
+> **Draft correction — 2026-11-26:** URL preparation alone does not list pull requests. Add the actual qualified HTTP GET and typed result handling.
 
 **Purpose:** List open pull requests for a GitHub repository.
 
@@ -9553,6 +9577,8 @@ result = usage_l078(inputs)
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP110. github-search-issues
+
+> **Draft correction — 2026-11-26:** A URL cannot feed a response-body extractor. The draft needs the actual qualified HTTP GET and captured response between those roles.
 
 **Purpose:** Search GitHub issues and PRs using the unified search API.
 
@@ -12530,6 +12556,8 @@ result = "plans/" + slug + ".md"
 
 ## RCP126. zencoder-list-projects
 
+> **Draft correction — 2026-11-26:** Use the L094 list-projects usage; usage_l100 is list-automations and is not a compatible substitute.
+
 **Purpose:** List all accessible Zencoder projects.
 
 **Implementation and overlap disposition:** Reuse the existing Zencoder L094–L101 usage/path helpers and exact domain selector/body/result profile. Prove the actual registered adapter/auth-error behavior; make required model/decision steps explicit and retain mutation receipts.
@@ -12549,7 +12577,7 @@ result = "plans/" + slug + ".md"
 **Code example — pc-zencoder-list-projects; reuse the canonical component, preload its declared implementation first; do not embed definitions into Recipe JSON:**
 
 ```python
-result = usage_l100(inputs)
+result = usage_l094(inputs)
 ```
 
 **Non-runnable persisted IBS skeleton — resolve canonical UUIDs and complete binding/input/capture and control contracts before storing:**
@@ -16288,6 +16316,8 @@ result = {"snapshot_ref": inputs["snapshot_ref"]}
 
 ## RCP152. Packaged `host-post-reply` (N01)
 
+> **Draft correction — 2026-11-26:** Reuse the existing qualified baseline identity and approval when unchanged; do not reauthor it solely to satisfy this draft.
+
 **Purpose:** Deliver one validated prepared response for the admitted task.
 
 <!-- Historical instruction withdrawn:
@@ -16368,6 +16398,8 @@ result = usage_n01(inputs)
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP153. Packaged `host-save-history` (N03/N02)
+
+> **Draft correction — 2026-11-26:** Reuse the existing qualified baseline identity and approval when unchanged; no new automatic requalification follows.
 
 **Purpose:** Format and persist the completed turn once.
 
@@ -19804,6 +19836,8 @@ result = usage_l004(inputs)
 **Completion and acceptance:** verify each selected usage's actual typed result before its consumer; stop on failed/incomplete producer and preserve confirmed effects. Exercise the admitted request/profile, hostile typed input, invalid selector/schema, missing binding/association, blocked live Tool, cancellation/wait/resumption and any uncertain mutation. Assert the exact final result/reply/evidence owner and that no completed effect repeats after later failure. Apply the global routing/tier/qualification gate above and test every retained variant, not just this example body.
 
 ## RCP170. MCP ordinary-chat transport (planned integration role)
+
+> **Draft correction — 2026-11-26:** Existing ordinary/MCP baseline acceptance does not qualify every new draft profile in this appendix. Keep transport integration separate from new Recipe components.
 
 **Purpose:** Keep the MCP server alive, derive its listing from approved mcp-call-skill-recipes, and let Kohai own request-local provider advertisement/connection; list the Skill execution Recipe's command, accept its completed form, open a fresh normal chat, submit one user message, forward the correlated terminal response and close the chat.
 

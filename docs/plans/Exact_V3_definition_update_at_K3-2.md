@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F161):** Current reading order: the visible editable Maker/Base/Prefixless construction choice in model-token-limits.md supersedes the old unconditional PrefixFreeWorkflow inheritance for new qualified revisions; integration remains open. Existing accepted jobs/profiles retain their original contracts. Earlier §18 supersession and historical delivery entries do not create two simultaneously valid new-construction rules or prove runtime cutover. Current support: [implementation-status.md](../implementation-status.md).
+
 # Exact V3 definition update at K3-2
 
 **Stand:** 2026-10-29. **Status:** Umsetzung vom Betreiber beauftragt und begonnen;

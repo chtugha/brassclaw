@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F133):** Retention correction: hashes identify bytes but cannot reconstruct uncommitted source. Keep recoverable exact original content and its manifest before deleting any unique source/artifact. A Markdown-reference regex is not a complete machine-consumer/pin analysis. Do not modify historical runners, receipts or full logs retroactively, and do not run this old cleanup plan from its hash-only or citation-only deletion assumptions. No deletion is authorized by this correction. See [implementation-status.md](docs/implementation-status.md) for current scope.
+
 # target/validation evidence policy — K3 cleanup and forward runner spec
 
 > **Status:** 2026-11-02. Plan-only document. No code or evidence is modified by

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F07):** Class50 is historical Scaffold storage, not a new table/component/validator target. Preserve old bytes and valid pins; migrate required future workflows to ordinary class21 Recipes through the existing Composition owner. Future Scaffold-table entries in this historical inventory are superseded by [AGENTS.md](../../AGENTS.md) and [recipe.md](../../recipe.md). V216 already exists; use the actual migration inventory rather than old reservations.
+
 # 15 — Component Catalog (class codes 0–23, 50)
 
 ## Binding Recipe architecture (v3)
@@ -336,9 +338,9 @@ historical/authoring intent only; do not add weight arms.
 
 **Migrations are additive-first** (V050–V069 add columns/tables; no DROP of
 live columns). V070–V075 are the C.4.5 syntax cleanups (placeholder grammar,
-`includes`, `capability_id`, and the legacy 5-col DROPs). The next migration
-is **V076** (Phase N: drop the 5 legacy cols from `reborn_recipes` + decoder
-re-index).
+`includes`, `capability_id`, and the legacy 5-col DROPs). Historically, this plan reserved V076 for the Phase-N legacy-column cleanup.
+For current migrations use the actual `crates/brassclaw_pg/migrations/` inventory;
+this guide does not reserve a next migration number.
 
 ## 7. LLM Summary (machine-convertible)
 

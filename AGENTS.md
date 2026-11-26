@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F157):** Historical engine-v2 architecture, superseded for ordinary v3 by the global Monty/Recipe owner and current live Tool policy. The engine crate also contains current retained support; do not delete it wholesale or restore the old loop as a fallback. The dated plan is not evidence of an active runtime fallback or full current support. See [implementation-status.md](docs/implementation-status.md) for current scope.
+
+> **Contract navigation and intentional packaged references (F17):** Component contract ownership: [recipe.md](recipe.md), [skills.md](skills.md), [tools.md](tools.md), [toolskills.md](toolskills.md). Summaries route readers; they do not create competing contracts. Some repeated teaching is deliberately retained because the installation owner embeds these documents and the four guides as separate immutable references. Reconcile shared wording at its owner; remove an embedded copy only with qualified consumer/packaging evidence. These source edits alone do not claim installed uptake.
+
 # Agent Rules
 
 ## Verbindlicher Architektur-Override: Reparatur-Queue und Tier 2
@@ -155,8 +159,7 @@ completed runtime/store enforcement.
   and attempts stay isolated, including across child execution and waits.
 - Rust-channel ToolSkill binding executes nothing and grants no permission.
   Orchestrator-channel PythonCode invokes a pinned Skill export whose function
-  calls host.<tool>(...). Only an actual
-  No-Match enters Tier 2; errors or begun Recipe failures never replay there.
+  calls host.<tool>(...). Only an actual No-Match enters Tier 2 initially. Active selection failures, ambiguity, matching/DB/assembly errors and begun Recipe failures remain distinct. Successfully transfer the failure to the repair queue before declaring the associated user query No-Match and handing it to Tier 2. An unknown or failed queue acknowledgement is not success; preserve original attempt/effect custody and never replay confirmed effects.
 
 The legacy composer still contains source-substitution and historical step-body
 paths. Ordinary PostgreSQL/skills-db execution uses immutable retained selections,
@@ -256,7 +259,7 @@ request for external approval.
    task snapshot references through the continuation contract. Retain actual
    immutable Tool implementation artifacts, not just metadata checksums.
    Incompatible or unapproved newest active combinations fail before effects;
-   never silently select older versions or replay the failure as Tier 2.
+   never silently select older versions. Apply the repair-queue handoff rule before any resulting query is declared No-Match for Tier 2.
 6. **Make failure and retry exact.** Use skills.md's failure contract. Attempt
    counts are positive integers including the initial dispatch and survive
    waits/reclaims. Retries require explicit eligible outcomes and verified
@@ -425,7 +428,7 @@ Semantic agreement is reviewed before activation, not inferred by IBS from prose
 IBS checks own A approvals or exact S usage evidence and pins one coherent workflow and
 complete dependency graph, including actual Tool artifacts. Missing/incompatible
 newest active contracts or applicable evidence fail assembly; never silently downgrade or
-enter Tier 2. Running/resumed tasks keep their original selection. Authored
+directly enter Tier 2. A successful repair-queue handoff must precede query reclassification. Running/resumed tasks keep their original selection. Authored
 versions require Q1/human Q2 and behavioral evidence; only verified system_seed
 bootstrap provenance permits null q2_ref with required integrity/Q1 and behavioral
 evidence. Source/status labels are not approval evidence.
@@ -471,10 +474,9 @@ routing; "unapproved match" and "unsupported match" are not additional routing
 outcomes. Complete runner support is required before a workflow is activated.
 Missing support is implementation work, and corruption or technical failure in
 an active catalogue is an error to repair, never permission to remove that
-workflow silently or route it through Tier 2.
+workflow silently or route it directly through Tier 2. Successful repair-queue handoff must precede reclassification and Tier-2 handoff.
 
-Only an actual No-Match enters Tier 2. Matching/DB errors, ambiguity and begun
-recipe failures must remain distinct; never replay a failed recipe as Tier 2.
+Only an actual No-Match enters Tier 2 initially. Active selection failures, ambiguity, matching/DB/assembly errors and begun Recipe failures remain distinct. Successfully transfer the failure to the repair queue before declaring the associated user query No-Match and handing it to Tier 2. An unknown or failed queue acknowledgement is not success; preserve original attempt/effect custody and never replay confirmed effects.
 Running tasks retain their selected component revisions. Live tool policy is
 checked independently of those fixed component revisions. Monty task time and
 allocation budgets are separate from the shared live-heap limit. The target
@@ -567,7 +569,7 @@ historical, not an alternative execution architecture.
 ### Turn Execution Flow — binding target
 
 Successfully routed input takes Match or No-Match in the existing global service.
-Errors and disambiguation remain distinct; neither is No-Match. The following
+Errors and disambiguation remain distinct until a successful repair-queue handoff permits the associated query to be declared No-Match. The following
 diagram explains the two successful routing paths, not persisted Recipe JSON or
 an exhaustive failure state machine. See `simplified_v3.md` Phase 3a.
 
@@ -800,7 +802,7 @@ internal code includes. A leaf Skill still describes exactly one Tool usage.
 - Any Recipe using `builtin.shell` or `builtin.spawn_subagent`, including fixed commands.
 - Choices inside a supported Recipe that explicitly require model reasoning.
   Routing disambiguation remains its own outcome; it is not permission to replay
-  a routing error or failed Recipe through Tier 2.
+  a routing error or failed Recipe directly through Tier 2. First complete the required repair-queue handoff; retain original effect/attempt identities.
 - Irreversible operations whose Recipe contract requires confirmation. A model
   response is not operator approval; preserve the actual confirmation boundary.
 - User-supplied strings whose validation requires LLM judgment. Deterministic
@@ -993,7 +995,7 @@ pass alone does not establish activation or behavior.
 | Embeddings | `crates/brassclaw_embeddings/` |
 | Recipe-Skill-Tool library | Engine `memory/` owns component types, matching, validation and retrieval. Composition `crates/brassclaw_reborn_composition/src/pg_recipe_store.rs` contains `PgRecipeStore`, `PgRecipeLibrary` and `PgRecipeStoreFacade`; `crates/brassclaw_turns/src/run_profile/recipe_lookup.rs` defines the lookup trait. Read the actual constructor/caller to distinguish compatibility lookup from retained ordinary selection. Recipe variants select typed workflows through `step_link`; the four ground-truth guides govern authoring. |
 | IBS (Instruction-Building-System) | `crates/brassclaw_engine/src/memory/instruction_builder.rs` implements `build_instruction`; `crates/brassclaw_engine/src/types/ibs.rs` defines the assembled types. Assembly reads selected `step_link` and step descriptions into an ephemeral `BuildInstruction`. Retain the task selection through the supported continuation contract, not a second persistent instruction store. |
-| Component catalog (class codes 4–23) | `crates/brassclaw_engine/src/memory/retrieval_source.rs` (`PostgresSource`, `fetch_for_turn`, `FetchForTurnResult::SplitResult`/`ActionShortCircuit`, `class_code_to_table` — the single source of truth for class→table dispatch; the full class→table table is in `CLAUDE.md` §Component Catalog and is regression-tested against the code). Tables: `reborn_extensions_unified` (4–9, extension packages) + `reborn_specs/tool_skills/plans/summaries` (12–15) + `reborn_actions` (**16**, not 11 — class 11 is unallocated) + `reborn_docus` (17) + `reborn_lessons/issues/notes` (18–20) + `reborn_recipes` (21) + `reborn_python_code` (22, Phase B) + `reborn_extension_catalogues` (23, Phase C). Classes 10 (Orchestrator) and 50 (Scaffold) are **not** separate tables — they live in `reborn_skills`, filtered by `class_code`, alongside classes 1–3. All components carry `dependency_registry JSONB` (Phase J). `reborn_component_catalog` (`crates/brassclaw_pg/migrations/V084__reborn_component_catalog_view.sql`) is a read-only Postgres VIEW — not a table — that `UNION ALL`s all 14 prompt-bearing class tables (excluding `reborn_tools`, class 0) for ad hoc/Settings-API querying; it applies no per-request scope filtering, callers add their own `WHERE`. |
+| Component catalog (class codes 4–23) | `crates/brassclaw_engine/src/memory/retrieval_source.rs` (`PostgresSource`, `fetch_for_turn`, `FetchForTurnResult::SplitResult`, `class_code_to_table` — the single source of truth for class→table dispatch; the full class→table table is in `CLAUDE.md` §Component Catalog and is regression-tested against the code). Tables: `reborn_extensions_unified` (4–9, extension packages) + `reborn_specs/tool_skills/plans/summaries` (12–15) + `reborn_actions` (**16**, not 11 — class 11 is unallocated) + `reborn_docus` (17) + `reborn_lessons/issues/notes` (18–20) + `reborn_recipes` (21) + `reborn_python_code` (22, Phase B) + `reborn_extension_catalogues` (23, Phase C). Classes 10 (Orchestrator) and 50 (Scaffold) are **not** separate tables — they live in `reborn_skills`, filtered by `class_code`, alongside classes 1–3. All components carry `dependency_registry JSONB` (Phase J). `reborn_component_catalog` (`crates/brassclaw_pg/migrations/V084__reborn_component_catalog_view.sql`) is a read-only Postgres VIEW — not a table — that `UNION ALL`s all 14 prompt-bearing class tables (excluding `reborn_tools`, class 0) for ad hoc/Settings-API querying; it applies no per-request scope filtering, callers add their own `WHERE`. |
 | Settings API / WebUI catalog tabs | `crates/brassclaw_reborn_composition/src/pg_settings_listing.rs` (`PgSettingsListingService::list`, single parameterised query backing every `GET /api/settings/{type}` tab — Skills, Tool Permissions, Actions, Extensions, Orchestrators, Scaffolds, Recipes, ToolSkills, PythonCode, ExtensionCatalogues; a genuinely missing table fails loud with `SettingsListingError::MissingTable`, never silently empty), `crates/brassclaw_product_workflow/src/settings.rs` + `reborn_services.rs` (`RebornServicesApi` trait methods), `crates/brassclaw_webui_v2/src/{descriptors,handlers,router}.rs` (routes). Frontend: `crates/brassclaw_webui_v2_static/.../settings-schema.js` + `settings-tabs.js` (sidebar sections: Runtime Config / Component Catalog / Security & Governance / Access & Ops) + per-tab `*-tab.js` files. The runtime tool-permission list ("Tool Permissions") is UI-distinct from the class-code Skill/ToolSkill catalog tabs — do not conflate them. Note: the old v1 SKILL.md plugin installer ("Skill Packages") UI was removed; the Skills tab now shows `reborn_skills` DB rows only. |
 | Validation queue | `reborn_validation_queue` stores legacy queue labels; these are not the complete v3 review workflow. Validator Steps 1–12 own exact subjects, eight class routes, durable Q1/behavior evidence, human Q2 and activation readers. Use the actual audit result to prepare a corrected successor; do not require a legacy top-level `result =` assignment or rewrite a rejected Recipe as Rust. Trusted system-seed bootstrap needs exact integrity/Q1/behavior evidence; source/status labels do not qualify. Preserve review/history/artifact evidence needed by retained tasks when migrating rejection retention. |
 | Builtin bootstrap seeder | `crates/brassclaw_reborn_composition/src/builtin_bootstrap.rs` (Phase L). Seeds full v3 component stack (Tools + ToolSkills + Skills + PythonCode + Recipes + ExtensionCatalogues) for all 23 first-party tools at boot, if not already present. Idempotent. Orchestrator and system prompt components (`orchestrator:main`, `codeact_preamble`, `codeact_postamble`, `failure_explanation`, `compaction_summarizer_fresh`, `sempai_audit`, `subagent:direction:*`) are seeded here and carry `content_checksum` (SHA-256 hex) for boot-time integrity verification. |
@@ -1001,7 +1003,7 @@ pass alone does not establish activation or behavior.
 | Global Orchestrator lifecycle | Ordinary `skills-db` startup already owns `global_monty_startup.rs`, `GlobalMontyOwner` and `GlobalMontyDriver`, before workers/ingress. Reuse that service; do not repeat the completed startup move or restore per-chat drivers. Simplified Phase 3a owns remaining durable recovery, resource and platform acceptance. |
 | Content integrity check | `crates/brassclaw_reborn_composition/src/content_integrity.rs` (`run_content_integrity_check`) — SHA-256 prose checksum verification for `source='system'` rows. Called at boot after seeding. Hard error on mismatch. Distinct from `boot_integrity.rs` (Phase N queue-consistency check). |
 | `BootedDb` newtype | `crates/brassclaw_reborn_composition/src/booted_db.rs` proves migration completion for its callers. Read each actual seeder/integrity signature; some retained packaging owners accept the existing pool and explicit scope. A pool parameter alone is not proof of startup ordering. |
-| `brassclaw repair` command | `crates/brassclaw_reborn_cli/src/commands/repair.rs` — force-reseeds all `source='system'` rows using `ON CONFLICT DO UPDATE`. Current mutable-row repair, not v3 revision activation: reconcile affected tasks before mutation; retain artifacts required by continuations. |
+| `brassclaw repair` command | `crates/brassclaw_reborn_cli/src/commands/repair.rs` — repairs ten fixed system-prompt seed definitions, not every system-labelled row. Current mutable-row repair, not v3 revision activation: reconcile affected tasks before mutation; retain artifacts required by continuations. |
 | `OrchestratorCodePort` | Engine compatibility port in `crates/brassclaw_engine/src/executor/orchestrator_code_port.rs`; implementation in composition `pg_orchestrator_code_port.rs`. This class-10 compatibility loader is not the ordinary global startup path; use the global lifecycle owner above. |
 | BasicPromptStore / prefix | `pg_basic_prompt_store.rs` is a compatibility prefix surface. Canonical profile/design/generation/model-policy work belongs to `docs/plans/prefix_v3_upgrade.md`; reuse existing immutable owners rather than introducing another prefix store or compiler. Source-only generation is not accepted serving. |
 | Intent system | `crates/brassclaw_engine/src/memory/intent_system.rs` (`resolve_intent`, 4-class classifier, `record_disambiguation_choice`), `reborn_intent_inputs` table (V028 + V058 variable-template columns). Intent expressions support `%` slot markers for variable capture (Phase M). |

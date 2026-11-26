@@ -13,7 +13,7 @@
 
 - Reborn-owned durable event/audit store backends and their selection facade, currently:
 - Backend selection/composition: `RebornEventStoreConfig`, `RebornProfile`, `RebornEventStores`, `RebornEventStoreError`.
-- Concrete durable-log backends implementing the `brassclaw_events` `DurableEventLog`/`DurableAuditLog` traits: filesystem (`FilesystemDurableEventLog`, `FilesystemDurableAuditLog`), JSONL (`JsonlDurableEventLog`, `JsonlDurableAuditLog`), and the feature-gated libSQL/Postgres backends (behind the `libsql` / `postgres` features).
+- Concrete durable-log backends implementing the `brassclaw_events` `DurableEventLog`/`DurableAuditLog` traits: filesystem (`FilesystemDurableEventLog`, `FilesystemDurableAuditLog`) and PostgreSQL-backed selection. Consult the actual `RebornEventStoreConfig` variants; removed JSONL/libSQL backends and a `libsql` feature are not current options.
 - Crate-local public API, tests, and fixtures needed to prove that ownership.
 
 ## Do Not Move In Here
@@ -25,7 +25,7 @@
 
 - Fast local check: `cargo test -p brassclaw_reborn_event_store`
 - Boundary check after dependency/API changes: `cargo test -p brassclaw_architecture`
-- If production persistence behavior changes, add/maintain PostgreSQL and libSQL parity tests.
+- For persistence changes, validate PostgreSQL and affected callers with the actual harness; skipped cases are not backend acceptance.
 
 ## Agent Notes
 

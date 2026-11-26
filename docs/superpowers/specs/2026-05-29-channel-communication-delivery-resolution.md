@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F185):** Current resolution engine/services/repositories already implement selected route-candidate behavior. They do not establish target validation, external sending or delivery receipts. The old “no fallback” versus preference-chain matrix is a design contradiction, not an implemented guarantee; live-source ProgressUpdate currently uses the source route directly. Preserve separate current kernel/identity validation rather than resurrecting historical scoped approval leases. Current support: [implementation-status.md](../../implementation-status.md).
+
 # Channel / Communication Delivery Resolution - Design
 
 **Date:** 2026-05-29

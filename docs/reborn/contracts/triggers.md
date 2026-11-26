@@ -1,3 +1,9 @@
+> **Current scope / source correction — 2026-11-26 (F122):** Current trigger correction: the run command access-seeding helper is permanently a no-op; do not infer Serve behavior from it. CompleteAfterFirstFire and Completed transitions exist. Preserve actual trigger identity/state semantics; the old claim that finite completion is missing is superseded for those implemented transitions. Current scope: [implementation-status.md](../../implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F44):** For new persistence work, PostgreSQL and actual affected callers determine checks under [development-policy.md](../../development-policy.md). Older libSQL/parity clauses below describe historical compatibility work, not a requirement to restore libSQL or run nonexistent features. Keep any genuinely retained legacy reader unchanged until its documented cutover.
+
+> **Current scope / source correction — 2026-11-26 (F02):** Authorization scope: lease, scoped-operator and invocation-approval passages below describe the existing legacy compatibility contract, not new v3 requirements. [simplified_v3.md](../../../simplified_v3.md) §§1.1/9 and [AGENTS.md](../../../AGENTS.md) govern instance-token administration and current global Tool policy before each dispatch. Preserve actual authentication, network/secret/sandbox/resource checks and legacy enforcement until its coordinated cutover; this documentation change disables no runtime check.
+
 # Reborn Contract — Trigger System
 
 **Status:** Contract-freeze draft

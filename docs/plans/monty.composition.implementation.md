@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F168):** Appendix examples are candidate code, not seeded/activated exports. N13 assigns_result applies to invocation bodies, not preload definitions: loading must define exports without effects or artificial result assignment. Validate the finite per-usage allowed-field/type contract before invocation even for empty collections. Current own-functional A / exact S / installation-transfer rules supersede generic combination-reapproval language.
+
 # monty.composition — component implementation instructions
 
 > **Current status — 2026-10-23:** use [the combined implementation and ownership
@@ -891,10 +893,18 @@ for line in inputs["content"].split("\n"):
 **Recipe wiring:** `pc-exec-list-dir` → `proposed-filter-records`. Insert each required ToolSkill immediately before its executable. Pass successful preceding fields through typed layouts. The snippet below illustrates the relevant local/shared body; do not seed the original monolith alongside its replacement Recipe.
 
 ```python
+if type(inputs["rows"]) is not list:
+    raise ValueError("rows requires a list")
+if type(inputs["field"]) is not str or not inputs["field"]:
+    raise ValueError("field requires a nonempty reviewed name")
+if inputs["mode"] == "contains" and type(inputs["value"]) is not str:
+    raise ValueError("contains requires a string predicate")
 if inputs["mode"] not in ("equals", "contains"):
     raise ValueError("unsupported predicate")
 result = []
 for row in inputs["rows"]:
+    if type(row) is not dict or inputs["field"] not in row:
+        raise ValueError("row missing reviewed field")
     value = row[inputs["field"]]
     if inputs["mode"] == "equals":
         matched = type(value) is type(inputs["value"]) and value == inputs["value"]
@@ -3897,7 +3907,7 @@ def usage_l094(inputs):
 **Invocation after the matching ToolSkill binding:**
 
 ```python
-result = usage_l100(inputs)
+result = usage_l094(inputs)
 ```
 
 **Acceptance focus:** verify the concrete edge cases in the change above, hostile quote/newline/marker data, exact result validation and pre-effect failure. For an effectful usage, retain confirmed/unresolved completion so a later failure cannot replay it.
@@ -3939,7 +3949,7 @@ def usage_l095(inputs):
 **Invocation after the matching ToolSkill binding:**
 
 ```python
-result = usage_l100(inputs)
+result = usage_l095(inputs)
 ```
 
 **Acceptance focus:** verify the concrete edge cases in the change above, hostile quote/newline/marker data, exact result validation and pre-effect failure. For an effectful usage, retain confirmed/unresolved completion so a later failure cannot replay it.
@@ -3981,7 +3991,7 @@ def usage_l096(inputs):
 **Invocation after the matching ToolSkill binding:**
 
 ```python
-result = usage_l100(inputs)
+result = usage_l096(inputs)
 ```
 
 **Acceptance focus:** verify the concrete edge cases in the change above, hostile quote/newline/marker data, exact result validation and pre-effect failure. For an effectful usage, retain confirmed/unresolved completion so a later failure cannot replay it.
@@ -4023,7 +4033,7 @@ def usage_l097(inputs):
 **Invocation after the matching ToolSkill binding:**
 
 ```python
-result = usage_l100(inputs)
+result = usage_l097(inputs)
 ```
 
 **Acceptance focus:** verify the concrete edge cases in the change above, hostile quote/newline/marker data, exact result validation and pre-effect failure. For an effectful usage, retain confirmed/unresolved completion so a later failure cannot replay it.
@@ -4068,7 +4078,7 @@ def usage_l098(inputs):
 **Invocation after the matching ToolSkill binding:**
 
 ```python
-result = usage_l101(inputs)
+result = usage_l098(inputs)
 ```
 
 **Acceptance focus:** verify the concrete edge cases in the change above, hostile quote/newline/marker data, exact result validation and pre-effect failure. For an effectful usage, retain confirmed/unresolved completion so a later failure cannot replay it.
@@ -4113,7 +4123,7 @@ def usage_l099(inputs):
 **Invocation after the matching ToolSkill binding:**
 
 ```python
-result = usage_l101(inputs)
+result = usage_l099(inputs)
 ```
 
 **Acceptance focus:** verify the concrete edge cases in the change above, hostile quote/newline/marker data, exact result validation and pre-effect failure. For an effectful usage, retain confirmed/unresolved completion so a later failure cannot replay it.
@@ -4759,11 +4769,19 @@ for line in inputs["content"].split("\n"):
 **Named reuse consumers:** `pc-exec-list-then-grep`, `pc-exec-list-filter-by-type`, `pc-exec-trigger-resolve-and-remove`.
 
 ```python
+if type(inputs["rows"]) is not list:
+    raise ValueError("rows requires a list")
+if type(inputs["field"]) is not str or not inputs["field"]:
+    raise ValueError("field requires a nonempty reviewed name")
+if inputs["mode"] == "contains" and type(inputs["value"]) is not str:
+    raise ValueError("contains requires a string predicate")
 mode = inputs["mode"]
 if mode not in ("equals", "contains"):
     raise ValueError("unsupported predicate")
 result = []
 for row in inputs["rows"]:
+    if type(row) is not dict or inputs["field"] not in row:
+        raise ValueError("row missing reviewed field")
     value = row[inputs["field"]]
     if mode == "equals":
         matched = type(value) is type(inputs["value"]) and value == inputs["value"]

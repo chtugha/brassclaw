@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F126):** Manual-token submit failures/timeouts retain the original interaction/flow/invocation identity and pending/completed publication state. Use submit_original_manual_token for the supplied original; continue_original_manual_token accepts no raw value and requires confirmed complete publication. Do not abandon a flow or create a fresh identity merely because submission failed. The earlier compensating-abandon advice below is superseded.
+
 # brassclaw_reborn_composition guardrails
 
 > **Current status — 2026-10-22:** use [the combined implementation and ownership
@@ -36,7 +38,7 @@ MCP tools/list gives its exact sentence, variable positions/types, escaping and
 valid examples; the model sends the completed command for intent matching.
 MCP accepts the completed listed command, opens a new ordinary chat, sends it
 as a user message, forwards the correlated chat result and closes the chat.
-It accepts no Python and has no direct Monty/IBS/Rust Tool execution connection;
+It accepts no executable Python payload. Declared source-text strings are typed data only under the exact qualified command grammar; this creates no source-inspection Skill or universal escaping rule. It has no direct Monty/IBS/Rust Tool execution connection;
 the existing chat ingress, matcher and Recipe runner remain unchanged. No component or
 per-call Q1/Q2 is created; only eligible usages are exposed. See [the complete interface contract](../../skills.md#preloadable-function-interface-binding-v3-target).
 Selected retained loader/store/runner support is implemented; this contract
@@ -230,9 +232,9 @@ Reborn-native product-auth surface:
   `RebornProductAuthServices`, and returns the resulting
   `credential_ref`. The browser must then call v2 `resolve_gate` with
   that `credential_ref`; raw token values never go through gate resolution.
-  Setup, submit, and cleanup calls are timeout-bounded. If submit fails after
-  the interaction is created, the route abandons that scoped interaction before
-  returning a sanitized error.
+  Setup, submit, and cleanup calls are timeout-bounded. On submit failure or timeout,
+  preserve the original scoped interaction/flow/invocation and publication state;
+  reconcile through the original manual-token path before continuing.
 - Raw `state`, OAuth authorization codes, PKCE verifiers, provider
   token handles, provider bodies, and host paths must not be logged or
   serialized by the route. Responses use the sanitized product-auth

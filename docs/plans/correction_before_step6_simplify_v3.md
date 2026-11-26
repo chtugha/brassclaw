@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F167):** Do not apply the old authoritative correction body: it omits aggregate-fingerprint checking. The current source performs receipt_results/coverage observation before both structural and behavioral persistence. Preserve the proposed patch as historical, superseded by that actual owner; its past design flaw is not evidence of a present source bug or full current validator acceptance. Current support: [implementation-status.md](../implementation-status.md).
+
 # correction_before_step6_simplify_v3.md
 
 > **Scope:** Exact, verified corrections to

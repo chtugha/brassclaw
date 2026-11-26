@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F160):** The referenced trigger implementation plan is a historical journal, not an active PR queue. Trigger domain/claims, trusted submit, CLI poller and source tests exist; WebUI handlers include CRUD/state/fire/runs beyond the old read-only milestone. These sources do not prove current browser/provider or external delivery acceptance. Route candidates, target validation, attempts/receipts and actual adapter delivery remain separate owners; do not restart the old branch/PR sequence. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F59):** The beta-gated/unmounted gateway introduction below is historical. Composition webui_serve.rs already contains router mounting, bearer authentication, query-token handling and middleware. Use actual route descriptors and Composition tests to establish a changed route; these source paths do not establish deployed or current end-to-end acceptance. Current support: [implementation-status.md](../../docs/implementation-status.md).
+
 # brassclaw_webui_v2
 
 ## Binding preloadable Skill interface (v3)
@@ -52,10 +56,10 @@ source-substitution or fresh-step descriptions below are implementation/legacy
 notes, not permission to extend those paths as the v3 target. These requirements
 remain subject to the documented runtime implementation gaps.
 
-Reborn WebChat v2 HTTP route surface. Off by default — compile in with
-the `webui-v2-beta` Cargo feature. The descriptors and handlers in this
-crate are the route-layer; the gateway-layer (see "Host composition
-still owes" below) is a separate piece host composition must land.
+Reborn WebChat v2 HTTP route surface. No `webui-v2-beta` Cargo feature
+exists. This crate owns descriptors/handlers; host composition mounts them and
+provides authentication/middleware in `webui_serve.rs`. Source wiring and
+deployed acceptance remain distinct.
 
 ## Purpose
 
@@ -66,11 +70,11 @@ public surface; host composition consumes the
 each handler under the matching pattern after running its own bearer
 auth, CORS, body-limit, and rate-limit middleware.
 
-## Host composition still owes
+## Host composition responsibilities
 
 Compiling this crate into a binary is not enough to expose the v2
-routes to a browser. Host composition (gateway / app startup) still
-owns:
+routes to a browser. The existing Composition `webui_serve.rs` owns these
+boundaries; changes must preserve and validate them:
 
 1. **Mounting the router.** Call `webui_v2_router(state)` and merge
    the resulting `axum::Router` into the gateway's main router under

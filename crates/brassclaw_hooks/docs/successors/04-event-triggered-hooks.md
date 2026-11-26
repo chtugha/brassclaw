@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F60):** Source reconciliation: DenyReasonCode, RouterBackedHookGateRefFactory and the digest stability test already exist. Their presence is partial source evidence, not full product/snapshot acceptance. Installed mode=wasm is rejected by the manifest; do not implement its old execution instructions or introduce v3 invocation-approval leases. Resolve dependency choices from actual Cargo/architecture owners before reusing this historical design. Current support: [implementation-status.md](../../../../docs/implementation-status.md).
+
 # Successor PR: event-triggered hooks (Phase 5)
 
 > Successor work from PR #3573. The current hook framework fires at

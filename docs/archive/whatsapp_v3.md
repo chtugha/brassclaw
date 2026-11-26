@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F150):** Not implementation-ready: isolate conversations/replies by installation and sender wa_id; metadata.phone_number_id identifies the business-number object, not the sender or an E.164 phone string. Process the authenticated batch with stable provider event/payload identities, including status/NoOp events without assuming a wamid. The existing Slack-v0 timestamp verifier is incompatible with Meta sha256=HMAC(body). Use the real ingress/verification owner; durable acceptance must precede 2xx if post-ACK retries are required. Preserve outbound unknown outcomes; neither 2xx alone nor automatic timeout resend establishes exactly-once delivery. No new unsupported constructor/API/secret scope is certified. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # WhatsApp Channel — v3 Integration Plan
 
 > **Status:** Draft — implementation ready. No code is changed by this document.

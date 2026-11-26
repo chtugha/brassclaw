@@ -1,3 +1,5 @@
+> **Contract navigation and intentional packaged references (F17):** Component contract ownership: [recipe.md](recipe.md), [skills.md](skills.md), [tools.md](tools.md), [toolskills.md](toolskills.md). Summaries route readers; they do not create competing contracts. Some repeated teaching is deliberately retained because the installation owner embeds these documents and the four guides as separate immutable references. Reconcile shared wording at its owner; remove an embedded copy only with qualified consumer/packaging evidence. These source edits alone do not claim installed uptake.
+
 # BrassClaw Development Guide
 
 > **Current status — 2026-10-23:** use [the combined implementation and ownership
@@ -131,7 +133,9 @@ completed runtime/store enforcement.
 - Rust-channel ToolSkill binding executes nothing and grants no permission.
   Orchestrator-channel PythonCode invokes a pinned Skill export whose function
   calls host.<tool>(...). Only an actual
-  No-Match enters Tier 2; errors or begun Recipe failures never replay there.
+  No-Match enters Tier 2 initially. Active selection, ambiguity, matching/DB/assembly
+  and begun Recipe failures require successful repair-queue handoff before the
+  associated query is declared No-Match and handed to Tier 2. Preserve effect custody.
 
 The legacy composer still contains source-substitution and historical step-body
 paths. Ordinary PostgreSQL/skills-db execution uses immutable retained selections,
@@ -231,7 +235,7 @@ request for external approval.
    task snapshot references through the continuation contract. Retain actual
    immutable Tool implementation artifacts, not just metadata checksums.
    Incompatible or unapproved newest active combinations fail before effects;
-   never silently select older versions or replay the failure as Tier 2.
+   never silently select older versions or directly replay the failure as Tier 2. Successful repair-queue handoff must precede query reclassification.
 6. **Make failure and retry exact.** Use skills.md's failure contract. Attempt
    counts are positive integers including the initial dispatch and survive
    waits/reclaims. Retries require explicit eligible outcomes and verified
@@ -596,7 +600,7 @@ routing; "unapproved match" and "unsupported match" are not additional routing
 outcomes. Complete runner support is required before a workflow is activated.
 Missing support is implementation work, and corruption or technical failure in
 an active catalogue is an error to repair, never permission to remove that
-workflow silently or route it through Tier 2.
+workflow silently or route it directly through Tier 2. Successful repair-queue handoff must precede query reclassification.
 
 Only an actual No-Match enters Tier 2. Matching/DB errors, ambiguity and begun
 recipe failures must remain distinct; never replay a failed recipe as Tier 2.
@@ -1120,9 +1124,9 @@ execution; it references the Skill's class-22 code, not its prose row.
 
 **Posting deterministic output without an LLM:** use a separate approved
 reply Skill/PythonCode usage and compatible `ts-host-post-reply` binding.
-Verify the actual adapter keyword: seed examples use `answer`, while the inspected
-Rust handler reads `text`. Do not guess an alias or claim a generic seed body
-posts fixed text correctly without validation. Inputs remain typed data;
+The retained `publish_turn_reply` export calls `host.post_reply(answer=...)`
+with its exact pinned binding, as defined in `global_bootstrap_components.rs`.
+The historical `text` handler is a separate adapter, not a generic alias. Inputs remain typed data;
 `builtin.echo` is diagnostic-only, not a user-facing reply operation.
 
 ### Consumer-Tag Gating (§3.9)
@@ -1178,10 +1182,10 @@ a Recipe was rejected.** Common failures include:
 
 `resolve_intent` in `crates/brassclaw_engine/src/memory/intent_system.rs` provides 4-class query classification using a single `CASE WHEN` Postgres query against `reborn_intent_inputs`:
 
-- **Class 1** (exact match): returns the matched component ID directly
-- **Class 2** (high-confidence): returns the top match
-- **Class 3** (disambiguation): returns `Disambiguation` with up to 5 candidates; the orchestrator sends a `role: "disambiguation"` message to the chat UI; the user's selection sends `{disambiguation_choice: component_id}`; `record_disambiguation_choice` stores the selection and increments the score
-- **Class 4** (no match / "try it with AI"): falls back to keyword UNION ALL path
+- **Class 1 — Word**, **Class 2 — Partial**, **Class 3 — Sentence** and
+  **Class 4 — KeywordFallback** describe input classification. They are not
+  routing outcomes or confidence grades. Candidate matching separately determines
+  the selected result, disambiguation, genuine No-Match or a classified error.
 
 ### Intent-Driven Retrieval (`fetch_for_turn`)
 
@@ -1192,7 +1196,7 @@ Only actual No-Match may enter Tier 2; errors remain errors on the global path.
 1. Calls `resolve_intent` with the user query
 2. On `Match`: fetches the exact component by ID from the appropriate class table
 3. On `Disambiguation`: returns `FetchForTurnResult::Disambiguation(candidates)` to the orchestrator
-4. On `NoMatch` / error: falls back to UNION ALL keyword retrieval (DB-less helpers in `retrieval_dbless.rs`)
+4. On a genuine `NoMatch`, follow the supported no-match route. Matching/DB errors propagate distinctly; they are not keyword-retrieval fallback. Under the binding repair override, errors must first be successfully handed to the repair queue before declaring the query No-Match and handing it to Tier 2.
 
 ### Monty VM Settings (§3.10)
 
@@ -1239,7 +1243,7 @@ BootedDb::from_migrated_pool(pool)   ← type-level proof migrations completed
 
 ### `brassclaw repair` Command
 
-`brassclaw repair [--dry-run]` force-reseeds all `source='system'` component rows from compiled-in seed constants using `ON CONFLICT DO UPDATE` (unlike the normal seeder which uses `ON CONFLICT DO NOTHING`). This is the existing mutable-row repair path, not immutable v3 activation. Reconcile affected tasks before mutation and retain artifacts needed by continuations; follow the supported operator recovery path after updates. The `repair_builtin_components()` function lives in `crates/brassclaw_reborn_composition/src/repair.rs`; the CLI entry point in `crates/brassclaw_reborn_cli/src/commands/repair.rs`.
+`brassclaw repair [--dry-run]` repairs ten fixed system-prompt seeds. Dry-run rolls back; changing divergent content requires confirmed component names. Identical content can receive checksum-only repair. This is the existing mutable-row repair path, not immutable v3 activation. Reconcile affected tasks before mutation and retain artifacts needed by continuations; follow the supported operator recovery path after updates. The `repair_builtin_components()` function lives in `crates/brassclaw_reborn_composition/src/repair.rs`; the CLI entry point in `crates/brassclaw_reborn_cli/src/commands/repair.rs`.
 
 ### PKC Formatting Split (§3.13/§3.14)
 

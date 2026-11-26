@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F69):** Superseded settings design. Current listing uses reborn_skills filtered by class 10/50, not invented reborn_orchestrators/reborn_scaffolds tables. Class 50 remains historical storage. The former filesystem Skill fallback is retired; do not create a second listing or restore it. Preserve open UX requirements only through the current listing/product owner. See [implementation-status.md](../docs/implementation-status.md) for current scope.
+
 # Plan: WebUI Settings Stubs — Full Implementation
 
 ## Context

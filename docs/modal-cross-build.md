@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F78):** Historical repair-run chronology, not a current assignment or delegation/build authorization. Preserve original results and limits. The 2026-11-16 operator correction supersedes the old Cargo timeout/120-second reserve instructions: use the current Modal build owner’s provider deadline, without adding an independent Cargo timer or reserve. A successful starter/command receipt is not a completed platform build. See [implementation-status.md](implementation-status.md) for current scope.
+
 # Modal Apple Silicon cross-build
 
 This extends `scripts/modal_build.py`; it is not a second build pipeline.

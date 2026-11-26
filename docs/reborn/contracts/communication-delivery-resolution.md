@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F119):** Implemented progress routing returns the live source route directly. An automatic preference/fallback chain for ProgressUpdate is not established by the current resolution engine; earlier fallback prose below is a target gap, not supported behavior. Revalidation must fail accurately rather than invent an alternate destination. Current scope: [implementation-status.md](../../implementation-status.md).
+
 # Reborn Contract - Communication Delivery Resolution
 
 **Status:** Contract draft

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F62):** Correct failure matrix: Gate and Mutator fail closed; Observer and Effect fail isolated. HookId hashes four length-prefixed identity fields, not executable body bytes: it cannot prove package/artifact integrity. Use real qualified artifact evidence for bytes. Tauri also checks runtime authority/origin/capability scope ([runtime authority](https://tauri.app/security/runtime-authority/)); older install-only comparisons and unsubstantiated exclusivity/CVE claims below must not guide security decisions. Current support: [implementation-status.md](../../../docs/implementation-status.md).
+
 # Hooks framework prior-art comparison
 
 > Purpose: validate the BrassClaw hooks design against well-established
@@ -61,7 +63,7 @@ trusting the v1 framework end-to-end.
 
 **Observation:** Few systems do graded trust tiers; most do *binary* trusted/sandboxed (Envoy) or *capability-graded* (Tauri/CRX). The closest analog to ICLAW's tier model is **Microsoft Defender ATP custom detection rules** vs **device control policies** — different rule sources, different default capabilities. Even there it's mostly conventional, not type-enforced.
 
-**Divergence:** ICLAW enforces tier↔impl at the type level (sealed `BeforeCapabilityHookImpl::{Privileged, Restricted}` variants + tier-specific installers). Why we diverge: every other system in this table has had a CVE caused by an Installed-tier hook gaining a privileged-tier capability. LSM had `commoncap` ordering bugs; K8S had webhook bypass via `--disable-admission-plugins`; CRX has had repeated permission-escalation flaws. **Type-level enforcement of "Installed cannot Allow" is the most defensible part of ICLAW's design and the part most underrepresented in prior art.** ✓✓
+**Divergence:** ICLAW enforces tier↔impl at the type level (sealed `BeforeCapabilityHookImpl::{Privileged, Restricted}` variants + tier-specific installers). This comparison does not establish a CVE history or exclusivity claim for the surveyed systems. **Type-level enforcement of "Installed cannot Allow" is the most defensible part of ICLAW's design and the part most underrepresented in prior art.** ✓✓
 
 ---
 
@@ -81,7 +83,7 @@ trusting the v1 framework end-to-end.
 
 **Observation:** Tauri's permission+scope model is the closest analog. ICLAW adds the **tier-based default attenuation** layer on top — Installed hooks default to a smaller capability set than Trusted hooks, even before manifest-declared scope.
 
-**Divergence:** Manifest scope (`OwnCapabilities`) is enforced at *dispatch time* by filtering bindings against `ctx.provider`, not just at install time. Why: install-time-only enforcement (Tauri, K8S) is bypassable if any caller can construct a context without provider info. Dispatch-time enforcement defends against future internal callers that might not have known about scope. This was specifically codex audit finding C3. ✓
+**Divergence:** Manifest scope (`OwnCapabilities`) is enforced at *dispatch time* by filtering bindings against `ctx.provider`, not just at install time. Tauri also enforces runtime authority; install-time declarations alone are not the complete comparison. Dispatch-time enforcement defends against future internal callers that might not have known about scope. This was specifically codex audit finding C3. ✓
 
 ---
 
@@ -119,7 +121,7 @@ trusting the v1 framework end-to-end.
 | CRX | Service worker crash → restarted; ongoing request may not complete | declarativeNetRequest is declarative; no runtime per-rule | N/A |
 | VSC | Extension crash → reported to user; affected commands fail | N/A | N/A |
 | TAURI | Plugin panic → IPC call returns error; app continues | Per-command | N/A |
-| **ICLAW** | **`catch_unwind` per hook; failure_policy matrix: Gate=FailClosed, Observer=FailIsolated, Mutator=FailIsolated, Effect=FailClosed; poison scoped to the dispatcher's lifetime (per-host-build when `with_hook_dispatcher_factory` is used; shared across all builds for the legacy `with_hook_dispatcher` adapter)** | **`tokio::time::timeout` per hook; same policy matrix** | **AttenuationViolation = FailClosed** |
+| **ICLAW** | **`catch_unwind` per hook; failure_policy matrix: Gate=FailClosed, Observer=FailIsolated, Mutator=FailClosed, Effect=FailIsolated; poison scoped to the dispatcher's lifetime (per-host-build when `with_hook_dispatcher_factory` is used; shared across all builds for the legacy `with_hook_dispatcher` adapter)** | **`tokio::time::timeout` per hook; same policy matrix** | **AttenuationViolation = FailClosed** |
 
 **Observation:** The `failure_policy` matrix — different defaults for different *kinds* of hooks at the same point — is unusual. K8S has a single `failurePolicy` per webhook config. Envoy has per-filter trap behavior but not differentiated by what the filter was doing.
 
@@ -165,7 +167,7 @@ trusting the v1 framework end-to-end.
 
 **Observation:** ICLAW's manifest shape is closest to **K8S `ValidatingWebhookConfiguration`** in fields (id, scope/selector, failure policy) and closest to **Tauri permissions** in being shipped *with the extension* rather than installed by the operator. This is the right hybrid for an agent runtime where extensions are user-installed but operate on user data.
 
-**Divergence:** `HookId` is content-addressed (blake3 of `extension_id || hook_local_id || hook_version || extension_version`). K8S uses operator-chosen names; CRX uses extension-id + listener-name. Why: content addressing makes duplicate-installation detection automatic, and it makes the milestone audit log uniquely identify the *exact bytes* of the hook that fired. Cost: hook IDs are 64-char hex strings, not human-friendly. ✓
+**Divergence:** `HookId` is content-addressed (blake3 of `extension_id || hook_local_id || hook_version || extension_version`). K8S uses operator-chosen names; CRX uses extension-id + listener-name. Why: content addressing makes duplicate-installation detection automatic, and it correlates the declared identity fields. It does not identify executable body bytes; package/artifact integrity requires separate evidence. Cost: hook IDs are 64-char hex strings, not human-friendly. ✓
 
 ---
 

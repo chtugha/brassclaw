@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F84):** Historical demo commands reference removed examples. The existing vertical_slice_contract.rs test is the relevant source entry for its scoped contract; existence is not evidence it ran today. Do not restore old demo runners or report an unexecuted live slice as accepted. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # BrassClaw Reborn live vertical slice
 
 **Date:** 2026-04-25 (Revised 2026-07-14: Phase 4 WASM/Script removal)

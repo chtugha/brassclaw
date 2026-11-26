@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F125):** Source reconciliation: the in-memory backend already supports compare-and-swap; public from_trusted constructors bypass ordinary ID validation. Do not assume either absent CAS or universally validated IDs when planning scope changes. Individual corrected paths are not acceptance of this entire plan; preserve real boundary checks and current callers. Current scope: [implementation-status.md](../implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F20):** Historical scope/lease refactoring plan. Existing path, sandbox, secret and data-isolation checks remain technical boundaries. Scoped operator roles and invocation grants are not new v3 requirements: apply [simplified_v3.md](../../simplified_v3.md) §§1.1/9 for the coordinated dispatch/data cutover. This note does not remove existing compatibility enforcement.
+
 # Scope, Project, and Path Security Design — Simplification Plan
 
 ## What this plan is and is not
@@ -17,7 +21,7 @@ behavior or security properties.
 
 ### Tier 1 — Fixed by this plan
 
-These are implementation duplications that can be eliminated right now with zero risk:
+These are implementation duplications that require caller-specific review and relevant acceptance before refactoring:
 
 | Problem | Location | Impact |
 |---------|----------|--------|

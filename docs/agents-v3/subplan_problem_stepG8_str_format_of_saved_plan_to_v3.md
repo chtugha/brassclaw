@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F106):** Historical language limitation superseded: the vendored interpreter implements str.format. The dated default.py failure remains evidence about that original run, not a universal current language restriction. Availability still requires the selected product profile; do not rewrite frozen interpreter evidence. Current scope: [implementation-status.md](../implementation-status.md).
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

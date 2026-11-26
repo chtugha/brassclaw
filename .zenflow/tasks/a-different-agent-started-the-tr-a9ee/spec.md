@@ -1,3 +1,5 @@
+> **Historical task archive (F39):** Cold historical v1/v2 task record (last task-history update20 June2026). Complete/Ready/Deployed labels below retain only their dated scope and are not current v3 acceptance. Do not execute old reset, stub-success, AutoApprove, libSQL or src/ migration instructions. Current work follows [AGENTS.md](../../../AGENTS.md) and [implementation-status.md](../../../docs/implementation-status.md). Other Zenflow tasks are outside this disposition.
+
 # Technical Specification: V1-to-V2 Tool Architecture Migration
 
 > **Source code location**: `/Volumes/SSDE/brassclaw`. All relative paths below (e.g. `./src/`, `./crates/`) are relative to this root.

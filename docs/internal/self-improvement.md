@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F123):** Historical auto-apply design superseded: new authored component revisions require their Q1, behavioral and human-Q2 review and explicit activation. Running tasks retain their original snapshot. A legacy prompt/memory write, AutoApplyVersion or newest-row lookup is not immutable approval; no automatic activation or rollback is certified here. Current scope: [implementation-status.md](../implementation-status.md).
+
 # Self-Improving Engine
 
 This document describes how BrassClaw improves itself at runtime — fixing bugs, evolving prompts, and patching its own execution loop without a Rust rebuild.

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F86):** Current builder correction: the old combined SQL run-state/approval API is removed. The two Filesystem stores write independent records; their shared wiring does not confer combined transaction atomicity. Keep legacy approval consumers separate from the Simplified-v3 cutover; do not introduce a new approval service to satisfy this obsolete claim. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # BrassClaw Reborn run-state contract
 
 **Date:** 2026-04-25

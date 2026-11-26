@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F61):** Poison state belongs to the selected dispatcher instance, not necessarily the whole process; a host rebuild may create a new dispatcher. In-memory predicate bounds are 8192 total entries, 2048 per tenant and 4096 samples. PostgreSQL uses its own persistent backend/reaper semantics. Do not equate the old global-LRU sketch or a new dispatcher with safe task/effect replay; retain attempt/effect custody during supported recovery. Earlier WASM/event/durability status is a dated baseline. Current support: [implementation-status.md](../../../docs/implementation-status.md).
+
 # Hooks operator runbook
 
 > Audience: operators and SREs running an BrassClaw deployment with

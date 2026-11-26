@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F75):** Historical worker reuse is bounded evidence: the 530-file applicability receipt contains no entries for brassclaw_encoding, brassclaw_common, brassclaw_resources or brassclaw_filesystem. Do not claim a complete dependency closure from that list. Preserve the original observed results; fresh later worker acceptance applies only to the cases it actually executed. Consult the 2026-10-26 owner-contract audit and its current-source caveat before reuse. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Authenticated secret generation primitives — 2026-10-25
 
 **Scoped acceptance:429 passing Rust cases, freshly executed at run2 and exactly

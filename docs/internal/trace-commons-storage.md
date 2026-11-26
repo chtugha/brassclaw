@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F152):** External project reference resolves to [TraceCommons/trace-commons](https://github.com/TraceCommons/trace-commons). The public repository combines server/app/CLI surfaces; old endpoint/GCS/KMS/pilot descriptions below are dated local observations, not current external deployment facts. Pin a real external revision before relying on its protocol.
+
 # Trace Commons Production Storage Plan
 
 This document tracks the migration path from the file-backed Trace Commons ingest MVP to production storage. It assumes the existing `brassclaw.trace_contribution.v1` envelope remains the upload contract, while production ingest moves trust, authorization, retention, review, export, and credit accounting into durable services.

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F44):** For new persistence work, PostgreSQL and actual affected callers determine checks under [development-policy.md](../../development-policy.md). Older libSQL/parity clauses below describe historical compatibility work, not a requirement to restore libSQL or run nonexistent features. Keep any genuinely retained legacy reader unchanged until its documented cutover.
+
 # Reborn Contract — Migration and Compatibility
 
 **Status:** Contract-freeze draft

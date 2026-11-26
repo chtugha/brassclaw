@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F130):** Historical release errata: the actual workflow uses GNU Linux targets, builds the root application and Monty worker as a pair, and identifies prereleases by the release-name hyphen. The published checksum files contain a naked SHA digest, not sha256sum filename records; verify through the actual installer/parser contract. Do not run stale artifact/checksum examples as current release instructions. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # GitHub Actions CI/CD Setup Documentation
 
 ## Overview

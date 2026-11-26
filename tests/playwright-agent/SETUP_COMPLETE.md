@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F100):** Acceptance correction: preserve the reported 3/11 results and eight failures. These results do not establish production readiness, and the reports do not independently prove every failure is test-only. A test --list run discovers cases; it does not execute them. The earlier blanket success/readiness conclusions are withdrawn pending actual passing acceptance. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
 # Playwright Testing Environment Setup - Complete
 
 ## Summary

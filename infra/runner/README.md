@@ -1,3 +1,9 @@
+> **Current scope / source correction — 2026-11-26 (F116):** Secret ownership correction: Railway-injected Google OAuth credentials must be managed/rotated at their actual Railway source, not assumed to be GitHub Secrets. Lane-specific AUTH_LIVE secrets have their separate owner. Runner labels select scheduling; they do not isolate inherited environment secrets to one workflow. This audit does not rotate or expose credentials. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F109):** Scheduling/coverage correction: the named live-canary workflow is absent; run.sh explicitly skips deterministic/public/persona lanes. A successful skip does not mean the lane executed or is scheduled. replay-gate.yml is a separate scoped CI path. Earlier scheduling/live-acceptance claims below are historical and must not be used as present evidence. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F90):** Loopback OAuth correction: the browser follows redirect_uri to its own 127.0.0.1 callback. For a remote listener, establish an authorized SSH local forward from that browser machine to the configured server-loopback callback port. Google does not need a public inbound connection to that callback listener. Keep the port private; allow the actual SSH tunnel instead of opening port 9876 publicly. Old host/account examples are historical, not current login credentials. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
 # Live-canary runner (Railway)
 
 Self-hosted GitHub Actions runner for the single canary lane that exercises

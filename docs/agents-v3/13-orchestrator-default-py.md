@@ -65,6 +65,12 @@ and durable recovery remain open; see the current implementation status index.
 > (the builtin `host.*` seed), `builtin_stuff_v3.md` Step 27, `saved_plan_to_v3.md`
 > Step C.
 
+## Historical walkthrough — not current authoring or routing instructions
+
+The following per-chat/step-body examples and machine summaries retain their historical meaning.
+For current execution use the status index above. A failed selection is not directly
+replayed through Tier2: the current Repair-Queue override in AGENTS.md governs its handoff.
+
 ## 1. Purpose
 
 The Orchestrator is **Monty** — a Python VM program. It does not contain a fixed

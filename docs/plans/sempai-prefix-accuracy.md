@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F174):** Historical experiment instructions are not current deploy/pause authority. 53/60 is below a 54/60 acceptance threshold. The current legacy proposal sink retains structured fields into draft submission; that is not immutable approval/publication. Preserve old run/model/prefix evidence and distinguish later v14–25 checks by their exact source and case scope. Current support: [implementation-status.md](../implementation-status.md).
+
 # Sempai prefix accuracy: verified examples and controlled expansion
 
 Status: compiler/tutorial implemented; two candidates evaluated and rejected for

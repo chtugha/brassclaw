@@ -1,4 +1,6 @@
-# `brassclaw` standalone binary
+> **Current scope / source correction — 2026-11-26 (F128):** Standalone Cargo binary: brassclaw-reborn. The root brassclaw compatibility binary also delegates to Reborn and remains a valid distinct entry. Inspect the real CLI help for supported commands; runtime-profile replaces profile, and no Skills command exists. No config-path command reveals a bearer token.
+
+# `brassclaw-reborn` standalone binary
 
 > **Current execution boundary — 2026-10-22:** ordinary PostgreSQL/skills-db
 > startup retains one `GlobalMontyOwner`; `GlobalMontyDriver` transports work to
@@ -52,17 +54,14 @@ brassclaw models list --json
 brassclaw models status
 brassclaw models status --json
 brassclaw models set-provider
-brassclaw profile list
-brassclaw profile list --json
+brassclaw runtime-profile list
+brassclaw runtime-profile list --json
 brassclaw repl
 brassclaw run
 brassclaw run --confirm-host-access
 brassclaw serve
 brassclaw serve --host 0.0.0.0 --port 3000
 brassclaw serve --confirm-host-access
-brassclaw skills list
-brassclaw skills list --json
-brassclaw skills list --verbose
 ```
 
 It intentionally does not yet support:
@@ -190,9 +189,6 @@ Expected fields include:
 Reports configured Reborn local-dev skills from `<reborn-home>/local-dev/skills` and `<reborn-home>/local-dev/system/skills`. A missing local-dev storage root is reported as an empty skill list without creating directories.
 
 ```bash
-brassclaw skills list
-brassclaw skills list --json
-brassclaw skills list --verbose
 ```
 
 Expected fields include:
@@ -279,8 +275,8 @@ Expected fields include:
 Lists the supported Reborn boot profiles without resolving Reborn home, reading v1 state, or creating directories.
 
 ```bash
-brassclaw profile list
-brassclaw profile list --json
+brassclaw runtime-profile list
+brassclaw runtime-profile list --json
 ```
 
 Supported profiles:
@@ -345,7 +341,7 @@ brassclaw serve
 brassclaw serve --host 127.0.0.1 --port 3000
 ```
 
-Open `http://127.0.0.1:3000/v2` in a browser. Bearer-token authentication is required. The token is printed to stdout on first start or can be retrieved with `config path`.
+Open `http://127.0.0.1:3000/v2` in a browser. Bearer-token authentication is required. Configure the token through `BRASSCLAW_REBORN_WEBUI_TOKEN` and identity through `BRASSCLAW_REBORN_WEBUI_USER_ID`; `config path` prints a path, not an authentication token.
 
 For non-loopback access:
 

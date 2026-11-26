@@ -5,6 +5,9 @@ allowed-tools: Bash(gh issue view:*), Bash(gh repo view:*), Bash(git fetch:*), B
 argument-hint: "<issue-number or github-issue-url>"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F32):** Resolve the explicit URL as host/owner/repository/number, or bind a bare number to the verified checkout repository. Keep that target on every read/write: gh pr/issue commands use their supported --repo [HOST/]OWNER/REPO argument; gh api uses matching --hostname and explicit repository endpoints. Verify checkout and actual PR head before editing/pushing. Branch auto-detection must produce exactly one matching open PR; never select the first of several. Use the existing pr-shepherd target/head contract and current Git-scope rules; a parsed number alone does not retain repository identity.
+
+
 # Fix GitHub Issue
 
 Read root `AGENTS.md`, [the development policy](../../docs/development-policy.md)
@@ -14,7 +17,7 @@ when selecting evidence and respect the designated central Cargo owner.
 ## Step 1: Resolve the issue
 
 Parse `$ARGUMENTS` to extract the issue number:
-- If it's a URL like `https://github.com/owner/repo/issues/42`, extract `42`.
+- If it's a URL like `https://github.com/owner/repo/issues/42`, retain the host, owner, repository and issue number42 together.
 - If it's a bare number, use it directly.
 - If empty, stop and ask the user for an issue number.
 

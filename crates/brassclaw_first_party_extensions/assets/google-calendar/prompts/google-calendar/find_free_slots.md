@@ -1,5 +1,13 @@
-Use `google-calendar.find_free_slots` to inspect Google Calendar busy windows and derive open time ranges for scheduling.
+Use `google-calendar.find_free_slots` for the Calendar FreeBusy request.
 
-Pass `time_min` and `time_max` for the search window. Pass `calendar_ids` when the user names specific calendars; otherwise the primary calendar is used.
+Pass `timeMin`, `timeMax` and a nonempty `items` array of objects with `id`.
+Select the intended calendars explicitly; there is no implicit primary-calendar
+insertion. Optional fields are `timeZone`, `groupExpansionMax` and
+`calendarExpansionMax`, within the input schema bounds.
 
-This capability reads from the Google Calendar API through host HTTP egress. It requires a configured Google credential account with Calendar read scope.
+The handler posts this object to `/freeBusy` and returns the API object. It does
+not compute a list of free slots. A qualified usage must inspect calendar errors
+and busy intervals and derive the requested free intervals as a separate step.
+Configured credentials and Calendar read scope are required. Report failures
+without claiming availability; input validation or an HTTP response alone does
+not prove that every calendar succeeded.

@@ -1,3 +1,5 @@
+> **Historical readiness subplan (F15):** The missing-enum premise is resolved in source: readiness.rs defines ProductionValidated and factory.rs sets it for its supported production-trust-policy path. Do not add the variant again. This is not proof that every original test/deployment gate passed; retain only independently unverified acceptance work.
+
 # Subplan: Implement ProductionValidated Readiness State (#3856)
 
 ## Status: IN-PROGRESS

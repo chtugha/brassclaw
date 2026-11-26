@@ -1,3 +1,5 @@
+> **Historischer Zwischenbericht:** Der folgende Stand vom 16. November bleibt unverändert dokumentiert. Die spätere Umsetzung der 190 nach Gegenprüfung verbleibenden Befunde steht im [Umsetzungsbericht vom 26. November](validation/2026-11-26-markdown-audit-corrections.md), einschließlich Prüfungen und der anschließend nachgeholten kompilierten Abnahme.
+
 # Markdown-Inventur und Architekturprüfung v3/v3.5 — pausierter Zwischenbericht
 
 Stand: 2026-11-16T14:19:42.298857+01:00. **1050/1104 fachlich bewertet; 54 offen. Der Gesamtauftrag ist nicht abgeschlossen.**

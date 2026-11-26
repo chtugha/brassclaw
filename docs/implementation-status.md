@@ -1,3 +1,9 @@
+> **Current scope / source correction — 2026-11-26 (F157):** Historical engine-v2 architecture, superseded for ordinary v3 by the global Monty/Recipe owner and current live Tool policy. The engine crate also contains current retained support; do not delete it wholesale or restore the old loop as a fallback. The dated plan is not evidence of an active runtime fallback or full current support. See [implementation-status.md](implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F151):** Consolidated with F16: the handoff body and prior package assignments are historical chronology. Current navigation is the implementation index, development policy and active owning plan; old PIDs, Screen names and cleanup commands are neither current process evidence nor renewed authorization. Preserve original reports without adding a mandatory status schema or separate status service. See [implementation-status.md](implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
+
 ## 2026-11-16 — Native executable start and package CI runner
 
 One private Monty start boundary waits only on pre-exec executable-write
@@ -1849,35 +1855,18 @@ are rewritten. Not-yet-compiled evidence does not retroactively claim a boot rec
 
 ### K6 — Artifact and data retention inventory before shared upgrade
 
-**Retention inventory for the currently supported scope:**
+**Verified schema and support boundary:**
 
-Running/suspended tasks:
-- Task state is persisted in `reborn_runs` + `reborn_turn_participants` (V147/V150).
-  The global `GlobalMontyOwner` service restores admitted tasks from DB on restart.
-  No in-RAM task state is the only copy of task data; all admitted tasks have
-  durable PG identity before the worker processes them.
+- Immutable component definitions use `reborn_component_revisions` (V101).
+- Actual dispatch records use `brassclaw_monty_tool_invocations` (V103).
+  Its initial `attempt_count=1` is not a general retry/recovery guarantee.
+- Prefix generations use `reborn_prefix_generations` (V142).
+- Use each actual schema/reader for exact approval, raw-original and task pins;
+  conceptual table names from earlier sketches are not SQL interfaces.
 
-Catalogue/export references:
-- Component revisions: `reborn_component_revisions` (V103) — immutable, `ON UPDATE DO NOTHING` triggers.
-- Recipe revisions: `reborn_recipes` / `reborn_recipe_variants` — per-package draft/retain path.
-- Approval evidence: `reborn_component_review_evidence` (V102) — immutable rows, no delete.
-- Pure approvals: `reborn_pure_component_approvals` + `reborn_pure_component_approval_closure` (V200) — immutable.
-- Validator Q1 runs: `reborn_validator_q1_runs` (V202) — immutable FK index.
-- Pure evidence links: `reborn_pure_evidence_submission_links` (V201) — immutable.
-- Submission store: `reborn_component_review_submissions` (V104) — append-only.
-
-Prefix originals/generations:
-- `reborn_prefix_acceptances`, `reborn_prefix_owner_revisions`, `reborn_prefix_owner_generations`
-  — immutable append-only per existing prefix owner contracts.
-- Source-capture: sealed SHA-256 identity stored per captured source file (V177+).
-
-Sealed review/Q2 data:
-- Human Q2 approval records: `reborn_validation_queue` rows, `reborn_review_receipts`.
-- Override records: stored with submission IDs — not rewritten by package upgrades.
-
-Confirmed/unresolved effects:
-- Effect custody: `reborn_tool_invocation_attempts` + `reborn_effect_fence` records
-  provide confirmed/unresolved effect tracking for retried dispatches.
+Durable admission/record identity does not restore arbitrary Monty frames after
+restart. Do not claim automatic task restoration, complete effect fencing or
+recoverable raw bytes merely from these table names or a digest.
 
 **Gaps (explicit blockades):**
 - Full crash recovery (durable resume after process restart mid-execution) is not

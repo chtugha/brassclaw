@@ -1,3 +1,5 @@
+> **Historical settings plan (F14):** Historical stub diagnosis: fetchSettingsExport and updateSetting now call real GET/PUT settings endpoints in [settings-api.js](../../crates/brassclaw_webui_v2_static/static/js/pages/settings/lib/settings-api.js). The old Promise stubs below are not current tasks. This establishes frontend source connection only; backend/deployment gates require their own evidence. Retain any genuine remaining settings work with its existing owner.
+
 # Plan: Agent/Networking Config Persistence (Settings Stubs)
 
 ## Context

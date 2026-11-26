@@ -22,15 +22,17 @@
 
 ## Validation
 
-<!-- How did you verify this works? -->
+<!-- State the changed claim, actual targets/features/backends, applicable reused
+evidence and results. Prose-only work needs diff/link/consistency checks; embedded
+content, behavior and security/lifecycle changes follow their owning acceptance.
+Required CI/release gates remain in force. -->
 
-- [ ] `cargo fmt --all -- --check`
-- [ ] `cargo clippy --all --benches --tests --examples --all-features -- -D warnings`
-- [ ] `cargo build`
-- [ ] Relevant tests pass: <!-- list specific tests -->
-- [ ] `cargo test --features integration` if database-backed or integration behavior changed
-- [ ] Manual testing: <!-- describe what you tested -->
-- [ ] If a coding agent was used and supports it, `review-pr` or `pr-shepherd --fix` was run before requesting review
+- Validation performed and result:
+- Reused evidence and why it still applies:
+- Skipped/unavailable checks and remaining acceptance:
+- Connected diff self-review completed:
+
+<!-- No mutating review skill or external posting is required by this template. -->
 
 ## Security Impact
 
@@ -51,7 +53,7 @@
 
 ## Database Impact
 
-<!-- Does this add/modify migrations, change schema, or affect both PostgreSQL and libSQL? If yes, describe. If no, write "None". -->
+<!-- Does this add/modify migrations, change schema, or affect PostgreSQL persistence? If yes, describe. If no, write "None". -->
 
 ## Blast Radius
 

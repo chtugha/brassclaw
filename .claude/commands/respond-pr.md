@@ -5,6 +5,9 @@ allowed-tools: Bash(gh pr list:*), Bash(gh pr comment:*), Bash(gh api:*), Bash(g
 argument-hint: "[pr-number (optional, auto-detects from branch)]"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F32):** Resolve the explicit URL as host/owner/repository/number, or bind a bare number to the verified checkout repository. Keep that target on every read/write: gh pr/issue commands use their supported --repo [HOST/]OWNER/REPO argument; gh api uses matching --hostname and explicit repository endpoints. Verify checkout and actual PR head before editing/pushing. Branch auto-detection must produce exactly one matching open PR; never select the first of several. Use the existing pr-shepherd target/head contract and current Git-scope rules; a parsed number alone does not retain repository identity.
+
+
 # Review and Address PR Comments
 
 Follow root `AGENTS.md`, [the development policy](../../docs/development-policy.md)
@@ -15,7 +18,7 @@ and [testing rules](../rules/testing.md), including central Cargo ownership.
 If `$ARGUMENTS` is provided, use that as the PR number. Otherwise, detect the PR for the current branch:
 
 ```
-gh pr list --head $(git branch --show-current) --json number,title,url --jq '.[0]'
+gh pr list --head $(git branch --show-current) --json number,title,url --state open
 ```
 
 If no PR is found, tell the user and stop.

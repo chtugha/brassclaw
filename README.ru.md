@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F87):** The shared installation owner defines application/worker pairing and checksums. Rust 1.96 is the workspace minimum. A v3 Skill includes prose plus explicitly associated preloadable PythonCode; library presence is not full workflow acceptance. Encryption guarantees apply to the actual secret/encrypted storage boundaries, not all application state. See [AGENTS.md](AGENTS.md) for the current contracts; older translated feature/configuration descriptions need the actual selected owner before reuse.
+
 <p align="center">
   <img src="brassclaw.png?v=2" alt="BrassClaw" width="200"/>
 </p>
@@ -105,24 +107,16 @@ curl -fsSL https://raw.githubusercontent.com/chtugha/brassclaw/main/uninstall.sh
 
 ### Вариант Б: macOS — ручная установка бинарника
 
-```bash
-# Apple Silicon (M1/M2/M3):
-curl -fsSL -o brassclaw-reborn https://github.com/chtugha/brassclaw/releases/latest/download/brassclaw-macos-arm64
-chmod +x brassclaw-reborn && sudo mv brassclaw-reborn /usr/local/bin/brassclaw-reborn
-
-# Intel Mac:
-curl -fsSL -o brassclaw-reborn https://github.com/chtugha/brassclaw/releases/latest/download/brassclaw-macos-amd64
-chmod +x brassclaw-reborn && sudo mv brassclaw-reborn /usr/local/bin/brassclaw-reborn
-```
+Use the paired installer above, or follow [the shared installation guide](docs/operator-guide.md). Manual installation must verify checksums and install both the application and its exact Monty worker from the same release; an application-only download is incomplete.
 
 ### Вариант В: Сборка из исходников
 
-Требуется [Rust 1.94+](https://rustup.rs).
+Требуется [Rust 1.96+](https://rustup.rs).
 
 ```bash
 git clone https://github.com/chtugha/brassclaw.git
 cd brassclaw
-cargo build --release --bin brassclaw
+cargo build --locked --release -p brassclaw -p brassclaw_monty_host --bins
 ```
 
 Бинарник находится в `target/release/brassclaw`.

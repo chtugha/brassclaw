@@ -1,3 +1,9 @@
+> **Current scope / source correction — 2026-11-26 (F154):** Closed historical orchestration snapshot. Stale ASSIGNED/summary counts in OUTBOX do not override terminal TASKS states or authorize new workers. No active worker polling was demonstrated. Current Screen starter/helper and single-leading-chat policy supersede old direct Screen launch/delegation commands; preserve the old messages as dated evidence. See [implementation-status.md](../implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F66):** Closed historical task register. Its boot-qualification results describe that run; they are not a new startup Validator assignment or full present Step-6 acceptance. Since 2026-11-15 canonical shipped validation transfers at installation. Preserve the recorded results; use the current owning plans for remaining work. See [implementation-status.md](../implementation-status.md) for current scope.
+
+> **Historical coordination journal (F03):** Historical package-coordination record; the package orchestrator is retired. Do not poll, assign, execute old build commands or resume work from this journal. Follow [development-policy.md](../development-policy.md) and its current Screen contract. Old open/assigned rows record their original state, not a new assignment or evidence of completion.
+
 # TASKS — Active and Completed Task Registry
 
 | ID | Title | Package | Status | Assigned | Completed | Blocked by |

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F175):** Infrastructure/contract boundary: post_turn_request.py enforces the exact strict /1 packet key list without the newly proposed limit fields. A separate final-request counter does not update that packet contract. Native transport acceptance does not certify the full semantic Sempai conversion. New work follows current A/S/install-transfer, visible construction choice and repair-queue rules; retain the historical BUILD014 state as dated. Current support: [implementation-status.md](../implementation-status.md).
+
 # Sempai v3.5 — convert the current implementation into reusable v3 components
 
 > **Current status — 2026-10-22:** use [the combined implementation and ownership

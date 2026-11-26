@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F124):** System pgvector fallback limit: static candidate locations are tried separately from the pg_config-gated branch. The latter checks the reported PostgreSQL major version; finding vector.control/shared-library files does not establish ABI, CPU-architecture or actual load compatibility for every candidate. The original untested-fallback caveat remains; do not claim full system qualification. Current scope: [implementation-status.md](../implementation-status.md).
+
 # Subplan — pgvector / embedded-PostgreSQL build fix (encountered during Phase E.1 verification)
 
 Parent plan: `saved_plan_to_v3.md` → Phase E → E.1 (Component-class registry, V061).

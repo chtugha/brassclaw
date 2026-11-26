@@ -11,19 +11,18 @@ You are triaging all open PRs on this repository. Your job is to produce a prior
 
 ## Step 1: Fetch all open PRs
 
-Fetch every open PR with metadata:
+Resolve and retain HOST, OWNER and REPO first. Fetch every page of the REST
+open-pulls list with `gh api --hostname HOST --paginate --slurp` and endpoint
+`repos/OWNER/REPO/pulls?state=open&per_page=100`. These uppercase tokens are
+placeholders to resolve and individually quote, not literal repository names.
+Flatten all returned pages before filtering labels/authors locally. Report a
+failed or truncated retrieval as incomplete, never as an empty complete list.
 
-```
-gh pr list --state open --limit 100 --json number,title,author,labels,additions,deletions,headRefName,createdAt,updatedAt,isDraft,reviewRequests,reviews,files,body
-```
-
-If `$ARGUMENTS` contains `--label=<X>`, append `--label '<X>'` to the `gh pr list` command. If it contains `--author=<X>`, append `--author '<X>'` to the command.
-
-Also fetch recently merged PRs (last 7 days) to detect superseded/conflicting work:
-
-```
-gh pr list --state merged --search "merged:>=$(date -v-7d +%Y-%m-%d)" --limit 100 --json number,title,body,mergedAt
-```
+For recently merged context, compute an explicit UTC cutoff seven days before
+now. Paginate closed pulls, examine `merged_at`, and retain those after the cutoff;
+closed is not the same as merged. Do not use a100-result cap or BSD-only date
+command as a completeness proof. Fetch each PR's actual metadata/files and reviews
+with the explicit resolved repository; preserve its head SHA for every assessment.
 
 ## Step 2: Classify each PR by module
 
@@ -49,18 +48,12 @@ If a PR touches multiple modules, assign it to the **primary** module (most file
 
 ## Step 3: Assess review state
 
-For each PR, determine its review status:
-
-- **Approved** — At least one human APPROVED review, no outstanding CHANGES_REQUESTED
-- **Changes requested** — At least one CHANGES_REQUESTED review still unresolved
-- **Reviewed (comments only)** — Human comments but no formal approve/reject
-- **Automated only** — Only bot reviews (gemini-code-assist, copilot, etc.)
-- **No review** — No reviews at all
-
-Also check:
-- CI status: `gh pr checks {number}` — PASS / FAIL / NONE
-- Draft status: is the PR marked as draft?
-- Staleness: how many days since `updatedAt`?
+Use the current head-bound review and CI classification from the existing
+pr-shepherd Phase1. Distinguish failing, pending, cancelled, skipped, absent and
+unknown checks; a retrieval error is unknown. An old APPROVED event alone is not
+a current review decision. Inspect dismissed/superseded reviews and unresolved
+threads, draft status and merge requirements. This is read-only triage: do not
+post, merge or modify a PR without the task's explicit authorization.
 
 ## Step 4: Determine scope and risk
 
@@ -153,7 +146,7 @@ PRs that are clearly superseded by merged work. Include reasoning.
 ## Rules
 
 - Use `gh` CLI for all GitHub operations. Never guess PR state — always check.
-- For large PR lists (>15), use the Task tool to parallelize fetching PR details and diffs.
+- For large PR lists (>15), fetch details serially or batch independent tool requests; do not infer authorization for agent delegation.
 - Be concise in summaries. One line per PR in tables.
 - When assessing "ready to merge", be conservative. If there's any unresolved concern from a repo member, it's not ready.
 - Flag any PR that has been open >14 days with no review as needing attention.

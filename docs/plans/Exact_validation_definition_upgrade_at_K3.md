@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F164):** Current delivery boundary: A/S documents and named shared-subject scopes have integrated BUILD015/018/019 evidence in the status index. They are no longer merely private proposals. Complete Q1/Q2/publication and remaining connected reader/writer work stay separately open; document/source delivery is not activation. Current support: [implementation-status.md](../implementation-status.md).
+
 # Exact validation definition upgrade at K3
 
 **Stand: 31. Oktober 2026. Erstellt am 30. Oktober; am 31. Oktober thematisch aufgeteilt. Status: Dokumentations- und Planänderungsplan; noch nicht durchgeführt.**

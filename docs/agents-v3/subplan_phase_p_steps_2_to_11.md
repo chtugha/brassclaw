@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F107):** Current source correction: doc-sync watcher upserts fixed known trigger IDs using DO UPDATE and resets next_run_at. Same-name creation is not guaranteed to be a no-op. Its cron uses five fields, not a seconds field. Reconcile status with doc_sync_watcher.rs; these mechanics do not prove a full activated doc-sync workflow. Current scope: [implementation-status.md](../implementation-status.md).
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F105):** The old LOCKED Option 2 instructions that turn all security off or bypass normal MCP ingress are superseded. Every actual dispatch retains live kernel policy, technical constraints and effect custody. MCP commands enter ordinary chat/matching/Recipe execution, never direct executable payload dispatch. Preserve this plan as historical reasoning, not an active security exception. Current scope: [implementation-status.md](../implementation-status.md).
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F59):** The beta-gated/unmounted gateway introduction below is historical. Composition webui_serve.rs already contains router mounting, bearer authentication, query-token handling and middleware. Use actual route descriptors and Composition tests to establish a changed route; these source paths do not establish deployed or current end-to-end acceptance. Current support: [implementation-status.md](../docs/implementation-status.md).
+
 # BrassClaw crates
 
 This directory contains the Rust crates that split BrassClaw into smaller, reviewable boundaries. Most crates are Reborn system-service crates: they hold one slice of host authority, storage, policy, runtime composition, or product UI glue.

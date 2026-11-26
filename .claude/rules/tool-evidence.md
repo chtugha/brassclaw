@@ -25,10 +25,10 @@ A tool whose side effect is visible only to an external system (Telegram send, S
 
 - Send operations → capture and return the message ID from the API response; error if the response lacks one.
 - `file_write` → re-stat and return the actual byte count; error on mismatch.
-- `extension_install` → confirm the extension is now present and active in the live registry.
+- Installation → verify the persisted/installed revision according to the actual tool contract. Require and separately verify activation only when that contract explicitly combines install-and-activate; installed and active are distinct states.
 - OAuth completion → perform a minimal authenticated read against the provider before declaring success.
 
-A tool without a read-back path is claim-only. Include an `unverified: true` key in the JSON result body and a clear hedge in the text output ("submitted; delivery not confirmed") so downstream layers and the user can see it.
+A tool without a read-back path is claim-only. Report the unverified scope through supported result/status fields and clear text (for example, "submitted; delivery not confirmed"). Do not invent an extra JSON field outside the actual result schema.
 
 ## Setup UI Round-Trip
 

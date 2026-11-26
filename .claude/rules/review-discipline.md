@@ -28,7 +28,7 @@ when the commit hook cannot recognize existing coverage or a test is not feasibl
 
 **UTF-8 string safety:** Never use byte-index slicing (`&s[..n]`) on user-supplied or external strings — it panics on multi-byte characters. Use `is_char_boundary()` or `char_indices()`.
 
-**Case-insensitive comparisons:** When comparing user-supplied strings (file paths, media types, extension names), normalize to lowercase with `.to_ascii_lowercase()`.
+**Case-insensitive comparisons:** Normalize only values whose actual contract is ASCII-case-insensitive. File paths follow the platform/filesystem contract and may distinguish case; do not lowercase them generally. Media types or extension names also need their own explicit comparison contract.
 
 **Sensitive data in logs & events:** Tool parameters and outputs MUST be redacted before logging or broadcasting via SSE/WebSocket. Use `redact_params()` or the `brassclaw_safety` redaction pipeline before any `tracing::info!` or event emission that includes tool call data. Note: `info!` and `warn!` output appears in the Reborn REPL and corrupts the terminal UI — use `debug!` for internal diagnostics.
 

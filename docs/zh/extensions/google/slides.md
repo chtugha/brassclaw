@@ -3,6 +3,9 @@ title: "Google Slides"
 description: "让您的智能体创建并编辑 Google 演示文稿"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F89):** Historical CLI setup instructions below are retired: current Reborn commands do not provide registry install, tool auth or secrets set routes. Do not run them or invent replacement names. Use the existing extension/product credential setup owner and actual enabled domain manifest. Available primitives alone do not qualify every domain workflow or authorize an external write. English and Chinese pages share this support limit. See [implementation-status.md](../../../implementation-status.md) for current scope.
+
+
 Google Slides 扩展允许智能体操作演示文稿，包括创建演示、管理幻灯片、插入和格式化文本、添加形状与图片，以及执行批量更新。适合自动生成汇报材料和持续更新内容。
 
 ---

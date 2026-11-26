@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F158):** Historical unimplemented/deferred portfolio design. Current migration marks Portfolio BLOCKED/DEFERRED and removes the mission/v1-Skill/WASM workflow model. Do not reactivate it from this plan. Any separately commissioned future work must establish actual providers/signing/receipt owners and separate workflows from primitives/effects; this audit supplies no financial, legal, retention or signing qualification. See [implementation-status.md](../implementation-status.md) for current scope.
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

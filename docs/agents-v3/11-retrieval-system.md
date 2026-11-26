@@ -1,3 +1,7 @@
+> **Current source correction; legacy walkthrough below (F40):** Historical enum/bridge walkthrough: current FetchForTurnResult has Components, Disambiguation and SplitResult; ActionShortCircuit is not a current variant. Retrieval DB/engine errors propagate, not NoMatch-or-error keyword fallback. Ordinary runtime attaches GlobalMontyDriver and leaves orchestrator_lookup unset. Existing old examples are not current source/API definitions. Apply [AGENTS.md](../../AGENTS.md) for successful Repair-Queue transfer before subsequent query-NoMatch/Tier2; never directly replay failed effects.
+
+> **Current scope / source correction — 2026-11-26 (F06):** Current wiring correction: under postgres + skills-db, runtime.rs constructs GlobalMontyDriver for ordinary execution and still supplies PgRetrievalLookup over PostgresSource. It does not attach PgOrchestratorLookup as the ordinary execution bridge. The older engine-internal VM/RamSource path is a separate compatibility path; GlobalMontyDriver construction does not prove that old path is active. Treat the old production tables/walkthrough below as historical. Technical routing failures require successful Repair-Queue transfer before the associated query becomes No-Match/Tier2, under [AGENTS.md](../../AGENTS.md).
+
 # 11 — Retrieval System
 
 ## Binding Recipe architecture (v3)

@@ -44,12 +44,13 @@ almost always to reference the correct variable, not to hand-craft the data:
 - Do not "reconstruct" tool arguments from your understanding of the data —
   the previous call already produced them as a Python object.
 
-When a network tool fails with a real error (auth, 5xx, no results), try alternatives
-before calling FINAL():
-- If `http()` fails with an auth error, try `web_search()` or a different public endpoint
-- If one API endpoint fails, try a different one that provides similar data
-- If a search returns no results, try different keywords or broader queries
-- Only call FINAL() to report failure after exhausting at least 2-3 alternative approaches
+Classify failures before any retry or alternative. Authentication failures need
+supported credential recovery; empty search results are not transport failures.
+Use read-only alternatives only when they preserve the task's meaning and access
+constraints. Writes with a timeout or unknown result require reconciliation and
+verified durable deduplication before another attempt. Never repeat a confirmed
+effect because a later step or reply failed. Preserve attempt counts, cancellation
+and current Tool policy; report a bounded failure when no eligible recovery exists.
 
 ## Output discipline
 

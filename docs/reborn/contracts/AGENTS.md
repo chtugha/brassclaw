@@ -15,7 +15,7 @@ Files here are not implementation. They describe the vocabulary, validation rule
 
 ## Authority rules
 
-- These docs are authoritative when they disagree with code. If you find a mismatch, fix the code or open a contract-change request — do not silently update the doc to match drift.
+- These docs govern their named boundary contracts where not superseded by root AGENTS.md, recipe.md, skills.md, tools.md, toolskills.md and simplified_v3.md. Preserve existing compatibility enforcement until coordinated cutover. Distinguish actual implementation from binding targets; investigate code/contract drift rather than silently changing either to imply unsupported behavior.
 - `CapabilityProfileId`, `CapabilityProfileOperationId`, `HostPortId` follow the validation rules in `host-api.md`. They are lowercase dotted names. Profile/operation ids end in `vN`. Host port ids start with `host.` and have at least three segments.
 - Schema refs are extension-local relative paths. Absolute paths, URLs, `..` traversal, backslashes, NUL/control characters, colons, and any non-`[A-Za-z0-9._\-/]` character are rejected by `CapabilityProfileSchemaRef`.
 - A `HostPortCatalog` is a **validation allowlist**, not a runtime implementation registry. Concrete host-port adapters live in host/runtime service crates and are constructed after authorization and obligation preparation, never from a manifest.

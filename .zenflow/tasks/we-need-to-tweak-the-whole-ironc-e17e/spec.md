@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F143):** Historical Home-v2 design gaps: complete_result discards noncompleted child state instead of preserving a durable child checkpoint; do not claim pause/resume safety. TokenGuard arithmetic alone does not enforce actual content size, and the shown template/cache selection ignores goal. These are limits of the proposed design, not proof of a present product incident. New work must reuse real retained snapshot/effect/resource owners. See [implementation-status.md](../../../docs/implementation-status.md) for current scope.
+
 # Technical Specification — BrassClaw Home-Use Redesign
 
 **Date:** 2026-05-07  

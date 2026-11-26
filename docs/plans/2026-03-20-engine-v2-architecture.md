@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F157):** Historical engine-v2 architecture, superseded for ordinary v3 by the global Monty/Recipe owner and current live Tool policy. The engine crate also contains current retained support; do not delete it wholesale or restore the old loop as a fallback. The dated plan is not evidence of an active runtime fallback or full current support. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # BrassClaw Engine v2: Unified Thread-Capability-CodeAct Architecture
 
 **Date:** 2026-03-20

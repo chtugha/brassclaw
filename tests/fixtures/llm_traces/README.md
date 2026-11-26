@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F99):** Historical fixture/harness instructions, not ordinary global native acceptance. Current tests/support/reborn/harness.rs uses a scripted LLM gateway and a local recording capability port. The actual replay-gate workflow runs scoped Reborn parity targets, not the removed runner commands below. Existing fixtures may still serve their real consumers; do not equate their presence or scripted replay with current provider/Tool execution. Current scope: [implementation-status.md](../../../docs/implementation-status.md).
+
 # LLM Trace Fixtures
 
 Trace fixtures are JSON files that script LLM behavior for deterministic E2E testing. The `TraceLlm` provider (`tests/support/trace_llm.rs`) replays these canned responses in order, allowing tests to exercise the full agent loop -- tool dispatch, safety layer, context accumulation -- without calling a real LLM.

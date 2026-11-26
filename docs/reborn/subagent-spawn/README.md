@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F179):** Legacy subagent design overview. Limited in-process/blocking behavior does not establish durable restart recovery, a complete tombstone consumer or new invocation approvals. Keep lineage, current kernel policy, task snapshots and effect custody; use current global-Monty/native owners rather than treating every legacy gap as absent implementation. Current support: [implementation-status.md](../../implementation-status.md).
+
 # Subagent Spawn for the Reborn Agent Loop — Design
 
 **Status:** Implemented for blocking mode; background mode deferred

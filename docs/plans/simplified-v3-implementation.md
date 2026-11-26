@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F176):** Implementation journal, not a single current contract. The V118 acceptance is limited to its recorded local ownership scope and excludes crash recovery; a later blanket “not implemented” is superseded only for that scope. Later K1/K2 acceptance does not close K3 and following gates. Preserve all dated results and use the current owner/index for remaining work; no full v3 completion is claimed. Current support: [implementation-status.md](../implementation-status.md).
+
 # Simplified v3 implementation record
 
 > **Installation contract — 2026-11-15:** package qualification runs during

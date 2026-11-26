@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F93):** Effect boundary correction: missing-adapter/pre-routing rejection occurs before dispatch. Once an adapter is entered, a typed error may follow an external effect. Evaluate actual effect/resource evidence, preserve UnknownOutcome and reconcile before any eligible retry. Absence of success is not proof of no effect and never grants whole-Recipe replay. See [implementation-status.md](../../implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F83):** Supported RuntimeKind variants are MCP, FirstParty and System. WASM/Script lane instructions below are historical and must not create new adapters or dependencies. The ordinary retained Recipe path uses the supervised global Monty service; process containment has its separate owner. Preserve applicable live network, secret, sandbox and authority constraints through the actual current boundaries. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # BrassClaw Reborn dispatcher contract
 
 Date: 2026-04-24

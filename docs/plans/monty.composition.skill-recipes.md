@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F172):** Draft usage gaps: SKR017 has no supported invert argument in the basis schema; 018/019 need qualified structured directory results; 020 tail requires its actual line-count/acquisition sequence; 022/023 need separate complete read/list then pure filtering. SKR077 canonicalizes strings only. Proposed export names are explicitly future profiles, not existing callable aliases; qualify exact code, bindings and MCP command/result contracts before exposure. Current support: [implementation-status.md](../implementation-status.md).
+
 # monty.composition — optional MCP-call and reference Recipe instructions
 
 Implementation update (2026-10-09): the public reply successor uses

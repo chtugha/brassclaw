@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F83):** Supported RuntimeKind variants are MCP, FirstParty and System. WASM/Script lane instructions below are historical and must not create new adapters or dependencies. The ordinary retained Recipe path uses the supervised global Monty service; process containment has its separate owner. Preserve applicable live network, secret, sandbox and authority constraints through the actual current boundaries. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # BrassClaw Reborn secrets service contract
 
 **Date:** 2026-04-26

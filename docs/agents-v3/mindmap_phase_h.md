@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F145):** Historical transition mindmap. Its ALL-security-off, old engine/Monty and direct fallback goals are superseded by current global Monty execution, typed immutable task selections, current kernel Tool policy and successful repair-queue handoff before error-to-No-Match/Tier-2. Keep dated reasoning as history, not active runtime instructions or a completion certificate. See [implementation-status.md](../implementation-status.md) for current scope.
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

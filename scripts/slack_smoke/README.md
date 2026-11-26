@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F104):** Historical Slack smoke route: valid run_smoke.py arguments do not prove current native integration. The old slack_auth_integration Rust target is absent and the E2E fixture installs a retired wasm_channel through the former Extension API. Do not run this as a present product acceptance or restore the removed lane. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
 # Slack Local Smoke Test
 
 Exercises the real Slack WASM channel integration against a running BrassClaw instance using live Slack API calls.

@@ -3,6 +3,9 @@ title: "Google OAuth 设置"
 description: "BrassClaw 中所有 Google 扩展的一次性 OAuth 配置"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F90):** Loopback OAuth correction: the browser follows redirect_uri to its own 127.0.0.1 callback. For a remote listener, establish an authorized SSH local forward from that browser machine to the configured server-loopback callback port. Google does not need a public inbound connection to that callback listener. Keep the port private; allow the actual SSH tunnel instead of opening port 9876 publicly. Old host/account examples are historical, not current login credentials. See [implementation-status.md](../../../implementation-status.md) for current scope.
+
+
 所有 Google 扩展共用同一套 OAuth 2.0 配置。完成一次后，您可以复用同一个 Google Cloud 项目和凭证。
 
 ---
@@ -49,13 +52,14 @@ description: "BrassClaw 中所有 Google 扩展的一次性 OAuth 配置"
 
 <Step title="打开 SSH 隧道">
 
-为完成 OAuth 回调，需要让 Google 访问 BrassClaw 服务。由于 `9876` 端口仅在服务器内部可访问，您需要将本地端口转发到服务器。
+浏览器会访问自身的回环回调地址。如果监听器位于远程服务器，请从浏览器所在机器建立本地 SSH 转发，连接到远程回环监听器。Google 不需要连接服务器的私有回调端口。
 
 在新终端中执行：
 
 ```bash
-# ssh -p <SSH-PORT> -L 9876:127.0.0.1:9876 <user>@<brassclaw-server-ip>
-ssh -p 15222 -L 9876:127.0.0.1:9876 liquid-zebra@agent4.near.ai
+# Example placeholders: replace with the actual authorized SSH account,
+# SSH port and callback port from the selected setup contract.
+ssh -N -p <SSH_PORT> -L 127.0.0.1:<CALLBACK_PORT>:127.0.0.1:<CALLBACK_PORT> <SSH_USER>@<SSH_HOST>
 ```
 
 在 OAuth 完成前请保持该会话开启。
@@ -65,7 +69,7 @@ ssh -p 15222 -L 9876:127.0.0.1:9876 liquid-zebra@agent4.near.ai
 </Info>
 
 <Tip>
-请确保服务器防火墙允许相关端口转发规则。
+只需允许已授权的 SSH 连接与本地转发；不要公开回调端口。回调 URI 必须与实际配置一致。
 </Tip>
 
 </Step>

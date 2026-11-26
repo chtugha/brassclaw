@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F80):** Historical B2 handoff: monty-retained-recipe-selection/2 was withdrawn because that format identifier was already reserved. The current successor is /3, parsed by the shared retained-selection owner. Do not rename or convert historical /2 bytes, reinterpret applied migrations or infer resume support from parsing alone. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # B2-02 Retained-Selection /2 — Package Handoff (rev 3)
 
 Date: 2026-11-13.

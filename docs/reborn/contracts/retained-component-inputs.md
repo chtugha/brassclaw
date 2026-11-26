@@ -35,7 +35,7 @@ MCP tools/list gives its exact sentence, variable positions/types, escaping and
 valid examples; the model sends the completed command for intent matching.
 MCP accepts the completed listed command, opens a new ordinary chat, sends it
 as a user message, forwards the correlated chat result and closes the chat.
-It accepts no Python and has no direct Monty/IBS/Rust Tool execution connection;
+It accepts no executable Python payload. Declared source-text strings are typed data only under the exact qualified command grammar; this creates no source-inspection Skill or universal escaping rule. It has no direct Monty/IBS/Rust Tool execution connection;
 the existing chat ingress, matcher and Recipe runner remain unchanged. No component or
 per-call Q1/Q2 is created; only eligible usages are exposed. See [the complete interface contract](../../../skills.md#preloadable-function-interface-binding-v3-target).
 Selected retained loader/store/runner support is implemented; this contract

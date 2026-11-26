@@ -928,8 +928,8 @@ pub(crate) fn validator_check_drafts() -> Vec<
         validator_components::{
             preload_definition_draft, python_contracts_draft, python_definitions_draft,
             python_graph_draft, python_pure_calls_draft, recursive_contract_draft,
-            review_subject_reader_draft, skill_interface_draft, structural_presence_draft,
-            subject_sources_draft,
+            review_subject_reader_draft, skill_call_targets_draft, skill_interface_draft,
+            structural_presence_draft, subject_sources_draft,
         },
     };
     vec![
@@ -942,6 +942,7 @@ pub(crate) fn validator_check_drafts() -> Vec<
             packaged_component_id("validator:skill-interface"),
             packaged_component_id("validator:recursive-contract"),
         ),
+        skill_call_targets_draft(packaged_component_id("validator:skill-call-targets")),
         python_contracts_draft(
             packaged_component_id("validator:python-contracts"),
             packaged_component_id("validator:recursive-contract"),

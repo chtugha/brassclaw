@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F114):** Historical Sempai field-loss observation superseded in source: RecipeProposal now retains step_descriptions, variants and dependency_registry through NewPgRecipe and create_and_submit. This is the legacy draft-submission path, not immutable approval/publication. Preserve compiled-v9 input bytes and original experiment results; do not label all remaining native acceptance complete. Current scope: [implementation-status.md](../../../docs/implementation-status.md).
+
 # Ornith Sempai deployment and candidate evaluation
 
 **The Sempai prefix is deployed and cache reuse is verified. Ornith can generate

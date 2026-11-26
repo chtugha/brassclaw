@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F165):** Superseded final-state examples: runtime inputs are typed retained data and associated preloaded exports, not Python source substitution. Active ambiguity/errors require successful repair-queue transfer before declaring the query No-Match for Tier 2; no direct disambiguation/error replay. UUID/link caching alone does not establish revision freshness, approval or immutable artifacts. Preserve the draft as historical requirements, not runtime acceptance. Current support: [implementation-status.md](../implementation-status.md).
+
 # Recipe System Finalisation Plan
 
 ## Binding preloadable Skill interface (v3)

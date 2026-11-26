@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F99):** Historical fixture/harness instructions, not ordinary global native acceptance. Current tests/support/reborn/harness.rs uses a scripted LLM gateway and a local recording capability port. The actual replay-gate workflow runs scoped Reborn parity targets, not the removed runner commands below. Existing fixtures may still serve their real consumers; do not equate their presence or scripted replay with current provider/Tool execution. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
 # BrassClaw E2E Tests
 
 > **Current status — 2026-10-22:** use [the combined implementation and ownership

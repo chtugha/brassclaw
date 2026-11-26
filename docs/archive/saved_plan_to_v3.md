@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F148):** Historical archived overall plan. Current component guides supersede source interpolation, mutable latest lookup, obsolete Scaffold target/approval and direct error fallback goals. Keep exact old evidence and pins; new work uses typed input data, immutable coherent selections, current A/S/installation transfer and repair-queue contracts. No full present completion is established by old Complete markers. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Recipe System Finalisation Plan — v3
 
 > **Status:** Draft — for review before implementation begins.

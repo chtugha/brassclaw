@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F121):** Source gap resolved: NativeCodexSourceSupplier::session calls prepare_codex_access with the retained namespace/provider/head/api_base/margin before taking the session. The old instruction to add that call is superseded. Its presence alone does not establish a real issuer/refresh end-to-end acceptance. Current scope: [implementation-status.md](docs/implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F78):** Historical repair-run chronology, not a current assignment or delegation/build authorization. Preserve original results and limits. The 2026-11-16 operator correction supersedes the old Cargo timeout/120-second reserve instructions: use the current Modal build owner’s provider deadline, without adding an independent Cargo timer or reserve. A successful starter/command receipt is not a completed platform build. See [implementation-status.md](docs/implementation-status.md) for current scope.
+
 # Repair Bob 3 — Codex and scheduling integration at K3
 
 > **Installation contract — 2026-11-15:** package qualification runs during

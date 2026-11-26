@@ -546,18 +546,17 @@ This summary describes the binding target, not completed serving integration:
   and [implementation index](../implementation-status.md); follow the
   [shared contract](../reborn/model-token-limits.md#prefix-selection-pair-design-and-assembly--binding-target-2026-10-26).
 
-## Open K3-2 consumer successor — prefix selection and construction requests
+## Current construction selection contract
 
-For new affected consumers, use the operator-confirmed
-[shared K3-2 selection/lifecycle contract](../reborn/model-token-limits.md#open-k3-2-successor--retained-prefix-selection-and-prefix-free-construction-workflows)
-and [Exact §5.2](../plans/Exact_V3_definition_update_at_K3-2.md#52-bestehende-retained-prefixbindung-um-drei-auswahlzustände-erweitern).
-This explicit successor replaces earlier unconditional Use→Base and required
-Prefix-Maker-prefix instructions for construction workflows, without rewriting
-historical behavior or claiming current runtime uptake.
+For new qualified construction revisions, use the single
+[visible Maker/Base/Prefixless contract](../reborn/model-token-limits.md#open-prefixless-successor--visible-makerbaseprefixless-construction-selection).
+Maker → Base → Prefixless is an initial visible, editable suggestion. The
+operator submits an explicit choice; dispatch does not silently fall back.
+Existing retained jobs and independent ordinary chats keep their exact prior
+contracts. Integration of this successor remains open.
 
-Default follows declared role/Recipe rules; explicit Selected never silently
-falls back; PrefixFreeWorkflow intentionally omits generated prefixes throughout
-required child/review work. Independent ordinary chat/Sempai reviews keep their
-normal selection. FinalBoundary defers insertion and does not mean prefix-free.
-Generation includes all Prefix-Q1 checks; publication leaves human Q2 activation
-outstanding. A future v3.5 Prefix-Maker prefix is not a present dependency.
+The earlier K3-2 PrefixFreeWorkflow requirement and the walkthrough's “today”,
+“shipped” and stale-serving descriptions are historical observations, not
+requirements for new construction revisions. A stored draft, generation receipt,
+prewarm response or cache measurement does not establish approved activation.
+Generation, review, activation and measured serving remain separate evidence.

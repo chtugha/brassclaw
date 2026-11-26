@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F25):** The completed removal and commit recorded below supersede the earlier LIVE/blocks8–11 notes. SkillExecutionAdapter/execute_skill_message and v1 install/remove callables must not be restored from those notes. The raw accepted-message resolver is a separate surviving responsibility. Retain the contradictory old notes as history, not tasks.
+
 # Subplan: Remove v1 Skill-Context Injection Machinery
 
 > **Status:** COMPLETE — all 11 steps done (committed 130664e0).
@@ -233,7 +235,7 @@ delete VFS-based skill execution path". The `SkillExecutionAdapter`, `execute_sk
 wired `LiveSkillActivationObserver` into `PgRetrievalLookup` for intent-driven activation
 projection events.
 
-## Not removed
+## Historical pre-removal notes — superseded by the completion above
 
 - `SelectableSkillContextSource::record_user_message` / `peek_message_text` / `clear_accepted_message` → STAYS (feeds `SkillActivationMessageTextResolver`)
 - `SkillActivationMessageTextResolver` in `retrieval_lookup_impl.rs` → STAYS (feeds `InputStage`)

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F79):** Superseded startup qualification requirement: exact canonical shipped definitions inherit provisioning validation during installation, first start, restart and upgrade; do not rerun component Q1, behavioral fixtures or installed human Q2. Qualify before shipping. Integrity, persistence, supported binding/loading, migrations and live kernel policy remain technical checks. Authored changes and their supported review-queue recovery retain their own approval requirements; historical E01 results remain unchanged. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # E-01 structural-checker source handoff
 
 Source package on `codex/e01-structural-checker-qualification`, based on

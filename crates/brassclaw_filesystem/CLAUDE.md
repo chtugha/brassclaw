@@ -76,10 +76,10 @@ codified in `docs/reborn/2026-05-14-universal-fs-dispatch.md` (the new ADR).
 5. **Encryption-at-rest is a backend decorator.** `EncryptedBackend`
    (forthcoming) wraps an inner backend and encrypts `Entry::body` plus any
    `IndexValue::Bytes` projection while letting scalar indexed projections
-   (`scope`, `status`, …) pass through unencrypted. `SecretStore` and other
-   sensitive-data stores never own encryption code — they write plaintext
-   `Entry` values through a `ScopedFilesystem` whose mount happens to be
-   wrapped in encryption.
+   (`scope`, `status`, …) pass through unencrypted. In that future design, sensitive stores would write through an
+   encryption-decorated mount. Today `FilesystemSecretStore` owns encryption
+   through `SecretsCrypto`; do not change it to plaintext writes. Migrate only
+   when an actual integrated replacement preserves and validates confidentiality.
 6. **No raw host paths leak.** Backends translate `VirtualPath` /
    `ScopedPath` to host paths internally and never carry host paths in
    public types or error display output.

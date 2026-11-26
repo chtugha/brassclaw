@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F155):** Historical QA proposal with an existing successor in tests/e2e/conftest.py and reborn-e2e.yml. Fixture sandbox=false or a test token alone is not proof of unsafe production behavior. Distinguish controlled fixture/substituted capability ports from actual native/global/kernel acceptance; test-file presence or legacy parity alone does not certify the full product path. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Automated QA Plan for BrassClaw
 
 **Date:** 2026-02-24

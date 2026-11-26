@@ -3,6 +3,9 @@ title: "Gmail"
 description: "Let your agent read, send, and manage your Gmail messages"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F89):** Historical CLI setup instructions below are retired: current Reborn commands do not provide registry install, tool auth or secrets set routes. Do not run them or invent replacement names. Use the existing extension/product credential setup owner and actual enabled domain manifest. Available primitives alone do not qualify every domain workflow or authorize an external write. English and Chinese pages share this support limit. See [implementation-status.md](../../implementation-status.md) for current scope.
+
+
 The Gmail extension allows your agent to interact with your Gmail inbox — listing and searching messages, reading full email content, sending new emails, creating drafts, replying to threads, and trashing messages. It's ideal for automating email workflows, monitoring important threads, or sending notifications directly from your agent.
 
 ---

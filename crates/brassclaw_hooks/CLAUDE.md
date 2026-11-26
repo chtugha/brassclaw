@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F60):** Source reconciliation: DenyReasonCode, RouterBackedHookGateRefFactory and the digest stability test already exist. Their presence is partial source evidence, not full product/snapshot acceptance. Installed mode=wasm is rejected by the manifest; do not implement its old execution instructions or introduce v3 invocation-approval leases. Resolve dependency choices from actual Cargo/architecture owners before reusing this historical design. Current support: [implementation-status.md](../../docs/implementation-status.md).
+
 # brassclaw_hooks — Reborn loop hook framework
 
 This crate owns the contract for inline (before-behavior) and event-triggered (after-fact)
@@ -8,9 +10,9 @@ hooks across the Reborn loop. It does not own:
   those stay in `brassclaw_loop_support` and `brassclaw_reborn`.
 - The Reborn-side middleware composition that wraps host ports — that lives in
   `brassclaw_reborn::loop_driver_host` and consumes types from this crate.
-- Extension bundle loading and installation. Installed-tier WASM hooks execute
-  here once their module bytes are resolved, but the extension installer remains
-  the authority for sourcing those bytes.
+- Extension bundle loading and installation. Installed mode=wasm is rejected
+  by the current manifest; the old hook-execution proposal is not a supported
+  lane. The extension installer remains the owner of supported package sourcing.
 
 ## Dependency direction
 
@@ -35,7 +37,7 @@ an external source; the fourth is run-scoped only.
 - **Trusted** — user-placed in `~/.brassclaw/hooks/` or workspace `hooks/`. Cannot
   register at `runtime`-class points (e.g., the inner side of capability
   attenuation). Uses `TrustedHookSink`.
-- **Installed** — extension registry, eventually WASM-hosted. Restricted to
+- **Installed** — extension registry; the former WASM-hosted proposal is unsupported. Restricted to
   `Observer` and `Effect` kinds by default; `Gate` and `Mutator` require an
   explicit per-extension grant. Uses `InstalledHookSink`, which exposes only
   monotonic-restriction constructors. An `Installed` hook cannot mint

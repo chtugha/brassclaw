@@ -24,7 +24,7 @@
 ## Validation
 
 - Fast local check: `cargo test -p brassclaw_outbound`
-- Backend parity check without live Postgres: `BRASSCLAW_SKIP_POSTGRES_TESTS=1 cargo test -p brassclaw_outbound --all-features`
+- Relevant feature check: `cargo test -p brassclaw_outbound --all-features`. This is not live PostgreSQL evidence; no outbound skip variable proves backend parity.
 - Lint check: `cargo clippy -p brassclaw_outbound --all-targets --all-features -- -D warnings`
 - Boundary check after dependency/API changes: `cargo test -p brassclaw_architecture reborn_crate_dependency_boundaries_hold`
 

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F182):** Phase-3 sketches need one coherent task/profile schema and complete lifecycle ownership across phases. Pool saturation requires actual bounded acceptance, not a prose guarantee. The current completion observer supports Owned and Weak bindings via bind_coordinator_weak; the sketch cycle risk is not proof of a current caller ownership cycle. In-process results remain distinct from durable restart/unknown-effect recovery. Current support: [implementation-status.md](../../implementation-status.md).
+
 # Phase 3 — Integration
 
 **Status:** Proposed

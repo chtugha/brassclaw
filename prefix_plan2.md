@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F188):** Already historical Prefix plan. Old canonical/current claims do not override typed preload, exact shipped provenance/validation transfer or current Prefix owners. A source/system label is not provenance; LIMIT 1000 is not complete-library evidence without explicit scope/total count. Do not build another registry or alter historical records from the old sketch. Current support: [implementation-status.md](docs/implementation-status.md).
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

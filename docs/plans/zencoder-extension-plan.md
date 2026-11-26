@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F177):** Historical Zencoder sketches are not canonical v3 JSON or executable workflows. Persisted Recipe fields are knowledge/stepnumber with one component UUID per step; values are typed inputs to pinned preload exports. Read/patch sketches need actual acquisition/dispatch/result steps. External endpoints, JWT lifetime and rate limits remain unverified until tied to the real provider contract; no replacement API or deployment is invented here. Current support: [implementation-status.md](../implementation-status.md).
+
 # Zencoder Extension — Component Plan (v3, step_descriptions-complete)
 
 ## Binding preloadable Skill interface (v3)

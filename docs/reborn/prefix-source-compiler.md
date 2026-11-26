@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F92):** Current protocol inventory: global worker protocol 21; utility protocol 5; dump ABI 0xBC05. These are distinct contracts. Historical mismatch/control-protocol tests retain their original version numbers and scope. Install and validate application/worker as an exact pair; a documentation number does not confer cross-version compatibility. See [implementation-status.md](../implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F79):** Superseded startup qualification requirement: exact canonical shipped definitions inherit provisioning validation during installation, first start, restart and upgrade; do not rerun component Q1, behavioral fixtures or installed human Q2. Qualify before shipping. Integrity, persistence, supported binding/loading, migrations and live kernel policy remain technical checks. Authored changes and their supported review-queue recovery retain their own approval requirements; historical E01 results remain unchanged. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Recipe-owned source compiler
 
 > **Current status — 2026-10-22:** use [the combined implementation and ownership

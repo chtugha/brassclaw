@@ -2,6 +2,57 @@
 //! records and receipt observer. There is no second scheduler or candidate loop.
 use super::*;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_function_workflows_have_complete_checker_prerequisites() {
+        // The actual inventory usage is supplied by the already selected parent
+        // program. Its Tool identity is a fixture here, not a new registration.
+        let inventory = crate::source_inspection_components::usage_ids(Uuid::new_v4(), true);
+        let external = std::collections::BTreeSet::from([
+            inventory.tool,
+            inventory.tool_skill,
+            inventory.skill,
+            inventory.python_code,
+        ]);
+        for class in [1, 2, 3, 22] {
+            let drafts = crate::builtin_bootstrap::validator_check_drafts()
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            let mut canonical = drafts
+                .into_iter()
+                .map(|draft| (draft.uuid(), draft))
+                .collect::<BTreeMap<_, _>>();
+            canonical.extend(
+                brassclaw_skills::validator_components::function_source_drafts(
+                    inventory,
+                    class,
+                    serde_json::to_value(brassclaw_engine::executor::retained_profile::profile())
+                        .unwrap(),
+                )
+                .unwrap()
+                .into_iter()
+                .map(|draft| (draft.uuid(), draft)),
+            );
+            let mut pending =
+                vec![brassclaw_skills::validator_components::function_source_recipe_id(class)];
+            let mut visited = std::collections::BTreeSet::new();
+            while let Some(id) = pending.pop() {
+                if !visited.insert(id) || external.contains(&id) {
+                    continue;
+                }
+                let draft = canonical.get(&id).unwrap_or_else(|| {
+                    panic!("class {class} has an unprovided checker prerequisite: {id}")
+                });
+                pending.extend(draft.dependencies());
+            }
+        }
+    }
+}
+
 async fn program(
     pool: &Arc<PgPool>,
     storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,

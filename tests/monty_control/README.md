@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F92):** Current protocol inventory: global worker protocol 21; utility protocol 5; dump ABI 0xBC05. These are distinct contracts. Historical mismatch/control-protocol tests retain their original version numbers and scope. Install and validate application/worker as an exact pair; a documentation number does not confer cross-version compatibility. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F03):** The old package inbox/outbox protocol is historical. Use [development-policy.md](../../docs/development-policy.md) for current build ownership and Screen execution; retain the independently applicable test instructions and exact test-result scope below.
+
 # Monty resumable control gate
 
 Current extension: control.7 / dump ABI 0xBC05, private root-worker protocol 7.

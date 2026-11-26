@@ -1,3 +1,5 @@
+> **Contract navigation and intentional packaged references (F17):** Component contract ownership: [recipe.md](../recipe.md), [skills.md](../skills.md), [tools.md](../tools.md), [toolskills.md](../toolskills.md). Summaries route readers; they do not create competing contracts. Some repeated teaching is deliberately retained because the installation owner embeds these documents and the four guides as separate immutable references. Reconcile shared wording at its owner; remove an embedded copy only with qualified consumer/packaging evidence. These source edits alone do not claim installed uptake.
+
 # Development reasoning and validation policy
 
 > **Policy reviewed — 2026-10-24:** use [the combined implementation and ownership

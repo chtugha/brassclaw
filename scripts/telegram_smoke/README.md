@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F113):** Historical canary harness, not fresh-machine native acceptance. Its libSQL feature/WASM runtime setup and removed Telegram target are not current execution routes. Python option parsing alone proves neither product support nor a successful real provider/auth/Telegram run. Preserve old results without reactivating those instructions. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
 # Telegram Local Smoke Test
 
 This is a real Telegram pre-release smoke test for engineers.

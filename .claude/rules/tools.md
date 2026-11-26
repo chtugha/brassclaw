@@ -33,14 +33,14 @@ pub async fn handle_<name>(
 This is the core dispatch invariant. The reasons are concrete:
 
 1. **Audit trail.** Every dispatched call creates an event record linked to the turn, so all tool executions are observable in the event log.
-2. **Safety pipeline parity.** The dispatcher runs the same pipeline for all tools: parameter validation, capability lease check, policy enforcement, output sanitization.
-3. **Approval gates.** The dispatcher is the only correct place to check whether a capability invocation requires user approval before executing.
+2. **Safety pipeline parity.** The dispatcher runs the same pipeline for all tools: parameter validation, current global Tool policy, technical constraints, and output sanitization. Existing legacy lease checks remain enforced only in their actual compatibility callers.
+3. **Live authority.** The v3 kernel checks current instance-wide Tool policy before every actual dispatch. ToolSkill binding and component approval grant no Tool permission. Do not introduce invocation/run/attempt approval leases; retain external authentication, authored Q1/human Q2, sandbox, secret, network and resource enforcement.
 
 ### Forbidden pattern
 
 ```rust
 // DO NOT call host runtime capabilities directly from a turn handler or composition adapter:
-services.shell.execute(cmd).await?;  // BYPASSES dispatcher, lease checks, approval gate
+services.shell.execute(cmd).await?;  // BYPASSES the supported dispatcher and live kernel checks
 ```
 
 ### When direct access IS allowed

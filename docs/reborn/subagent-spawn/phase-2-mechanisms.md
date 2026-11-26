@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F181):** Phase-2 pseudocode is not safe admission/recovery evidence: retain ordinals/nonces across replay and resolve duplicates before side effects/wake. Do not roll back unknown submissions. Cancellation traversal must still reach descendants of terminal nodes and surface actual failures. The two-sided observer/before-block check lacks an atomic handoff: check-false → child completes while parent Running → parent blocks can lose the wake. Reuse an actual qualified custody/wait owner rather than copying this sketch. Current support: [implementation-status.md](../../implementation-status.md).
+
 # Phase 2 — Mechanisms
 
 **Status:** Implementation-ready

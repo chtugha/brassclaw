@@ -3,6 +3,9 @@ title: "OAuth Setup"
 description: "One-time setup for any Google extension in BrassClaw"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F90):** Loopback OAuth correction: the browser follows redirect_uri to its own 127.0.0.1 callback. For a remote listener, establish an authorized SSH local forward from that browser machine to the configured server-loopback callback port. Google does not need a public inbound connection to that callback listener. Keep the port private; allow the actual SSH tunnel instead of opening port 9876 publicly. Old host/account examples are historical, not current login credentials. See [implementation-status.md](../../implementation-status.md) for current scope.
+
+
 All Google extensions share the same OAuth 2.0 setup. Complete these steps once — you can reuse the same Google Cloud project and credentials for every Google extension you install.
 
 ---
@@ -48,13 +51,14 @@ Only test users can complete the OAuth flow while the app is in Testing mode. If
 </Step>
 
 <Step title="Open the SSH Tunnel">
-To complete the OAuth flow, we need to allow Google to reach the BrassClaw server. Since port 9876 is only accessible from within the server, you need to open an SSH tunnel that forwards your local port 9876 to the server.
+The browser follows the callback to its own loopback address. If BrassClaw listens on a remote server, forward that browser machine’s configured local callback port to the remote loopback listener. Google does not connect to the private callback port on your server.
 
 Open a new SSH session using port forwarding:
 
 ```bash
-# ssh -p <SSH-PORT> -L 9876:127.0.0.1:9876 <user>@<brassclaw-server-ip>
-ssh -p 15222 -L 9876:127.0.0.1:9876 liquid-zebra@agent4.near.ai
+# Example placeholders: replace with the actual authorized SSH account,
+# SSH port and callback port from the selected setup contract.
+ssh -N -p <SSH_PORT> -L 127.0.0.1:<CALLBACK_PORT>:127.0.0.1:<CALLBACK_PORT> <SSH_USER>@<SSH_HOST>
 ```
 
 Keep this terminal session open while completing the OAuth flow.
@@ -64,7 +68,7 @@ The port forwarding will remain active as long as the SSH session remains open, 
 </Info>
 
 <Tip>
-Remember to whitelist the port 9876 in your server's firewall settings to allow the tunnel to work properly
+Allow the authorized SSH connection and local forwarding. Do not open the loopback callback port publicly; keep the configured redirect URI consistent with the tunnel.
 </Tip>
 
 

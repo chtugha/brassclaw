@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F151):** Consolidated with F16: the handoff body and prior package assignments are historical chronology. Current navigation is the implementation index, development policy and active owning plan; old PIDs, Screen names and cleanup commands are neither current process evidence nor renewed authorization. Preserve original reports without adding a mandatory status schema or separate status service. See [implementation-status.md](implementation-status.md) for current scope.
+
+> **Current entry; historical handoff follows (F16):** Current development entry: use [development-policy.md](development-policy.md) for the single-leading-chat/Screen rules, [development-package-board.md](development-package-board.md) for present coordination and [implementation-status.md](implementation-status.md) for supported implementation boundaries. Everything below is the dated handoff journal. Old Latest/Active/Next labels, PIDs, private paths, freezes and cleanup commands are historical observations, not current process state, assignments or permission to replay work. Inspect actual current state before any operation.
+
 ## Latest — 2026-11-14: accepted bounded correction, then B1 -> B2 -> B3
 
 The [exact B2-R01/B3-R03 receipt](validation/2026-11-14-bob-b2r01-b3r03-acceptance.md)

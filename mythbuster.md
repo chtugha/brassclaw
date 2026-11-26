@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F115):** Enrollment status correction: the referenced OSS-scanner PR 1095 was marked ready on 2026-10-24 and closed on 2026-10-26 by the maintainer with usage/eligibility questions ([original PR](https://github.com/anthropics/oss-scanner/pull/1095)). It is not an open enrollment waiting step. Closure is not a scan result or evidence of code insecurity; preserve the proposal as historical. Current scope: [implementation-status.md](docs/implementation-status.md).
+
 # Mythbuster – Anthropic OSS Scanner und Befundbehebung
 
 Stand: **2026-10-24**. Ziel: BrassClaw durch Anthropic untersuchen lassen,

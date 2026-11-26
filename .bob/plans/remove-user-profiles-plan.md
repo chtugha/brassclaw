@@ -1,3 +1,5 @@
+> **Historical profile draft — example errata (F34):** Already superseded design; do not execute its old smoke commands. Errata: grep -v prints nonmatching help lines, so it does not prove an absent option. Under --all-features both cfg(feature="smoke") and cfg(any(test,feature="smoke")) are true when smoke is enabled; the former is not a stronger all-features gate. Preserve the old examples as historical observations, not current validation.
+
 # Remove `BRASSCLAW_REBORN_PROFILE` — Path B (three independent knobs)
 
 > **Path B:** Merge the profile-removal idea into `integrate-postgres.md` as a

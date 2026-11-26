@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F112):** Historical crossbuild output correction: the standalone brassclaw_reborn_cli binary is brassclaw-reborn; the root compatibility application remains brassclaw. Current release packaging pairs the selected application with the matching Monty worker and verifies checksums. Do not rename all binaries indiscriminately or install an application-only old artifact. Current scope: [implementation-status.md](../implementation-status.md).
+
 # Cross-Compilation Quick Reference Guide
 
 This guide provides quick reference for cross-compiling brassclaw for different platforms.

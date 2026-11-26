@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F151):** Consolidated with F16: the handoff body and prior package assignments are historical chronology. Current navigation is the implementation index, development policy and active owning plan; old PIDs, Screen names and cleanup commands are neither current process evidence nor renewed authorization. Preserve original reports without adding a mandatory status schema or separate status service. See [implementation-status.md](implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F137):** Chronology clarification: the two-chat reservations in the 2026-11-13 section are historical. The later leading-chat/development policy supersedes them; they do not authorize new delegation or simultaneous package ownership today. Keep the original dated assignments as evidence, without inventing a new workflow or status schema. See [implementation-status.md](implementation-status.md) for current scope.
+
 # Development package board
 
 Current user direction, 2026-11-14: package orchestration is stopped. The leading

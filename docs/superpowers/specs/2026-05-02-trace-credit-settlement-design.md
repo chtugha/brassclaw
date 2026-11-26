@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F183):** External settlement proposal only, not current deployment/financial acceptance. A key including amount does not alone prevent charging the same logical event again with a changed amount; require actual logical-event uniqueness and the owning transactional/receipt contract. A public hash does not alone establish anonymity. Verify the external TraceCommons/trace-commons revision and actual NEAR/settlement interfaces before reuse; no new local settlement service is authorized. Current support: [implementation-status.md](../../implementation-status.md).
+
 # Trace credit settlement and non-transferable contributor credits
 
 Date: 2026-05-02

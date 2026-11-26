@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F166):** The “uncommitted broken receipt code” description is historical. Current pg_review_admission_source.rs obtains ValidatorReceiptSubject.observe and receipt_results before both writes, including aggregate and per-step fingerprint checks. Rust permits &Arc<T> to &T deref coercion and self::module paths; those forms alone are not compilation bugs. Do not apply an obsolete patch or infer full Step-6 acceptance from these source facts. Current support: [implementation-status.md](../implementation-status.md).
+
 # Step 6 simplify_V3 — Corrected implementation instructions
 
 > **Scope:** This plan corrects the architecture misunderstandings identified in

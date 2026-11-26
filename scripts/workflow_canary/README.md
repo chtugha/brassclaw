@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F109):** Scheduling/coverage correction: the named live-canary workflow is absent; run.sh explicitly skips deterministic/public/persona lanes. A successful skip does not mean the lane executed or is scheduled. replay-gate.yml is a separate scoped CI path. Earlier scheduling/live-acceptance claims below are historical and must not be used as present evidence. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
 # Workflow Canary
 
 End-to-end canary lane for the multi-tool / multi-channel user

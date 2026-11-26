@@ -16,7 +16,7 @@ cd brassclaw
 ./scripts/dev-setup.sh
 ```
 
-This installs the Rust toolchain, WASM targets, git hooks, and runs initial checks.
+This checks for rustup, runs Cargo checks/tests and installs the repository hooks. It does not install Rust or WASM targets; inspect `scripts/dev-setup.sh` before execution.
 
 ## How to Contribute
 
@@ -82,7 +82,8 @@ cargo fmt --all -- --check
 git diff --check
 ```
 
-Run focused real integration checks when database semantics change, for example:
+Choose the actual package, supported features and relevant caller tests when database semantics change.
+The following is a template; `integration` is not a universal feature:
 
 ```bash
 cargo test -p <crate_name> --features integration <relevant_test>
@@ -94,7 +95,7 @@ Before asking for review:
   document package/features/revision, evidence and any unverified acceptance.
 - Keep the PR focused and avoid mixing unrelated concerns
 - Fill out the PR template with a clear summary, validation notes, and impact assessment
-- If your change affects tracked behavior, update `FEATURE_PARITY.md` in the same branch
+- If your change affects tracked behavior, update [the implementation/ownership index](docs/implementation-status.md) in the same branch
 - If onboarding or setup behavior changes, update the relevant setup docs in the same branch
 
 Existing hooks and CI acceptance checks remain in place. Full all-feature lint,
@@ -150,13 +151,13 @@ Run `cargo deny check` before adding new dependencies to verify license compatib
 
 ## Feature Parity Requirement
 
-When your change affects a tracked capability, update `FEATURE_PARITY.md` in the same branch.
+When your change affects a tracked capability, update [the implementation/ownership index](docs/implementation-status.md) in the same branch.
 
 ### Required before opening a PR
 
-1. Review the relevant parity rows in `FEATURE_PARITY.md`.
+1. Review the relevant parity rows in [the implementation/ownership index](docs/implementation-status.md).
 2. Update status/notes if behavior changed.
-3. Include the `FEATURE_PARITY.md` diff in your commit when applicable.
+3. Include the [the implementation/ownership index](docs/implementation-status.md) diff in your commit when applicable.
 
 ## Review Tracks
 
@@ -172,12 +173,11 @@ Select the appropriate track in the PR template based on what your changes touch
 
 ## Skills Documentation
 
-SKILL.md files extend the agent's prompt with domain-specific instructions. When contributing a new skill or modifying an existing one:
-
-- Trusted skills live in `~/.brassclaw/skills/` or the workspace `skills/` directory.
-- Installed skills come from the registry and are subject to read-only tool attenuation.
-- Skills are selected by a scoring pipeline: gating → scoring → budget (2,048 tokens) → attenuation.
-- Read `AGENTS.md` (Skills system section) before authoring a new skill.
+Component Skill authoring follows [skills.md](skills.md), [recipe.md](recipe.md)
+and the Tool/ToolSkill guides linked by [AGENTS.md](AGENTS.md). The retired
+filesystem Skill scoring/attenuation pipeline and fixed 2,048-token budget are
+not current component contracts. Host-agent SKILL.md packages are a separate
+instruction mechanism; follow their actual host metadata and invocation rules.
 
 ## Documenting Your Changes
 

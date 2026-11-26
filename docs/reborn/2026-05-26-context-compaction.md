@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F178):** Compaction design reconciliation: the repeated SystemInferenceRequest DTO sketches must use one actual owner and agreed input_text/max_input_tokens/deadline contract; do not implement both. Define compression ratio consistently as output-token-count divided by input-token-count, with explicit zero-input handling and scaled units. Define cut as an exclusive boundary between messages, preserving required protocol pairs; an inclusive index must first be converted explicitly. Current last_deferred and response usage fields live in crates/brassclaw_turns/src/run_profile/system_inference.rs. The pending header is a dated design state, not current full support evidence. Current support: [implementation-status.md](../implementation-status.md).
+
 # Reborn context compaction
 
 **Status:** Design spec — pending implementation

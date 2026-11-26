@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F187):** Share the V3.50 platform-matrix owner: docs/platform-support.json and its derived Markdown are planned outputs, not existing certified OS support. Do not create a competing matrix. Apply current successful repair-queue handoff before error-to-No-Match/Tier-2; keep B1/B2 and actual platform gates within their explicitly scoped owners. Current support: [implementation-status.md](docs/implementation-status.md).
+
 # Path to V3.51 — Multiplattformfähigkeit
 
 Stand: 2026-11-16. **Umsetzungsplan; alle Schritte offen.** Dieses Dokument

@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F153):** Local Trace integration boundary: TraceClientHost is consumed by the CLI, with twelve current command variants. No /api/traces WebUI/native post-turn route is established by those sources. Different brassclaw/ironclaw envelope names alone do not prove incompatibility; verify the exact protocol versions before claiming compatibility or incompatibility. External upstream is TraceCommons/trace-commons. See [implementation-status.md](../implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F152):** External project reference resolves to [TraceCommons/trace-commons](https://github.com/TraceCommons/trace-commons). The public repository combines server/app/CLI surfaces; old endpoint/GCS/KMS/pilot descriptions below are dated local observations, not current external deployment facts. Pin a real external revision before relying on its protocol.
+
 # BrassClaw Trace Commons
 
 Trace Commons is an opt-in pipeline for contributing locally redacted BrassClaw traces to a private corpus. It is separate from replay trace fixtures: replay traces support deterministic tests, while contribution envelopes carry consent, redaction metadata, replayability metadata, scoring, revocation, and contributor credit.

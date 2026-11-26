@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F142):** Historical local plan. Exposed literal login instructions were redacted without testing access; credential validity/rotation is unknown. Foreign-tokenizer or character-count estimates are not hard limits for every model. Keep source estimates separate from actual target-tokenizer and request-boundary evidence.
+
 # Full SDD workflow
 
 ## Configuration
@@ -598,7 +600,7 @@ Verification:
 
 ### [x] Step 23: Remote Deployment and Concept Proof
 <!-- chat-id: b0892492-c911-4ad5-85d7-0c646b1578f5 -->
-- Connect to `root@192.168.10.169` with the pw `L1l4pause`.
+- Historical root-login credentials removed; obtain any explicitly authorized access through the operator-managed secret source.
 - Uninstall/delete any existing brassclaw copies that were downloaded from nearai and not from our repo. If brassclaw came from our repo - update it.
 - The system is debian dietpi on intel and has a nvidia gpu with 16gb vram.
 - Look if vllm is installed as a systemd service and runs qwen2.5-7B-AWQ - if not do so.
@@ -611,7 +613,7 @@ Verification:
 ### [x] Step 24: Connect and test local tools execution, playwright, and UI stability
 <!-- chat-id: 24c2d54e-0d5f-4c31-b68a-a9c83c5256e1 -->
 
-Test, debug, and verify local tools and Playwright browser execution via the brassclaw-ui on the remote test machine (`192.168.10.169`, credentials: `root` / `L1l4pause`).
+Test, debug, and verify local tools and Playwright browser execution via the brassclaw-ui on the remote test machine (`192.168.10.169`, credentials: `root` / `<REDACTED-CREDENTIAL>`).
 
 Detailed verification and execution instructions:
 1. **GitHub Synchronization**: Commit any local modifications (like documentation/repository url updates) and push to the `chtugha/brassclaw` main branch on GitHub:
@@ -621,7 +623,7 @@ Detailed verification and execution instructions:
    git push origin main
    ```
 2. **SSH Connection**: Establish an SSH session with the remote test machine:
-   - **Command**: `ssh root@192.168.10.169` (Password: `L1l4pause`)
+   - Historical privileged login command removed; no current access authorization or credential validity is established here.
 3. **Repository Update**: Navigate to the repository directory `/root/brassclaw` (not the old nearai one), ensure no dangling nearai processes or directories are interfering, and pull the latest changes:
    ```bash
    cd /root/brassclaw

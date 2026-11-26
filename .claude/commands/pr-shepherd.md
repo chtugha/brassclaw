@@ -147,7 +147,7 @@ Wait for user confirmation (unless `--fix` flag set), then proceed to Phase 3.
 
 ## Phase 2b: Deep Review (6 Lenses)
 
-Read EVERY changed file in full (not just diff hunks). For PRs touching >20 files, prioritize: service logic > handlers > types > tests > docs. Batch reads in parallel via Agent tool.
+Read EVERY changed file in full (not just diff hunks). For PRs touching >20 files, prioritize: service logic > handlers > types > tests > docs. Independent tool reads may be batched when allowed; do not spawn agents without express current authorization.
 
 ### BrassClaw-specific checks (always)
 - No `.unwrap()` or `.expect()` in production code

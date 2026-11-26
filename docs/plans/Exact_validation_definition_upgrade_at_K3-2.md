@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F163):** Current partial integration: Workflow/T cardinality contracts and historical class-50 scope are in the component guides; submission source/tests reject new primary class-50 subjects. The older blanket “all 81 dispositions unimplemented” statement is superseded for those delivered scopes. This does not close all 81 positions or certify full validator/activation acceptance. Current support: [implementation-status.md](../implementation-status.md).
+
 # Exact validation definition upgrade at K3-2
 
 **Stand: 31. Oktober 2026. Status: aus dem bisherigen Plan exportiert; noch nicht durchgeführt.**

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F92):** Current protocol inventory: global worker protocol 21; utility protocol 5; dump ABI 0xBC05. These are distinct contracts. Historical mismatch/control-protocol tests retain their original version numbers and scope. Install and validate application/worker as an exact pair; a documentation number does not confer cross-version compatibility. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
 # Isolated Monty control extension
 
 Upstream: https://github.com/pydantic/monty, tag `v1.0.0`, commit

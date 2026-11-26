@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F147):** Historical builtin catalogue, not canonical executable templates. The sample ord-based conversion is not UTF-8 encoding, split-based parsing is not general CSV, grep invert is not an implemented schema argument, repr is not safe shell quoting, and path helpers must follow their real contracts. PATCH is not universally idempotent. Step 27 mixes eight net-new primitives with a reused regex alias/definition; distinguish row count and reuse before asserting a new-tool count. Qualify actual typed usages rather than copying these sketches. See [implementation-status.md](../implementation-status.md) for current scope.
+
 > **Recipe architecture precedence (2026-10-06):** This inventory/reference
 > preserves historical examples. For current authoring use
 > [recipe.md](../../recipe.md): one component per Recipe step, internal PythonCode

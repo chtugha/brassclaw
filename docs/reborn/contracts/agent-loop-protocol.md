@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F85):** Superseded runtime alternative: do not replace the current global Monty owner with QuickJS. Current runtime lanes are MCP/FirstParty/System; process containment and retained global task execution remain separate owners. Legacy ParentLoop descriptions apply only to their actual retained consumers, not a second ordinary-v3 workflow loop. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # BrassClaw Reborn agent loop protocol contract
 
 **Date:** 2026-04-25

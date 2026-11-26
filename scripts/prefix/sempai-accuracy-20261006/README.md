@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F114):** Historical Sempai field-loss observation superseded in source: RecipeProposal now retains step_descriptions, variants and dependency_registry through NewPgRecipe and create_and_submit. This is the legacy draft-submission path, not immutable approval/publication. Preserve compiled-v9 input bytes and original experiment results; do not label all remaining native acceptance complete. Current scope: [implementation-status.md](../../../docs/implementation-status.md).
+
 # Sempai accuracy implementation and matched evidence — 2026-10-06/07
 
 The new source contains 24 complete examples: eleven pure-Python programs, four

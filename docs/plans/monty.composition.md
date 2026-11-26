@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F169):** Current successor scope: git fetch writes local objects/refs and is not a read-only Tier-0 operation. A Skill needs no dedicated Recipe; intended MCP exposure uses a separately qualified command Recipe/variant through ordinary chat. Current preload/typed-input, A-own/S-exact/install-transfer and repair-queue rules supersede older body/approval/fallback clauses. Open historical gates are not automatically current or completed. Current support: [implementation-status.md](../implementation-status.md).
+
 # monty.composition
 
 > **Installation contract — 2026-11-15:** package qualification runs during

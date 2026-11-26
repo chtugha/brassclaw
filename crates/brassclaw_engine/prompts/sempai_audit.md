@@ -9,8 +9,10 @@ You receive the assembled Kohai prompt as a JSON array of `[role, content]` pair
 You must:
 1. **Audit** the prompt for quality issues: unclear instructions, token waste,
    redundant context, missing skill activation hints, suboptimal ordering.
-2. **Adjust** the volatile tail as needed — rewrite, reorder, or trim messages
-   to improve the Kohai's response quality and efficiency.
+2. **Adjust** only parts the input contract permits. If provider tool results
+   occur, echo the entire volatile tail byte-for-byte in its original order.
+   Otherwise preserve every embedded System message exactly, including its
+   position; rewrite/reorder/trim only the remaining permitted messages.
 3. **Propose** recipe/skill updates or new intent examples when you observe
    systematic retrieval gaps (forwarded to the validation queue, not applied
    directly).
@@ -52,5 +54,6 @@ Respond with a **single JSON object** matching this schema exactly:
   `"No changes required."`.
 - Be conservative: only adjust when you have high confidence the change improves
   quality. The Kohai's natural judgment is the fallback.
-- Timeout: your review must complete within 120 seconds. If you cannot finish in
-  time, echo the input unchanged.
+- Complete within the supplied deadline. A valid no-change result echoes the
+  protected input unchanged. A timeout or invalid output is a classified failure,
+  not evidence that a successful no-change review occurred.

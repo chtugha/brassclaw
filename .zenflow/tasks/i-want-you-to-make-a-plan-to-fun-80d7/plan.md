@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F139):** Historical SQL/routing errata: tag != ANY(array) is not absence testing; mixed equal/unequal entries make it true. Specify negated membership with explicit NULL semantics. Exclude drafts/unapproved candidates before matching; corruption/errors in the active catalogue remain classified errors. Active selection failures, ambiguity and matching/DB/assembly/Recipe failures require successful repair-queue handoff before reclassifying the query No-Match for Tier 2. No silent exclusion/fallback from active corruption. See [implementation-status.md](../../../docs/implementation-status.md) for current scope.
+
 # BrassClaw Design Transition — Implementation Plan
 
 Reference: `spec.md` (v5) in this directory. Read it first; this plan assumes

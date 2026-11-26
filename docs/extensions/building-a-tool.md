@@ -3,6 +3,12 @@ title: How to implement a Reborn tool extension
 description: "A Reborn-only implementation guide for BrassClaw extension tools"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F02):** Authorization scope: lease, scoped-operator and invocation-approval passages below describe the existing legacy compatibility contract, not new v3 requirements. [simplified_v3.md](../../simplified_v3.md) §§1.1/9 and [AGENTS.md](../../AGENTS.md) govern instance-token administration and current global Tool policy before each dispatch. Preserve actual authentication, network/secret/sandbox/resource checks and legacy enforcement until its coordinated cutover; this documentation change disables no runtime check.
+
+
+> **Current scope / source correction — 2026-11-26 (F01):** Start user-facing capabilities with a Recipe/reuse design under [recipe.md](../../recipe.md) and the other component guides. New Rust is justified for a missing primitive or necessary runtime, persistence, binding, lifecycle or kernel support in its owner; it must not hide a task workflow. External MCP client integration differs from qualified Skill publication through ordinary chat. These component rules take precedence over older extension/loop summaries below.
+
+
 # How to implement a Reborn tool extension
 
 This guide is for coding agents and engineers adding a BrassClaw Reborn

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F82):** Current state correction: RecoveryRequired is terminal. In the inspected memory store, an expired lease selects Failed, or Cancelled for CancelRequested without native custody, and releases the active lock through expired_lease_terminal_outcome. The older universal lock-retention rule below is superseded for that path. Do not generalize this evidence to every persistence caller or automatically replay uncertain effects. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # Reborn Contract — Turn Persistence and Active Locks
 
 **Status:** Contract-freeze draft  

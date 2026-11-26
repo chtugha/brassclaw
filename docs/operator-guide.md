@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F87):** The shared installation owner defines application/worker pairing and checksums. Rust 1.96 is the workspace minimum. A v3 Skill includes prose plus explicitly associated preloadable PythonCode; library presence is not full workflow acceptance. Encryption guarantees apply to the actual secret/encrypted storage boundaries, not all application state. See [AGENTS.md](../AGENTS.md) for the current contracts; older translated feature/configuration descriptions need the actual selected owner before reuse.
+
 # BrassClaw Reborn — Operator Guide
 
 This guide covers deploying, upgrading, and operating BrassClaw Reborn on a
@@ -105,81 +107,36 @@ OPENAI_API_KEY=sk-...
 
 ---
 
-## Fresh-Install Sequence (no prior BrassClaw state)
+## Fresh installation and upgrade identity
 
-All commands that touch the data directory or `master.key` **must run as the
-service user** — `initdb` refuses to run as root and `master.key` must be
-readable by the `brassclaw` user at per-boot unwrap time.
+Use the same service user, `BRASSCLAW_REBORN_HOME`, database selection and tenant
+for setup, rewrap and service start. The shipped service uses
+`BRASSCLAW_REBORN_HOME=/var/lib/brassclaw`; merely changing HOME would instead
+append `.brassclaw/reborn` through default resolution. Check the actual unit and
+existing config before choosing the state root. Do not initialize a second state
+root while intending to upgrade the service's existing one.
 
-```bash
-# 1. Write initial config as the service user.
-#    'config init' starts embedded PG, runs schema migrations (idempotent),
-#    writes brassclaw_config rows, and sets boot.initialized = true.
-sudo -u brassclaw brassclaw config init --yes \
-    --provider openai --model gpt-4o-mini \
-    --api-key-env OPENAI_API_KEY \
-    --owner admin --tenant default \
-    --budget-usd 5.00
+For first installation only, use the actual CLI `config init --help` options
+under that explicit state identity. For an upgrade, preserve the existing config,
+credential values and key material; do not run `config init --yes` over it.
+Follow the supported migration owner for that exact installed version.
 
-# 2. (Optional — passphrase ceremony only) Wrap the master key as the service
-#    user so master.key becomes brassclaw:brassclaw 0600.
-#    Skip this step to use the raw-key-on-disk ceremony (the default).
-#    --tenant must match --tenant passed to config init above (§4.4
-#    tenant-resolution rule: explicit flag beats config lookup):
-sudo -u brassclaw brassclaw secrets rewrap \
-    --tenant default \
-    --strategy passphrase-file=/var/lib/brassclaw/master.key
+Maintain `/etc/brassclaw/secrets.env` as `root:root 0600` using a trusted editor.
+Create it only if absent. On upgrade, edit the existing file in place, preserving
+all values that remain in use; never replace it from `/dev/null`. Avoid echoing
+secrets or writing them into shell history. Configure the service's actual
+provider/token variables; placeholders are not usable credentials.
 
-# 3. Populate secrets.env (root:root 0600):
-install -m 0600 /dev/null /etc/brassclaw/secrets.env
-# Add BRASSCLAW_SECRETS_PASSPHRASE_FILE ONLY if you ran step 2:
-# echo "BRASSCLAW_SECRETS_PASSPHRASE_FILE=/var/lib/brassclaw/master.key" >> /etc/brassclaw/secrets.env
-echo "BRASSCLAW_REBORN_WEBUI_TOKEN=your-bearer-token"                   >> /etc/brassclaw/secrets.env
-echo "BRASSCLAW_REBORN_WEBUI_USER_ID=admin"                             >> /etc/brassclaw/secrets.env
-echo "OPENAI_API_KEY=sk-..."                                             >> /etc/brassclaw/secrets.env
+`secrets rewrap --strategy passphrase-file=...` reads an **existing** passphrase
+file. It does not generate that file. Prepare a distinct, securely managed,
+service-readable passphrase file and retain the current decryption material
+before an explicitly intended ceremony. Do not confuse that input with the
+existing master-key output. Rewrap must use the same tenant and state root as
+the running installation; inspect `secrets rewrap --help` and the actual key owner.
 
-# 4. Install and start the service:
-cp deploy/brassclaw.service /etc/systemd/system/brassclaw.service
-systemctl daemon-reload
-systemctl enable --now brassclaw
-```
-
----
-
-## Upgrade Sequence (existing BrassClaw installation)
-
-> **Do NOT run `brassclaw config init`** on an upgrade. The migration
-> (`migrate-from-libsql`) migrates `config.toml` and the libSQL DB
-> automatically on first serve. Running `config init --yes` would clobber the
-> migrated config with defaults.
-
-```bash
-# 1. (Optional — passphrase ceremony only) Wrap the master key as the service
-#    user. 'rewrap' reads .reborn-local-dev-secrets-master-key (preserving
-#    decryptability of migrated persisted secrets), runs schema migrations,
-#    writes a brassclaw_secrets_master row, then zeroes and deletes the old
-#    key file. Skip this step to use the raw-key-on-disk ceremony (the
-#    default); §8.1 step 6 will auto-migrate the raw key file at first serve.
-#
-#    IMPORTANT: --tenant must match identity.tenant in config.toml.
-#    grep tenant $BRASSCLAW_REBORN_HOME/config.toml
-sudo -u brassclaw brassclaw secrets rewrap \
-    --tenant <identity.tenant from config.toml> \
-    --strategy passphrase-file=/var/lib/brassclaw/master.key
-
-# 2. Populate secrets.env (root:root 0600):
-install -m 0600 /dev/null /etc/brassclaw/secrets.env
-# Add BRASSCLAW_SECRETS_PASSPHRASE_FILE ONLY if you ran step 1:
-# echo "BRASSCLAW_SECRETS_PASSPHRASE_FILE=/var/lib/brassclaw/master.key" >> /etc/brassclaw/secrets.env
-echo "BRASSCLAW_REBORN_WEBUI_TOKEN=your-bearer-token"                   >> /etc/brassclaw/secrets.env
-echo "BRASSCLAW_REBORN_WEBUI_USER_ID=admin"                             >> /etc/brassclaw/secrets.env
-echo "OPENAI_API_KEY=sk-..."                                             >> /etc/brassclaw/secrets.env
-
-# 3. Install and start the service — migration runs automatically on first serve:
-cp deploy/brassclaw.service /etc/systemd/system/brassclaw.service
-systemctl daemon-reload
-systemctl enable --now brassclaw
-```
+After installing the matching application/worker pair, update the intended unit
+and verify its effective state/config/credential identity before startup. Actual
+startup and migration results must be checked independently of these instructions.
 
 ---
 

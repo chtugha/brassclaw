@@ -5,7 +5,7 @@ argument-hint: <event_name> [description]
 model: opus
 ---
 
-Add a new event called `$ARGUMENTS` to the BrassClaw Reborn WebUI. Events flow from the engine event log through projection to the SSE stream. Follow each step exactly.
+Add a new event called `$ARGUMENTS` to the BrassClaw Reborn WebUI. Choose the actual typed source log and projection under .claude/rules/gateway-events.md before selecting the relevant steps.
 
 ## Architecture
 
@@ -14,31 +14,23 @@ brassclaw_engine::EventKind (engine event)
   → crates/brassclaw_reborn_event_store/ (persisted event)
     → crates/brassclaw_event_projections/ (projection → AppEvent)
       → brassclaw_reborn_composition/src/projection/ (SSE broadcast)
-        → crates/brassclaw_webui_v2_static/js/ (frontend listener)
+        → crates/brassclaw_webui_v2_static/static/js/ (frontend listener)
 ```
 
 All events MUST project from a source log per `.claude/rules/gateway-events.md`. Never broadcast directly from a handler.
 
-## Step 1: Add the engine `EventKind` variant
+## Step 1: Identify the event owner
 
-**File**: `crates/brassclaw_engine/src/` (find the `EventKind` enum)
-
-Add a new variant. Use the event name in PascalCase. Include typed fields — never a generic `String` payload.
-
-```rust
-pub enum EventKind {
-    // existing variants...
-    <EventName> {
-        // typed fields
-    },
-}
-```
+Inspect the actual producer and typed source log. Engine events may extend
+`brassclaw_engine::EventKind`; extension lifecycle and Reborn event projections
+have their own owners. Heartbeat/StreamChunk are the documented transport-only
+exceptions. Do not invent an Engine event for a different owner's state.
 
 ## Step 2: Add the projection arm
 
 **File**: `crates/brassclaw_event_projections/src/` (find the projection function for `EventKind`)
 
-Add a match arm that converts the new `EventKind` variant to an `AppEvent`. The SSE event name should be `snake_case`.
+Follow the actual owning source-to-projection function and its supported AppEvent mapping; for an Engine event add its real EventKind arm. The SSE event name should be `snake_case`.
 
 ## Step 3: Add the `AppEvent` variant (if needed)
 
@@ -70,7 +62,7 @@ event_tx.send(EventKind::<EventName> { /* fields */ }).await?;
 
 ## Step 5: Add frontend handler
 
-**File**: `crates/brassclaw_webui_v2_static/js/`
+**File**: `crates/brassclaw_webui_v2_static/static/js/`
 
 Find the SSE connection setup and add a new `addEventListener` for the snake_case event name:
 
@@ -87,7 +79,7 @@ function handle<EventName>(data) {
 
 ## Step 6: Add CSS if needed
 
-If the event needs custom UI (cards, badges, etc.), add styles to the appropriate surface CSS file in `crates/brassclaw_webui_v2_static/styles/`.
+If the event needs custom UI (cards, badges, etc.), add styles to the appropriate surface CSS file in `crates/brassclaw_webui_v2_static/static/styles/`.
 
 ## Step 7: Quality gate
 
@@ -112,7 +104,7 @@ Verify the `// projection-exempt:` rule is NOT needed — the event flows throug
 ## Checklist
 
 Before finishing, verify:
-- [ ] `EventKind` variant added with typed fields
+- [ ] Actual owning typed event/projection updated; EventKind only for Engine events
 - [ ] Projection arm added (EventKind → AppEvent)
 - [ ] `AppEvent` variant added (if needed)
 - [ ] Engine event emitted at correct location

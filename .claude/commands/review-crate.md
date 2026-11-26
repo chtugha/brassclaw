@@ -56,7 +56,7 @@ component approval or full-platform acceptance.
 
 ## Step 4: Scan for unfinished work
 
-Search the entire `crates/` tree for:
+Search the requested crate first; expand only to affected callers or a demonstrated shared defect. Look for:
 
 ```
 todo!
@@ -78,7 +78,7 @@ For each match:
 - Is there a tracking issue referenced?
 - Could this panic at runtime?
 
-Any `todo!()` or `unimplemented!()` in non-test code is **High severity** (runtime panic).
+Determine reachability and impact of production `todo!()` / `unimplemented!()` paths; a macro name alone is not the severity proof.
 
 ## Step 5: Audit for vulnerabilities and unsafe code
 
@@ -95,9 +95,9 @@ Search for all `unsafe` blocks. For each one:
 Search for `.unwrap()`, `.expect(`, `panic!`, `unreachable!` in non-test code. For each:
 - Can this actually panic in production?
 - Is there a code path that reaches this with None/Err?
-- Should it be replaced with proper error handling (`?`, `.ok()`, `.unwrap_or_default()`)?
+- Should it be replaced with typed error propagation (`?`) or an explicitly justified, contract-supported fallback; never hide DB/IO errors with `.ok()` or a default?
 
-BrassClaw convention: `.unwrap()` and `.expect()` are banned in production code. Any occurrence outside `#[cfg(test)]` blocks is a **High severity** finding.
+BrassClaw convention: `.unwrap()` and `.expect()` are banned in production code. Report the actual reachable failure and its impact; syntax alone does not establish severity.
 
 ### 5c. SQL and injection vectors
 
@@ -250,5 +250,5 @@ And a final tally: X Critical, Y High, Z Medium, W Low, V Nit.
 - Respect existing project conventions (check CLAUDE.md). Don't flag patterns the project explicitly endorses.
 - When in doubt about severity, round up.
 - For large crates (>50 files), prioritize: core logic > public API > internal utilities > tests > examples.
-- Use the Task tool to parallelize file reading across modules when the crate is large.
+- Read the requested modules serially; delegate only when expressly authorized by the current user/instructions.
 - Do NOT fix anything. This is a read-only audit. Report findings for the user to action.

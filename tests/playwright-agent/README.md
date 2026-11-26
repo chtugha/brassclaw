@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F103):** Dependency reference errata: serial execution is required for shared mutable session/state; isolated named sessions can run independently where their fixtures allow it. clearPermissions clears permission overrides, not geolocation; reset geolocation explicitly through its supported setter. storageState does not capture an entire browser/session and does not persist sessionStorage automatically. Keep dependency originals unchanged; authored tests must state their isolation and auth-state contract. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F102):** Dependency template erratum: the generator callback must be `async ({ page }) => { ... }`; `async { page } =>` is invalid TypeScript. Both installed dependency copies contain the same template error. Keep node_modules originals untouched; apply the corrected syntax in authored tests or qualify an upstream dependency successor. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
 # BrassClaw Agent Playwright Tests
 
 Comprehensive end-to-end tests for BrassClaw agent functionality via webfrontend-ui.

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F129):** Q1 evidence correction: the test-only q1_orchestrator helper records StructuralObserved and queue state 1 in its positive path, not full Q1 Passed/state 2. The runtime Validator service has its own bound scope. Do not infer complete semantic/behavioral Q1 or activation from the helper/test name; historical partial results remain partial. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Q1 Validation Retained — Implementation Plan
 
 > **Revision 5 — 2026-11-01 (post-implementation audit)**

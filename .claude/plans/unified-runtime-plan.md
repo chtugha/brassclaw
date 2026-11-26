@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F36):** Completed historical implementation plan. The early remove/build-local-dev/secret-store steps below record their original design, not new instructions to execute. The existing completion header remains the scope statement; use current Composition/secrets owners for any new delta. Historical imperative wording alone is not an unresolved task.
+
 # Plan: Unified Postgres-backed Runtime (Remove Profiles + DB Secrets)
 
 **Date:** 2026-08-09

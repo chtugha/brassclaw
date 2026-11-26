@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F77):** Evidence availability caveat: the referenced temporary original/receipt archives were checked separately and remain locally unavailable. Recorded results are historical reports, not currently reverified test execution. Preserve original paths, hashes and result text; do not reconstruct receipts or replace historical hashes. Recover a real original archive before using it as fresh acceptance. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Native prefix acceptance and complete-request callers — 29 October 2026
 
 The native OpenAI Chat Completions **text** path now binds actual Pair/Profile/

@@ -38,7 +38,7 @@ typed inputs, checked single-component steps and preloaded exports on the global
 Monty service. Full-library migration, general pure approval, dynamic occurrences
 and durable recovery remain open; see the current implementation status index.
 
-> **Subsystem:** The two foundational layers of the three-layer model.
+> **Subsystem:** The authority and composition boundaries of the architecture.
 > The **Kernel** owns authority — trust decisions, secret resolution, safety
 > policy, sandboxing, capability grants, and session identity — and its
 > boundaries are *non-negotiable* from product or loop code. **Composition**
@@ -49,7 +49,7 @@ and durable recovery remain open; see the current implementation status index.
 > resolves the runtime profile, and assembles the WebUI security
 > middleware. This doc is the authority-and-wiring companion to
 > `01-architecture-overview.md`.
-> **Grounded in:** `AGENTS.md` (three-layer model, Subagent/Loop Rules,
+> **Grounded in:** `AGENTS.md` (conceptual architecture, Subagent/Loop Rules,
 > Security Invariants, Database Rules, Environment Variables),
 > `crates/brassclaw_reborn_composition/CLAUDE.md` + `AGENTS.md`
 > (`factory.rs`, `runtime.rs`, `webui.rs`, `local_runtime_profile.rs`),

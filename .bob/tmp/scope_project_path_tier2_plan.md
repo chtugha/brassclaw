@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F35):** Historical scope review. The disk-threshold cargo clean recipe and broad command block below are superseded by [development-policy.md](../../docs/development-policy.md). Preserve retained evidence and diagnosed cache ownership; do not run full clean automatically at a threshold. Scoped leases are compatibility code, not new v3 targets. Keep the useful CAS/concurrency/error warnings without resuming this old worklist.
+
 # Scope / Project / Path Security Simplification — Tier 2 Plan
 
 > **Status**: Reviewed against the current codebase; corrected plan ready for implementation

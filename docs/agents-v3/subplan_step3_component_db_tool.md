@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F43):** Historical implementation plan. Current dispatch is in [component_db.rs](../../crates/brassclaw_host_runtime/src/first_party_tools/component_db.rs). The trait and wiring sketches below describe the plan at its date; inspect actual constructors before reuse. Current typed input contracts are owned by [recipe.md](../../recipe.md).
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded
@@ -34,9 +36,11 @@ Plus two ops added during implementation to handle Monty VM constraints
 - `compute_hash` — SHA-256 of input text in Rust, returned as hex string
 - `extract_section` — extract a named `## N. title` section from markdown in Rust
 
-**Why in Rust:** The Monty VM has no `hashlib` and cannot safely inject large
-markdown text via `{{vars.slotN}}` substitution. Moving these to Rust eliminates
-the constraint entirely and keeps the orchestrator layer clean.
+**Historical rationale:** this plan predates retained typed input bindings.
+Runtime Markdown must be passed as typed data, never substituted into Python
+source. The existing Rust hash/extraction operations remain valid primitives;
+the former source-injection limitation does not justify either new Rust workflow
+logic or an unverified migration back to Python.
 
 **Final op list:** `{read_hash, read_row, upsert, mark_stale, compute_hash, extract_section}`
 
@@ -59,8 +63,9 @@ The concrete impl `PgComponentDbBackend` lives in `brassclaw_reborn_composition`
 and implements `ComponentDbBackend`. Injected at wiring time in `factory.rs`
 via a new builder method on `BuiltinFirstPartyTools`.
 
-Without injection (e.g. in tests not wiring the DB), all ops return
-`Err(ComponentDbNotWired)`.
+Without backend injection, DB-backed operations fail. `compute_hash` and
+`extract_section` execute before backend lookup and work without a DB backend.
+Mutable `upsert` does not confer immutable approval, publication or activation.
 
 ---
 

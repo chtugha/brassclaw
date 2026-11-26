@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F138):** Current limit delta: ProductAuth reads acknowledged setup/expiry limits instead of the former fixed 600/300-second constants; captured snapshot graph limits use the retained preparation policy, distinct from legacy_graph limits. Transport/browser deadlines remain separate boundaries. The fixed-value inventory below is historical for those migrated paths; do not create another settings owner. See [implementation-status.md](implementation-status.md) for current scope.
+
 # Runtime limits audit
 
 > **Current status — 2026-10-22:** use [the combined implementation and ownership

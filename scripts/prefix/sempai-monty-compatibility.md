@@ -1,3 +1,15 @@
+> **Current scope / source correction — 2026-11-26 (F101):** Frozen Oniguruma erratum: SUBEXP_CALL enables re-execution of a subexpression, not a captured-text backreference. The upstream RE reference distinguishes subexpression calls (§9) from backreferences (§8). Do not infer Python regex behavior from this flag or modify the vendored reference bytes. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F79):** Superseded startup qualification requirement: exact canonical shipped definitions inherit provisioning validation during installation, first start, restart and upgrade; do not rerun component Q1, behavioral fixtures or installed human Q2. Qualify before shipping. Integrity, persistence, supported binding/loading, migrations and live kernel policy remain technical checks. Authored changes and their supported review-queue recovery retain their own approval requirements; historical E01 results remain unchanged. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F74):** Frozen reference erratum: object is available as a type, is not directly constructible and provides no class inheritance support here. The old blanket NameError claim is superseded in this consumer. Do not infer the full CPython object model; preserve the frozen originals. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F73):** Frozen reference errata: itertools.chain has GenericAlias support in the vendored type implementation. Open files keep heap-backed read buffers and positions while not retaining native OS file handles. “No native handle” must not be read as “no file state.” Preserve original reference bytes and pins. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F72):** Frozen reference errata: print accepts the supported stdout/stderr streams; it is not unrestricted file output. The actual builtin module registry contains copy and time although the sys metadata inventory omits them. Metadata alone is not a complete availability test. Preserve pinned originals; qualify any product-profile expansion separately. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F70):** Frozen Monty reference erratum: general locals() exists and obtains vm.locals_dict. This does not establish CPython-compatible visibility of active comprehension target variables; that narrower divergence remains unqualified. Keep the original reference bytes/manifests and distinguish interpreter capability, dynamic execution and the accepted product profile. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
 # Monty language and BrassClaw execution compatibility
 
 ## Authority and version identity
@@ -169,7 +181,7 @@ MCP tools/list supplies the exact command sentence, variable types/positions,
 escaping and examples. MCP accepts the completed listed command, creates a normal
 chat and sends that command as a user message. Ordinary chat ingress, matching and
 Recipe execution produce its correlated response; MCP forwards it and closes the
-chat without deleting evidence or replaying pending work. MCP accepts no Python
+chat without deleting evidence or replaying pending work. MCP accepts no executable Python payload
 source and has no direct Monty/IBS/Tool execution connection. Invocation creates
 no component or per-call Q1/Q2. Prepared bindings and live policy govern dispatch.
 Pinned export resolution, isolated mutable defaults/closures/arrays and retained old

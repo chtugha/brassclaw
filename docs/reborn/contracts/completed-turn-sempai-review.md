@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F97):** Current bounded successor: post-turn-review-reconciliation.md describes implemented native/accounting reconciliation under its strict custody/release conditions, exposed by RECONCILE_POST_TURN_REVIEW. The older future-only observation is superseded for that scope. This is not task resume, review replay or general reconstruction after process loss. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # Completed-turn Sempai review
 
 The workflow is a Recipe executed by the existing global Monty orchestrator.

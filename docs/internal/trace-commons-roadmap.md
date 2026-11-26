@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F152):** External project reference resolves to [TraceCommons/trace-commons](https://github.com/TraceCommons/trace-commons). The public repository combines server/app/CLI surfaces; old endpoint/GCS/KMS/pilot descriptions below are dated local observations, not current external deployment facts. Pin a real external revision before relying on its protocol.
+
 # Trace Commons Roadmap
 
 This roadmap coordinates the multiphase path from the current Trace Commons MVP to a production-ready private corpus. It is a planning companion to `docs/internal/trace-commons.md` and `docs/internal/trace-commons-storage.md`; those documents remain authoritative for the envelope rules, threat model, API surface, storage schema, and migration details.

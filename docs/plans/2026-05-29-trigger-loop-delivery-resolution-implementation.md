@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F160):** Historical implementation journal, not an active PR queue. Trigger domain/claims, trusted submit, CLI poller and source tests exist; WebUI handlers include CRUD/state/fire/runs beyond the old read-only milestone. These sources do not prove current browser/provider or external delivery acceptance. Route candidates, target validation, attempts/receipts and actual adapter delivery remain separate owners; do not restart the old branch/PR sequence. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Trigger Loop and Delivery Resolution — Implementation Plan
 
 **Date:** 2026-05-29

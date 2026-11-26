@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F189):** Historical boot proposal, not current implementation instructions. BootedDb proves migrations through its owning pool boundary, not an integrity mutex; OnceLock does not make ignored failures safe. Preserve operator overrides and old pins, never force-update all system-labelled rows. Current repair is limited to ten named seeds with divergent-name confirmation; current component_boot initializes the actual failure_explanation prompt. No missing hypothetical init prompt or blanket startup requalification is inferred. Current support: [implementation-status.md](docs/implementation-status.md).
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

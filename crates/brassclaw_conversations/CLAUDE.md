@@ -16,5 +16,5 @@
 - Automatic first-contact binding must not trust raw adapter-supplied agent/project scope hints; only host-owned trusted scope passed through `resolve_or_create_binding_with_trusted_scope` may be persisted on automatic bind.
 - Lookup-only binding resolution must not create threads, bindings, route-access widening, external-event route reservations, or accepted-message state.
 - Explicit links are idempotent only for the same target thread; never silently retarget an already-bound external conversation to another thread.
-- Current durable PostgreSQL/libSQL adapters in this crate are limited to conversation binding, accepted-message idempotency, and turn-submission state-store records; keep transcript content and thread storage behind their owning storage boundaries.
-- Any future durable adapter expansion must name the scoped storage boundary first, keep raw message content out of turn-facing rows, and add PostgreSQL/libSQL parity tests with migration coverage.
+- Durable PostgreSQL adapters in this crate are limited to conversation binding, accepted-message idempotency, and turn-submission state-store records; keep transcript content and thread storage behind their owning storage boundaries.
+- Any future durable adapter expansion must name the scoped storage boundary first, keep raw message content out of turn-facing rows, and validate PostgreSQL migrations and the affected caller paths.

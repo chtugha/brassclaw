@@ -1,3 +1,5 @@
+> **Current source correction; legacy walkthrough below (F40):** Historical enum/bridge walkthrough: current FetchForTurnResult has Components, Disambiguation and SplitResult; ActionShortCircuit is not a current variant. Retrieval DB/engine errors propagate, not NoMatch-or-error keyword fallback. Ordinary runtime attaches GlobalMontyDriver and leaves orchestrator_lookup unset. Existing old examples are not current source/API definitions. Apply [AGENTS.md](../../AGENTS.md) for successful Repair-Queue transfer before subsequent query-NoMatch/Tier2; never directly replay failed effects.
+
 # 08 — Actions System
 
 ## Binding Recipe architecture (v3)

@@ -52,7 +52,7 @@ source-substitution or fresh-step descriptions below are implementation/legacy
 notes, not permission to extend those paths as the v3 target. These requirements
 remain subject to the documented runtime implementation gaps.
 
-This crate owns the standalone `brassclaw` command surface. Keep it small, explicit, and safe for agents to extend.
+This crate owns the standalone `brassclaw-reborn` command surface. Keep it small, explicit, and safe for agents to extend.
 
 ## Command layout
 
@@ -75,41 +75,16 @@ This crate owns the standalone `brassclaw` command surface. Keep it small, expli
 2. Add a variant to `commands::Command`.
 3. If the command needs boot config, resolve `RebornCliContext` in `commands::Command::execute` and pass it into the command handler.
 4. If the command is pure, do not resolve `RebornCliContext` just to run it.
-5. Add a binary smoke test in `tests/smoke.rs` that invokes `env!("CARGO_BIN_EXE_brassclaw")`.
+5. Add a binary smoke test in `tests/smoke.rs` that invokes `env!("CARGO_BIN_EXE_brassclaw-reborn")`.
 6. If the command can touch state, assert it uses Reborn home only and does not create/read v1 DB/settings/secrets.
 7. Run:
    - `cargo test -p brassclaw_reborn_cli`
    - `cargo test -p brassclaw_architecture reborn`
    - `cargo clippy -p brassclaw_reborn_cli --all-targets -- -D warnings`
 
-## Beta features
+## Serve command
 
-The `webui-v2-beta` Cargo feature compiles in the WebChat v2 HTTP gateway
-subcommand (`brassclaw serve`). It is **off by default** so a
-default `cargo install` / release build does not link the axum router,
-auth middleware, or HTTP/SSE/WS stack at all. Producing a binary that
-exposes the v2 surface is an explicit opt-in:
-
-```bash
-cargo install --path crates/brassclaw_reborn_cli 
-# or, from a workspace checkout
-cargo build -p brassclaw_reborn_cli  --release
-```
-
-When the feature is off, `brassclaw --help` does not list `serve`
-and `brassclaw serve …` returns `error: unrecognized subcommand`.
-This is verified by `help_mentions_reborn_commands` in `tests/smoke.rs`,
-which only asserts on the `serve` line under `#[cfg(feature =
-"webui-v2-beta")]`. Beta-only smoke tests (`serve_help_mentions_host_and_port`,
-`serve_fails_closed_when_env_bearer_token_var_is_unset`, etc.) are
-themselves feature-gated so default `cargo test -p brassclaw_reborn_cli`
-runs do not regress on a missing feature flag.
-
-The descriptor-level "all v2 routes are actually mounted" regression
-lives at the composition layer in
-`crates/brassclaw_reborn_composition/tests/webui_v2_serve.rs`
-(`every_webui_v2_descriptor_is_mounted_on_composed_app`), not here —
-that test drives the same `webui_v2_app` the CLI's `serve` hands to
-`serve_webui_v2`, so a route that's declared in `webui_v2_routes()` but
-forgotten by composition fails the build before the CLI binary smoke
-tests run.
+`Serve` is a regular command in `src/commands/mod.rs`; the Cargo binary is
+`brassclaw-reborn`. There is no `webui-v2-beta` feature. Use the actual CLI
+smoke tests in `tests/smoke.rs` and the Composition route/middleware tests for
+changed behavior. Compilation alone does not prove a deployed gateway works.

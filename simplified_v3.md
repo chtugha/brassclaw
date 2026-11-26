@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F18):** The 2026-10-06 Monty upgrade observations below are historical. Current engine and composition Cargo manifests use vendor/monty-control paths; ordinary postgres/skills-db wiring constructs the global owner/driver. Do not repeat the old Git-tag upgrade as an unmet prerequisite. Use [BRASSCLAW.md](vendor/monty-control/BRASSCLAW.md) and [implementation-status.md](docs/implementation-status.md) for the actual packaged baseline and remaining gates. Old receipts retain only their original scope.
+
 # Simplified v3: Plan zur Vereinfachung von Sicherheitsmodell, Runtime und WebUI
 
 > **Current status — 2026-10-23:** use [the combined implementation and ownership

@@ -140,35 +140,21 @@ mechanical check is "does this file have a tracking issue."
 
 ## Where each rule is enforced
 
-The rules above are deliberately split across enforcement layers
-because each layer catches a different failure mode.
+These are review conventions unless an actual connected check is named.
+The inspected `.githooks/pre-commit` runs version/i18n checks;
+`scripts/pre-commit-safety.sh` does not implement the architecture scanners
+previously claimed here. Installed/global hook configuration can differ.
 
-| Smell | Pre-commit script | CI / clippy | Code review | Agent-facing (this file) |
-|---|---|---|---|---|
-| 1. `too_many_arguments` allow | yes — count + annotation grep | clippy default already fires | required | yes |
-| 2. `Option<Arc<…>>` + `with_*` | yes — paired-pattern grep | — | required | yes |
-| 3. Re-derived identity | — (heuristic) | — | required | yes |
-| 4. Duplicate dispatch | partial — known-method grep | — | required | yes |
-| 5. File size | yes — `wc -l` on staged | — | informational | yes |
+| Smell | Established check | Review responsibility |
+| --- | --- | --- |
+| `too_many_arguments` exemptions | Clippy diagnoses the lint; no verified annotation/count hook here | Inspect the exemption and its justification |
+| `Option<Arc<…>>` / builder wiring | No verified paired-pattern hook | Trace construction and required ownership |
+| Re-derived identity | No general mechanical proof | Trace authoritative identity and consumers |
+| Duplicate dispatch | No verified general scanner | Trace actual effect entry and retry semantics |
+| File size | No verified staged-file size hook | Use size as a navigation signal, not proof of a defect |
 
-### Why this split
-
-- **Pre-commit catches the mechanical patterns.** A regex on staged
-  diffs is enough for #1 (annotation grep), #2 (paired patterns),
-  and #5 (line count). These are cheap, deterministic, and run on
-  every commit.
-- **CI / clippy catches what compilers can express.** clippy already
-  emits `too_many_arguments`. The rule is "don't silence it without
-  a plan link." No new CI check needed; existing default works once
-  the annotation discipline lands.
-- **Code review catches semantic patterns.** #3 and #4 require
-  reading the code, not the diff. The annotation `// arch-exempt:
-  <category>, <reason>, plan #NNNN` puts the burden on the proposer
-  to name the aggregation that is missing — reviewers reject
-  exempts without a plan link.
-- **This rule file is the agent-facing summary.** Loaded into context
-  whenever an agent edits `crates/**/*.rs` or `src/**/*.rs`. The
-  agent's job: *don't be the one who adds the twelfth `#[allow]`.*
+Before describing a check as enforced, name its existing scanner and actual
+hook/CI caller. A suggested grep is not an installed gate.
 
 ## Annotation format (consistent with other rules)
 

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F50):** Use this reading order: current supported readers/scopes are in [implementation-status.md](docs/implementation-status.md); binding successor approval/installation contracts are in [skills.md](skills.md) and [AGENTS.md](AGENTS.md); earlier steps below remain historical where locally superseded. New construction revisions follow the visible editable Maker/Base/Prefixless choice in [model-token-limits.md](docs/reborn/model-token-limits.md). Existing records, retained profiles and results keep their original meaning.
+
 # Validator v3 implementation plan
 
 > **Current status — 2026-10-23:** use [the combined implementation and ownership
@@ -427,6 +429,9 @@ required evidence are verified; the legacy `validated` label is insufficient.
 
 ### Step 1 — Freeze contracts, inventory primitive reuse and define impact
 
+> **Superseded instruction — 2026-11-26:** Apply the current own-functional A / exact-usage S contract in [skills.md](skills.md), with shipped validation transferred at installation under [AGENTS.md](AGENTS.md). Class 10 remains protected; class 50 is historical storage. Older generic combination approvals and installed requalification below are historical design, not new work.
+
+
 1. Re-read the five guides, development policy and applicable subsystem rules.
    Record the commit and relevant working-tree changes; preserve operator edits.
    Reconcile composition sections 20 and 23–26 and the optional MCP-call/reference
@@ -747,6 +752,9 @@ Skill invocations never create components or rerun Q1/behavior/Q2.
 
 ### Step 8 — Complete behavioral and semantic evidence
 
+> **Superseded instruction — 2026-11-26:** Apply the current own-functional A / exact-usage S contract in [skills.md](skills.md), with shipped validation transferred at installation under [AGENTS.md](AGENTS.md). Class 10 remains protected; class 50 is historical storage. Older generic combination approvals and installed requalification below are historical design, not new work.
+
+
 1. Reuse `pg_retained_q1.rs` actual structural observations and
    `BehavioralReviewSet` executor-owned data. Bind each record to the exact
    reviewed closure and validator/rule coverage; do not count the same observation
@@ -785,6 +793,9 @@ is caught by actual behavior/review; malformed source, denied policy, unknown
 completion and failed downstream output each retain honest, non-replayed outcomes.
 
 ### Step 9 — Wire durable Q1 work, human Q2 and approval writers
+
+> **Superseded instruction — 2026-11-26:** Apply the current own-functional A / exact-usage S contract in [skills.md](skills.md), with shipped validation transferred at installation under [AGENTS.md](AGENTS.md). Class 10 remains protected; class 50 is historical storage. Older generic combination approvals and installed requalification below are historical design, not new work.
+
 
 **Source prerequisite — 2026-10-23:** `pure_component_contract` now defines a
 strict, untrusted `pure-component-approval/1` declaration. It identifies exact
@@ -1614,7 +1625,7 @@ implementation. Original sections are read references; no code activation is cla
 - Native result/subject correlation establishes check completion; model statements
   and schema-valid output alone do not. Prefix-Q2 activates an exact qualified
   generation; it does not approve executable components incidentally.
-- Required workflow review children use inherited PrefixFreeWorkflow. Preserve
+- **Historical K3-2 rule, superseded for new qualified construction revisions by the [visible Maker/Base/Prefixless choice](docs/reborn/model-token-limits.md#open-prefixless-successor--visible-makerbaseprefixless-construction-selection):** Required workflow review children use inherited PrefixFreeWorkflow. Preserve
   actual contained candidate tests and independent ordinary review contracts.
 
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **190 Markdown audit dispositions — 2026-11-26**: Apply the remaining
+  documentation/instruction/prompt corrections serially, with source-backed
+  errata for historical plans and preserved frozen originals. Correct concrete
+  schema/call examples, setup/upgrade instructions, routing summaries, links and
+  approval/installation boundaries. F81/F88 remain withdrawn. See the
+  [complete implementation record](docs/validation/2026-11-26-markdown-audit-corrections.md).
+  Link/skill/schema/example and whitespace checks pass. The subsequent
+  [scoped compiled-acceptance record](docs/validation/2026-11-26-markdown-audit-compiled-acceptance.md)
+  records retention-safe cache relocation, actual commands/results and limits.
+  No runtime feature activation or full-v3 completion is claimed. The older
+  paused-audit entry below records the prior checkpoint.
+
 - **Repair queue and Tier 2 architecture overrides**: Record the user-mandated
   German and English replacement rules in `AGENTS.md`, with precedence over
   conflicting earlier architecture instructions until manually removed by a
@@ -893,7 +905,7 @@ records subsequent results and exact source/artifact scope.
     prohibits full-tree copies and `owned-source/` directories, and clarifies that
     `accepted.json` is written by a separate post-run acceptance step (not the runner).
 
-- **`docs/agents-v3` second audit corrections** (7 fixes across 3 files): Corrected
+- **`docs/agents-v3` second audit corrections** (8 fixes across 3 files): Corrected
   architectural inaccuracies against ground-truth guides (`recipe.md`, `skills.md`,
   `tools.md`, `toolskills.md`) found in a complete re-audit of the `docs/agents-v3/`
   documentation set.
@@ -916,7 +928,7 @@ records subsequent results and exact source/artifact scope.
     authoring format (`step_descriptions` JSONB with `knowledge`/`stepnumber`/`type`/
     `include` — one UUID per component step).
 
-- **`docs/agents-v3` audit corrections** (7 fixes across 5 files): Corrected
+- **`docs/agents-v3` audit corrections** (7 fixes across 6 files): Corrected
   architectural inaccuracies, internal contradictions, and stale claims found
   during a full audit of the `docs/agents-v3/` documentation set against the
   ground-truth guides (`recipe.md`, `skills.md`, `tools.md`, `toolskills.md`)

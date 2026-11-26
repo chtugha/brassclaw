@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F156):** Historical infrastructure proposal. Existing tests/e2e/conftest.py and reborn-e2e.yml provide concrete successor sources, not evidence every original checkbox completed or a known completion date. Do not rerun the old creation queue or mark all tasks DONE merely because files exist; select current checks from the actual changed owner. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # E2E Testing Infrastructure Implementation Plan
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.

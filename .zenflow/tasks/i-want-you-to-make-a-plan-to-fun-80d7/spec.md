@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F140):** Historical guarantee correction: two SELECTs at READ COMMITTED can observe different snapshots; use the existing coherent catalogue selection owner rather than claiming consistency from transaction presence alone. Stable UUIDs without exact immutable revisions/artifacts do not preserve forensic bytes. Ambiguity or timeout must not auto-select a candidate; apply the binding successful repair-queue handoff before any error-to-No-Match/Tier-2 route. See [implementation-status.md](../../../docs/implementation-status.md) for current scope.
+
 # BrassClaw Design Transition — Technical Spec
 
 Status: Draft v5.5 (incorporates v5 + validator independence §3.5, LLM

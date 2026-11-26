@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F184):** Historical trigger design with existing poller/trusted facade successors. Checking count before admission is not atomic: two pollers seeing two can each admit one and reach four. Define whether the bound is >=, and enforce through the existing reservation owner. Retries need the same persisted fire-slot/event identity, not a newly chosen most-recent slot. Ok is Submitted here, not task completion; retain actual outcome and delivery boundaries. Current support: [implementation-status.md](../../implementation-status.md).
+
 # Trigger Loop — Design
 
 **Date:** 2026-05-21

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F180):** Phase-1 design errata: children_of must correlate exact parent identity while allowing different child thread/TurnScope values. release(delta) with saturating subtraction is not idempotent: repeating it can release another reservation. Preserve a stable reservation/submit identity and unresolved outcome rather than rolling back an unknown submit. Trusted constructors need explicit validated-origin preconditions; these sketch gaps do not prove a present store bug. Current support: [implementation-status.md](../../implementation-status.md).
+
 # Phase 1 — Contracts & Isolated Units
 
 **Status:** Implementation-ready

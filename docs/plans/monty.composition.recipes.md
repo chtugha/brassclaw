@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F171):** Current coverage reading: the legacy inventory is 151 identities; later raw-source/patch corrections supersede early isolated ledger instructions. New qualified construction revisions use visible editable Maker/Base/Prefixless selection, current A-own/S-exact/installation transfer and successful repair-queue handoff. Inventory/appendix coverage is not proof every RCP is executable or activated. Current support: [implementation-status.md](../implementation-status.md).
+
 # monty.composition — Recipe execution coverage audit
 
 > **Current status — 2026-10-23:** use [the common implementation index](../implementation-status.md)

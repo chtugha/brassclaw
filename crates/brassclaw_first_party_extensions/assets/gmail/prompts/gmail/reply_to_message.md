@@ -1,5 +1,19 @@
-Use `gmail.reply_to_message` to send a reply in an existing Gmail thread when the original message id and reply body are known.
+Use `gmail.reply_to_message` with `message.raw` and `message.threadId`.
 
-Pass `message_id` exactly and provide the reply body. Use `gmail.get_message` first when the user asks to inspect the thread before replying.
+`raw` is the prepared base64url-encoded RFC message, including the intended
+headers and body. Flat recipient, subject, body or `message_id` arguments are
+not accepted by this schema. For a reply, prepare the correct thread and reply
+headers from the original message; do not guess recipients or identifiers.
+A qualified usage prepares and validates this message before the API step.
 
-This capability performs an external write through the Gmail API using host HTTP egress. It requires approval before dispatch and a configured Google credential account with Gmail send scope.
+Send only content and recipients authorized by the user.
+
+This is an external write through host HTTP egress. Configured Google
+credentials, applicable OAuth scope, current kernel Tool policy and technical
+constraints apply. Existing legacy approval gates remain until their supported
+cutover; do not invent an additional v3 per-call approval lease.
+
+The handler forwards the nested message/draft object and returns an API object
+under the permissive output schema. Treat dispatch/HTTP errors as failures. An
+unknown outcome does not prove no write occurred: reconcile before retrying,
+and never announce success from input validation alone.

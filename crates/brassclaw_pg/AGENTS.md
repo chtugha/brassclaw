@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F57):** Migration tracking and integrity are owned by [migrations.rs](src/migrations.rs). `CREATE TABLE/INDEX IF NOT EXISTS` does not make an entire migration replayable: V001 and V003 contain unguarded `CREATE TRIGGER`. Run through the existing tracked migration runner; do not execute arbitrary SQL files repeatedly or edit applied originals. The earlier blanket idempotence/self-contained wording below is superseded by this rule.
+
 # brassclaw_pg
 
 ## Binding preloadable Skill interface (v3)
@@ -69,8 +71,9 @@ The table below records the original V000–V026 schema baseline, not the comple
 current inventory. Use the actual `migrations/` files and shared runner for current
 versions, checksums and upgrade order; never omit newer migrations from an upgrade.
 
-All migrations use `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`
-for idempotency. Each migration is self-contained.
+The tracked runner controls applied versions and integrity. Individual
+`IF NOT EXISTS` statements do not make a complete SQL file replayable; V001/V003
+include unguarded triggers. Do not bypass migration history or edit applied SQL.
 
 | File | Tables |
 |------|--------|

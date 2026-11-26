@@ -3,6 +3,9 @@ title: "Google Calendar"
 description: "让您的智能体管理 Google Calendar"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F89):** Historical CLI setup instructions below are retired: current Reborn commands do not provide registry install, tool auth or secrets set routes. Do not run them or invent replacement names. Use the existing extension/product credential setup owner and actual enabled domain manifest. Available primitives alone do not qualify every domain workflow or authorize an external write. English and Chinese pages share this support limit. See [implementation-status.md](../../../implementation-status.md) for current scope.
+
+
 Google Calendar 扩展允许智能体与您的日历交互，包括创建事件、查看安排、更新会议等。适合自动化排程、提醒和会议管理。
 
 ---

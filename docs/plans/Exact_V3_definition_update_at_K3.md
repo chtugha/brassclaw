@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F162):** Completed historical documentation assignment. New work follows authored own-functional A review, exact-usage shipped S evidence/installation transfer and the successful repair-queue handoff override. Unchanged approved prerequisites are reused. Old combination-approval/Tier-2 short rules and unchecked historical boxes do not reopen this assignment or override current guides. Current support: [implementation-status.md](../implementation-status.md).
+
 # Exact V3 definition update at K3
 
 **Stand:** 2026-10-28. **Status:** Dokument-/Contractabgleich umgesetzt; keine

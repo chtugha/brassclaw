@@ -34,7 +34,7 @@
 
 - Fast local check: `cargo test -p brassclaw_host_api`
 - Boundary check after dependency/API changes: `cargo test -p brassclaw_architecture`
-- If production persistence behavior changes, add/maintain PostgreSQL and libSQL parity tests.
+- For persistence changes, validate PostgreSQL and the actual affected callers under the development policy. Neutral/test-only crates require relevant boundary checks, not an invented second backend. Historical libSQL support does not require new libSQL parity.
 
 ## Agent Notes
 

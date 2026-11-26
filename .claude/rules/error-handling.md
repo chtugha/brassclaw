@@ -32,10 +32,14 @@ Review flag: added lines containing `unwrap_or_default()`, `.ok()?`, or `else { 
 
 A write that triggers a runtime rebuild (provider chain reload, settings reload, credential reinjection) is multi-step. The DB row may commit while the rebuild fails — do NOT leave split-brain state.
 
-Two acceptable patterns:
-
-- **Pre-validate** — attempt the rebuild on the new value *without persisting*; only persist on success.
-- **Snapshot + rollback** — snapshot the old value, write, attempt rebuild; on rebuild failure, restore the snapshot and return the error.
+Use the existing settings/provider owner's desired/effective revision and
+publication/reconciliation contract. Prevalidation may establish a new value is
+well-formed, but does not by itself serialize concurrent writes or prove runtime uptake.
+If a rebuild fails after persistence, preserve the original outcome and expose the
+actual effective/pending state. A compensating restore is safe only when serialized
+or atomically checked against the expected current revision; it must not overwrite
+a later operator update. An unqualified snapshot-write-rebuild-restore sequence
+is not a general atomicity pattern.
 
 Reference: PR #2673 `reload_llm_after_settings_change`.
 
@@ -44,7 +48,7 @@ Reference: PR #2673 `reload_llm_after_settings_change`.
 No internal identifier, traceback, or transport error may cross a channel boundary to the user. Map at the source:
 
 - `LlmError::BadGateway` / raw HTTP 5xx → "provider temporarily unavailable"
-- `LlmError::ContextOverflow` / HTTP 413 → "message too large — summarizing" (every direct-HTTP provider must detect 413)
+- `LlmError::ContextOverflow` / HTTP 413 → "request too large"; report the supported classified failure. Announce summarization only after an explicitly supported, authorized workflow actually starts. Required request material must not be silently truncated or trigger extra model calls merely to conceal overflow.
 - Filesystem / workspace errors → "can't access your workspace file" (never expose paths)
 - Orchestrator worker tracebacks → "internal task failed" + opaque job id for correlation
 

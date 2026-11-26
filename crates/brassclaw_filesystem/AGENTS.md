@@ -11,7 +11,7 @@
 
 ## What This Crate Owns
 
-- The universal storage-dispatch fabric: one trait, one entry type, one mount table behind which every persistence concern in the workspace lives. Currently:
+- The shared storage-dispatch fabric: one trait, one entry type and one mount table for its consumers. Universal adoption is a target, not a statement that existing direct PostgreSQL stores already use this fabric. Currently:
 - The single `RootFilesystem` trait (`root`) — every backend *and* the composite dispatcher implement it; no parallel "backend" trait.
 - The universal stored value `Entry`/`VersionedEntry` and its primitives `RecordKind`/`RecordVersion`/`SeqNo`/`CasExpectation`/`ContentType` (`record`).
 - Declarative index/query primitives `IndexSpec`/`IndexName`/`IndexKey`/`IndexValue`/`IndexKind`/`Filter`/`Page` (`index`) — no SQL strings cross the boundary; plus shared brute-force vector ranking helpers (`vector`).

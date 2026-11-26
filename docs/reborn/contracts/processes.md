@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F117):** Current path correction: the process filesystem store resolves alias-relative /processes/.../{records,results,outputs} through ScopedFilesystem and its MountView. Older raw-root examples below are historical. Preserve actual scope/mount resolution and retained stored bytes; do not rename old records based on this prose correction. Current scope: [implementation-status.md](../../implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F02):** Authorization scope: lease, scoped-operator and invocation-approval passages below describe the existing legacy compatibility contract, not new v3 requirements. [simplified_v3.md](../../../simplified_v3.md) §§1.1/9 and [AGENTS.md](../../../AGENTS.md) govern instance-token administration and current global Tool policy before each dispatch. Preserve actual authentication, network/secret/sandbox/resource checks and legacy enforcement until its coordinated cutover; this documentation change disables no runtime check.
+
 # BrassClaw Reborn process lifecycle contract
 
 **Date:** 2026-04-25

@@ -1,3 +1,5 @@
+> **Historical VFS removal draft (F26):** Superseded VFS migration draft. Do not execute its removal/stub instructions. SkillActivationMessageTextResolver still resolves raw accepted-message text where configured; FirstPartySkillsExtensionHandles remains a path-validation utility. Empty-success lists are not a substitute for unsupported behavior. Use [implementation-status.md](../../docs/implementation-status.md) for actual remaining owners.
+
 # Plan: Remove VFS filesystem-skills path and SkillSource::System
 
 **Created after:** Phase P.0 Step 5b commit `bfeb7728`.

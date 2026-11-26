@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F02):** Authorization scope: lease, scoped-operator and invocation-approval passages below describe the existing legacy compatibility contract, not new v3 requirements. [simplified_v3.md](../simplified_v3.md) §§1.1/9 and [AGENTS.md](../AGENTS.md) govern instance-token administration and current global Tool policy before each dispatch. Preserve actual authentication, network/secret/sandbox/resource checks and legacy enforcement until its coordinated cutover; this documentation change disables no runtime check.
+
+> **Current scope / source correction — 2026-11-26 (F01):** Start user-facing capabilities with a Recipe/reuse design under [recipe.md](../recipe.md) and the other component guides. New Rust is justified for a missing primitive or necessary runtime, persistence, binding, lifecycle or kernel support in its owner; it must not hide a task workflow. External MCP client integration differs from qualified Skill publication through ordinary chat. These component rules take precedence over older extension/loop summaries below.
+
 # Reborn Agent Architecture
 
 This document maps the Reborn agent architecture as implemented in the `crates/`
@@ -5,8 +9,10 @@ workspace on `main`. It focuses on the crates-level shape: how a
 user turn enters Reborn, how a runner executes it, how model and capability work
 flow through host ports, and where each component is allowed to depend.
 
-For behavior-changing work, prefer the contract docs in `docs/reborn/contracts/`
-and crate-local `AGENTS.md` / `CLAUDE.md` files as the authoritative sources.
+For behavior-changing work, apply root AGENTS.md and the binding v3 component
+guides first. Boundary contracts and crate-local guides govern their actual
+subsystem/compatibility scope where not superseded; the implementation index
+records supported boundaries and acceptance, not permission to invent support.
 
 ## Architecture Thesis
 

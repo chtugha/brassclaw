@@ -1,3 +1,9 @@
+> **Current scope / source correction — 2026-11-26 (F135):** Dependency Electron example erratum: agent-browser tab 2 is invalid in this package; select the actual stable tab ID returned by inventory (for example t2 only if inventory returns it). Positional integer indices are rejected. Preserve vendor SKILL.md bytes and apply this correction in the consuming workflow. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F134):** Dependency auth-file erratum: *.auth-state.json does not match auth-state.json or my-auth.json. Ignore/protect the exact state files actually written by the chosen session workflow. The packaged auth vault supports --password-stdin; use the actual installed help/contract rather than exposing a password in arguments, logs or output. Keep dependency originals unchanged. See [implementation-status.md](../../docs/implementation-status.md) for current scope.
+
+> **Current scope / source correction — 2026-11-26 (F110):** Frozen agent-browser example errata: the leading word-word region regex does not match the shown http-prefixed proxy strings; parse the URL/region according to the actual provider contract instead of silently losing it. Capture the test exit status before recording cleanup and return it afterwards, so echo/record-stop success cannot hide a failed test. Keep dependency bytes unchanged. Current scope: [implementation-status.md](../../docs/implementation-status.md).
+
 # Native WebUI browser acceptance
 
 These scripts render the original settings components in Chromium against the

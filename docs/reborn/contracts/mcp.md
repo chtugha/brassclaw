@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F118):** External runtime adapter correction: stdio is rejected before client dispatch; supported external transports are HTTP and SSE. The old stdio forwarding instruction is superseded. This boundary does not ban every internal MCP or process protocol; use the actual adapter contract and do not bypass its guard. Current scope: [implementation-status.md](../../implementation-status.md).
+
 # BrassClaw Reborn MCP adapter contract
 
 **Date:** 2026-06-02

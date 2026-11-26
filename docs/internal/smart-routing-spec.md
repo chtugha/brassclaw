@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F13):** The original February implementation checklist and src/ paths below are historical. Current source is [smart_routing.rs](../../crates/brassclaw_llm/src/smart_routing.rs). Its complete_with_tools path delegates to the primary provider; this does not establish every routing mode or deployment. The llm.routing YAML remains target design where explicitly unwired; use actual supported configuration rather than treating all examples as implemented.
+
 # Smart Model Routing for BrassClaw
 
 **Status:** Implemented

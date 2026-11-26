@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F159):** Legacy in-process gate ADR only. Keeping a frame in memory prevents some in-process replay but is not durable crash recovery; the old 30-second human wait and restart assumptions do not certify v3 waits. Preserve attempt/dispatch intent, confirmed/unresolved effects, original task snapshot and generation fencing through actual durable custody. No whole-step/Recipe replay or new invocation-approval lease follows from this historical fix. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Inline Gate Await (Tier 0 + Tier 1)
 
 **Status:** Implemented — 2026-05-01

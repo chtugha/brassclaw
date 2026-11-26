@@ -3,6 +3,9 @@ title: "Sheets"
 description: "Let your agent read and write Google Spreadsheets"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F89):** Historical CLI setup instructions below are retired: current Reborn commands do not provide registry install, tool auth or secrets set routes. Do not run them or invent replacement names. Use the existing extension/product credential setup owner and actual enabled domain manifest. Available primitives alone do not qualify every domain workflow or authorize an external write. English and Chinese pages share this support limit. See [implementation-status.md](../../implementation-status.md) for current scope.
+
+
 The Google Sheets extension allows your agent to interact with Google Sheets — creating spreadsheets, reading and writing cell ranges, appending rows, formatting cells, and managing sheets. It uses standard A1 notation for ranges and is ideal for data entry automation, report generation, and spreadsheet-driven workflows.
 
 ---

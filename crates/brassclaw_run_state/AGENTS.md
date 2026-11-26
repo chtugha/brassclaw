@@ -16,7 +16,7 @@
 - Approval request records (control-plane state, not authority): `ApprovalStatus`, `ApprovalRecord`.
 - Store traits `RunStateStore`, `ApprovalRequestStore`, `RunStateApprovalStore`, with in-memory (`InMemoryRunStateStore`, `InMemoryApprovalRequestStore`) and filesystem (`FilesystemRunStateStore`, `FilesystemApprovalRequestStore`) backends; `RunStateError`.
 - Crate-local public API, tests, and fixtures needed to prove that ownership.
-- All lookups/transitions are resource-owner scoped. Durable persistence is the `Filesystem*Store` pair over a `ScopedFilesystem` — there are no separate per-backend run-state stores; the PostgreSQL/libSQL choice (gated by the `postgres`/`libsql` features) is made at the `RootFilesystem` layer underneath. Writes retain exact absent/version compare-and-swap conditions at the backend. Unsupported conditional writes fail without an unconditional retry; a process-local lock cannot supply cross-process atomicity. Byte-only LocalFilesystem supports atomic initial creation, but cannot perform versioned transitions.
+- All lookups/transitions are resource-owner scoped. Durable persistence is the `Filesystem*Store` pair over a `ScopedFilesystem` — there are no separate per-backend run-state stores; the backend selection (with PostgreSQL support gated by the `postgres` feature in `brassclaw_filesystem`) is made at the `RootFilesystem` layer underneath. Writes retain exact absent/version compare-and-swap conditions at the backend. Unsupported conditional writes fail without an unconditional retry; a process-local lock cannot supply cross-process atomicity. Byte-only LocalFilesystem supports atomic initial creation, but cannot perform versioned transitions.
 
 ## Do Not Move In Here
 
@@ -27,7 +27,7 @@
 
 - Fast local check: `cargo test -p brassclaw_run_state`
 - Boundary check after dependency/API changes: `cargo test -p brassclaw_architecture`
-- If production persistence behavior changes, add/maintain PostgreSQL and libSQL parity tests.
+- For persistence changes, validate PostgreSQL and affected callers with the actual harness; skipped cases are not backend acceptance.
 
 ## Agent Notes
 

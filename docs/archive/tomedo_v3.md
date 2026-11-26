@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F149):** Non-executable historical proposal. cert_pem_path is not accepted by the actual builtin.http schema/handler; this proves that example invalid, not absence of all mTLS infrastructure. Do not run its direct SQL, disabled host-key checks or interpolated shell/Recipe examples. Existing egress/credential/persistence owners must establish exact supported mTLS and durable effect/deduplication/reconciliation before any reuse; unknown writes are not replayable. Endpoints, identity/test data and clinical/billing heuristics remain unqualified. Access-controlled data cleanup requires its separately scoped instruction; no new adapter/Saga service or professional approval is inferred here. See [implementation-status.md](../implementation-status.md) for current scope.
+
 > **Recipe architecture precedence (2026-10-06):** This inventory/reference
 > preserves historical examples. For current authoring use
 > [recipe.md](../../recipe.md): one component per Recipe step, internal PythonCode

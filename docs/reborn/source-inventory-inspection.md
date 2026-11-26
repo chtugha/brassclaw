@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F92):** Current protocol inventory: global worker protocol 21; utility protocol 5; dump ABI 0xBC05. These are distinct contracts. Historical mismatch/control-protocol tests retain their original version numbers and scope. Install and validate application/worker as an exact pair; a documentation number does not confer cross-version compatibility. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Complete nonexecuting source inventories
 
 The existing registered `builtin.source_inspection` primitive supports two exact

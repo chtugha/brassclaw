@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F96):** Historical production flags and v1 handoff are removed; do not recreate them. Current native adapter boundaries use ParsedProductInbound/TrustedInboundContext and separate render/delivery outcomes. Telegram Gate/Auth outcomes are Deferred, not silently dropped. Adapter existence alone does not establish full native product activation or delivery acceptance. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # Reborn ProductAdapter contract
 
 **Status:** Draft (first slice landing for #3285).

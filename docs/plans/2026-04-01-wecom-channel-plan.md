@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F67):** Historical v1 implementation plan. The referenced WeCom/WASM/skill-FS bridges are removed; do not restore them from these instructions. Historical PR results retain their date and scope. Any remaining capability belongs to the current product/component owner with real adapters and explicit support evidence. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # WeCom Channel Plan
 
 ## Current PR Scope

@@ -3,6 +3,9 @@ title: "Slides"
 description: "Let your agent create and edit Google Presentations"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F89):** Historical CLI setup instructions below are retired: current Reborn commands do not provide registry install, tool auth or secrets set routes. Do not run them or invent replacement names. Use the existing extension/product credential setup owner and actual enabled domain manifest. Available primitives alone do not qualify every domain workflow or authorize an external write. English and Chinese pages share this support limit. See [implementation-status.md](../../implementation-status.md) for current scope.
+
+
 The Google Slides extension allows your agent to interact with Google Slides — creating presentations, managing slides, inserting and formatting text, adding shapes and images, and running batch updates. It's ideal for automating slide deck generation, updating presentation content, or building reports directly from your agent.
 
 ---

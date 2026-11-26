@@ -63,7 +63,7 @@ remain subject to the documented runtime implementation gaps.
 
 ## What This Crate Owns
 
-- Declarative extension manifest, registry, lifecycle, and trust inputs (no execution, network, secrets, or WASM/script/MCP inspection), currently:
+- Extension manifest, registry, lifecycle, installation data/persistence and trust inputs (no execution, network, secrets, or WASM/script/MCP inspection), currently:
 - Manifest discovery/validation and asset-path containment: `ExtensionError`, `ExtensionAssetPath` (`lib.rs`); the in-memory `ExtensionRegistry` (`registry`).
 - Lifecycle: `ExtensionLifecycleEvent`, `ExtensionLifecycleEventSink`, `ExtensionLifecycleService` (`lifecycle`).
 - The v2 manifest schema (`v2`): `ExtensionManifestV2`, `CapabilityDeclV2`, `ExtensionRuntimeV2`, `ManifestSource`, `CapabilityVisibility`, `ManifestV2Error`, and the schema-version/size constants.
@@ -79,7 +79,7 @@ remain subject to the documented runtime implementation gaps.
 
 - Fast local check: `cargo test -p brassclaw_extensions`
 - Boundary check after dependency/API changes: `cargo test -p brassclaw_architecture`
-- If production persistence behavior changes, add/maintain PostgreSQL and libSQL parity tests.
+- For persistence changes, validate PostgreSQL and affected installation callers; do not require removed libSQL parity.
 
 ## Agent Notes
 

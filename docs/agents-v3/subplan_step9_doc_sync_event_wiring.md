@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F107):** Current source correction: doc-sync watcher upserts fixed known trigger IDs using DO UPDATE and resets next_run_at. Same-name creation is not guaranteed to be a no-op. Its cron uses five fields, not a seconds field. Reconcile status with doc_sync_watcher.rs; these mechanics do not prove a full activated doc-sync workflow. Current scope: [implementation-status.md](../implementation-status.md).
+
 # Subplan: Phase P Step 9 — doc-sync Event Wiring
 
 **Status:** COMPLETE (all steps implemented)

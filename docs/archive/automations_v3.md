@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F146):** Historical automation design, not authenticated or atomic execution proof. A public trusted-request constructor does not verify its origin/pair. Reading active fire then submitting is not atomic admission, and a newly chosen fire slot is not stable retry identity. Preserve uncertain submission outcomes and actual custody; do not claim exactly-once firing or create a second automation/approval service from this plan. See [implementation-status.md](../implementation-status.md) for current scope.
+
 # Automations v3 — Full WebUI Automations Page Plan
 
 ## Purpose

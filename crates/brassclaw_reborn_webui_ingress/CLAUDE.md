@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F58):** GitHub supports PKCE/S256 for OAuth and GitHub Apps since 2025-07-14 ([official announcement](https://github.blog/changelog/2025-07-14-pkce-support-for-oauth-and-github-app-authentication/)). The local GitHubProvider ignores the challenge/verifier; “no PKCE” below describes this implementation gap, not a provider limitation. Implement and qualify any correction in the existing auth owner with callback/state/replay coverage; this documentation change does not certify that cutover.
+
 # brassclaw_reborn_webui_ingress guardrails
 
 > **Current status — 2026-10-22:** use [the combined implementation and ownership
@@ -150,7 +152,7 @@ pub trait OAuthProvider: Send + Sync + 'static {
   from Google).
 - `GitHubProvider` ships today. It uses GitHub's
   OAuth App flow with scopes `read:user user:email`, ignores the
-  PKCE challenge the router computes (GitHub does not support PKCE —
+  PKCE challenge the router computes (the local GitHub adapter does not implement PKCE —
   CSRF is the `state` param only), and after the token exchange
   reads `/user` + `/user/emails`, preferring the primary verified
   email, then any verified email, then the unverified profile email

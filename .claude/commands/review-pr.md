@@ -5,6 +5,9 @@ allowed-tools: Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh pr comment:*), Ba
 argument-hint: "<pr-number or github-pr-url>"
 ---
 
+> **Current scope / source correction — 2026-11-26 (F32):** Resolve the explicit URL as host/owner/repository/number, or bind a bare number to the verified checkout repository. Keep that target on every read/write: gh pr/issue commands use their supported --repo [HOST/]OWNER/REPO argument; gh api uses matching --hostname and explicit repository endpoints. Verify checkout and actual PR head before editing/pushing. Branch auto-detection must produce exactly one matching open PR; never select the first of several. Use the existing pr-shepherd target/head contract and current Git-scope rules; a parsed number alone does not retain repository identity.
+
+
 # Paranoid Architect Code Review
 
 You are reviewing this PR as a paranoid architect. Your job is to find every bug, vulnerability, race condition, edge case, and undocumented assumption before it ships. Assume adversarial users, concurrent access, and Murphy's law.
@@ -12,7 +15,7 @@ You are reviewing this PR as a paranoid architect. Your job is to find every bug
 ## Step 1: Resolve the PR
 
 Parse `$ARGUMENTS` to extract the PR number:
-- If it's a URL like `https://github.com/owner/repo/pull/123`, extract `123`.
+- If it's a URL like `https://github.com/owner/repo/pull/123`, retain the host, owner, repository and PR number123 together.
 - If it's a bare number, use it directly.
 - If empty, stop and ask the user for a PR number.
 

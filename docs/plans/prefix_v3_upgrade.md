@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F173):** Dated owner-plan observations (including the 2026-10-27 toolchain pin) remain historical. Use actual current manifests and acceptance for new work. Screen rules govern long checks; invoking Cargo inside the authorized wrapper does not imply an explicit shell replacement. Existing final-request counter support is separate from open model-design/generation/serving acceptance. Do not turn old step receipts into full present acceptance. Current support: [implementation-status.md](../implementation-status.md).
+
 # Prefix v3 upgrade: compiler, source catalogue and WebUI
 
 > **Installation contract — 2026-11-15:** package qualification runs during

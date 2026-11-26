@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F94):** Current event ownership: brassclaw_events defines vocabulary, sink traits and parsing helpers; production selection belongs to brassclaw_reborn_event_store. Actual durable filesystem types are FilesystemDurableEventLog/FilesystemDurableAuditLog; RebornEventStoreConfig selects Postgres or SharedPool. Old JSONL/libSQL backend options are removed. JSONL as a data format/parser is not itself forbidden. See [implementation-status.md](../../implementation-status.md) for current scope.
+
 # BrassClaw Reborn events and projections contract
 
 **Date:** 2026-04-25

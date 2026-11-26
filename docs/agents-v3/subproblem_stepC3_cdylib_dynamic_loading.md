@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F108):** Historical test proposal: missing prerequisites mean not executed, while a compilation error is a failure, never a successful skip. Authored Q2 does not disable kernel security. Retain exact implementation artifacts and check current Tool policy before each dispatch; do not use the old dynamic-loading plan as runtime acceptance. Current scope: [implementation-status.md](../implementation-status.md).
+
 > **Recipe architecture precedence (2026-10-06):** This document preserves an
 > earlier plan or implementation record. Its component granularity, input
 > substitution, fresh-step state and mutable-version descriptions are superseded

@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F132):** L010 source gap resolved: FileExists and the ts-file-exists seed/actual steps exist. The old read_file-based RECIPE_FILE_EXISTS_YAML is still an illustrative legacy example and must not be used as a v3 authoring template. Source existence does not establish every library workflow complete or approved; remaining examples require their exact supported schema/binding review. See [implementation-status.md](docs/implementation-status.md) for current scope.
+
 # missing1_v3_at_k3 — L010 typed `not_found` contract
 
 **Date:** 2026-11-01.

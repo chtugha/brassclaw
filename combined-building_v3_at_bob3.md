@@ -1,3 +1,5 @@
+> **Current scope / source correction — 2026-11-26 (F78):** Historical repair-run chronology, not a current assignment or delegation/build authorization. Preserve original results and limits. The 2026-11-16 operator correction supersedes the old Cargo timeout/120-second reserve instructions: use the current Modal build owner’s provider deadline, without adding an independent Cargo timer or reserve. A successful starter/command receipt is not a completed platform build. See [implementation-status.md](docs/implementation-status.md) for current scope.
+
 # Combined Building v3 at Bob3 — Build-Skripte angleichen
 
 Stand: 2026-11-15. Die beschriebenen Apple-Anschlüsse sind implementiert.

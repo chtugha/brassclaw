@@ -1,3 +1,7 @@
+> **Current scope / source correction — 2026-11-26 (F62):** Correct failure matrix: Gate and Mutator fail closed; Observer and Effect fail isolated. HookId hashes four length-prefixed identity fields, not executable body bytes: it cannot prove package/artifact integrity. Use real qualified artifact evidence for bytes. Tauri also checks runtime authority/origin/capability scope ([runtime authority](https://tauri.app/security/runtime-authority/)); older install-only comparisons and unsubstantiated exclusivity/CVE claims below must not guide security decisions. Current support: [implementation-status.md](../../../docs/implementation-status.md).
+
+> **Current scope / source correction — 2026-11-26 (F61):** Poison state belongs to the selected dispatcher instance, not necessarily the whole process; a host rebuild may create a new dispatcher. In-memory predicate bounds are 8192 total entries, 2048 per tenant and 4096 samples. PostgreSQL uses its own persistent backend/reaper semantics. Do not equate the old global-LRU sketch or a new dispatcher with safe task/effect replay; retain attempt/effect custody during supported recovery. Earlier WASM/event/durability status is a dated baseline. Current support: [implementation-status.md](../../../docs/implementation-status.md).
+
 # Hooks framework threat model
 
 > Purpose: enumerate the adversaries, assets, and attack vectors against
@@ -63,7 +67,7 @@ Ranked by blast radius of compromise:
 | # | Vector | Adversary | Mitigation | Test/invariant | Residual |
 |---|---|---|---|---|---|
 | S1 | Forge approval gate-ref to bypass `PauseApproval` | A1 | `UuidHookGateRefFactory` mints UUIDv4 gate-refs (122 random bits per ref, RFC 4122 §4.4); gate-ref namespace is `gate:hook-approval-<uuid>` vs `gate:hook-auth-<uuid>`; one-shot consumption is the approval gateway's responsibility, not the factory's | `gate_refs_are_v4_uuids`, `gate_refs_have_no_collisions_across_many_calls` (20k draws), `approval_and_auth_namespaces_do_not_overlap` | Low (factory side); approval gateway one-shot is its own threat model |
-| S2 | Spoof `HookId` to impersonate another hook in audit log | A1/A2 | Content-addressed `HookId` (blake3 of length-prefixed fields including extension_id + hook_version); duplicate-id rejection at registry insert | `dispatch::tests::content_addressed_hook_id_test`; `registry::tests::duplicate_hook_id_rejected` | Low |
+| S2 | Spoof `HookId` to impersonate another hook in audit log | A1/A2 | Identity-addressed `HookId` (blake3 of four length-prefixed identity fields; not a body hash); duplicate-id rejection at registry insert | `dispatch::tests::content_addressed_hook_id_test`; `registry::tests::duplicate_hook_id_rejected` | Low |
 | S3 | Spoof `ExtensionId` in `BeforeCapabilityHookContext.provider` to bypass scope filter | A3 | `provider` is `Option<ExtensionId>` populated by the *middleware*, not the hook; hook reads ctx but doesn't write it | Hook trait only exposes `&BeforeCapabilityHookContext`; ctx fields are not mutable from hook code (rustc-enforced) | Low |
 | S4 | Spoof envelope source in prompt patch (e.g., make hook-emitted patch appear as `Memory`) | A1/A2 | `wrap_untrusted(source, trust, body)` source is set by middleware based on patch origin; closed-vocabulary `EnvelopeSource` enum | `prompt_envelope::tests::source_is_caller_chosen` | Low |
 | S5 | Forge milestone events to fake hook outcomes in audit log | A2 | Milestone sink is private to the dispatcher per build; hooks receive sink references via opaque trait, not the sink itself | Hook traits don't carry milestone-sink params | Low |
@@ -87,7 +91,7 @@ Ranked by blast radius of compromise:
 | R1 | Hook fires but no `HookDispatched` is recorded | A1 | Dispatcher emits `HookDispatched` *before* invoking the hook body | L4 pairing-invariant matrix test: every dispatch outcome yields ≥1 `HookDispatched` | Low |
 | R2 | Hook decision recorded but actual outcome differs | A1 | `HookDecisionEmitted` summary derived from the same `HookDecision` that the dispatcher acts on | Same matrix test pairs Dispatched with exactly one terminator | Low |
 | R3 | Hook panic silently drops audit | A1 | `catch_unwind` produces a `HookFailed` milestone before returning; failure_policy still emits | `dispatch::tests::panic_emits_hook_failed`; observer panic test in `hooks_integration.rs` | Low |
-| R4 | Operator claims "hook never fired" but it did | All | All hook dispatch projects into `RuntimeEvent::Hook*` (durable); content-addressed `HookId` ties event to exact hook version | L3 schema snapshots prevent silent field drift; `HookId` derivation is pinned | Low |
+| R4 | Operator claims "hook never fired" but it did | All | All hook dispatch projects into `RuntimeEvent::Hook*` (durable); identity-derived `HookId` correlates the declared version, not executable body integrity | L3 schema snapshots prevent silent field drift; `HookId` derivation is pinned | Low |
 | R5 | Schema drift breaks audit log replay | A5 | L3 frozen-JSON snapshot tests for every milestone variant + RuntimeEvent variant | `run_profile::tests::milestone_l3_snapshots` | Low |
 
 ### I — Information disclosure
