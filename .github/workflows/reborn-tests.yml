@@ -246,7 +246,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -272,7 +271,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
         with:
-          workspaces: tests/monty_control
+          workspaces: |
+            . -> target
+            tests/monty_control -> target
           key: monty-control-${{ matrix.os }}
       - name: Build the actual isolated workers
         run: cargo build --manifest-path tests/monty_control/Cargo.toml --locked --bins
@@ -289,6 +290,47 @@ jobs:
         run: |
           cargo build -p brassclaw_monty_host --bin monty_worker --locked
           cargo test -p brassclaw_engine --locked --features skills-db --test retained_instruction --test retained_inputs --test retained_tools -- --test-threads=1 --nocapture
+      - name: Test stable Tool identities through the real kernel
+        run: |
+          cargo test -p brassclaw_authorization --locked --lib stable_tool_policy::tests::
+          cargo test -p brassclaw_host_runtime --locked --features test-support --test first_party_builtin_tools retained_builtin_handle_still_obeys_each_live_instance_policy_revision
+      - name: Check retained IBS consumers
+        run: cargo clippy -p brassclaw_engine --locked --features skills-db --all-targets -- -D warnings
+
+  monty-composition-gate:
+    name: Native Monty Composition (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Install the native PostgreSQL runtime ABI
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxml2
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: "1.96.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: . -> target
+          key: monty-composition-${{ matrix.os }}
+      - name: Build the actual native worker
+        run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
       - name: Test actual native PostgreSQL intent selection and choice
         run: cargo test -p brassclaw_reborn_composition --locked --features skills-db --test intent_step_link -- --test-threads=1 --nocapture
       - name: Test retained execution and Q1 through the actual Composition owners
@@ -298,12 +340,6 @@ jobs:
       - name: Test model-host compatibility through the actual Composition owners
         run: |
           cargo test -p brassclaw_reborn_composition --locked --features skills-db,test-support --lib model_host_compatibility:: -- --test-threads=1 --nocapture
-      - name: Test stable Tool identities through the real kernel
-        run: |
-          cargo test -p brassclaw_authorization --locked --lib stable_tool_policy::tests::
-          cargo test -p brassclaw_host_runtime --locked --features test-support --test first_party_builtin_tools retained_builtin_handle_still_obeys_each_live_instance_policy_revision
-      - name: Check retained IBS consumers
-        run: cargo clippy -p brassclaw_engine --locked --features skills-db --all-targets -- -D warnings
 
   changes:
     name: Detect Reborn test scope
@@ -828,6 +864,7 @@ jobs:
       - native-memory-gate
       - monty-upgrade-gate
       - monty-control-gate
+      - monty-composition-gate
       - boundary-tests
       - package-matrix
       - matrix-config
@@ -887,6 +924,7 @@ jobs:
           require_success "native-memory-gate" "${{ needs.native-memory-gate.result }}"
           require_success "monty-upgrade-gate" "${{ needs.monty-upgrade-gate.result }}"
           require_success "monty-control-gate" "${{ needs.monty-control-gate.result }}"
+          require_success "monty-composition-gate" "${{ needs.monty-composition-gate.result }}"
           require_success "boundary-tests" "${{ needs.boundary-tests.result }}"
           require_success "package-matrix" "${{ needs.package-matrix.result }}"
           require_success "crate-tests" "${{ needs.crate-tests.result }}"

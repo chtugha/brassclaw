@@ -1,8 +1,33 @@
 # B1 integration prerequisite: partition the timed-out native CI gate
 
-Status: investigated, implementation pending, 2026-11-29. Finish the current
-private-preparation acceptance before changing its source inputs. This is an
+Status: implemented and locally checked, hosted acceptance pending, 2026-11-29.
+The preceding private-preparation package was accepted at `5f008b25b` before
+changing the workflow. This is an
 existing CI execution-owner repair, not another product validator or build system.
+
+## Implementation checkpoint
+
+The existing workflow now separates `monty-composition-gate` from
+`monty-control-gate`, preserves every original test/lint command and supplies an
+actual worker on each runner. Each job caches its actual targets with a distinct
+workload key. The applicable `Tests (Reborn)` rollup requires both jobs; required
+check names and protection settings are unchanged. The explicit old workload
+timeout is removed, without replacing individual test/protocol deadlines.
+
+Local checks passed: Actionlint, the existing CI scope-classification regressions,
+`git diff --check`, and a mechanical comparison against the original workflow.
+The comparison checked command ownership, unchanged selectors/configuration,
+worker prerequisites and cache scopes. Executing the actual rollup shell body
+with substituted event results confirmed success for both successful jobs,
+failure for applicable failed/cancelled/skipped Composition, and the existing
+docs-only/no-Reborn-scope skip behavior. The one-off audit script is
+`/private/tmp/brassclaw-ci-partition-review-20261129.py`; it makes no network,
+database or Cargo calls.
+
+Step 7 remains open: the changed hosted workflow has not yet run. Do not label
+this checkpoint complete hosted acceptance or repeat product effects merely for
+the YAML edit. Continue the dependency-health repair before submitting the
+connected candidate through the ordinary required-check path.
 
 ## Observed cause
 
