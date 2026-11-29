@@ -41,7 +41,7 @@ subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
-url = "2"
+url = "2.5.9"
 urlencoding = "2"
 # `uuid` is consumed by `InMemorySessionStore` (session.rs) and the
 # library's internal tests under `#[cfg(test)]`. The earlier attempt

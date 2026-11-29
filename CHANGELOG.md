@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **URL origin security and native CI separation — 2026-11-29**: Require
+  patched URL parsing and update the selected application/control/upgrade
+  lockfiles with its required form encoder. Reject blob-wrapped OAuth discovery
+  resources and endpoints before comparing origins, preserving existing HTTP
+  caller policy. Split native Composition acceptance from the control-harness
+  CI job, retaining every selector, actual workers and both required rollup
+  results. Local acceptance and hosted results are tracked separately; the
+  temporal dependency migration and full Bob implementation remain open.
+
 - **B1 private-preparation custody — 2026-11-29**: Use the existing transaction
   connection guard for original admission reservations and private catalogue
   reads. Cancelled or unacknowledged exchanges discard their connection while

@@ -96,6 +96,9 @@ pub(super) fn authorization_server_metadata_url(
     resource: &str,
 ) -> Result<String, AuthProductError> {
     let resource = url::Url::parse(resource).map_err(|_| AuthProductError::BackendUnavailable)?;
+    if resource.scheme() != "https" {
+        return Err(AuthProductError::BackendUnavailable);
+    }
     authorization_server_metadata_url_from_issuer(resource.origin().ascii_serialization().as_str())
 }
 
@@ -137,7 +140,12 @@ pub(super) fn validate_endpoint_origin(
     let endpoint = url::Url::parse(endpoint).map_err(|_| AuthProductError::BackendUnavailable)?;
     let expected =
         url::Url::parse(expected_origin_url).map_err(|_| AuthProductError::BackendUnavailable)?;
-    if endpoint.origin() != expected.origin() {
+    // Origin equivalence alone also admits blob: wrappers. OAuth endpoints
+    // must themselves be HTTP URLs; the caller retains its TLS/loopback policy.
+    if !matches!(endpoint.scheme(), "http" | "https")
+        || !matches!(expected.scheme(), "http" | "https")
+        || endpoint.origin() != expected.origin()
+    {
         return Err(AuthProductError::BackendUnavailable);
     }
     Ok(())
@@ -307,5 +315,37 @@ mod tests {
             validate_callback_origin("https://app.example?x=1"),
             Err(AuthProductError::BackendUnavailable)
         ));
+    }
+
+    #[test]
+    fn dcr_origins_reject_blob_wrappers_without_recursing() {
+        let issuer = "https://oauth.example.com";
+        let nested = format!("{}{}", "blob:".repeat(10_000), issuer);
+        // This is the upstream stack-overflow reproducer, not a URL-size cap.
+        // Exercise the dependency directly as well as both production helpers.
+        assert!(!url::Url::parse(&nested).unwrap().origin().is_tuple());
+        for invalid in [format!("blob:{issuer}"), nested] {
+            assert!(matches!(
+                authorization_server_metadata_url(&invalid),
+                Err(AuthProductError::BackendUnavailable)
+            ));
+            for (endpoint, expected) in [
+                (invalid.as_str(), issuer),
+                (issuer, invalid.as_str()),
+                (invalid.as_str(), invalid.as_str()),
+            ] {
+                assert!(matches!(
+                    validate_endpoint_origin(endpoint, expected),
+                    Err(AuthProductError::BackendUnavailable)
+                ));
+            }
+        }
+        assert_eq!(
+            authorization_server_metadata_url(issuer).unwrap(),
+            "https://oauth.example.com/.well-known/oauth-authorization-server"
+        );
+        validate_endpoint_origin("http://127.0.0.1:3000/token", "http://127.0.0.1:3000").unwrap();
+        assert!(validate_endpoint_origin("https://oauth.example.com:444/token", issuer).is_err());
+        assert!(validate_endpoint_origin("http://oauth.example.com/token", issuer).is_err());
     }
 }

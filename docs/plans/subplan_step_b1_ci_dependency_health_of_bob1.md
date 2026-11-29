@@ -1,10 +1,75 @@
 # B1 integration prerequisite: resolve dependency-health failures
 
-Status: source investigation, 2026-11-29. Required before claiming green CI or
-completing Bob. Finish the already frozen private-preparation acceptance first;
-do not change its Cargo inputs during compilation/testing. Then execute this
-subplan serially before resuming the ordinary Bob sequence. This is real migration
+Status: URL repair locally accepted; temporal migration open, 2026-11-29.
+Required before claiming green CI or completing Bob. Private-preparation acceptance
+and the local CI partition repair preceded this package. Execute the remaining
+steps serially before resuming the ordinary Bob sequence. This is real migration
 work, not an advisory ignore, renamed dependency or alternative approval owner.
+
+## Accepted URL checkpoint
+
+All thirteen first-party direct URL requirements now require `2.5.9` or a
+compatible successor. The application, isolated control and upstream-upgrade
+lockfiles contain URL `2.5.9` plus its necessary `form_urlencoded 1.2.3` dependency.
+No other package entries changed. Cargo initially also reselected unrelated
+Windows/getrandom dependency edges; the update audit stopped, retained that
+result, and the continuation preserved those original entries. Locked offline
+metadata succeeds for each selected manifest. The source comparison workspaces
+keep their actual upstream interpreter pins.
+
+`oauth_dcr_protocol` rejects non-HTTPS discovery resources before origin lookup
+and requires actual HTTP(S) endpoint URLs before comparing origins. This rejects
+single blob wrappers as well as nested ones; existing caller TLS/loopback policy
+still applies. Six actual DCR protocol cases pass, including the upstream nested
+blob crash reproducer. The actual worker and full-feature Composition test program
+build, and affected Reborn/Composition/PG all-target strict Clippy passes.
+See [the exact acceptance](../validation/2026-11-29-url-origin-security.md).
+
+`crates/brassclaw_monty_host/Cargo.lock` is a historical member-local file, not
+the selected lockfile: that package belongs to the root workspace. It has not
+been silently rewritten as a standalone workspace or counted as an independently
+accepted build. Its old snapshot is not authority for a new invocation; ordinary
+root/member builds use the corrected root lockfile. Preserve this distinction
+when completing the remaining obsolete-lockfile inventory.
+
+The complete dependency-health check remains open for Chrono/Chrono-TZ. Patched
+URL versions and passing targeted tests do not establish green `cargo deny`.
+
+## Additional verified temporal boundaries
+
+Crates.io release checksums were verified before inspecting the actual sources
+of Croner `5.0.1`, Jiff `1.0.3`, tzdb `0.7.3` and tz-rs `0.7.3`. The retained
+inspection is `/private/tmp/brassclaw-temporal-source-review-20261129/`.
+
+- Croner really supports required seconds/year fields and exposes the five-method
+  `CronDateTime` adapter, allowing a maintained time backend without enabling its
+  default Chrono feature. Its default DOM/DOW and weekday semantics differ from
+  today's parser. The current `cron 0.13` uses AND and Sunday=1; wildcard years
+  range from 1970 through 2100. Croner defaults must not silently reinterpret a
+  retained expression. Establish the exact old grammar/profile and successor
+  interpretation, including optional year and exhausted schedules, before switching.
+- `time 0.3.55` exposes `PlainDateTime`, `SignedDuration`, `OffsetDateTime` and
+  `UtcDateTime`. Use the current names. Its old aliases are not yet deprecated;
+  the selected PostgreSQL adapter still uses them. `postgres-types 0.2.14` has
+  `with-time-0_3`, but its Jiff features cover 0.1/0.2, not Jiff 1.0. Do not infer
+  adapter compatibility from a library name alone.
+- The existing canonical host Timestamp serializes AutoSi fractions (0/3/6/9
+  digits), UTC `Z`, signed extended years and real leap-second fields. Its serde
+  reader normalizes nonzero offsets to UTC. Jiff and time ordinary parsers do
+  not preserve leap seconds; time constrains them to the preceding nanosecond.
+  A drop-in ordinary serializer/parser would corrupt valid historical wire
+  values. Capture actual golden contracts first; complete any strictly necessary
+  legacy wire adapter at the existing Timestamp owner, without constructing a
+  general Chrono-emulation facade. SQL and native calendar/clock consumers must
+  use the connected maintained representation and existing persistence owner.
+- Source inspection also found that `builtin.time` formats an untrusted format
+  through `Display::to_string`, which can panic on an invalid directive. The
+  temporal package must return its existing typed InvalidInput outcome instead.
+  Add a real first-party dispatch regression for UTC and named-zone formatting;
+  do not hide the panic with `catch_unwind`, a fabricated result or a new Tool.
+
+These are implementation prerequisites and findings, not a completed temporal
+replacement or evidence that any successor worker/dump is compatible.
 
 ## Verified trigger and scope
 

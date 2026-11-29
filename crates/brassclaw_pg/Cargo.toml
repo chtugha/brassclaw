@@ -23,7 +23,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
 tracing = "0.1"
 tokio-util = { version = "0.7", features = ["rt"], optional = true }
-url = { version = "2", optional = true }
+url = { version = "2.5.9", optional = true }
 
 [features]
 # Heavy integration tests that require a live Postgres; run with:
