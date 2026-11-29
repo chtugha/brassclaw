@@ -4,6 +4,16 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-29 — reusable Catalogue structure check accepted
+
+The canonical checking block reuses the retained-subject reader, checks actual
+catalogue field/group/child structure, preserves audit data/Recipe names and
+rejects executable declarations. Genuine original subjects, actual retained
+inspection/native evaluation and affected strict lint pass. See
+[the scoped receipt](validation/2026-11-29-catalogue-structure-check.md).
+Whole-class reference/workflow semantics, qualified graph/proof consumption,
+phase execution/verdict and human approval remain open. No new route is activated.
+
 ## 2026-11-29 — complete scoped Catalogue store readers accepted
 
 The existing administrative/deliverable list methods no longer silently stop at

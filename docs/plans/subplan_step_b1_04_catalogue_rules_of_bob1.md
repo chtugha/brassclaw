@@ -2,7 +2,11 @@
 
 Status: reader steps 1–2 accepted with real native PG and strict lint, 2026-11-29.
 See [the reader receipt](../validation/2026-11-29-catalogue-reader-completeness.md).
-Steps 3–6 remain open. Existing owners are
+The reusable structure block and a bounded retained/native matrix from steps
+3–4 are also accepted; see [the component receipt](../validation/2026-11-29-catalogue-structure-check.md).
+Complete canonical-constructor uptake/acceptance, whole-class workflow/reference
+semantics, qualified graph consumption and the consumer/dead-code audit in
+steps 4–6 remain open. Existing owners are
 `validator_components`, the immutable review subject and
 `PgExtensionCatalogueStore`; this introduces no catalogue, approval service,
 intent-registration path or workflow loop. B1-04/full Q1 remains open.
@@ -41,7 +45,10 @@ These are actual reader defects, independently of missing full-Q1 activation.
    group conventions, preserving opaque audit metadata. Require coherent exact
    child references without treating membership as dependency approval. Return
    the existing strict rule result with a fixed owning rule ID. Semantic agreement
-   stays human review; this block grants neither full Q1 nor activation.
+   stays human review; this block grants neither full Q1 nor activation. The
+   accepted block preserves Recipe names as documentation. Complete supported
+   name/workflow-reference semantics still belong to the full graph in step 5;
+   this one rule must never stand in for them.
 4. Reuse one canonical draft in the real retained inspector and native Monty
    tests. Check actual valid constructors, empty/nonempty groups, Unicode/source-
    like prose, malformed/null/duplicate/foreign identities and fields, executable

@@ -5,6 +5,10 @@ use crate::global_bootstrap_components::UsageComponentIds;
 use serde_json::json;
 use uuid::Uuid;
 
+#[path = "validator_catalogue_structure.rs"]
+mod catalogue_structure;
+pub use catalogue_structure::{CATALOGUE_STRUCTURE_SOURCE, catalogue_structure_draft};
+
 #[path = "validator_coverage_contract.rs"]
 mod coverage;
 pub use coverage::{

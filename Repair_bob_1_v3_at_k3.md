@@ -266,6 +266,14 @@ the class-specific checking graph and full Q1 remain open. Continue
 [the catalogue subplan](docs/plans/subplan_step_b1_04_catalogue_rules_of_bob1.md)
 and reuse [its scoped receipt](docs/validation/2026-11-29-catalogue-reader-completeness.md).
 
+**Class-23 structure block — 2026-11-29:** a reusable private PythonCode check
+now consumes genuine retained catalogue subjects, preserves both current group
+forms and audit data, verifies child-context identity and rejects executable
+declarations. Actual retained inspection/native execution and affected strict
+lint pass; see [the component receipt](docs/validation/2026-11-29-catalogue-structure-check.md).
+This is one actual checking block, not whole-class workflow/semantic coverage,
+a qualified required-rule graph, full-Q1 phase execution or general approval.
+
 Build the required-rule manifest in the existing validator owner; bind its
 revision/checksum to the selected validator graph. A candidate may supply data,
 never its required rule list, passing expectations or empty behavior matrix.

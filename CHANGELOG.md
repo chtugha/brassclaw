@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Reusable Catalogue metadata check — 2026-11-29**: Add one typed private
+  PythonCode check for class-23 text, group and exact child-reference structure,
+  reusing the existing retained-subject helper. Preserve documented group forms
+  and audit metadata, and reject executable declarations. This checking block
+  does not activate a class-23 route or grant full Q1, human Q2 or approval.
+
 - **ExtensionCatalogue reader completeness — 2026-11-29**: Remove the silent
   1,000-row cutoff from scoped catalogue lists. Deliverable lists now apply their
   documented exclusion of private validator components; administrative lists
