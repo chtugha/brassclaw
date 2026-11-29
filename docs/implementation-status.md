@@ -4,6 +4,30 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-28 — bounded B1 joint-source prerequisite accepted
+
+The operator released the credit pause. The intervening Main audit compiled the
+B1 checkpoint, repaired its missing canonical `skill-call-targets` dependency,
+and passed scoped installation/closure checks and library strict lint. See
+[the actual compiled receipt](validation/2026-11-26-markdown-audit-compiled-acceptance.md).
+This corrects the historical never-compiled status. The resumed source prerequisite
+now also has actual independent development qualification and native acceptance;
+authored full Q1/behavior/Q2 and Bob completion remain open.
+
+The [B1-02 subplan](plans/subplan_step_b1_02_joint_source_of_bob1.md#released-pause-source-reconciliation-and-remaining-acceptance)
+records the baseline audit and subsequent accepted correction. The final r6
+artifact passes the joint original/proof/profile matrix, real size-one-pool
+ACK-loss/cancellation/restoration cases, explicit package qualification and three
+contract/reference checks. All-target strict lint passes for Reborn and Composition
+with `postgres,skills-db`. The earlier corrected hybrid coverage and historical/
+integrity receipts retain their stated unchanged-logic scopes; they are not relabeled
+as r6 executions. A real worker wait cycle is fixed by polling active executions
+while retaining the original lease-recovery future. See
+[the exact source/artifact audit](validation/b1-resume-source-audit.md).
+The component guides and Bob plans now route ordinary user-query failures through
+the mandated acknowledged repair-queue handoff; the actual B3 routing cutover is
+still required. No private validator is sent through a fabricated chat/Tier-2 path.
+
 ## 2026-11-16 — Native executable start and package CI runner
 
 One private Monty start boundary waits only on pre-exec executable-write

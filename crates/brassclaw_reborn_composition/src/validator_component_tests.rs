@@ -590,8 +590,11 @@ async fn retained_validator_coverage_requires_private_exact_steps_and_pinned_rul
         revision: 1,
         max_vm_bytes: 512 * 1024 * 1024,
     });
-    boot.bounds.values.max_value_nodes = 1_048_576;
-    boot.bounds.values.max_value_bytes = 16 * 1024 * 1024;
+    boot.bounds.values.max_value_nodes = 2 * 1_048_576;
+    // The receipt retains three complete diagnostic lists: 19,800,196 bytes
+    // as compact input JSON and 20,700,246 bytes as its encoded result text.
+    // Its escaped wire string remains below the separate 32-MiB frame bound.
+    boot.bounds.values.max_value_bytes = 32 * 1024 * 1024;
     let admitted_bounds = boot.bounds.values;
     let mut transport_limits = observation_runtime::limits();
     transport_limits.hard_memory_bytes = 1024 * 1024 * 1024;
@@ -725,7 +728,10 @@ async fn retained_validator_coverage_requires_private_exact_steps_and_pinned_rul
     .unwrap();
     let mut large_results: BTreeMap<String, Value> = BTreeMap::new();
     let mut later_bounds = admitted_bounds;
-    later_bounds.max_value_nodes = 600_000;
+    // Reduce the accepted policy while still admitting the complete receipt
+    // input: rule, collection and aggregation each retain 300,000 diagnostics.
+    // The smaller historical default still cannot admit one such rule result.
+    later_bounds.max_value_nodes = admitted_bounds.max_value_nodes / 2;
     for step in ["0:1", "0:2", "0:3", "0:4"] {
         if step == "0:2" {
             let updated = observation_exchange(
@@ -766,7 +772,7 @@ async fn retained_validator_coverage_requires_private_exact_steps_and_pinned_rul
         let value = large_execution
             .run_step(&transport, step, &inputs, None)
             .await
-            .unwrap();
+            .unwrap_or_else(|error| panic!("large diagnostic step {step} failed: {error:?}"));
         large_results.insert(step.to_owned(), value);
     }
     assert!(large_execution.is_complete());
@@ -1231,20 +1237,26 @@ async fn retained_validator_coverage_requires_private_exact_steps_and_pinned_rul
             json!(format!("{:x}", Sha256::digest(inner.as_bytes())));
     }
     bad["validator_selection_bytes"] = json!(inner);
-    selection::retain_in_transaction(&tx, &bad.to_string(), REVISION_LIMITS)
-        .await
-        .unwrap();
-    let bad_saved =
+    // The shared selection owner now verifies the retained compiler order
+    // before persistence as well as on readback. No corrupt preparation seal
+    // can be manufactured merely to exercise the later restoration boundary.
+    assert!(matches!(
+        selection::retain_in_transaction(&tx, &bad.to_string(), REVISION_LIMITS).await,
+        Err(SubmissionStoreError::Invalid)
+    ));
+    assert!(
         selection::read_preparation_in_transaction(&tx, bad_subject_id, REVISION_LIMITS)
             .await
             .unwrap()
-            .unwrap();
-    assert!(RetainedValidatorCoverage::restore_preparation(&bad_saved).is_err());
+            .is_none()
+    );
     tx.commit().await.unwrap();
-    assert!(matches!(
-        crate::pg_review_submission::get(&rig.pool, &bad_subject_id.to_string()).await,
-        Err(brassclaw_product_workflow::RecipeStoreError::Invalid(_))
-    ));
+    let unprepared = crate::pg_review_submission::get(&rig.pool, &bad_subject_id.to_string())
+        .await
+        .unwrap();
+    assert!(unprepared.review_selection_bytes.is_none());
+    assert_eq!(unprepared.receipt.review_status, "unreviewed");
+    assert!(!unprepared.receipt.catalogue_activated);
 }
 
 #[tokio::test]

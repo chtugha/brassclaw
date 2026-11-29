@@ -673,8 +673,14 @@ case merely because its environment is unavailable.
 
 For dispatch, retry, cancellation, continuation or recovery changes, apply
 skills.md's exact failure contract and tools.md's durable effect/recovery contract.
-Only genuine No-Match enters Tier 2; matching/composition errors and begun Recipe
-failures remain distinct. Preserve invocation counts, original deduplication keys
+Only genuine No-Match enters Tier 2 initially. Active-selection failures,
+ambiguity, matching/DB/composition errors and begun Recipe failures remain
+distinct and must receive a successful repair-queue acknowledgement before their
+associated user query is declared No-Match and handed to Tier 2. Reconcile an
+unknown acknowledgement against the original handoff; do not manufacture
+success or a user query for private work. Follow
+[the component handoff contract](../recipe.md#repair-queue-handoff-for-ordinary-user-queries-operator-override).
+Preserve invocation counts, original deduplication keys
 and arguments, pinned selections and confirmed/unresolved effect status across
 waits, reclaim and recovery. Required dispatch intent/count persistence precedes
 effects. A timeout or missing completion record does not prove no effect occurred.

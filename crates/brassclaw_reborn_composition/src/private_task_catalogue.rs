@@ -880,8 +880,16 @@ impl InstalledMontyCatalogue {
         host: Arc<MontyTaskHost>,
         admission: Arc<PgMontyAdmission>,
     ) -> Result<crate::global_task_factory::CapturedPrivateRecipe, AgentLoopDriverError> {
+        macro_rules! preparation_phase {
+            ($phase:literal) => {
+                #[cfg(test)]
+                admission.test_note_private_preparation($phase);
+            };
+        }
         let claim = host.private_claim().ok_or_else(failed)?;
+        preparation_phase!("original_connection_acquire_started");
         let mut client = self.pool.get().await.map_err(|_| failed())?;
+        preparation_phase!("original_begin_started");
         let tx = client
             .build_transaction()
             .isolation_level(IsolationLevel::RepeatableRead)
@@ -889,6 +897,7 @@ impl InstalledMontyCatalogue {
             .start()
             .await
             .map_err(|_| failed())?;
+        preparation_phase!("original_definition_query_started");
         let row = tx
             .query_opt(
                 "SELECT definition_bytes,checksum FROM brassclaw_monty_private_preparations
@@ -903,6 +912,7 @@ impl InstalledMontyCatalogue {
         if expected != claim.definition_checksum() {
             return Err(failed());
         }
+        preparation_phase!("original_root_verification_started");
         let captured = Arc::new(
             PrivateWorkDefinition::restore(
                 &tx,
@@ -914,6 +924,7 @@ impl InstalledMontyCatalogue {
             .await
             .map_err(|_| failed())?,
         );
+        preparation_phase!("original_root_verification_acknowledged");
         if captured.worker_checksum() != self.worker_image.checksum() {
             return Err(failed());
         }
@@ -1073,6 +1084,7 @@ impl InstalledMontyCatalogue {
                 else {
                     return Err(failed());
                 };
+                preparation_phase!("original_validator_subject_read_started");
                 let subject = PgReviewSubmissionStore::read_validator_subject_in_transaction(
                     &tx,
                     *submission_id,
@@ -1081,6 +1093,7 @@ impl InstalledMontyCatalogue {
                 .await
                 .map_err(|_| failed())?
                 .ok_or_else(failed)?;
+                preparation_phase!("original_validator_selection_read_started");
                 let selection = selection::read_preparation_in_transaction(
                     &tx,
                     *submission_id,
@@ -1094,12 +1107,15 @@ impl InstalledMontyCatalogue {
                 {
                     return Err(failed());
                 }
+                preparation_phase!("original_source_qualification_started");
                 self.require_source_selection(&tx, &selection)
                     .await
                     .map_err(|_| failed())?;
+                preparation_phase!("original_source_qualification_acknowledged");
                 let source_profile = selection.source_qualification().is_some();
                 tx.commit().await.map_err(|_| failed())?;
                 drop(client);
+                preparation_phase!("original_native_restore_started");
                 let capture_checksum = hex::encode(capture_checksum);
                 let prepared =
                     crate::pg_review_admission_source::PreparedValidatorReview::restore_original(
@@ -1112,6 +1128,7 @@ impl InstalledMontyCatalogue {
                     )
                     .await
                     .map_err(|_| failed())?;
+                preparation_phase!("original_native_restore_acknowledged");
                 if decode_checksum(prepared.input_capture().validator_checksum())
                     .map_err(|_| failed())?
                     != captured.workflow_checksum()

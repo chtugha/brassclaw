@@ -4,6 +4,9 @@ use super::super::fixtures::{FixtureStep, Suite};
 use super::*;
 use brassclaw_monty_host::utility::{self, UtilityOutput, UtilityRequest};
 
+#[path = "bootstrap_function_checker_cases.rs"]
+mod function_boundaries;
+
 pub(super) fn rule_contract() -> Value {
     json!({"type":"object","checks":[],"allow_extra_fields":false,"fields":{
         "rule_id":{"type":"string","required":true,"checks":[]},
@@ -1119,10 +1122,18 @@ pub(super) async fn function_specs(base: &SessionInput) -> Result<Vec<Spec>, Reb
     let mut targets = Vec::new();
     let mut native_inputs = Vec::new();
     let mut receipts = Vec::new();
+    let mut boundaries_added = false;
     for fixture in function_source_cases()? {
         let subject = fixture.subject_data()?;
         let (facts, original) = inventory(base, &subject).await?;
         native_inputs.push(original);
+        if !boundaries_added && fixture.primary_class == 1 && fixture.name.ends_with("-valid") {
+            let (interface_boundaries, target_boundaries) =
+                function_boundaries::cases(&subject, &facts, &profile)?;
+            interface.extend(interface_boundaries);
+            targets.extend(target_boundaries);
+            boundaries_added = true;
+        }
         interface.push(case(
             &fixture.name,
             sources_input(&subject),
@@ -1167,6 +1178,11 @@ pub(super) async fn function_specs(base: &SessionInput) -> Result<Vec<Spec>, Reb
             "0:4":input["definitions"],"0:5":input["contracts"],"0:6":input["graph"],"0:7":input["interface"],"0:8":input["targets"],
             "0:9":input["checks"],"0:10":input["aggregation"]}});
         receipts.push(case(&fixture.name, input, expected));
+    }
+    if !boundaries_added {
+        return Err(invalid(
+            "complete function checker boundary fixtures required",
+        ));
     }
     let required = brassclaw_skills::validator_components::FUNCTION_SOURCE_RULE_IDS;
     let mut input = serde_json::Map::new();

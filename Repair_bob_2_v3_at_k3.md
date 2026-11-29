@@ -420,7 +420,11 @@ be consumed by the ordinary native/global path without a human action or bypass.
    actual runner support, model-input contract and workflow approval.
 3. Keep draft and unapproved revisions outside matching. If an active graph is
    corrupt or unsupported, report the repairable error; never hide it, select an
-   older graph silently or reinterpret the failure as No-Match/Tier 2.
+   older graph silently or directly reinterpret the failure as No-Match/Tier 2.
+   For an associated ordinary user query, consume B3's shared handoff under the
+   forced repair-queue rule in AGENTS.md: acknowledge durable repair custody
+   first, then reclassify the query. Preserve the original failed selection,
+   claims and confirmed/unresolved effects; passive selection is no queue ACK.
 4. For A compatible successors, use B1's own-function approval and implement the
    missing directed contract checks in the existing publication/binding owners;
    do not assume those readers already exist. Preserve contracts needed
@@ -619,8 +623,10 @@ design for a previous graph is not silently used to cover a changed graph.
 4. New admissions require a valid complete active graph. If a published graph
    depends on invalid evidence, report the exact affected readiness/workflow
    failure and arrange a checked successor activation. Never silently unpublish,
-   downgrade, blanket-grandfather, fall through to Tier 2 or assert approval
+   downgrade, blanket-grandfather, fall directly through to Tier 2 or assert approval
    because it previously ran.
+   An associated user query follows the same acknowledged repair-queue handoff
+   above; missing or uncertain acknowledgement never authorizes reclassification.
 5. An already selected invalid/unverifiable graph receives explicit retained
    failure/quarantine handling through its existing custody owner before new
    effects. Preserve prior effects, receipts, unresolved outcomes and original
@@ -723,11 +729,12 @@ log-inspection workflow for actual pure reuse. Their meaning follows
 bounded preview must not claim whole-file coverage.
 
 Review the full connected diff before a consolidated affected-package build.
-Follow the development policy's two-package-chat/supervisor workflow. Package
-chats use the shared serialized, activated Modal builder; the supervisor alone
-runs native Cargo and tests in the inherited canonical target, with long jobs
-detached in Screen. Native and Modal builds may run concurrently, each preserving
-its own captured inputs. Reuse unchanged accepted evidence and compiled artifacts.
+Follow the development policy's current single-agent workflow. Root implements,
+reviews, validates and integrates; package-chat delegation remains stopped.
+Native Cargo and tests use the inherited canonical target. Long checks run through
+the absolute Screen starter. Applicable activated Modal images may run independent
+immutable jobs concurrently, each with its own captured inputs and isolated remote
+target. Reuse unchanged accepted evidence and compiled artifacts.
 No inline target assignment or explicit shell wrapper, routine `cargo clean`,
 second local target or simultaneous Cargo within one build environment.
 Capture source/patch hashes, exact flags, worker/artifact/migration/settings

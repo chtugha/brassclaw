@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **B1 joint-source prerequisite — 2026-11-28**: Qualify the actual checker
+  exports against interface/call-target boundary cases and reject altered
+  original proof/profile pins. Inspect a complete retained fixture variant rather
+  than assuming the first variant includes its receipt encoder. Repair a worker
+  deadlock that stopped active tasks while lease recovery awaited their pooled
+  connection. Preserve complete large-receipt diagnostics and reject malformed
+  selections before storage. Native source/ACK-loss/cancellation/restoration and
+  independent package qualification pass; affected all-target Clippy is clean.
+  Align component/plan guidance with the acknowledged repair-queue handoff.
+  Full Q1/behavior/Q2 and runtime repair routing remain open. See
+  [the resume audit](docs/validation/b1-resume-source-audit.md).
+
 - **190 Markdown audit dispositions — 2026-11-26**: Apply the remaining
   documentation/instruction/prompt corrections serially, with source-backed
   errata for historical plans and preserved frozen originals. Correct concrete

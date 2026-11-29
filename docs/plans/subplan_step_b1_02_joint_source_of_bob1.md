@@ -1,13 +1,15 @@
 # B1-02 — connect original joint function source review
 
-Status: connected source implementation on `d987f081169bb500740c6d90165797a4826d9efb`;
-not successfully compiled or accepted. No completion/activation claim.
+Status: bounded joint-source prerequisite accepted on 2026-11-28. The final r6
+artifact passes the native joint matrix, ACK/cancellation/restoration cases and
+independent package qualification, with all-target strict lint. See the resume
+record below. This is neither complete B1 nor authored approval/activation.
 One implementation agent; independent immutable validation jobs may overlap.
 This implements B1's existing subject/checking owner, not the held Capture2,
 structured-flow, History or v3.51 packages. No new VM, scheduler, public match,
 MCP command, Rust workflow loop or approval service is introduced.
 
-## Verified starting boundaries
+## Historical verified starting boundaries
 
 - `review_submission_store` already retains single subjects `/1`–`/2`, joint
   subjects `/3` and original-preparation subjects `/4`. Partner role, physical
@@ -149,10 +151,65 @@ check worker/case/fixture package identity and startup cost, and update the
 existing scope/status/changelog records with actual outcomes. All full-Q1,
 behavioral, semantic, own-approval and human-Q2 gates remain open under B1.
 
-## Explicit pause
+## Historical explicit pause
 
 User paused all work on 2026-11-16 for credit preservation. Both remaining Modal
 Apps and Screens are stopped. See [the pause handoff](../validation/2026-11-16-b1-joint-source-paused.md). No successful acceptance of the new B1 source is claimed. Resume only on explicit release.
 
-The user subsequently authorized publishing the current unvalidated checkpoint
-with a changelog update and no additional checks. Implementation remains paused.
+The user subsequently authorized publishing that unvalidated checkpoint with a
+changelog update and no additional checks. Implementation remained paused at
+that historical checkpoint; the release below supersedes that pause.
+
+## Released pause: source reconciliation and remaining acceptance
+
+The operator has explicitly released that pause. Main `89039da60` contains the
+checkpoint from `3d932d9d6`, followed by documentation reconciliation and two
+relevant source additions: the existing canonical `skill-call-targets` checker
+is included in `validator_check_drafts`, and a regression checks the transitive
+checker prerequisites of all four function workflows. No full-Q1 producer,
+authored approval writer or publication cutover was completed in between.
+
+The [compiled Markdown audit](../validation/2026-11-26-markdown-audit-compiled-acceptance.md)
+compiled this connected source with `skills-db`, passed library strict lint and
+63 selected cases, including canonical closure and ordinary installation. That
+evidence supersedes the historical assertion that the checkpoint had never
+compiled. It does not cover the joint authored matrix or explicit development
+qualification. Its production/test/embedded inputs matched the resumed baseline
+before the edits below; the retained artifact is not evidence for changed bytes.
+
+Additional baseline-artifact execution is retained at
+`target/validation/b1-resume-unit-20261127-r1/result.json`:
+
+- `joint_source_workflows_prepare_actual_typed_edges_for_every_primary_class`
+  passes (one actual case, none ignored).
+- `retained_validator_coverage_requires_private_exact_steps_and_pinned_rules`
+  fails at its large receipt input: its changed policy admits 600,000 value
+  nodes but the rule/collection/aggregate carry three copies of 300,000
+  diagnostics. Production correctly rejects this input. The fixture now
+  retains a genuine live reduction while allowing the complete receipt; this
+  correction is not yet compiled or accepted. This is a hybrid Monty/PG test,
+  not a native-free unit check.
+
+Current source additions extend the same qualification owner with independent
+interface/call-target boundary cases, and the original native joint-review case
+with altered proof/package/worker pins and invalid historical/profile/label
+counterexamples. They require exact boundary errors and absence of private work,
+not merely an arbitrary error. Qualification claims bind the added fixture source
+bytes. No authored approval, startup requalification or new service is enabled.
+
+Those acceptance gates are now exercised, with original failures preserved.
+The final r6 artifact passes eight registered cases: the joint native matrix,
+three custody cases, explicit package qualification and three contract/reference
+checks. The corrected hybrid coverage plus unchanged historical/integrity paths
+have their separately recorded passing receipts. All-target strict lint passes
+for both affected packages. See the
+[exact applicability and results](../validation/b1-resume-source-audit.md).
+The shared daemon/absolute Screen starter now works; all owned final notifications
+were received and sessions ended. The earlier
+[IPC diagnosis](../validation/2026-11-27-screen-ipc-unavailable.md) remains historical.
+
+The forced repair-queue/Tier-2 override is reflected in the four component
+guides and B1/B2/B3 plans. B3 owns its ordinary-user-query execution handoff;
+this private ResultOnly prerequisite must neither invent a user query nor use
+Tier 2 as a replacement validator. Successful queue acknowledgement, original
+effect custody and the absence of a Rust-loop fallback remain binding.

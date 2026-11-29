@@ -769,7 +769,8 @@ evidence for the exact usage. Deduplicated recovery retains the original key and
 arguments. A timeout does not prove absence of effects; unknown completion needs
 its declared safety evidence or explicit reconciliation. Never replay completed
 effects because result validation, a later step or reply posting failed. Only
-actual No-Match enters Tier 2; begun Recipe failures remain failures.
+actual No-Match initially enters Tier 2. Apply the acknowledged repair handoff
+below before reclassifying a failed ordinary user query.
 
 The exact failure format can describe more than the current runner supports.
 Follow [skills.md's current runner limit](skills.md#exact-failure-and-retry-contract):
@@ -792,6 +793,29 @@ policy before dispatch. Keep external authentication, sandboxing, secrets,
 network rules and resource limits. Do not add legacy scoped authorization or
 operation-approval leases as simplified-v3 requirements. Do not expose secrets
 or claim tokens in model-visible or ordinary Recipe state.
+
+### Repair-queue handoff for ordinary user queries (operator override)
+
+The user-mandated routing override in AGENTS.md supersedes the former absolute
+No-Match-only rule. Active-selection failures, ambiguity, matching/DB/assembly
+errors and begun Recipe failures retain their distinct original outcomes. The
+global orchestrator must first transfer the failure successfully to the repair
+queue. Only acknowledged durable acceptance permits the associated user query
+to be declared No-Match and handed to the ordinary Tier-2 owner.
+
+Bind that handoff to the original query, selected graph, run/attempt and effect
+records. Unknown or rejected queue acknowledgement is not acceptance: resolve
+the original operation without creating replacement work or assuming that
+effects did not happen. Carry confirmed/unresolved Tool, model and reply custody
+into the continuation; never replay confirmed effects or bypass reconciliation,
+cancellation or current kernel policy. Repeated delivery of the same handoff
+resolves the original transition instead of starting another Tier-2 execution.
+Private ResultOnly work has no invented user query or public chat fallback.
+
+This is a binding architecture target, not a claim of completed runtime support.
+The existing B3 ordinary admission/driver/continuation owner implements the
+connected queue acknowledgement and query transition; it does not introduce a
+Rust agent-loop fallback or another orchestrator.
 
 ## 9. Store and approve through supported paths
 

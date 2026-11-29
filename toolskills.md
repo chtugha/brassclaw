@@ -501,7 +501,10 @@ or lack required own A approval/compatibility or exact S/legacy evidence, assemb
 before effects. Do not silently select an older ToolSkill, Tool, Skill,
 PythonCode or dependency version to make the combination fit. The existence
 of an older approved combination is not permission to downgrade a new task.
-This failure is not No-Match and must not enter Tier 2. Running tasks retaining
+This failure is not itself No-Match and must not directly enter Tier 2. An
+associated ordinary query may be reclassified only after the
+[acknowledged repair-queue handoff](recipe.md#repair-queue-handoff-for-ordinary-user-queries-operator-override),
+with its original selection and effect custody preserved. Running tasks retaining
 their original pinned selection are not downgrades; they continue that selection.
 
 Execution, child steps, waits, retries and resumption retain the selected
@@ -567,8 +570,10 @@ Current `ToolBinding.error_policy` has legacy `fail`, `ignore`, `retry` and
 `fallback` variants. These labels alone do not implement the final failure
 contract or prove safe retries. Do not map `ignore` to fabricated success,
 blindly retry unknown completion, or treat a fallback step as Tier-2 execution.
-Only an actual No-Match enters Tier 2; missing bindings, matching errors and
-begun Recipe failures remain explicit failures.
+Only an actual No-Match initially enters Tier 2; missing bindings, matching
+errors and begun Recipe failures remain distinct original failures. The global
+orchestrator applies the acknowledged repair-queue handoff above before any
+associated ordinary query is reclassified; a binding/error-policy label is no ACK.
 
 A timeout or missing completion record does not prove no effect happened.
 Never replay a completed Tool call because output validation, a later step or
@@ -769,7 +774,7 @@ acceptance as actually established.
 | Block after binding/wait or through an old alias | Next dispatch refused under the same Tool's current policy |
 | Metadata include cycle/conflict | Explicit failure; no partial expansion or silent skipping |
 | Individually approved A providers | Require own function approval, compatibility and unambiguous technical selection; no new extra combination approval in the qualified successor |
-| Newest active versions incompatible or lacking applicable own A or exact S/legacy evidence | Assembly fails before effects; no silent downgrade or Tier-2 replay |
+| Newest active versions incompatible or lacking applicable own A or exact S/legacy evidence | Assembly fails before effects; no silent downgrade or direct Tier-2 replay; acknowledge the repair handoff before query reclassification |
 | Authored versus trusted system-bootstrap approval | A requires own Q1/behavior/human Q2; only verified S permits null q2_ref for its exact usage, with independently qualified prerequisites |
 | Authored proposal merely labelled system/validated | Label does not qualify for trusted bootstrap or bypass human Q2 |
 | Activation while a task waits | Old task retains old selection; new task selects coherent approved replacements |
@@ -791,10 +796,10 @@ acceptance as actually established.
 - [ ] Source/status labels are not used as approval evidence or to bypass authored human Q2.
 - [ ] IBS checks structured approval records, not semantic prose at task startup.
 - [ ] New immutable versions leave old running/suspended selections available.
-- [ ] Incompatible or unapproved newest active combinations fail explicitly; new tasks never silently downgrade or replay as Tier 2.
+- [ ] Incompatible or unapproved newest active combinations fail explicitly; new tasks never silently downgrade or directly replay as Tier 2. Associated query reclassification requires acknowledged repair custody.
 - [ ] Live global policy, technical limits and freshness apply to every actual dispatch.
 - [ ] Retry/effect reconciliation follows skills.md and tools.md; no hidden retries/grants.
-- [ ] Tier restrictions and actual No-Match-only Tier-2 entry remain intact.
+- [ ] Tier restrictions and the initial actual-No-Match rule remain intact; failed-query reclassification uses the acknowledged repair handoff.
 - [ ] Actual store, registration and runner support is verified and gaps reported honestly.
 
 Ordinary prose needs review, link/format checks and `git diff --check` rather

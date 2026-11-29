@@ -870,15 +870,23 @@ impl GlobalTaskPortsFactory for OwnedGlobalTaskFactory {
             }
             task.admission.clone()
         };
+        #[cfg(test)]
+        admission.test_note_private_preparation("private_ownership_check_started");
         self.ownership
             .check()
             .await
             .map_err(|_| failed("monty_instance_ownership_failed"))?;
+        #[cfg(test)]
+        admission.test_note_private_preparation("private_reservation_readback_started");
         admission.persist_reservation().await?;
+        #[cfg(test)]
+        admission.test_note_private_preparation("capture_original_started");
         let captured = self
             .catalogue
             .capture_private(host.clone(), admission.clone())
             .await?;
+        #[cfg(test)]
+        admission.test_note_private_preparation("capture_original_acknowledged");
         if captured.definition.checksum() != claim.definition_checksum()
             || captured.definition.root().source_checksum() != self.root.source_checksum()
         {

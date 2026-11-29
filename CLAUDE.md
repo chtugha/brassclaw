@@ -602,8 +602,14 @@ Missing support is implementation work, and corruption or technical failure in
 an active catalogue is an error to repair, never permission to remove that
 workflow silently or route it directly through Tier 2. Successful repair-queue handoff must precede query reclassification.
 
-Only an actual No-Match enters Tier 2. Matching/DB errors, ambiguity and begun
-recipe failures must remain distinct; never replay a failed recipe as Tier 2.
+Only an actual No-Match enters Tier 2 initially. Active-selection failures,
+matching/DB/assembly errors, ambiguity and begun Recipe failures remain distinct.
+Successfully transfer the failure to the repair queue before declaring its
+associated user query No-Match and handing it to Tier 2. An unknown or rejected
+acknowledgement is not success. Preserve original attempts and confirmed or
+unresolved effects; never replay confirmed effects. Private validator work has
+no fabricated associated user query. See
+[the component handoff contract](recipe.md#repair-queue-handoff-for-ordinary-user-queries-operator-override).
 Running tasks retain their selected component revisions. Live tool policy is
 checked independently of those fixed component revisions. Monty task time and
 allocation budgets are separate from the shared live-heap limit. The target

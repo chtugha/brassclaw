@@ -184,6 +184,12 @@ impl Profile {
         let mut value = json!({"format":self.scope.format("claim"),"scope":self.scope.name(),"base":base,
             "subject_closure":self.components(claim)?,"private_signatures":pin(document["preload"]["private_functions"].clone()),
             "prerequisites":self.prerequisites});
+        if function_checker_ids().contains(&self.subject) {
+            value["joint_fixture_sources"] = json!({
+                "gallery_checksum":evidence::checksum(include_str!("bootstrap_function_source_cases.rs")),
+                "boundary_factory_checksum":evidence::checksum(include_str!("bootstrap_function_checker_cases.rs")),
+            });
+        }
         if self.is_shipped() {
             value["shipped_factory_checksum"] =
                 json!(evidence::checksum(include_str!("bootstrap_shipped_r1.rs")));
@@ -223,7 +229,7 @@ impl Profile {
         {
             return Err(invalid("pure qualification original source differs"));
         }
-        let program = context.program(&context.claim.suites[0].variant)?;
+        let program = context.source_program()?;
         let snapshot = program.inputs().instruction().snapshot();
         let rooted = snapshot
             .select_roots(&[context.claim.root.uuid])

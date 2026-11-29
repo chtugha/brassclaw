@@ -75,14 +75,15 @@
 //!
 //! **Source-only vs full Q1:** `reborn_validator_q1_runs` rows are written by
 //! both `persist_validator_q1_evidence` (full validator run) and
-//! `persist_validator_source_evidence` (source-only prerequisite). Both set
-//! `succeeded = true`; `succeeded = true` alone is therefore not sufficient to
+//! `persist_validator_source_evidence` (source-only prerequisite). Both can
+//! persist positive results; `succeeded = true` alone is therefore insufficient to
 //! establish full Q1. The activation commit must require a **positive
 //! qualification record** produced and owned by the Validator owner — not a
 //! negative scope check. The validator selection stored in
 //! `reborn_component_validator_selections` carries either scope
-//! `"preparation-only"` (format `/1`) or `"qualified-pure-source-prerequisite"`
-//! (format `/2`); neither scope value represents full Q1. Full Q1 requires a
+//! `"preparation-only"` (format `/1`), `"qualified-pure-source-prerequisite"`
+//! (format `/2`) or `"qualified-function-source-prerequisite"` (format `/3`);
+//! none represents full Q1. Full Q1 requires a
 //! separate, trusted qualification decision from the Validator owner, expressed
 //! as an evidence record whose kind, producer and subject binding have been
 //! reviewed and accepted by that owner before this writer may rely on it.

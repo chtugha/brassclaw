@@ -34,8 +34,15 @@ results from the normative owner. Supersession is not implementation completion.
 Recipes/PythonCode select and aggregate checks. Rust authenticates subjects,
 native facts, claims, artifacts and writes. Neither Rust nor an LLM may fabricate
 successful reports. ResultOnly completion, source inspection, successful parsing
-and a caller's `succeeded` flag are not approval. Only an actual No-Match enters
-Tier 2; validator failures never use that route. Keep one global Monty service.
+and a caller's `succeeded` flag are not approval. Apply the user-mandated
+[repair-queue routing override](AGENTS.md#verbindlicher-architektur-override-reparatur-queue-und-tier-2):
+an actual No-Match initially enters Tier 2; active-selection, ambiguity,
+matching/DB/assembly and begun Recipe errors keep their original classification
+and require a successful repair-queue handoff before the associated user query
+is reclassified. Unknown/failed acknowledgement cannot release that handoff.
+Keep original claims and confirmed/unresolved effect custody. Private validator
+work has no fabricated user query or Tier-2 replay. B3 owns the shared ordinary
+chat handoff; B1 supplies its original review outcomes. Keep one global Monty service.
 
 ### Required order across all three plans
 
@@ -150,6 +157,15 @@ The corrected lifecycle cases and final twelve-package strict lint pass;
 full `/3` execution, legacy custody disposition and durable original Work remain
 open. See [the exact current repair scope](docs/validation/2026-11-03-bob-repair-progress.md).
 The complete B1-02 exit below is not claimed.
+
+**Joint Source prerequisite accepted, 2026-11-28:** the existing `/3` function
+selection/coverage owner now has actual independent checker/workflow qualification,
+all four primary-class/partner-role native paths and exact proof/profile negatives.
+The size-one-pool lost-ACK regression exposed and now accepts the shared worker
+progress repair. Full-feature all-target strict lint passes for both affected
+packages. See [the bounded subplan](docs/plans/subplan_step_b1_02_joint_source_of_bob1.md)
+and [exact receipts/limits](docs/validation/b1-resume-source-audit.md). This does not
+close legacy disposition, full class Q1, behavior, human Q2 or B1-02 as a whole.
 
 1. Extend the existing review submission/queue transaction boundary to retain
    the exact submission identity and checksum with the queued candidate. This
@@ -631,6 +647,20 @@ owned by the superseded plan. B3-09 implements its presentation/client wiring.
 
 - [ ] **B1-07 — Replace latest-draft validator lookup.**
 
+**Connected full-Q1 prerequisite found during source acceptance:** V150 retains
+one immutable validator selection per submission, and
+`private_task_catalogue::prepare_fresh_private_validator_with_write_pool` derives
+the validator Work/run identity from that same submission. A completed source-only
+original cannot be overwritten with a full-Q1 graph or promoted by a success
+flag. Before adding a subsequent qualification stage for that original, extend
+the existing submission/selection and B3 original-work readers together to retain
+distinct, idempotent phase selections and Work references bound to the unchanged
+original subject. Preserve all historical selection bytes and completed effects;
+do not manufacture a new unrelated submission or replay Source work. The full-Q1
+writer stays closed until this custody and the required-rule/behavior qualification
+are connected. This is work in B1-07 with B2's existing retained readers and B3-06,
+not a second review queue or approval service.
+
 Use B2's coherent qualified-validator selection. Read the actual approved graph
 and installation provenance in one coherent snapshot; never separately call
 `read_allocation_head` to decide executable versions. Pin Recipe/variant/order,
@@ -768,12 +798,13 @@ exports, supported variants and the cases above.
 
 ### B1-11 validation procedure
 
-Follow the development policy's two-package-chat/supervisor workflow. Package
-chats implement in their isolated worktrees and share the serialized, activated
-Modal builder; the supervisor reviews, validates locally and integrates accepted
-changes. Record exact hashes and required features. Cargo is serial within each
-build environment; native and Modal builds may run concurrently with their
-independently frozen inputs. Run long local checks in detached Screen. No inline
+Follow the development policy's current single-agent workflow. Root implements,
+reviews, validates and integrates accepted changes; package-chat delegation is
+stopped under the operator's later instruction. Record exact hashes and required
+features. Cargo is serial within each build environment; independently admitted
+Modal jobs may run concurrently with native work when an applicable activated
+image is available, with independently frozen inputs and isolated remote targets.
+Run long checks through the absolute Screen starter. No inline
 `CARGO_TARGET_DIR` or explicit shell wrapper. Prose-only corrections require
 Markdown/link/diff checks, not compilation.
 

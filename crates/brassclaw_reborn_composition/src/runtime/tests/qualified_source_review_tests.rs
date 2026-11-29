@@ -581,7 +581,14 @@ async fn native_qualified_pure_source_atomic_submit_and_original_readback() {
         7,
         "a corrupt index causes one failed atomic write, never metadata/native replay"
     );
-    runtime.shutdown().await.unwrap();
+    // corrupt_run_index above authenticated the expected fatal finish refusal
+    // and actual worker reaping. Cleanup must still drain all runtime owners,
+    // while preserving precisely that failure instead of reporting success.
+    assert!(matches!(
+        runtime.shutdown().await,
+        Err(crate::RebornRuntimeError::InvalidArgument { reason })
+            if reason == "global_monty_shutdown_failed"
+    ));
     transport.shutdown().await.unwrap();
 }
 
@@ -1220,6 +1227,9 @@ mod delivery_snapshot_locks {
     include!("qualified_source_snapshot_lock_tests.rs");
 }
 
+#[path = "qualified_joint_source_counterexamples.rs"]
+mod joint_counterexamples;
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_qualified_joint_source_reaches_existing_worker_without_pure_approval() {
     let rig = crate::runtime::test_pg::pg_rig().await;
@@ -1228,6 +1238,7 @@ async fn native_qualified_joint_source_reaches_existing_worker_without_pure_appr
     let (runtime, frame) = start(&rig, home.path()).await;
     let store = PgComponentRevisionStore::new(rig.pool.clone());
     let fixtures = crate::bootstrap_validator_approval::function_source_cases().unwrap();
+    let mut checked_profiles = std::collections::BTreeSet::new();
     for (index, fixture) in fixtures
         .into_iter()
         .filter(|fixture| {
@@ -1246,12 +1257,14 @@ async fn native_qualified_joint_source_reaches_existing_worker_without_pure_appr
             .find(|draft| draft.uuid() == fixture.partner)
             .unwrap();
         let mut dependencies = Vec::new();
+        let mut dependency_refs = Vec::new();
         for draft in fixture
             .drafts
             .iter()
             .filter(|draft| ![fixture.candidate, fixture.partner].contains(&draft.uuid()))
         {
             let reference = store.stage(draft, 0).await.unwrap();
+            dependency_refs.push(reference);
             dependencies.push(json!({"uuid":reference.uuid,"class_code":reference.class_code,"version":reference.version,"checksum":hex::encode(reference.checksum)}));
         }
         // Both partner roles use original persisted revisions. Context stays
@@ -1354,6 +1367,29 @@ async fn native_qualified_joint_source_reaches_existing_worker_without_pure_appr
         let approvals:i64=tx.query_one("SELECT count(*) FROM reborn_pure_component_approvals WHERE root_id=$1 OR root_id=$2",&[&fixture.candidate,&fixture.partner]).await.unwrap().get(0);
         assert_eq!(approvals, 0);
         tx.commit().await.unwrap();
+        drop(client);
+        if positive && checked_profiles.insert(fixture.primary_class) {
+            let primary = store
+                .read_revision(candidate.uuid(), 1)
+                .await
+                .unwrap()
+                .reference();
+            let partner = store
+                .read_revision(partner.uuid(), 1)
+                .await
+                .unwrap()
+                .reference();
+            joint_counterexamples::assert_rejected(
+                &runtime,
+                &frame,
+                &wire,
+                candidate,
+                &dependency_refs,
+                partner,
+                primary,
+            )
+            .await;
+        }
     }
     runtime.shutdown().await.unwrap();
 }

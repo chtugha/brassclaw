@@ -432,6 +432,21 @@ effects. B3 invokes B1 with that binding; B1 remains the sole verdict owner.
    retained terminal result. A claimed task with unknown execution is not
    provably unstarted. Keep stop-only/one-attempt Tool rules; no whole-Recipe
    replay, reset counters, auto recovery VM or hidden Tier-2/Rust fallback.
+   For ordinary chat queries, implement the forced repair-queue successor in
+   AGENTS.md through the existing global Monty task, queue and continuation
+   owners. Keep selection/ambiguity/matching/DB/assembly and begun Recipe errors
+   distinct in the original record. Bind the repair handoff to the exact query,
+   run/attempt, selection and confirmed/unresolved effects. Only acknowledged
+   durable queue acceptance permits query No-Match reclassification and the
+   ordinary Tier-2 handoff. An uncertain commit/ACK must resolve its original
+   identity; never create replacement repair work or replay a confirmed effect.
+   Carry original effect/model/reply custody into that continuation and keep
+   cancellation and current Tool policy effective. Re-entering the same handoff
+   resolves the original transition, not another Tier-2 execution. Private review
+   jobs keep their ResultOnly failure/settlement contract without fake chat work.
+   Prove successful, rejected and unknown queue acceptance, lost ACK, stale
+   attempts, completed/unresolved effects and lost continuation delivery through
+   the real ordinary caller before claiming the routing successor implemented.
 9. Do not invent general crash replay or dynamic repeated occurrences here.
    Implement and accept any actually missing original-work claim/admission/
    reconciliation support in the existing owner as part of this repair; its
@@ -828,10 +843,10 @@ This closes that measured baseline warning, not B3-12, other platforms, the
 deprecated-store migration or A-03/B-02's future linked/runtime acceptance.
 
 Complete each coherent source/consumer/test repair before compiling. Follow the
-development policy's two-package-chat/supervisor workflow: isolated package chats
-implement and share the serialized, activated Modal builder; the supervisor
-reviews, owns native tests/final validation and integrates accepted changes.
-Run required long local batches detached in Screen and continue independent work
+development policy's current single-agent workflow: Root implements, reviews,
+validates and integrates; package-chat delegation is stopped. Applicable activated
+Modal images can run independent immutable jobs with isolated remote targets.
+Run required long batches through the absolute Screen starter and continue independent work
 outside frozen captured inputs. Keep one Cargo execution per build environment
 and one canonical local target. Native and Modal builds may run concurrently.
 Inherit `CARGO_TARGET_DIR`, invoke Cargo directly, and use no inline override,

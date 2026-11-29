@@ -25,6 +25,7 @@ enum InvocationRefsRead {
 pub(super) struct IntentObservation {
     reached: std::sync::atomic::AtomicU16,
     backend_pid: std::sync::atomic::AtomicI32,
+    preparation_phase: std::sync::Mutex<Option<&'static str>>,
     settlement: settlement_observation::SettlementObservation,
 }
 #[cfg(test)]
@@ -99,12 +100,24 @@ impl IntentObservation {
             "boundaries": boundaries,
             "client_scope_ended": reached & (1 << IntentBoundary::ClientScopeEnded as u16) != 0,
             "claim_query_backend_pid": (pid > 0).then_some(pid),
+            "preparation_phase": *self.preparation_phase.lock().expect("private preparation observer"),
             "settlement": self.settlement.snapshot(),
         })
     }
 }
 
 impl PgMontyAdmission {
+    /// Test metadata only: closed call-site labels, never original payloads,
+    /// progress authority, a timeout policy or permission to replay work.
+    #[cfg(test)]
+    pub(crate) fn test_note_private_preparation(&self, phase: &'static str) {
+        *self
+            .intent_observation
+            .preparation_phase
+            .lock()
+            .expect("private preparation observer") = Some(phase);
+    }
+
     pub(super) async fn inspect_private_claim(
         &self,
         transaction: &Transaction<'_>,

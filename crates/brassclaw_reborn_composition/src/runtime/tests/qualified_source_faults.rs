@@ -263,9 +263,29 @@ pub(super) async fn corrupt_run_index(
     submit(runtime, frame, request(id, component, false))
         .await
         .unwrap();
-    // Finish-observation failure may surface as the retained service failure;
-    // inspect the original producer error, never accept Ok or discard it.
-    review.failed(runtime, None).await;
+    // The finish owner refuses this genuinely corrupt metadata. Require its
+    // exact native failure and confirmed containment, never an arbitrary error
+    // or an invented completed-negative candidate verdict.
+    review
+        .failed(runtime, Some("monty_service_reconciliation_required"))
+        .await;
+    let owner = runtime.global_monty_owner.ownership_check();
+    let terminal = watchdog(
+        runtime,
+        frame,
+        id,
+        "corrupt index service containment",
+        owner.wait_test_terminal_facts(),
+    )
+    .await
+    .expect("the actual owner must publish its terminal observation");
+    assert_eq!(terminal["phase"], "service_join_returned");
+    assert_eq!(terminal["service_failure"], "InvalidPortResult");
+    assert!(terminal["service_join_error"].is_null());
+    assert!(terminal["ownership_failure"].is_null());
+    assert_eq!(terminal["transport"]["reaped"], true);
+    assert_eq!(terminal["transport"]["containment_error"], false);
+    assert_eq!(terminal["transport"]["reap_error"], false);
     let row = rig.pool.get().await.unwrap().query_one("SELECT
         (SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1),
         (SELECT count(*) FROM reborn_validator_q1_runs WHERE submission_id=$1),

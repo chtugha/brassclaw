@@ -484,8 +484,13 @@ On fatal VM failure, close admission/dispatch and fence the old service/attempt
 generation. Only the supervisor may activate a replacement global VM, after
 required status reconciliation; never run parallel replacement orchestrators or
 silently fall back to Tier 2 or a per-chat VM. Restore only an explicitly
-validated continuation with its retained versions and recorded effects. During
-normal shutdown, stop admission/producers, boundedly drain or address cancellation/
+validated continuation with its retained versions and recorded effects. For an
+associated ordinary user query, the orchestrator applies the
+[acknowledged repair-queue handoff](recipe.md#repair-queue-handoff-for-ordinary-user-queries-operator-override)
+before No-Match reclassification. A queue acknowledgement grants neither VM
+replacement nor permission to replay confirmed/unresolved effects.
+
+During normal shutdown, stop admission/producers, boundedly drain or address cancellation/
 suspension, persist results/status, stop and join the orchestrator, then release
 remaining services and stop embedded PostgreSQL last. These are target runtime
 requirements; this guide does not implement durable recovery.

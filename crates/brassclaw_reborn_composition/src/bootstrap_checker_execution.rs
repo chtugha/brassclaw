@@ -225,11 +225,11 @@ impl Context {
             preparation.limits().max_native_artifact_bytes,
         )
         .await?;
-        let first = self.program(&self.claim.suites[0].variant)?;
+        let source_program = self.source_program()?;
         note("inspect_encoder_source");
         let inspected = Arc::new(
             InspectedRetainedProgram::inspect_with_limits(
-                RetainedProgram::Tools(first.clone()),
+                RetainedProgram::Tools(source_program.clone()),
                 &worker.path(),
                 preparation.limits(),
             )
@@ -263,7 +263,7 @@ impl Context {
         };
         // Inspect the receipt prerequisite's entire pure interface as well; it
         // never inherits independent approval from this candidate's closure.
-        for id in first
+        for id in source_program
             .inputs()
             .components()
             .values()

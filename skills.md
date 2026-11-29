@@ -371,7 +371,9 @@ Changing/removing that declaration uses normal revision/review/catalogue publica
 there is no implied independent mutable exposure switch. Independent consumers
 remain valid only while their own exact approvals, selection and live policy do.
 Already captured tasks retain their selection; a withdrawn/changed command before
-task capture must fail rather than execute another contract or enter Tier 2.
+task capture must fail rather than execute another contract or enter Tier 2
+directly. An associated ordinary query follows the
+[acknowledged repair-queue handoff](recipe.md#repair-queue-handoff-for-ordinary-user-queries-operator-override).
 
 MCP tools/list supplies the exact command sentence, variable positions/types,
 formatting rules and examples. The server accepts only the completed listed
@@ -907,7 +909,10 @@ stale attempt, malformed successful output and permanent failure are not
 retryable outcomes in this format. Recheck current Tool policy, attempt freshness
 and cancellation before every permitted retry. Exhaustion stops with the last
 classified outcome; it does not reset the budget, replay earlier steps or fall
-through to Tier 2. If the adapter cannot establish an allowed classification,
+directly through to Tier 2. The orchestrator owns the
+[acknowledged repair-queue handoff](recipe.md#repair-queue-handoff-for-ordinary-user-queries-operator-override)
+for an associated ordinary query; it preserves the original classified failure
+and effect custody rather than granting a Tool retry. If the adapter cannot establish an allowed classification,
 the default is stop, not inferred retry eligibility.
 
 **Current execution support:** the ordinary retained runner rejects `retry` or
@@ -1428,7 +1433,9 @@ Matching and IBS assembly must agree on one consistent catalogue generation.
 Do not combine a variant or `step_link` selected from an old Recipe with steps
 from a newly activated Recipe. If concurrent activation prevents a coherent
 selection, restart resolution against one snapshot before effects or fail
-composition explicitly. This is not a No-Match or permission to enter Tier 2.
+composition explicitly. The failure itself is not a No-Match or direct Tier-2
+permission. Only the associated query may be reclassified after the
+[acknowledged repair-queue handoff](recipe.md#repair-queue-handoff-for-ordinary-user-queries-operator-override).
 
 Retain the snapshot with the task before execution. Running/suspended tasks,
 child steps, retries and checkpoint restoration keep the original Recipe,
@@ -1474,7 +1481,8 @@ At task start, using one consistent catalogue snapshot, IBS MUST check:
    from failure. Defaults apply only to missing consumer inputs, not bad outputs.
 7. All selected versions, code includes and the association are pinned in
    BuildInstruction and retained by the task. Failure is explicit: do not
-   silently use older versions, redo Q2 for originals or fall through to Tier 2.
+   silently use older versions, redo Q2 for originals or fall directly through
+   to Tier 2. Use the acknowledged repair handoff above for an associated query.
 
 These are deterministic structural/contract checks, not semantic interpretation
 of prose or proof of arbitrary Python behavior. Section 10's author review,

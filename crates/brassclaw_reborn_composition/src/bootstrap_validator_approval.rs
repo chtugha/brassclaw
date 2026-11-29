@@ -422,6 +422,55 @@ impl Context {
             .get(variant)
             .ok_or_else(|| invalid("checker program missing"))
     }
+    /// Source qualification covers the candidate and its fixture instruments.
+    /// A negative variant can end at the candidate and omit the receipt encoder;
+    /// fixture ordering therefore cannot select the complete inspected graph.
+    /// Choose an actual retained variant covering every claimed Python revision.
+    /// This selects no new execution and does not enlarge the candidate approval.
+    fn source_program(&self) -> Result<&Arc<RetainedToolProgram>, RebornBuildError> {
+        if self.profile.is_none() {
+            return self.program(&self.claim.suites[0].variant);
+        }
+        let expected = self
+            .claim
+            .components
+            .iter()
+            .filter(|reference| reference.class_code == 22)
+            .map(|reference| (reference.uuid, reference.clone()))
+            .collect::<BTreeMap<_, _>>();
+        for suite in &self.claim.suites {
+            let program = self.program(&suite.variant)?;
+            let roots = program
+                .inputs()
+                .components()
+                .values()
+                .map(|reference| reference.uuid)
+                .collect::<Vec<_>>();
+            let graph = program
+                .inputs()
+                .instruction()
+                .snapshot()
+                .select_roots(&roots)
+                .map_err(invalid)?;
+            let actual = graph
+                .revisions()
+                .values()
+                .filter(|revision| revision.reference().class_code == 22)
+                .map(|revision| {
+                    (
+                        revision.reference().uuid,
+                        Reference::from(revision.reference()),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            if actual == expected {
+                return Ok(program);
+            }
+        }
+        Err(invalid(
+            "checker source inspection lacks complete fixture closure",
+        ))
+    }
     fn limits(&self) -> Result<ContractLimits, RebornBuildError> {
         Ok(self.executor()?.capacity().data_limits)
     }

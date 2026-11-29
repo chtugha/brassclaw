@@ -353,8 +353,24 @@ impl TurnRunnerWorker {
                     Some(()) = active.next(), if !active.is_empty() => queue_empty = false,
                     () = self.wake_receiver.wait_or_timeout(self.config.poll_interval) => {
                         queue_empty = false;
-                        if let Err(error) = self.recover_expired_leases().await {
-                            warn!(%error, "expired lease recovery failed");
+                        // Active executions are futures owned by this loop,
+                        // not independently scheduled tasks. Recovery can need
+                        // a pooled connection held by one of them. Keep polling
+                        // those executions while retaining this one recovery
+                        // future; awaiting recovery alone deadlocks a size-one
+                        // pool and also stops driver heartbeats/cancellation.
+                        let recovery = self.recover_expired_leases();
+                        tokio::pin!(recovery);
+                        loop {
+                            tokio::select! {
+                                result = &mut recovery => {
+                                    if let Err(error) = result {
+                                        warn!(%error, "expired lease recovery failed");
+                                    }
+                                    break;
+                                }
+                                Some(()) = active.next(), if !active.is_empty() => {}
+                            }
                         }
                     }
                 }
