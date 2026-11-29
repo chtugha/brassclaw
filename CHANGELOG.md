@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **ExtensionCatalogue reader completeness — 2026-11-29**: Remove the silent
+  1,000-row cutoff from scoped catalogue lists. Deliverable lists now apply their
+  documented exclusion of private validator components; administrative lists
+  retain pending/private rows. Scope and deterministic ordering are preserved.
+
 - **Separate passive review phases — 2026-11-29**: Retain a proposed later Q1
   preparation alongside its unchanged original Source selection, with explicit
   phase identity, exact graph and captured policy. Preserve historical bytes,

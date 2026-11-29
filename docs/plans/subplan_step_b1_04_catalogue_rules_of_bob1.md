@@ -1,0 +1,62 @@
+# B1-04 — actual ExtensionCatalogue structure and complete readers
+
+Status: reader steps 1–2 accepted with real native PG and strict lint, 2026-11-29.
+See [the reader receipt](../validation/2026-11-29-catalogue-reader-completeness.md).
+Steps 3–6 remain open. Existing owners are
+`validator_components`, the immutable review subject and
+`PgExtensionCatalogueStore`; this introduces no catalogue, approval service,
+intent-registration path or workflow loop. B1-04/full Q1 remains open.
+
+## Verified contracts
+
+V053 owns the actual class-23 columns and scoped unique name. V206 preserves
+the historical review projection. `overview_doc` is content; `task_groups`,
+`child_component_ids` and audit-only `intent_index` are metadata, not executable
+code, approval or matching commands. Canonical constructors use task-group
+objects with `group_name`/`description`; the existing CRUD fixture also uses
+`summary`/`recipe_ids` (Recipe names). An empty group list is also real usage.
+Reconcile these actual forms before defining a checking contract; do not infer
+one closed group schema from a single constructor or treat names as UUIDs.
+Do not invent Recipe fields or reinterpret older sealed submissions.
+
+The store currently applies a silent 1,000-row limit in both full-list readers.
+Its documented deliverable reader also omits the private `05:validator` filter.
+These are actual reader defects, independently of missing full-Q1 activation.
+
+## Ordered implementation
+
+1. Correct those existing readers: return the complete scoped ordered result,
+   remove the fixed truncation constant and enforce the already documented
+   private-row exclusion in `fetch_validated`. Preserve unique-name lookup,
+   actor/scope, pending rows in the administrator list and ordinary SQL errors.
+   Do not introduce a second limit/settings owner or a hidden paging cutoff.
+2. Prove both changes against real private PG with more than the former limit,
+   validated/pending/private rows and separate tenant/user/agent/project scopes.
+   Assert complete identities/order and fields, not only a count. These fixture
+   status labels test retrieval only; they confer no component approval.
+3. Implement a reusable pure PythonCode check under `validator_components` for
+   the actual class-23 document and exact retained child references. Consume the
+   existing full-subject helper and typed `subject_json`; candidate metadata is
+   data, never executable source. Use actual V053/V206 fields and canonical
+   group conventions, preserving opaque audit metadata. Require coherent exact
+   child references without treating membership as dependency approval. Return
+   the existing strict rule result with a fixed owning rule ID. Semantic agreement
+   stays human review; this block grants neither full Q1 nor activation.
+4. Reuse one canonical draft in the real retained inspector and native Monty
+   tests. Check actual valid constructors, empty/nonempty groups, Unicode/source-
+   like prose, malformed/null/duplicate/foreign identities and fields, executable
+   payload declarations and missing retained children. Bind values separately
+   from source and verify actual output contracts. Retain original bytes.
+5. Connect this exact check through B1's qualified required-rule graph and phase
+   owner before any full-Q1 admission. New shipped execution requires development
+   qualification and exact provisioning transfer, not per-installation fixtures.
+   Historical component approval/selection readers keep their old meaning.
+6. Inventory the store's existing blanket dead-code allowance against real
+   producer/consumer needs before its later cleanup. Preserve required unfinished
+   v3 support; do not delete it as an expedient lint fix or invent fake callers.
+   Resolve genuine obsolete code in the existing unnecessary/B1 owner, and real
+   missing consumers in their existing facade/authoring owner before completion.
+
+Each bounded slice needs its actual compilation/PG or Monty checks and affected
+strict lint. Do not repeat passing unrelated cases. Reader acceptance alone
+does not finish the structural check, whole-subject Q1 or this subplan.

@@ -258,6 +258,14 @@ with affected strict lint. Reuse that proof/reader. Required complete class rule
 genuine behavior and trusted approval production below remain open; this does
 not close B1-04 or general own approval.
 
+**Class-23 reader prerequisite — 2026-11-29:** the existing Catalogue store now
+returns complete scoped lists, with stable UUID tie-breaking and the documented
+private-validator exclusion in delivery. Real PG coverage beyond the former
+cutoff and affected all-target strict lint pass. This repairs actual readers;
+the class-specific checking graph and full Q1 remain open. Continue
+[the catalogue subplan](docs/plans/subplan_step_b1_04_catalogue_rules_of_bob1.md)
+and reuse [its scoped receipt](docs/validation/2026-11-29-catalogue-reader-completeness.md).
+
 Build the required-rule manifest in the existing validator owner; bind its
 revision/checksum to the selected validator graph. A candidate may supply data,
 never its required rule list, passing expectations or empty behavior matrix.

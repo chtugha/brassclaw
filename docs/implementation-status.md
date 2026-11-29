@@ -4,6 +4,16 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-29 — complete scoped Catalogue store readers accepted
+
+The existing administrative/deliverable list methods no longer silently stop at
+1,000 rows. Delivery applies the exact private-validator exclusion, and UUID
+tie-breaking makes equal prompt UIDs deterministic. A real PG test covers all
+returned identities, independent status/tag/scope exclusions and metadata;
+affected strict lint passes. See [the receipt](validation/2026-11-29-catalogue-reader-completeness.md).
+This is store-level acceptance; the class-23 checking component, real consuming
+graph and unused/unfinished consumer audit remain open in B1-04's subplan.
+
 ## 2026-11-29 — separate passive review preparations accepted
 
 V218 and the existing retained selection owner now preserve a subsequent passive

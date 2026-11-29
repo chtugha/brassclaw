@@ -54,9 +54,6 @@ use uuid::Uuid;
 
 use crate::validation_queue::ValidationQueueStore;
 
-/// Hard cap on how many rows `list_all` / `fetch_validated` may return in a
-/// single call. Guards against accidental full-table scans on large tenants.
-const MAX_EXTENSION_CATALOGUE_LIST_ROWS: i64 = 1_000;
 /// Consumer tag that marks a component as being evaluated by the validator;
 /// delivery filter excludes rows carrying this tag (SEC-01, §3.9).
 const VALIDATOR_CONSUMER_TAG: &str = "05:validator";
@@ -385,8 +382,7 @@ impl PgExtensionCatalogueStore {
             "SELECT {EXTENSION_CATALOGUE_SELECT} FROM reborn_extension_catalogues
              WHERE tenant_id = $1 AND user_id = $2
                AND agent_id  = $3 AND project_id = $4
-             ORDER BY prompt_uid ASC
-             LIMIT {MAX_EXTENSION_CATALOGUE_LIST_ROWS}"
+             ORDER BY prompt_uid ASC, id ASC"
         );
         let rows = client
             .query(&q, &[&tenant_id, &user_id, &agent_id, &project_id])
@@ -410,11 +406,20 @@ impl PgExtensionCatalogueStore {
              WHERE tenant_id = $1 AND user_id = $2
                AND agent_id  = $3 AND project_id = $4
                AND validation_status = 'validated'
-             ORDER BY prompt_uid ASC
-             LIMIT {MAX_EXTENSION_CATALOGUE_LIST_ROWS}"
+               AND NOT ($5 = ANY(consumer_tags))
+             ORDER BY prompt_uid ASC, id ASC"
         );
         let rows = client
-            .query(&q, &[&tenant_id, &user_id, &agent_id, &project_id])
+            .query(
+                &q,
+                &[
+                    &tenant_id,
+                    &user_id,
+                    &agent_id,
+                    &project_id,
+                    &VALIDATOR_CONSUMER_TAG,
+                ],
+            )
             .await
             .map_err(map_pg)?;
         rows.iter().map(decode_extension_catalogue_row).collect()
@@ -779,6 +784,137 @@ mod tests {
                 intent_examples: None,
                 source: "authored".into(),
                 dependency_registry: None,
+            }
+        }
+
+        #[tokio::test]
+        async fn extension_catalogue_lists_are_complete_scoped_and_keep_private_rows_out_of_delivery()
+         {
+            let rig = pg_rig().await;
+            let scope = test_scope();
+            let store = PgExtensionCatalogueStore::new(rig.pool.clone());
+            // Cross the previous implementation's exact 1,000-row boundary.
+            // Status labels here are retrieval fixtures, never Q1/approval evidence.
+            let beyond_former_limit = 1_001_i32;
+            let overview = "Übersicht\nresult = host.forbidden() is documentation";
+            let groups =
+                serde_json::json!([{"group_name":"reader", "description":"metadata only"}]);
+            let client = rig.pool.get().await.unwrap();
+            let rows = client.query("INSERT INTO reborn_extension_catalogues
+                (tenant_id,user_id,agent_id,project_id,name,overview_doc,task_groups,consumer_tags,validation_status)
+                SELECT $1,$2,$3,$4,'catalogue-'||n,$6,$7,ARRAY['02:orchestrator'],'validated'
+                FROM generate_series(1,$5::integer) n ORDER BY n RETURNING id,prompt_uid",
+                &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&beyond_former_limit,&overview,&groups])
+                .await.unwrap();
+            let mut deliverable: Vec<(i64, Uuid)> =
+                rows.iter().map(|row| (row.get(1), row.get(0))).collect();
+            // prompt_uid is a sequence default, not a UNIQUE constraint. An
+            // imported row can tie it; stable UUID ordering must resolve that.
+            let tied_uid = deliverable[0].0;
+            let tied = client.query_one("INSERT INTO reborn_extension_catalogues
+                (tenant_id,user_id,agent_id,project_id,name,overview_doc,task_groups,consumer_tags,validation_status,prompt_uid)
+                VALUES($1,$2,$3,$4,'catalogue-tied',$5,$6,ARRAY['02:orchestrator'],'validated',$7)
+                RETURNING id,prompt_uid",
+                &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&overview,&groups,&tied_uid])
+                .await.unwrap();
+            deliverable.push((tied.get(1), tied.get(0)));
+            deliverable.sort_unstable();
+            drop(client);
+
+            let mut pending_row = new_row(&scope);
+            pending_row.consumer_tags = vec!["02:orchestrator".into()];
+            let pending = store.insert(pending_row).await.unwrap();
+            let private = store.insert(new_row(&scope)).await.unwrap();
+            store
+                .update_validation_status(
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                    private,
+                    "validated",
+                )
+                .await
+                .unwrap();
+            // Each scope dimension is independently significant. A broader query
+            // would leak one of these real persisted rows into the result.
+            for field in ["tenant", "user", "agent", "project"] {
+                let mut foreign = new_row(&scope);
+                match field {
+                    "tenant" => foreign.tenant_id.push_str("-other"),
+                    "user" => foreign.user_id.push_str("-other"),
+                    "agent" => foreign.agent_id.push_str("-other"),
+                    "project" => foreign.project_id.push_str("-other"),
+                    _ => unreachable!(),
+                }
+                foreign.consumer_tags = vec!["02:orchestrator".into()];
+                let foreign_scope = ComponentScope {
+                    tenant_id: foreign.tenant_id.clone(),
+                    user_id: foreign.user_id.clone(),
+                    agent_id: foreign.agent_id.clone(),
+                    project_id: foreign.project_id.clone(),
+                };
+                let foreign_id = store.insert(foreign).await.unwrap();
+                store
+                    .update_validation_status(
+                        &foreign_scope.tenant_id,
+                        &foreign_scope.user_id,
+                        &foreign_scope.agent_id,
+                        &foreign_scope.project_id,
+                        foreign_id,
+                        "validated",
+                    )
+                    .await
+                    .unwrap();
+            }
+            let all = store
+                .list_all(
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                )
+                .await
+                .unwrap();
+            let mut expected: Vec<Uuid> = deliverable.iter().map(|(_, id)| *id).collect();
+            expected.extend([pending, private]);
+            assert_eq!(all.iter().map(|row| row.id).collect::<Vec<_>>(), expected);
+            assert!(
+                all.windows(2)
+                    .all(|pair| (pair[0].prompt_uid,pair[0].id) < (pair[1].prompt_uid,pair[1].id))
+            );
+
+            let public = store
+                .fetch_validated(
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                public.iter().map(|row| row.id).collect::<Vec<_>>(),
+                deliverable.iter().map(|(_, id)| *id).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                public.len(),
+                usize::try_from(beyond_former_limit).unwrap() + 1
+            );
+            for row in public {
+                assert_eq!(row.overview_doc, overview);
+                assert_eq!(row.task_groups, groups);
+                assert_eq!(row.validation_status, "validated");
+                assert_eq!(row.consumer_tags, vec!["02:orchestrator".to_owned()]);
+                assert_eq!(
+                    (row.tenant_id, row.user_id, row.agent_id, row.project_id),
+                    (
+                        scope.tenant_id.clone(),
+                        scope.user_id.clone(),
+                        scope.agent_id.clone(),
+                        scope.project_id.clone()
+                    )
+                );
             }
         }
 
