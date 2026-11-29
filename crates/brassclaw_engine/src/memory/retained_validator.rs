@@ -138,6 +138,77 @@ impl RetainedValidatorCoverage {
         Self::selection_bytes_with_qualification(subject, inspected, Some(qualification), limits)
     }
 
+    /// Retain a proposed later Q1 graph separately from the original Source.
+    /// This envelope grants no qualification, execution or approval. The actual
+    /// captured policy bounds the complete escaped envelope before allocation.
+    #[cfg(feature = "skills-db")]
+    pub fn phase_preparation_bytes(
+        subject: &brassclaw_skills::review_submission_store::RetainedValidatorSubject,
+        inspected: &crate::executor::retained_source::InspectedRetainedProgram,
+        preparation: &brassclaw_host_api::task_preparation::RetainedPreparation,
+    ) -> Result<String, &'static str> {
+        use brassclaw_common::json::{count_json_bytes, write_json};
+        use brassclaw_skills::review_submission_store::preparation_value_limits;
+
+        preparation.require_canonical()?;
+        let limits = preparation_value_limits(preparation)
+            .map_err(|_| "invalid phase preparation limits")?;
+        Self::from_inputs(inspected.program().inputs())?.require_subject(subject)?;
+        let selection = inspected
+            .program()
+            .inputs()
+            .instruction()
+            .retained_selection_with_limits(limits)
+            .map_err(|_| "phase validator selection cannot be retained")?;
+        let checksum: String = selection
+            .checksum()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        #[derive(serde::Serialize)]
+        struct Envelope<'a> {
+            format: &'static str,
+            scope: &'static str,
+            phase: &'static str,
+            submission_id: &'a Value,
+            subject_checksum: &'a Value,
+            candidate: &'a Value,
+            validator_selection_bytes: &'a str,
+            validator_selection_checksum: &'a str,
+            preparation_bytes: &'a str,
+            preparation_checksum: &'a str,
+        }
+        let value = subject.value();
+        let envelope = Envelope {
+            format: "component-validator-selection/4",
+            scope: "phase-preparation-only",
+            phase: "q1",
+            submission_id: &value["submission_id"],
+            subject_checksum: &value["subject_checksum"],
+            candidate: &value["candidate"]["reference"],
+            validator_selection_bytes: selection.exact_bytes(),
+            validator_selection_checksum: &checksum,
+            preparation_bytes: preparation.bytes(),
+            preparation_checksum: preparation.checksum(),
+        };
+        let length = count_json_bytes(
+            &envelope,
+            Some(u64::try_from(limits.max_bytes).map_err(|_| "phase preparation limit overflow")?),
+        )
+        .map_err(|_| "phase preparation exceeds owner policy")?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(
+                usize::try_from(length).map_err(|_| "phase preparation size overflow")?,
+            )
+            .map_err(|_| "phase preparation allocation unavailable")?;
+        write_json(&mut bytes, &envelope).map_err(|_| "phase preparation encoding failed")?;
+        let bytes = String::from_utf8(bytes).map_err(|_| "phase preparation encoding invalid")?;
+        brassclaw_skills::value_contract::strict_json(&bytes, limits)
+            .map_err(|_| "phase preparation exceeds owner policy")?;
+        Ok(bytes)
+    }
+
     #[cfg(feature = "skills-db")]
     fn selection_bytes_with_qualification(
         subject: &brassclaw_skills::review_submission_store::RetainedValidatorSubject,

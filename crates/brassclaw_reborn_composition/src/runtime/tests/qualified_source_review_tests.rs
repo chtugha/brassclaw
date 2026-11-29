@@ -14,6 +14,9 @@ use brassclaw_turns::{PgTurnStateStore, private_work::PrivateWorkRequest};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+#[path = "review_phase_selection_tests.rs"]
+mod phase_regressions;
+
 async fn start(
     rig: &crate::runtime::test_pg::PgRig,
     home: &std::path::Path,
@@ -92,7 +95,7 @@ async fn selection_bytes(
     id: Uuid,
 ) -> String {
     watchdog(runtime,frame, id, "original selection read", async { runtime.installed_catalogue.pool.get().await.unwrap().query_one(
-        "SELECT selection_bytes FROM reborn_component_validator_selections WHERE submission_id=$1", &[&id]
+        "SELECT selection_bytes FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'", &[&id]
     ).await.unwrap().get(0) }).await
 }
 async fn read_positive(
@@ -262,6 +265,14 @@ async fn native_qualified_pure_source_original_reaches_existing_worker() {
     assert_eq!(receipt.review_status, "unreviewed");
     assert_scope(&runtime, &frame, &mut review, component, true).await;
     assert!(read_positive(&runtime, &frame, id).await.is_some());
+    watchdog(
+        &runtime,
+        &frame,
+        id,
+        "separate passive phase",
+        phase_regressions::assert_separate_passive_phase(&runtime, id),
+    )
+    .await;
     runtime
         .installed_catalogue
         .read_source_submission(id)
@@ -1294,6 +1305,16 @@ async fn native_qualified_joint_source_reaches_existing_worker_without_pure_appr
         assert_eq!(confirmation["q1_qualified"], false);
         assert_eq!(confirmation["human_q2"], false);
         assert_eq!(confirmation["activation"], false);
+        if index == 0 && positive {
+            watchdog(
+                &runtime,
+                &frame,
+                id,
+                "separate passive phase",
+                phase_regressions::assert_separate_passive_phase(&runtime, id),
+            )
+            .await;
+        }
         let original = selection_bytes(&runtime, &frame, id).await;
         let wire: Value = serde_json::from_str(&original).unwrap();
         assert_eq!(wire["format"], "component-validator-selection/3");

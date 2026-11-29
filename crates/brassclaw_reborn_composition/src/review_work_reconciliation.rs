@@ -306,7 +306,7 @@ pub(crate) async fn inspect_with_source(
 ) -> Result<ReviewWorkView, AgentLoopDriverError> {
     let row=tx.query_opt("SELECT r.subject_checksum,s.checksum,s.subject_bytes,
         q.submission_id,w.private_request_bytes,w.status,d.checksum,c.checksum,
-        EXISTS(SELECT 1 FROM reborn_component_validator_selections v WHERE v.submission_id=r.submission_id)
+        EXISTS(SELECT 1 FROM reborn_component_validator_selections v WHERE v.submission_id=r.submission_id AND v.phase='original')
         FROM reborn_component_review_requests r JOIN reborn_component_review_submissions s USING(submission_id)
         LEFT JOIN reborn_component_review_queue_requests q USING(submission_id)
         LEFT JOIN brassclaw_turns w ON w.validator_submission_id=r.submission_id AND w.record_kind='private_work'

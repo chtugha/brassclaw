@@ -10,9 +10,15 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::Transaction;
 use uuid::Uuid;
 
+#[path = "review_phase_selection.rs"]
+mod phase;
+pub use phase::{ReviewSelectionPhase, read_phase_in_transaction, retain_phase_in_transaction};
+
 /// Verified exact database preparation, not approved execution authority.
 /// The engine can rebuild typed IBS from this retained graph without latest reads.
 pub struct RetainedValidatorSelection {
+    phase: ReviewSelectionPhase,
+    preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
     submission_id: Uuid,
     subject_checksum: String,
     bytes: String,
@@ -23,6 +29,15 @@ pub struct RetainedValidatorSelection {
     parsing_limits: ContractLimits,
 }
 impl RetainedValidatorSelection {
+    pub fn phase(&self) -> ReviewSelectionPhase {
+        self.phase
+    }
+    /// Captured policy for a later passive phase, never qualification evidence.
+    pub fn phase_preparation(
+        &self,
+    ) -> Option<&brassclaw_host_api::task_preparation::RetainedPreparation> {
+        self.preparation.as_ref()
+    }
     pub fn submission_id(&self) -> Uuid {
         self.submission_id
     }
@@ -185,6 +200,8 @@ async fn verify(
         require_function_source_coverage(&selection, &snapshot, subject.candidate.class_code)?;
     }
     Ok(RetainedValidatorSelection {
+        phase: ReviewSelectionPhase::Original,
+        preparation: None,
         submission_id: value.submission_id,
         subject_checksum: value.subject_checksum,
         bytes: bytes.to_owned(),
@@ -290,12 +307,12 @@ pub async fn retain_in_transaction(
     let checksum = hex(Sha256::digest(bytes.as_bytes()).into());
     tx.execute(
         "INSERT INTO reborn_component_validator_selections(submission_id,selection_bytes,checksum)
-        VALUES($1,$2,$3) ON CONFLICT(submission_id) DO NOTHING",
+        VALUES($1,$2,$3) ON CONFLICT(submission_id,phase) DO NOTHING",
         &[&id, &bytes, &checksum],
     )
     .await
     .map_err(database)?;
-    let row = tx.query_one("SELECT selection_bytes,checksum FROM reborn_component_validator_selections WHERE submission_id=$1", &[&id]).await.map_err(database)?;
+    let row = tx.query_one("SELECT selection_bytes,checksum FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'", &[&id]).await.map_err(database)?;
     if row.get::<_, String>(0) != bytes || row.get::<_, String>(1) != checksum {
         return Err(SubmissionStoreError::Conflict);
     }
@@ -330,7 +347,7 @@ pub async fn read_preparation_in_transaction(
     PgReviewSubmissionStore::read_review_request_in_transaction(tx, id)
         .await?
         .ok_or(SubmissionStoreError::Invalid)?;
-    let Some(row) = tx.query_opt("SELECT selection_bytes,checksum FROM reborn_component_validator_selections WHERE submission_id=$1", &[&id]).await.map_err(database)? else { return Ok(None) };
+    let Some(row) = tx.query_opt("SELECT selection_bytes,checksum FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'", &[&id]).await.map_err(database)? else { return Ok(None) };
     let bytes: String = row.get(0);
     if hex(Sha256::digest(bytes.as_bytes()).into()) != row.get::<_, String>(1) {
         return Err(SubmissionStoreError::Invalid);

@@ -60,7 +60,9 @@ impl ValidatorInputCapture {
             return Err(invalid("historical validator capture purpose differs"));
         };
         let wire: Wire = serde_json::from_str(capture_bytes).map_err(invalid)?;
-        if checksum(capture_bytes) != hex::encode(capture_checksum)
+        if selection.phase()
+            != brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Original
+            || checksum(capture_bytes) != hex::encode(capture_checksum)
             || serde_json::to_string(&wire).map_err(invalid)? != *capture_bytes
             || wire.format != "validator-input-capture/1"
             || wire.submission_id != subject.submission_id()
@@ -145,7 +147,9 @@ impl PreparedValidatorReview {
         preparation: PreparationCapture,
         worker_checksum: [u8; 32],
     ) -> Result<Arc<Self>, RebornBuildError> {
-        if selection.source_qualification().is_none()
+        if selection.phase()
+            != brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Original
+            || selection.source_qualification().is_none()
             || selection.submission_id() != subject.submission_id()
             || selection.subject_checksum() != subject.subject_checksum()
             || inspected
@@ -323,7 +327,9 @@ impl PreparedValidatorReview {
         ),
         RebornBuildError,
     > {
-        if subject.submission_id() != selection.submission_id()
+        if selection.phase()
+            != brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Original
+            || subject.submission_id() != selection.submission_id()
             || subject.subject_checksum() != selection.subject_checksum()
         {
             return Err(invalid("validator original subject selection differs"));

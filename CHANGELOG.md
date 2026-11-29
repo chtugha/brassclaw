@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Separate passive review phases — 2026-11-29**: Retain a proposed later Q1
+  preparation alongside its unchanged original Source selection, with explicit
+  phase identity, exact graph and captured policy. Preserve historical bytes,
+  Pure Case foreign keys and original private Work semantics. Original readers
+  and admission reject later passive phases; retaining one creates no Q1 verdict,
+  Work, dispatch or approval. Full phase execution and authored approval remain
+  open in B1-07.
+
+- **Time Tool format failures — 2026-11-29**: Return a classified input failure
+  for invalid format directives instead of panicking. Native regressions exercise
+  both aliases and timezone branches and confirm the runtime remains usable.
+  Pin existing timestamp wire behavior before the separate temporal dependency
+  migration; that migration remains open.
+
 - **URL origin security and native CI separation — 2026-11-29**: Require
   patched URL parsing and update the selected application/control/upgrade
   lockfiles with its required form encoder. Reject blob-wrapped OAuth discovery

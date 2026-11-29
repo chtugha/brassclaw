@@ -659,8 +659,18 @@ and [scoped receipt](docs/validation/2026-11-29-private-preparation-custody.md).
 This does not close the distinct Source/full-Q1 selection phases below, private
 terminal writers, complete metadata-deadline support or this B1-07 checkbox.
 
-**Connected full-Q1 prerequisite found during source acceptance:** V150 retains
-one immutable validator selection per submission, and
+**Passive phase storage checkpoint — 2026-11-29:** V218 now retains a subsequent
+passive `/4` preparation beside the unchanged original. The existing encoder,
+shared checked reader and actual single/joint Source regressions preserve exact
+graph/policy and reject Source/legacy execution of that phase. Historical
+Original/Pure-Case and Engine checks plus affected strict lint pass. See
+[the scoped receipt](docs/validation/2026-11-29-passive-review-phases.md).
+Distinct phase Work, qualified full checks and settlement remain open in
+[the connected phase subplan](docs/plans/subplan_step_b1_07_review_phases_of_bob1.md).
+This does not close B1-07 or activate general authored approval.
+
+**Connected full-Q1 prerequisite found during source acceptance:** before V218,
+V150 retained one immutable validator selection per submission. The existing
 `private_task_catalogue::prepare_fresh_private_validator_with_write_pool` derives
 the validator Work/run identity from that same submission. A completed source-only
 original cannot be overwritten with a full-Q1 graph or promoted by a success

@@ -4,6 +4,17 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-29 — separate passive review preparations accepted
+
+V218 and the existing retained selection owner now preserve a subsequent passive
+Q1 preparation beside its unchanged original Source. Exact graph/captured policy
+restoration, original-only readers, Source/private capture fences, native
+single/joint/historical/Pure-Case/Engine checks and affected strict lint pass.
+See [the scoped receipt](validation/2026-11-29-passive-review-phases.md) and
+[remaining connected phase work](plans/subplan_step_b1_07_review_phases_of_bob1.md).
+This stores preparation only; it neither executes a new phase nor establishes
+full Q1, behavior, human Q2, approval, activation or Bob completion.
+
 ## 2026-11-29 — URL repair and temporal wire prerequisite accepted
 
 The direct URL requirements and selected lockfiles use the patched release and

@@ -415,6 +415,9 @@ impl InstalledMontyCatalogue {
         tx: &Transaction<'_>,
         selected: &RetainedValidatorSelection,
     ) -> Result<(), RebornBuildError> {
+        if selected.phase() != selection::ReviewSelectionPhase::Original {
+            return Err(invalid("passive phase is not an original Source selection"));
+        }
         if selected.source_qualification().is_some() {
             self.source_review.require_selection(tx, selected).await?;
         }
@@ -564,7 +567,7 @@ impl SourceReviewPreparation {
                 .map_err(invalid)?
                 .ok_or_else(|| invalid("Source original subject missing"))?,
         );
-        if tx.query_opt("SELECT submission_id FROM reborn_component_validator_selections WHERE submission_id=$1", &[&id]).await.map_err(invalid)?.is_some() {
+        if tx.query_opt("SELECT submission_id FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'", &[&id]).await.map_err(invalid)?.is_some() {
             // A concurrent identical submission may already have sealed Ready.
             // Reuse its original preparation; never replace it with this capture.
             return self.verify_original(tx, id).await;
