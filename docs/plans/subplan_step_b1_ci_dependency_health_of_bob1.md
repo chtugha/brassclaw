@@ -3,8 +3,34 @@
 Status: URL repair locally accepted; temporal migration open, 2026-11-29.
 Required before claiming green CI or completing Bob. Private-preparation acceptance
 and the local CI partition repair preceded this package. Execute the remaining
-steps serially before resuming the ordinary Bob sequence. This is real migration
+steps serially, with the retained-worker dependency below respected. This is real migration
 work, not an advisory ignore, renamed dependency or alternative approval owner.
+
+### Connected implementation order after the wire baseline
+
+The Timestamp wire baseline and the discovered time-Tool formatting panic are
+now locally accepted; see [the scoped record](../validation/2026-11-29-temporal-wire-baseline.md).
+The representation/library migration itself is not implemented by those tests.
+
+Do not treat the earlier instruction to finish every temporal step before any
+ordinary Bob work as an independent architecture gate. Actual source inspection
+establishes a required existing-owner dependency: `PackagedExecutableImage` in
+`brassclaw_host_runtime/src/native_image.rs` retains only a `TempDir`, while
+`private_task_catalogue` compares restored originals' worker checksums against
+the current image in both preparation readback and original capture. This is
+not durable cross-upgrade selection of the original worker. A new executable
+cannot satisfy the original checksum by being given the same filename.
+
+Continue current-version B1 implementation, then use B2-06 item 5 and B2-07's
+actual restore/continuation path to supply the original native/worker artifact
+selection required by step 6 below. Execute the connected temporal migration
+and its old/new artifact and wire acceptance through that same work before
+B1-11/B2-10 publication/completion. This is an exact downstream dependency, not
+an abandoned cleanup task: B2-06 links back to this subplan. No second artifact
+service, renamed Chrono dependency, current-worker substitution or advisory
+ignore is allowed. Existing checksum refusals remain effective throughout.
+The current dependency gate stays explicitly unaccepted; no required-check bypass
+or Main release is permitted while it remains red.
 
 ## Accepted URL checkpoint
 
@@ -192,6 +218,6 @@ qualified by this investigation. Complete steps 3–4 before source conversion.
    validation instead of rerunning qualification.
 9. Update this result, changelog, actual ownership/upgrade status and the Bob
    handoffs. Publish through the ordinary required-check PR/merge path, without
-   admin/bypass flags or weakened checks. Resume the interrupted Bob work after
-   the dependency audit and connected regression gates actually pass. Preserve
+   admin/bypass flags or weakened checks. Complete this gate through the
+   connected B1-11/B2-06/B2-07/B2-10 sequence above. Preserve
    failures and unaccepted work until then; no claim of green CI in advance.

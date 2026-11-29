@@ -558,6 +558,13 @@ this consumer path is resolved.
    under the same name cannot satisfy old artifact identity. Preserve existing
    `PackagedExecutableImage`/native retention owners instead of copying another
    interpreter per product or task.
+   The [dependency-health migration](docs/plans/subplan_step_b1_ci_dependency_health_of_bob1.md)
+   consumes this boundary before replacing the temporal backing in the VM and
+   closing its upgrade acceptance. Today's temporary image copy and current-image
+   checksum comparison do not implement cross-upgrade artifact restoration.
+   Connect that existing owner and B2-07, then execute the temporal migration's
+   retained-wire/old-worker checks; do not substitute a new worker, weaken the
+   checksum refusal or leave the dependency advisories permanently deferred.
 
 - [ ] **B2-07 — Update children, waits, private jobs and supported recovery.**
 

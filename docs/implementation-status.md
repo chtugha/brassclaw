@@ -4,6 +4,25 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-29 — URL repair and temporal wire prerequisite accepted
+
+The direct URL requirements and selected lockfiles use the patched release and
+its necessary form encoder, without unrelated dependency changes. Blob-wrapped
+DCR resources/endpoints are rejected; six actual protocol cases, worker/build
+and affected strict lint pass. See [URL acceptance](validation/2026-11-29-url-origin-security.md).
+The native CI gate is partitioned with all selectors retained and both jobs
+required by the rollup; hosted execution of that workflow remains open.
+
+The existing public Timestamp's byte contracts now have actual golden tests.
+The real time Tool returns a typed input failure for malformed formatting instead
+of panicking; its native dispatch regressions and affected strict lint pass.
+See [the wire/Tool checkpoint](validation/2026-11-29-temporal-wire-baseline.md).
+Chrono/Chrono-TZ have not yet been replaced. Their connected migration consumes
+B2-06/B2-07 original-worker retention, as documented in the existing
+[dependency subplan](plans/subplan_step_b1_ci_dependency_health_of_bob1.md).
+These prerequisites do not establish green hosted CI, full Q1/approval or Bob
+completion, and do not permit bypassing required checks.
+
 ## 2026-11-29 — bounded private preparation custody accepted
 
 The existing admission/catalogue preparation owners discard cancelled or

@@ -2504,6 +2504,61 @@ async fn builtin_time_parse_convert_and_diff_are_deterministic() {
 }
 
 #[tokio::test]
+async fn builtin_time_invalid_formats_return_input_failure_without_poisoning_runtime() {
+    let runtime = runtime();
+    for timezone in [None, Some("America/New_York")] {
+        for field in ["format", "format_string"] {
+            for invalid in ["%", "%Q", "valid prefix %"] {
+                let mut input = json!({
+                    "operation": "format",
+                    "input": "2026-05-12T13:00:00Z"
+                });
+                input[field] = json!(invalid);
+                if let Some(timezone) = timezone {
+                    input["timezone"] = json!(timezone);
+                }
+                let failure = invoke_with_context(
+                    &runtime,
+                    TIME_CAPABILITY_ID,
+                    input,
+                    execution_context([TIME_CAPABILITY_ID]),
+                )
+                .await
+                .expect_err("invalid directive must be a typed input failure");
+                assert_eq!(
+                    failure,
+                    RuntimeFailureKind::InvalidInput,
+                    "{field}: {invalid}"
+                );
+            }
+        }
+        let mut input = json!({
+            "operation": "format",
+            "input": "2026-05-12T13:00:00Z",
+            "format_string": "時刻 %Y-%m-%d %H:%M:%S %Z"
+        });
+        if let Some(timezone) = timezone {
+            input["timezone"] = json!(timezone);
+        }
+        let output = invoke_with_context(
+            &runtime,
+            TIME_CAPABILITY_ID,
+            input,
+            execution_context([TIME_CAPABILITY_ID]),
+        )
+        .await
+        .expect("same runtime must still accept valid formatting");
+        let expected = if timezone.is_some() {
+            "時刻 2026-05-12 09:00:00 EDT"
+        } else {
+            "時刻 2026-05-12 13:00:00 UTC"
+        };
+        assert_eq!(output["formatted"], json!(expected));
+        assert_eq!(output["utc_iso"], json!("2026-05-12T13:00:00+00:00"));
+    }
+}
+
+#[tokio::test]
 async fn builtin_time_rejects_naive_without_timezone_and_ambiguous_local_time() {
     let missing_timezone = invoke(
         TIME_CAPABILITY_ID,

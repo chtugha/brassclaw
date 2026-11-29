@@ -90,13 +90,22 @@ fn time_format(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
         .and_then(Value::as_str)
         .or_else(|| input.get("format").and_then(Value::as_str))
         .unwrap_or("%Y-%m-%d %H:%M:%S %Z");
+    // Caller-supplied directives can fail; ToString would panic on fmt::Error.
+    let mut formatted = String::new();
     let mut output = if let Some((tz, name)) = output_tz {
+        dt.with_timezone(&tz)
+            .format(fmt)
+            .write_to(&mut formatted)
+            .map_err(|_| input_error())?;
         json!({
-            "formatted": dt.with_timezone(&tz).format(fmt).to_string(),
+            "formatted": formatted,
             "timezone": name
         })
     } else {
-        json!({ "formatted": dt.format(fmt).to_string() })
+        dt.format(fmt)
+            .write_to(&mut formatted)
+            .map_err(|_| input_error())?;
+        json!({ "formatted": formatted })
     };
     output["utc_iso"] = Value::String(dt.to_rfc3339());
     Ok(output)
