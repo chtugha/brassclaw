@@ -274,6 +274,12 @@ lint pass; see [the component receipt](docs/validation/2026-11-29-catalogue-stru
 This is one actual checking block, not whole-class workflow/semantic coverage,
 a qualified required-rule graph, full-Q1 phase execution or general approval.
 
+The canonical installation owner now also retains this exact private definition,
+preserving original/operator versions without creating approval or activation.
+Real retention, native checker and ordinary Source-startup cases plus affected
+strict lint pass; see [the uptake receipt](docs/validation/2026-11-29-catalogue-checker-retention.md).
+The class-23 consuming workflow and complete required-rule graph remain open.
+
 Build the required-rule manifest in the existing validator owner; bind its
 revision/checksum to the selected validator graph. A candidate may supply data,
 never its required rule list, passing expectations or empty behavior matrix.

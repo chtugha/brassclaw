@@ -926,10 +926,10 @@ pub(crate) fn validator_check_drafts() -> Vec<
     use brassclaw_skills::{
         global_bootstrap_components::packaged_component_id,
         validator_components::{
-            preload_definition_draft, python_contracts_draft, python_definitions_draft,
-            python_graph_draft, python_pure_calls_draft, recursive_contract_draft,
-            review_subject_reader_draft, skill_call_targets_draft, skill_interface_draft,
-            structural_presence_draft, subject_sources_draft,
+            catalogue_structure_draft, preload_definition_draft, python_contracts_draft,
+            python_definitions_draft, python_graph_draft, python_pure_calls_draft,
+            recursive_contract_draft, review_subject_reader_draft, skill_call_targets_draft,
+            skill_interface_draft, structural_presence_draft, subject_sources_draft,
         },
     };
     vec![
@@ -938,6 +938,7 @@ pub(crate) fn validator_check_drafts() -> Vec<
         subject_sources_draft(packaged_component_id("validator:subject-sources")),
         recursive_contract_draft(packaged_component_id("validator:recursive-contract")),
         review_subject_reader_draft(packaged_component_id("validator:review-subject-reader")),
+        catalogue_structure_draft(packaged_component_id("validator:catalogue-structure")),
         skill_interface_draft(
             packaged_component_id("validator:skill-interface"),
             packaged_component_id("validator:recursive-contract"),

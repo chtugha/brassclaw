@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Private Catalogue checker retention — 2026-11-29**: Include the tested
+  checking definition in the existing canonical installation retention path,
+  with an explicit private-validator consumer tag. Preserve exact original bytes
+  and operator successors; definition retention grants no review approval or
+  active catalogue. Complete class-23 Q1 graph consumption remains open.
+
 - **Reusable Catalogue metadata check — 2026-11-29**: Add one typed private
   PythonCode check for class-23 text, group and exact child-reference structure,
   reusing the existing retained-subject helper. Preserve documented group forms

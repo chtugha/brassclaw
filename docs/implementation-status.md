@@ -4,6 +4,16 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-29 — canonical private Catalogue checker retention accepted
+
+The existing installation owner retains the exact private checking definition,
+preserves its original and actual operator successor, and creates no approval
+or active catalogue through retention alone. Real PG/native and actual Source
+startup acceptance plus affected strict lint pass. See
+[the uptake receipt](validation/2026-11-29-catalogue-checker-retention.md).
+The executable class-23 checking workflow and full-Q1/approval machinery remain
+open; installation retains/transfers reviewed bytes rather than running fixtures.
+
 ## 2026-11-29 — reusable Catalogue structure check accepted
 
 The canonical checking block reuses the retained-subject reader, checks actual

@@ -17,7 +17,9 @@ use brassclaw_skills::{
     component_revision::{ComponentRevisionDraft, REVISION_LIMITS, RetainedComponentSnapshot},
     global_bootstrap_components::packaged_component_id,
     revision_store::PgComponentRevisionStore,
-    validator_components::{RECURSIVE_CONTRACT_SOURCE, recursive_contract_draft},
+    validator_components::{
+        RECURSIVE_CONTRACT_SOURCE, catalogue_structure_draft, recursive_contract_draft,
+    },
     value_contract::{InputContract, ValueContract},
 };
 use serde_json::{Value, json};
@@ -194,12 +196,26 @@ async fn native_recursive_contract_rule_matches_real_input_parameter_and_output_
 
 #[tokio::test]
 async fn recursive_contract_package_retains_original_without_overwriting_operator_or_approving() {
+    assert_check_definition_retention(
+        recursive_contract_draft(packaged_component_id("validator:recursive-contract")).unwrap(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn catalogue_structure_package_retains_original_without_overwriting_operator_or_approving() {
+    let draft =
+        catalogue_structure_draft(packaged_component_id("validator:catalogue-structure")).unwrap();
+    assert_eq!(draft.document()["consumer_tags"], json!(["05:validator"]));
+    assert_check_definition_retention(draft).await;
+}
+
+async fn assert_check_definition_retention(draft: ComponentRevisionDraft) {
     let rig = crate::runtime::test_pg::pg_rig().await;
     crate::builtin_bootstrap::retain_validator_check_drafts(&rig.pool)
         .await
         .unwrap();
-    let id = packaged_component_id("validator:recursive-contract");
-    let draft = recursive_contract_draft(id).unwrap();
+    let id = draft.uuid();
     let store = PgComponentRevisionStore::new(rig.pool.clone());
     assert_eq!(
         store
@@ -212,7 +228,7 @@ async fn recursive_contract_package_retains_original_without_overwriting_operato
     );
     let mut successor: Value = serde_json::from_str(draft.exact_bytes()).unwrap();
     successor["document"]["description"] =
-        json!("Operator's retained recursive-contract successor");
+        json!("Operator's retained checking-component successor");
     let successor = ComponentRevisionDraft::from_json(&successor.to_string()).unwrap();
     let selected = store.stage(&successor, 1).await.unwrap();
     crate::builtin_bootstrap::retain_validator_check_drafts(&rig.pool)
@@ -232,10 +248,26 @@ async fn recursive_contract_package_retains_original_without_overwriting_operato
             .exact_bytes(),
         draft.exact_bytes()
     );
-    let counts=rig.pool.get().await.unwrap().query_one(
-        "SELECT (SELECT count(*) FROM reborn_component_review_evidence),(SELECT count(*) FROM reborn_skill_association_approvals),(SELECT count(*) FROM brassclaw_monty_boot_catalogues)",&[],
-    ).await.unwrap();
-    for column in 0..3 {
+    let counts = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT (SELECT count(*) FROM reborn_component_review_evidence) AS component_evidence,
+            (SELECT count(*) FROM reborn_skill_association_approvals) AS usage_evidence,
+            (SELECT count(*) FROM brassclaw_monty_boot_catalogues) AS boot_catalogues,
+            (SELECT count(*) FROM reborn_pure_component_approvals) AS pure_approvals",
+            &[],
+        )
+        .await
+        .unwrap();
+    for column in [
+        "component_evidence",
+        "usage_evidence",
+        "boot_catalogues",
+        "pure_approvals",
+    ] {
         assert_eq!(counts.get::<_, i64>(column), 0);
     }
 }

@@ -19,6 +19,7 @@ pub fn catalogue_structure_draft(id: Uuid) -> Result<ComponentRevisionDraft, Rev
         "document":{"name":"check-review-catalogue-structure",
             "description":"Check the actual class-23 catalogue text/group/child metadata in a complete retained subject. Preserve both current task-group forms and opaque audit metadata. Child UUIDs need distinct exact retained context; membership supplies no approval. Recipe names remain documentation, never UUIDs or matching commands. Reject executable component declarations. This invokes no candidate, Tool or model and establishes neither semantic/workflow coherence, complete class Q1, human Q2 nor activation.",
             "content":CATALOGUE_STRUCTURE_SOURCE,"includes":[],"dependency_registry":null,
+            "consumer_tags":["05:validator"],
             "input_contract":{"subject_json":{"type":"string","required":true,"checks":[]}},
             "result_contract":super::rule_contract(),
             "preload":{"format":"python-preload/2","exports":{

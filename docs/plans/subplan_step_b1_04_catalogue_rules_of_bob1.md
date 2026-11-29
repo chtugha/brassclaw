@@ -11,6 +11,13 @@ steps 4–6 remain open. Existing owners are
 `PgExtensionCatalogueStore`; this introduces no catalogue, approval service,
 intent-registration path or workflow loop. B1-04/full Q1 remains open.
 
+**Canonical definition uptake — accepted 2026-11-29:** the existing installation
+owner now retains the private-tagged checking definition. Actual PG original/
+operator-successor checks and the normal Source startup path pass; see
+[the retention receipt](../validation/2026-11-29-catalogue-checker-retention.md).
+This is definition uptake, not execution by the class-23 validator workflow or
+completion of the broader canonical-constructor/whole-class acceptance above.
+
 ## Verified contracts
 
 V053 owns the actual class-23 columns and scoped unique name. V206 preserves
