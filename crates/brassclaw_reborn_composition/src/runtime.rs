@@ -255,6 +255,11 @@ pub struct RebornRuntime {
     turn_coordinator: Arc<dyn TurnCoordinator>,
     #[cfg(test)]
     turn_tree_store: Arc<dyn brassclaw_turns::TurnSpawnTreeStateStore>,
+    /// Test-only access to the exact state driver passed to the production
+    /// TurnRunner. Controlled metadata fixtures stop that Worker before claiming
+    /// through this same port; no replacement store or claim is manufactured.
+    #[cfg(all(test, feature = "postgres", feature = "skills-db"))]
+    turn_runner_store: Arc<brassclaw_turns::TurnStateDriverBox>,
     thread_service: Arc<dyn SessionThreadService>,
     thread_scope: ThreadScope,
     worker_handle: JoinHandle<()>,
@@ -3917,6 +3922,8 @@ pub async fn build_reborn_runtime(
         #[cfg(all(test, feature = "postgres", feature = "skills-db"))]
         monty_test_controls,
         turn_coordinator,
+        #[cfg(all(test, feature = "postgres", feature = "skills-db"))]
+        turn_runner_store: Arc::clone(&turn_state_store),
         #[cfg(test)]
         turn_tree_store: turn_state_store,
         thread_service,

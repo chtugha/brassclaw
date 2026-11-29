@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **B1 private-preparation custody — 2026-11-29**: Use the existing transaction
+  connection guard for original admission reservations and private catalogue
+  reads. Cancelled or unacknowledged exchanges discard their connection while
+  preserving the original Work, claim and pinned definition; confirmed commits
+  retain normal pooling. Real wire-fault regressions cover cancellation without
+  native submission or invented completion. Correct the shared test transport's
+  distinct PostgreSQL `START TRANSACTION` acknowledgement and the HTTP snapshot
+  fixture's exact transaction selector. Full Q1/behavior/Q2 remains open. See
+  [the scoped acceptance record](docs/validation/2026-11-29-private-preparation-custody.md).
+
 - **B1 joint-source prerequisite — 2026-11-28**: Qualify the actual checker
   exports against interface/call-target boundary cases and reject altered
   original proof/profile pins. Inspect a complete retained fixture variant rather

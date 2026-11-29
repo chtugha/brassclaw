@@ -822,7 +822,7 @@ async fn native_k01_real_http_pool_one_held_begin_commit_and_unknown_ack_keep_or
             .hold();
             if boundary == AckBoundary::Begin {
                 rule = rule.following_query(
-                    b"START TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY\0".to_vec(),
+                    b"START TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY\0".to_vec(),
                 );
             }
             let wire = AckCutTransport::start(rig.url.expose_secret(), vec![rule])
@@ -844,10 +844,18 @@ async fn native_k01_real_http_pool_one_held_begin_commit_and_unknown_ack_keep_or
             let input = request(id, &revision(Uuid::new_v4(), &[], "held original"), &[]);
             let calling_app = app.clone();
             let calling_input = input.clone();
-            let caller = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            let mut caller = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
                 send(&calling_app, "POST", URI, Some(&calling_input)).await
             }));
-            let held = tokio::time::timeout(timeout, ticket.wait_held())
+            let held = tokio::time::timeout(timeout, async {
+                tokio::select! {
+                    held = ticket.wait_held() => held,
+                    result = &mut caller => panic!(
+                        "original HTTP submission returned before its selected ACK: boundary={boundary:?}, cancel={cancel}, result={:?}, ticket={:?}, progress={:?}",
+                        result.map(|(status, _)| status), ticket.status(), ticket.progress(),
+                    ),
+                }
+            })
                 .await
                 .unwrap()
                 .unwrap();

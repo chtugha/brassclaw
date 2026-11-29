@@ -4,6 +4,29 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-29 — bounded private preparation custody accepted
+
+The existing admission/catalogue preparation owners discard cancelled or
+unacknowledged transaction connections through the shared PG guard, and recycle
+only acknowledged commits. Actual private BEGIN-cancellation, retained
+chat/kernel and shared intent/Prefix cases pass with real PG/Monty; affected
+all-target strict lint passes. The additional HTTP case exposed an incorrect
+exact-query selector; its corrected real BEGIN/COMMIT/cancellation/readback case
+now passes with the final artifact. The final
+batch also covers previously omitted separately included helpers/references in
+its source inventory, without changing old receipts. See
+[the bounded implementation and acceptance record](validation/2026-11-29-private-preparation-custody.md).
+No full Q1/behavior/Q2, terminal-writer or Bob completion is claimed.
+
+Main `66cc40fff` has passing CLI smoke, formatting and both Clippy configurations,
+but its aggregate Code Style gate fails on the current dependency advisories.
+The separate native CI job also reached its own 30-minute limit; its completed
+test summaries do not establish the missing final lint. These remain explicit
+work in the
+[dependency-health subplan](plans/subplan_step_b1_ci_dependency_health_of_bob1.md)
+and [native CI partition subplan](plans/subplan_step_b1_ci_native_job_partition_of_bob1.md).
+See [the CI evidence](validation/2026-11-29-ci-dependency-blocker.md).
+
 ## 2026-11-28 — bounded B1 joint-source prerequisite accepted
 
 The operator released the credit pause. The intervening Main audit compiled the

@@ -264,11 +264,14 @@ impl PgMontyAdmission {
     /// to replace another admission; an uncertain result requires recovery with
     /// this retained address, never another reservation or effect replay.
     pub(crate) async fn persist_reservation(&self) -> Result<(), AgentLoopDriverError> {
-        let mut client = self
-            .pool
-            .get()
-            .await
-            .map_err(|_| failed("monty_admission_database_failed"))?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool
+                .get()
+                .await
+                .map_err(|_| failed("monty_admission_database_failed"))?,
+        );
+        #[cfg(test)]
+        self.test_note_private_preparation("reservation_begin_started");
         let transaction = client
             .transaction()
             .await
@@ -297,6 +300,7 @@ impl PgMontyAdmission {
                 .commit()
                 .await
                 .map_err(|_| failed("monty_admission_database_failed"))?;
+            client.recycle_after_commit();
             return Ok(());
         }
         let chat = self.chat_origin()?;
@@ -329,6 +333,7 @@ impl PgMontyAdmission {
             .commit()
             .await
             .map_err(|_| failed("monty_admission_database_failed"))?;
+        client.recycle_after_commit();
         drop(client);
         Ok(())
     }

@@ -647,6 +647,18 @@ owned by the superseded plan. B3-09 implements its presentation/client wiring.
 
 - [ ] **B1-07 — Replace latest-draft validator lookup.**
 
+**Bounded preparation custody repair — 2026-11-29:** the original reservation
+and private catalogue read owners now use the existing PG transaction guard.
+The actual private BEGIN-cancellation, chat/kernel and three shared intent/Prefix
+fault cases pass; affected full-feature all-target lint passes. The final real
+HTTP snapshot case also passes after correcting its exact-query selector;
+the embedded changelog and complete relevant input inventory are compiled and
+checked together. See the
+[preparation subplan](docs/plans/subplan_step_b1_07_preparation_custody_of_bob1.md)
+and [scoped receipt](docs/validation/2026-11-29-private-preparation-custody.md).
+This does not close the distinct Source/full-Q1 selection phases below, private
+terminal writers, complete metadata-deadline support or this B1-07 checkbox.
+
 **Connected full-Q1 prerequisite found during source acceptance:** V150 retains
 one immutable validator selection per submission, and
 `private_task_catalogue::prepare_fresh_private_validator_with_write_pool` derives

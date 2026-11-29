@@ -401,6 +401,22 @@ impl OwnedGlobalTaskFactory {
         Ok(observations)
     }
 
+    /// Original private host/admission used by `build_private`. Tests can
+    /// exercise its metadata cancellation boundary without starting the native
+    /// producer. This neither constructs a claim nor replaces its admission key.
+    #[cfg(test)]
+    pub(crate) fn test_private_preparation_owner(
+        &self,
+        attempt: MontyTaskAttempt,
+    ) -> Result<(Arc<MontyTaskHost>, Arc<PgMontyAdmission>), AgentLoopDriverError> {
+        let tasks = self.tasks()?;
+        let task = tasks
+            .get(&attempt)
+            .filter(|task| task.host.private_claim().is_some())
+            .ok_or_else(|| failed("private_original_host_unavailable"))?;
+        Ok((task.host.clone(), task.admission.clone()))
+    }
+
     pub(crate) fn new(
         pool: Arc<PgPool>,
         ownership: GlobalOwnerCheck,

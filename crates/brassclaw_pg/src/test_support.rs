@@ -7,7 +7,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -115,6 +115,15 @@ pub struct AckHoldObservation {
     pub following_query_observed: bool,
 }
 
+/// Passive selector facts for one armed generation on its selected backend.
+/// They retain no SQL, bound values, credentials or server cancellation key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AckHoldProgress {
+    pub matching_bind_observed: bool,
+    pub following_query_observed: bool,
+    pub selector_reset_observed: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AckHoldEnd {
     PeerClosed,
@@ -133,6 +142,9 @@ pub enum AckHoldStatus {
 
 struct HoldControl {
     backend_pid: i32,
+    matching_bind_observed: AtomicBool,
+    following_query_observed: AtomicBool,
+    selector_reset_observed: AtomicBool,
     first_held: OnceLock<AckHoldObservation>,
     status: watch::Sender<AckHoldStatus>,
     release: Mutex<Option<oneshot::Receiver<()>>>,
@@ -247,6 +259,14 @@ pub struct AckHoldTicket {
     release: Option<oneshot::Sender<()>>,
 }
 impl AckHoldTicket {
+    pub fn progress(&self) -> AckHoldProgress {
+        AckHoldProgress {
+            matching_bind_observed: self.hold.matching_bind_observed.load(Ordering::Acquire),
+            following_query_observed: self.hold.following_query_observed.load(Ordering::Acquire),
+            selector_reset_observed: self.hold.selector_reset_observed.load(Ordering::Acquire),
+        }
+    }
+
     pub fn status(&self) -> AckHoldStatus {
         *self.status.borrow()
     }
@@ -517,6 +537,9 @@ impl AckCutTransport {
         let (release, receive) = oneshot::channel();
         let hold = Arc::new(HoldControl {
             backend_pid,
+            matching_bind_observed: AtomicBool::new(false),
+            following_query_observed: AtomicBool::new(false),
+            selector_reset_observed: AtomicBool::new(false),
             first_held: OnceLock::new(),
             status,
             release: Mutex::new(Some(receive)),
@@ -604,12 +627,18 @@ async fn relay(
                 if let Some(rule) = rules.get(&arm.id).filter(|_| eligible) {
                     if tag == b'B' && rule.matches(&payload) {
                         matched.store(arm.generation, Ordering::Release);
+                        if let Some(hold) = &arm.hold {
+                            hold.matching_bind_observed.store(true, Ordering::Release);
+                        }
                     }
                     if tag == b'Q'
                         && matched.load(Ordering::Acquire) == arm.generation
                         && rule.following_query.as_deref() == Some(payload.as_slice())
                     {
                         queried.store(arm.generation, Ordering::Release);
+                        if let Some(hold) = &arm.hold {
+                            hold.following_query_observed.store(true, Ordering::Release);
+                        }
                     }
                 }
             }
@@ -652,7 +681,12 @@ async fn relay(
                 let acknowledged = eligible
                     && match rule.boundary {
                         AckBoundary::Begin => {
-                            query_observed && tag == b'C' && payload == b"BEGIN\0"
+                            // PostgreSQL keeps distinct command tags for BEGIN
+                            // and START TRANSACTION. tokio-postgres emits the
+                            // latter; both acknowledge a transaction start.
+                            query_observed
+                                && tag == b'C'
+                                && matches!(payload.as_slice(), b"BEGIN\0" | b"START TRANSACTION\0")
                         }
                         AckBoundary::Commit => tag == b'C' && payload == b"COMMIT\0",
                         AckBoundary::IdleReady => tag == b'Z' && payload == b"I",
@@ -707,6 +741,13 @@ async fn relay(
                 }
             }
             if tag == b'E' || (tag == b'C' && payload == b"ROLLBACK\0") {
+                if let Some(arm) = control.selected()?
+                    && matched.load(Ordering::Acquire) == arm.generation
+                    && let Some(hold) = &arm.hold
+                    && hold.backend_pid == backend_pid.load(Ordering::Acquire)
+                {
+                    hold.selector_reset_observed.store(true, Ordering::Release);
+                }
                 matched.store(0, Ordering::Release);
                 queried.store(0, Ordering::Release);
             }

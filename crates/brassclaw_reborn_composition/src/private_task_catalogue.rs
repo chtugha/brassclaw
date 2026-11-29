@@ -888,7 +888,9 @@ impl InstalledMontyCatalogue {
         }
         let claim = host.private_claim().ok_or_else(failed)?;
         preparation_phase!("original_connection_acquire_started");
-        let mut client = self.pool.get().await.map_err(|_| failed())?;
+        let mut client = crate::bootstrap_evidence::io::acquire(&self.pool)
+            .await
+            .map_err(|_| failed())?;
         preparation_phase!("original_begin_started");
         let tx = client
             .build_transaction()
@@ -936,6 +938,7 @@ impl InstalledMontyCatalogue {
                     .map_err(|_| failed())?;
                 let qualified = self.case_harness.as_ref().ok_or_else(failed)?;
                 tx.commit().await.map_err(|_| failed())?;
+                client.recycle_after_commit();
                 drop(client);
                 let source = crate::pure_case_source::CaseSource::new(
                     crate::pure_case_source::CaseSelection { case, qualified },
@@ -1022,6 +1025,7 @@ impl InstalledMontyCatalogue {
                     .map_err(|_| failed())?;
                 let retained = program.program().clone();
                 tx.commit().await.map_err(|_| failed())?;
+                client.recycle_after_commit();
                 drop(client);
                 let inspected = Arc::new(
                     InspectedRetainedProgram::inspect_with_limits(
@@ -1114,6 +1118,7 @@ impl InstalledMontyCatalogue {
                 preparation_phase!("original_source_qualification_acknowledged");
                 let source_profile = selection.source_qualification().is_some();
                 tx.commit().await.map_err(|_| failed())?;
+                client.recycle_after_commit();
                 drop(client);
                 preparation_phase!("original_native_restore_started");
                 let capture_checksum = hex::encode(capture_checksum);
