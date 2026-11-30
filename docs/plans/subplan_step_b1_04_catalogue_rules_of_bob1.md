@@ -18,6 +18,15 @@ operator-successor checks and the normal Source startup path pass; see
 This is definition uptake, not execution by the class-23 validator workflow or
 completion of the broader canonical-constructor/whole-class acceptance above.
 
+**Consuming structural workflow — accepted 2026-11-30:** the existing canonical
+Recipe now executes both real rules and preserves separate aggregation/receipt
+types. Original old/new selections, negative metadata, eight-class preparation,
+Source startup and affected strict lint pass; see
+[the scoped receipt](../validation/2026-11-30-catalogue-structural-workflow.md).
+Continue [the connected workflow subplan](subplan_step_b1_04_catalogue_workflow_of_bob1.md)
+with explicit class-23 private admission, then this plan's complete required-rule
+and qualification/consumer work. This adds no full-Q1 or approval claim.
+
 ## Verified contracts
 
 V053 owns the actual class-23 columns and scoped unique name. V206 preserves

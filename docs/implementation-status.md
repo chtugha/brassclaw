@@ -4,6 +4,17 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — retained Catalogue structural workflow accepted
+
+The canonical class-23 Recipe now executes the shared metadata checker and its
+original presence checker, collecting both actual results into a separately
+encoded receipt. Real PG/native execution covers old/new stored originals and
+negative metadata without approval; the other seven constructor profiles remain
+byte-identical. Eight-class preparation, ordinary Source startup and affected
+strict lint pass. See [the scoped receipt](validation/2026-11-30-catalogue-structural-workflow.md).
+Explicit class-23 private Work/admission acceptance, complete required-rule Q1,
+phase settlement and human approval remain open in the existing B1 owners.
+
 ## 2026-11-29 — canonical private Catalogue checker retention accepted
 
 The existing installation owner retains the exact private checking definition,
@@ -11,8 +22,9 @@ preserves its original and actual operator successor, and creates no approval
 or active catalogue through retention alone. Real PG/native and actual Source
 startup acceptance plus affected strict lint pass. See
 [the uptake receipt](validation/2026-11-29-catalogue-checker-retention.md).
-The executable class-23 checking workflow and full-Q1/approval machinery remain
-open; installation retains/transfers reviewed bytes rather than running fixtures.
+The later entry above supplies bounded executable workflow uptake. Full-Q1 and
+approval machinery remain open; installation retains/transfers reviewed bytes
+rather than running fixtures.
 
 ## 2026-11-29 — reusable Catalogue structure check accepted
 

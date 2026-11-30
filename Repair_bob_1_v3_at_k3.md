@@ -278,7 +278,13 @@ The canonical installation owner now also retains this exact private definition,
 preserving original/operator versions without creating approval or activation.
 Real retention, native checker and ordinary Source-startup cases plus affected
 strict lint pass; see [the uptake receipt](docs/validation/2026-11-29-catalogue-checker-retention.md).
-The class-23 consuming workflow and complete required-rule graph remain open.
+The class-23 consuming structural workflow now executes both metadata and
+presence checks with exact collection/aggregate/receipt binding. Native stored
+old/new selections, negative metadata, eight-class preparation and Source-startup
+checks plus strict lint pass; see [the workflow receipt](docs/validation/2026-11-30-catalogue-structural-workflow.md).
+Continue [its subplan](docs/plans/subplan_step_b1_04_catalogue_workflow_of_bob1.md)
+with explicit class-23 private Work/admission acceptance. The complete required-rule
+graph, full-Q1 phase and authored approval remain open.
 
 Build the required-rule manifest in the existing validator owner; bind its
 revision/checksum to the selected validator graph. A candidate may supply data,

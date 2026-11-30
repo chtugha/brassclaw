@@ -18,6 +18,9 @@ use uuid::Uuid;
 
 use crate::pg_association_review::tests::native_evidence::support as observation_runtime;
 
+#[path = "validator_catalogue_workflow_tests.rs"]
+mod catalogue_workflow;
+
 async fn observation_exchange(
     transport: &brassclaw_monty_host::transport_actor::TransportClient,
     command: brassclaw_monty_host::process::WorkerCommand,

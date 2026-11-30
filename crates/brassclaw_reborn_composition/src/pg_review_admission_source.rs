@@ -24,8 +24,8 @@
 //! 1. Verifies that the executed programme matches the one sealed at admission
 //!    by comparing their `RetainedRecipeSelection` checksums.
 //! 2. Parses the receipt JSON and extracts the per-step `results` map.
-//! 3. **Verifies the aggregate-step fingerprint**: the raw receipt string is the
-//!    typed value the Python orchestrator returned at the aggregate step, so
+//! 3. **Verifies the receipt-step fingerprint**: the raw receipt string is the
+//!    typed value Python returned at the separately declared receipt step, so
 //!    `proof.result_checksum()` must equal
 //!    `typed_value_checksum_with_limits(&json!(receipt), proof.data_limits())`.
 //!    This is the tamper-evidence link between the receipt payload and the sealed
@@ -201,8 +201,8 @@ impl InternalRecipeSource for ReviewAdmissionSource {
     /// Exact verification sequence — see module-level doc for the full contract:
     /// 1. Programme identity (RetainedRecipeSelection checksum).
     /// 2. Receipt JSON parsing and envelope format.
-    /// 3. Aggregate-step fingerprint: the raw receipt string is the value Python
-    ///    returned at the aggregate step; its checksum must match the executor's
+    /// 3. Receipt-step fingerprint: the raw receipt string is the value Python
+    ///    returned at the separately declared receipt step; its checksum must match the executor's
     ///    sealed observation before any writes occur.
     /// 4. `observe_subject`: per-step input + result fingerprint verification across
     ///    all steps, producing sealed `ObservedSubjectValidatorChecks`.

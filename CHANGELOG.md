@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Catalogue structural workflow — 2026-11-29**: Connect the existing retained
+  metadata checker to the canonical class-23 Recipe alongside its presence
+  check, with both actual results collected into the aggregate and receipt.
+  Preserve the other seven profiles and historical selections. These structural
+  observations confer neither complete class Q1 nor authored approval.
+
 - **Private Catalogue checker retention — 2026-11-29**: Include the tested
   checking definition in the existing canonical installation retention path,
   with an explicit private-validator consumer tag. Preserve exact original bytes

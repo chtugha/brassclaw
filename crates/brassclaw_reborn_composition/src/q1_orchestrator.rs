@@ -615,8 +615,30 @@ mod tests {
             let label = format!("class-{class_code}");
             // Use the same selector logic as retain_validator_check_drafts.
             let pc_body = crate::builtin_bootstrap::validator_pc_body_for_class_test(class_code);
-            let drafts = structural_validator_recipe_drafts(class_code, &label, pc_body)
+            let mut drafts = structural_validator_recipe_drafts(class_code, &label, pc_body)
                 .unwrap_or_else(|e| panic!("class {class_code} drafts failed: {e}"));
+            if class_code == 23 {
+                // Resolve the real shared closure, not stand-in definitions or
+                // unrelated shared drafts (snapshots reject unrelated rows).
+                use brassclaw_skills::{
+                    global_bootstrap_components::packaged_component_id,
+                    validator_components::{
+                        catalogue_structure_draft, review_subject_reader_draft,
+                    },
+                };
+                drafts.push(
+                    catalogue_structure_draft(packaged_component_id(
+                        "validator:catalogue-structure",
+                    ))
+                    .unwrap(),
+                );
+                drafts.push(
+                    review_subject_reader_draft(packaged_component_id(
+                        "validator:review-subject-reader",
+                    ))
+                    .unwrap(),
+                );
+            }
             let recipe_id = structural_validator_recipe_id(class_code);
             let revisions: Vec<_> = drafts
                 .into_iter()

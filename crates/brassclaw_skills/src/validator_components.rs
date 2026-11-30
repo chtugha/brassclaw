@@ -543,9 +543,9 @@ pub const VALIDATOR_CLASS_CODES: &[i16] = &[0, 1, 2, 3, 13, 21, 22, 23];
 /// for `RetainedValidatorCoverage::from_inputs()`; it is separate from the
 /// legacy mutable `reborn_recipes` seeder in `seed_validator_recipes`.
 ///
-/// Returns five drafts (in dependency-first order):
+/// Returns five owned drafts (in dependency-first order):
 /// 1. PythonCode — the structural check body (pure-logic, `inputs["subject_json"]`).
-/// 2. PythonCode — collect step (single-rule wrapper).
+/// 2. PythonCode — collect the class's exact structural rule set.
 /// 3. PythonCode — aggregate step.
 /// 4. PythonCode — receipt encoder step (serialises results into the receipt JSON string).
 /// 5. Recipe (class 21) — the validator Recipe with `validator_coverage`.
@@ -556,6 +556,8 @@ pub const VALIDATOR_CLASS_CODES: &[i16] = &[0, 1, 2, 3, 13, 21, 22, 23];
 ///
 /// None of these drafts establish approval, Q1 evidence, activation or Tool
 /// permission. They supply preparation metadata for the retained validator path.
+/// Class 23 additionally references the shared catalogue checker and its subject
+/// reader; callers must resolve that existing shared dependency closure.
 pub fn structural_validator_recipe_drafts(
     class_code: i16,
     class_label: &str,
@@ -570,12 +572,55 @@ pub fn structural_validator_recipe_drafts(
     let receipt_id = structural_validator_receipt_id(class_code);
     let recipe_id = structural_validator_recipe_id(class_code);
 
-    // Rule name for the single structural check.
-    let rule_id = "structural_presence";
-    let rule_step = "0:1";
-    let collect_step = "0:2";
-    let aggregate_step = "0:3";
-    let receipt_step = "0:4";
+    // Independent subject-only rules have canonical name order, matching the
+    // existing collector's deterministic named-input order. No candidate
+    // supplies this manifest, and pure checks need no synthetic Tool binding.
+    let mut rules = vec![("structural_presence", pc_id, "check_structural_presence")];
+    if class_code == 23 {
+        rules.push((
+            "catalogue_structure",
+            crate::global_bootstrap_components::packaged_component_id(
+                "validator:catalogue-structure",
+            ),
+            "check_review_catalogue_structure",
+        ));
+    }
+    rules.sort_by_key(|(name, _, _)| *name);
+    let mut names = std::collections::BTreeSet::new();
+    let mut components = std::collections::BTreeSet::new();
+    if rules
+        .iter()
+        .any(|(name, component, _)| !names.insert(*name) || !components.insert(*component))
+    {
+        return Err(RevisionError::Invalid(
+            "distinct validator rules and components required",
+        ));
+    }
+    let ordinal = |offset: usize| {
+        rules
+            .len()
+            .checked_add(offset)
+            .ok_or(RevisionError::Invalid("validator step ordinal overflow"))
+    };
+    let collect_number = ordinal(1)?;
+    let aggregate_number = ordinal(2)?;
+    let receipt_number = ordinal(3)?;
+    let rule_steps: Vec<_> = (1..=rules.len())
+        .map(|number| format!("0:{number}"))
+        .collect();
+    let rule_inputs: Vec<_> = (0..rules.len())
+        .map(|index| {
+            if index == 0 {
+                "rule_result".to_owned()
+            } else {
+                format!("rule_result_{index}")
+            }
+        })
+        .collect();
+    let rule_ids: Vec<_> = rules.iter().map(|(name, _, _)| name.to_string()).collect();
+    let collect_step = format!("0:{collect_number}");
+    let aggregate_step = format!("0:{aggregate_number}");
+    let receipt_step = format!("0:{receipt_number}");
 
     // 1. PythonCode for the structural-check body.
     // The input contract uses `subject_json` (a single required string containing
@@ -628,8 +673,8 @@ pub fn structural_validator_recipe_drafts(
         .to_string(),
     )?;
 
-    // 2. Collect step (single rule).
-    let collect_draft = collect_draft(collect_id, &[rule_id.to_string()])?;
+    // 2. Preserve the complete selected rule set.
+    let collect_draft = collect_draft(collect_id, &rule_ids)?;
 
     // 3. Aggregate step.
     let aggregate_draft = aggregate_draft(aggregate_id)?;
@@ -639,7 +684,7 @@ pub fn structural_validator_recipe_drafts(
     //    internal receipt. All executed step results are included so that
     //    observe_subject can verify each step's fingerprint against the receipt.
     //    Pure-logic; no host calls; imports json only.
-    let receipt_encoder_body = concat!(
+    let legacy_receipt_encoder_body = concat!(
         "def encode_structural_receipt(inputs):\n",
         "    import json as _json\n",
         "    _receipt = _json.dumps({\n",
@@ -651,6 +696,43 @@ pub fn structural_validator_recipe_drafts(
         "        }\n",
         "    })\n",
         "    return _receipt\n",
+    );
+    // Preserve all existing single-rule definition bytes. The successor still
+    // uses the same generic receipt map contract, interpreted only under its
+    // exact retained Recipe/coverage; old selections keep their original maps.
+    let receipt_encoder_body = if rules.len() == 1 {
+        legacy_receipt_encoder_body.to_owned()
+    } else {
+        let mut rows: Vec<_> = rule_steps
+            .iter()
+            .zip(&rule_inputs)
+            .map(|(step, input)| format!("            \"{step}\": inputs[\"{input}\"],"))
+            .collect();
+        rows.push(format!(
+            "            \"{collect_step}\": inputs[\"collect_result\"],"
+        ));
+        rows.push(format!(
+            "            \"{aggregate_step}\": inputs[\"aggregate\"],"
+        ));
+        format!(
+            "def encode_structural_receipt(inputs):\n    import json as _json\n    _receipt = _json.dumps({{\n        \"format\": \"validator-structural-receipt/1\",\n        \"results\": {{\n{}\n        }}\n    }})\n    return _receipt\n",
+            rows.join("\n")
+        )
+    };
+    let mut receipt_inputs = serde_json::Map::new();
+    for name in &rule_inputs {
+        let mut contract = rule_contract.clone();
+        contract["required"] = json!(true);
+        receipt_inputs.insert(name.clone(), contract);
+    }
+    receipt_inputs.insert(
+        "collect_result".into(),
+        json!({"type":"list","required":true,"checks":[],"items":rule_contract.clone()}),
+    );
+    receipt_inputs.insert(
+        "aggregate".into(),
+        json!({"type":"object","required":true,"checks":[],"allow_extra_fields":false,
+        "fields":aggregate_draft.document()["result_contract"]["fields"].clone()}),
     );
     let receipt_draft = ComponentRevisionDraft::from_json(
         &json!({
@@ -666,17 +748,7 @@ pub fn structural_validator_recipe_drafts(
                 "content": receipt_encoder_body,
                 "includes": [],
                 "dependency_registry": null,
-                "input_contract": {
-                    "rule_result": {
-                        "type": "object", "required": true, "checks": [], "allow_extra_fields": false,
-                        "fields": rule_contract["fields"].clone()
-                    },
-                    "collect_result": {"type": "list", "required": true, "checks": [], "items": rule_contract.clone()},
-                    "aggregate": {
-                        "type": "object", "required": true, "checks": [], "allow_extra_fields": false,
-                        "fields": aggregate_draft.document()["result_contract"]["fields"].clone()
-                    }
-                },
+                "input_contract": receipt_inputs,
                 "result_contract": {"type": "string"},
                 "preload": {
                     "format": "python-preload/2",
@@ -733,87 +805,70 @@ pub fn structural_validator_recipe_drafts(
     // it internally. This satisfies RetainedValidatorCoverage::subject_task_inputs
     // which checks that at least one step binding references a task input named
     // "subject_json".
-    let layout_steps = {
-        let mut steps = serde_json::Map::new();
-        steps.insert(
-            "0:1".into(),
-            json!({
-                "subject_json": {"kind": "task_input", "reference": "{{vars.subject_json}}"}
-            }),
+    let mut layout_steps = serde_json::Map::new();
+    let mut collect_inputs = serde_json::Map::new();
+    let mut receipt_bindings = serde_json::Map::new();
+    let mut invocations = serde_json::Map::new();
+    let mut coverage = Vec::new();
+    let mut steps = Vec::new();
+    let mut dependencies = Vec::new();
+    for (index, ((name, component, export), step)) in rules.iter().zip(&rule_steps).enumerate() {
+        layout_steps.insert(
+            step.clone(),
+            json!({"subject_json":{"kind":"task_input","reference":"{{vars.subject_json}}"}}),
         );
-        let mut collect_inputs = serde_json::Map::new();
-        collect_inputs.insert(
-            rule_id.to_string(),
-            json!({"kind": "result", "step_id": rule_step, "path": []}),
-        );
-        steps.insert("0:2".into(), serde_json::Value::Object(collect_inputs));
-        steps.insert(
-            "0:3".into(),
-            json!({
-                "required_rule_ids": {"kind": "constant", "value": [rule_id]},
-                "checks": {"kind": "result", "step_id": collect_step, "path": []}
-            }),
-        );
-        // Receipt encoder: takes the rule result, collect result and aggregate result.
-        steps.insert(
-            receipt_step.to_string(),
-            json!({
-                "rule_result":    {"kind": "result", "step_id": rule_step,      "path": []},
-                "collect_result": {"kind": "result", "step_id": collect_step,   "path": []},
-                "aggregate":      {"kind": "result", "step_id": aggregate_step, "path": []}
-            }),
-        );
-        serde_json::Value::Object(steps)
+        let binding = json!({"kind":"result","step_id":step,"path":[]});
+        collect_inputs.insert(name.to_string(), binding.clone());
+        receipt_bindings.insert(rule_inputs[index].clone(), binding);
+        invocations.insert(step.clone(), json!(export));
+        coverage.push(json!({"rule_id":name,"step_id":step}));
+        steps.push(json!({"stepnumber":index + 1,"knowledge":"orchestrator",
+            "goal":if *name == "structural_presence" {"Run structural presence check"} else {"Check retained catalogue metadata"},
+            "content":"","type":"component","include":[component]}));
+        dependencies.push(*component);
+    }
+    layout_steps.insert(collect_step.clone(), json!(collect_inputs));
+    layout_steps.insert(
+        aggregate_step.clone(),
+        json!({
+            "required_rule_ids":{"kind":"constant","value":rule_ids},
+            "checks":{"kind":"result","step_id":collect_step,"path":[]}
+        }),
+    );
+    receipt_bindings.insert(
+        "collect_result".into(),
+        json!({"kind":"result","step_id":collect_step,"path":[]}),
+    );
+    receipt_bindings.insert(
+        "aggregate".into(),
+        json!({"kind":"result","step_id":aggregate_step,"path":[]}),
+    );
+    layout_steps.insert(receipt_step.clone(), json!(receipt_bindings));
+    invocations.insert(collect_step.clone(), json!("collect_validator_checks"));
+    invocations.insert(aggregate_step.clone(), json!("aggregate_validator_checks"));
+    invocations.insert(receipt_step.clone(), json!("encode_structural_receipt"));
+    steps.extend([
+        json!({"stepnumber":collect_number,"knowledge":"orchestrator","goal":"Collect rule results","content":"","type":"component","include":[collect_id]}),
+        json!({"stepnumber":aggregate_number,"knowledge":"orchestrator","goal":"Aggregate required rule set","content":"","type":"component","include":[aggregate_id]}),
+        json!({"stepnumber":receipt_number,"knowledge":"orchestrator","goal":"Encode step results into receipt JSON string","content":"","type":"component","include":[receipt_id]}),
+    ]);
+    dependencies.extend([collect_id, aggregate_id, receipt_id]);
+    let layout = json!({"format":"recipe-input-layout/1","task_inputs":pc_input_contract,"steps":layout_steps});
+    let input_layouts = json!({variant_key.clone():layout});
+    let invocations = json!({variant_key.clone():invocations});
+    let description = if class_code == 23 {
+        "Private incomplete catalogue structural workflow: check retained catalogue metadata and structural presence, collect both actual results and encode their exact receipt. This supplies neither whole-class reference/workflow semantics, full Q1, human Q2 nor approval.".to_owned()
+    } else {
+        recipe_description
     };
-    let layout = json!({
-        "format": "recipe-input-layout/1",
-        "task_inputs": pc_input_contract,
-        "steps": layout_steps
-    });
-    let input_layouts = {
-        let mut m = serde_json::Map::new();
-        m.insert(variant_key.clone(), layout);
-        serde_json::Value::Object(m)
-    };
-    let invocations = {
-        let mut inv = serde_json::Map::new();
-        inv.insert(
-            variant_key.clone(),
-            json!({
-                "0:1": "check_structural_presence",
-                "0:2": "collect_validator_checks",
-                "0:3": "aggregate_validator_checks",
-                "0:4": "encode_structural_receipt"
-            }),
-        );
-        serde_json::Value::Object(inv)
-    };
-
     let recipe_doc = json!({
-        "name": format!("validator-class-{class_code}"),
-        "description": recipe_description,
-        "validates_class_code": class_code,
-        "consumer_tags": ["05:validator"],
-        "validator_coverage": {
-            "format": "validator-coverage/1",
-            "rules": [{"rule_id": rule_id, "step_id": rule_step}],
-            "aggregate_step": aggregate_step,
-            "receipt_step": receipt_step
-        },
-        "variants": [{
-            "variant_key": variant_key,
-            "step_link": "0:1-0:E",
-            "intent_examples": [],
-            "variable_patterns": []
-        }],
-        "step_descriptions": [{"desc_idx": 0, "label": format!("Structural check class {class_code}"), "yaml_source": "", "steps": [
-            {"stepnumber": 1, "knowledge": "orchestrator", "goal": "Run structural presence check", "content": "", "type": "component", "include": [pc_id]},
-            {"stepnumber": 2, "knowledge": "orchestrator", "goal": "Collect rule results", "content": "", "type": "component", "include": [collect_id]},
-            {"stepnumber": 3, "knowledge": "orchestrator", "goal": "Aggregate required rule set", "content": "", "type": "component", "include": [aggregate_id]},
-            {"stepnumber": 4, "knowledge": "orchestrator", "goal": "Encode step results into receipt JSON string", "content": "", "type": "component", "include": [receipt_id]}
-        ]}],
-        "input_layouts": input_layouts,
-        "invocations": invocations
+        "name":format!("validator-class-{class_code}"),"description":description,
+        "validates_class_code":class_code,"consumer_tags":["05:validator"],
+        "validator_coverage":{"format":"validator-coverage/1","rules":coverage,
+            "aggregate_step":aggregate_step,"receipt_step":receipt_step},
+        "variants":[{"variant_key":variant_key,"step_link":"0:1-0:E","intent_examples":[],"variable_patterns":[]}],
+        "step_descriptions":[{"desc_idx":0,"label":format!("Structural check class {class_code}"),"yaml_source":"","steps":steps}],
+        "input_layouts":input_layouts,"invocations":invocations
     });
 
     let recipe_draft = ComponentRevisionDraft::from_json(
@@ -822,7 +877,7 @@ pub fn structural_validator_recipe_drafts(
             "uuid": recipe_id,
             "class_code": 21,
             "document": recipe_doc,
-            "dependencies": [pc_id, collect_id, aggregate_id, receipt_id],
+            "dependencies": dependencies,
             "association": null
         })
         .to_string(),
@@ -928,15 +983,48 @@ mod structural_validator_recipe_tests {
                 serde_json::json!(["05:validator"]),
                 "consumer_tags must be exactly [\"05:validator\"] for class {class_code}"
             );
-            // Verify there is exactly one rule in the coverage.
             let rules = coverage["rules"].as_array().unwrap();
-            assert_eq!(
-                rules.len(),
-                1,
-                "expected exactly one rule for class {class_code}"
-            );
-            assert_eq!(rules[0]["rule_id"], "structural_presence");
-            assert_eq!(rules[0]["step_id"], "0:1");
+            let expected = if class_code == 23 {
+                json!([{"rule_id":"catalogue_structure","step_id":"0:1"},
+                    {"rule_id":"structural_presence","step_id":"0:2"}])
+            } else {
+                json!([{"rule_id":"structural_presence","step_id":"0:1"}])
+            };
+            assert_eq!(json!(rules), expected, "class {class_code}");
+        }
+    }
+
+    #[test]
+    fn unrelated_class_definitions_preserve_original_constructor_bytes() {
+        // Frozen actual constructor output from 6cc3539dd, captured before this
+        // successor. The supplied body is data for this serialization test,
+        // not a runnable subject-aware validator or qualification fixture.
+        let original: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/structural_recipe_constructor_v1.json"
+        ))
+        .unwrap();
+        for &class in VALIDATOR_CLASS_CODES {
+            let baseline = &original["classes"][class.to_string()];
+            let drafts = structural_validator_recipe_drafts(
+                class,
+                baseline["label"].as_str().unwrap(),
+                original["body"].as_str().unwrap(),
+            )
+            .unwrap();
+            for (index, draft) in drafts.iter().enumerate() {
+                if class != 23 || index == 0 || index == 2 {
+                    assert_eq!(
+                        draft.exact_bytes(),
+                        baseline["drafts"][index].as_str().unwrap(),
+                        "class {class} draft {index} changed unexpectedly"
+                    );
+                } else {
+                    assert_ne!(
+                        draft.exact_bytes(),
+                        baseline["drafts"][index].as_str().unwrap()
+                    );
+                }
+            }
         }
     }
 
