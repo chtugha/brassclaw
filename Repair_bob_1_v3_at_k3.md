@@ -267,6 +267,18 @@ with affected strict lint. Reuse that proof/reader. Required complete class rule
 genuine behavior and trusted approval production below remain open; this does
 not close B1-04 or general own approval.
 
+**Supporting workflow-record custody accepted — 2026-11-30:** the actual
+validator source now carries its acknowledged store policy into supporting
+selected-variant inspection persistence. Unknown commits use a discarded write
+connection and bounded exact-original readback. Identical structural inspection
+facts reconstruct the same record identity; behavioral identities remain separate.
+Seven real native cases, including lost ACK/rollback/blocked readback, private
+Q1/Catalogue/Source and existing behavior/handoff callers, plus affected all-target
+strict lint pass. See [the scoped receipt](docs/validation/2026-11-30-workflow-record-custody.md)
+and [the persistence subplan](docs/plans/subplan_step10_of_bob1.md).
+Its captured-capacity/SQL/reader cutover and the legacy Q1 writer's unbounded
+branch remain open. This supporting metadata is not full Q1 or approval.
+
 **Class-23 reader prerequisite — 2026-11-29:** the existing Catalogue store now
 returns complete scoped lists, with stable UUID tie-breaking and the documented
 private-validator exclusion in delivery. Real PG coverage beyond the former

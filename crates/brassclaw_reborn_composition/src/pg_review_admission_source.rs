@@ -126,11 +126,13 @@ pub(crate) struct ReviewAdmissionSource {
     reference: String,
     prepared: Arc<PreparedValidatorReview>,
     pool: Arc<PgPool>,
+    storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
 }
 impl ReviewAdmissionSource {
     pub(crate) fn from_prepared(
         prepared: Arc<PreparedValidatorReview>,
         pool: Arc<PgPool>,
+        storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
     ) -> Result<Self, &'static str> {
         let inspected = prepared.inspected();
         let RetainedProgram::Tools(program) = inspected.program() else {
@@ -143,6 +145,7 @@ impl ReviewAdmissionSource {
             reference: validator_review_reference(prepared.subject().submission_id()),
             prepared,
             pool,
+            storage,
         })
     }
     pub(crate) fn input_capture(&self) -> &ValidatorInputCapture {
@@ -245,13 +248,19 @@ impl InternalRecipeSource for ReviewAdmissionSource {
                 StructuralReviewFailure::Integrity | StructuralReviewFailure::Observation => {
                     failure("validator_receipt_structural_review_integrity")
                 }
-                StructuralReviewFailure::Connection(_) | StructuralReviewFailure::Database(_) => {
+                StructuralReviewFailure::Connection(_)
+                | StructuralReviewFailure::Database(_)
+                | StructuralReviewFailure::Unresolved => {
                     failure("validator_receipt_structural_review_failed")
                 }
             })?;
-        persist_workflow_review(&self.pool, Arc::new(structural_review))
-            .await
-            .map_err(|_| failure("validator_receipt_structural_review_persist_failed"))?;
+        persist_workflow_review(
+            &self.pool,
+            Arc::new(structural_review),
+            self.storage.as_ref(),
+        )
+        .await
+        .map_err(|_| failure("validator_receipt_structural_review_persist_failed"))?;
 
         // Step 6: persist the durable Q1 evidence row.
         // TaskHandle wraps Uuid and only exposes Display; the hyphenated form

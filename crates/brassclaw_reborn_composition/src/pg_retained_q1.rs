@@ -36,6 +36,8 @@ pub(crate) enum StructuralReviewFailure {
     Integrity,
     #[error("retained behavior observation is missing, pending or incomplete")]
     Observation,
+    #[error("original workflow evidence I/O deadline elapsed; outcome unresolved")]
+    Unresolved,
 }
 impl std::fmt::Debug for StructuralReviewFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

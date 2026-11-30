@@ -55,6 +55,19 @@ fn worker() -> &'static std::path::Path {
     support::worker()
 }
 
+/// These contained fixtures select their real bootstrap policy, rather than
+/// claim a live WebUI acknowledgement. Runtime acceptance uses the live owner.
+fn workflow_store_policy() -> crate::resource_store_settings::AcknowledgedResourceStoreSettings {
+    let source = crate::resource_store_settings::AcknowledgedResourceStoreSettings::new();
+    source
+        .prepare_bootstrap(
+            1,
+            brassclaw_host_api::MontyExecutionLimits::default().resource_store_timeout_millis,
+        )
+        .unwrap();
+    source
+}
+
 #[tokio::test]
 async fn native_preload_checks_every_public_signature_before_effects() {
     let rig = native_pg::NativePostgres::start().await;
@@ -179,12 +192,20 @@ async fn actual_structural_reviews_retain_exact_source_and_are_not_combination_a
     );
     assert_eq!(workflow_value["report"]["semantic_approval"], false);
     assert_eq!(workflow_value["report"]["task_completion"], false);
-    pg_workflow_review::persist_workflow_review(&rig.pool, workflow.clone())
-        .await
-        .unwrap();
-    pg_workflow_review::persist_workflow_review(&rig.pool, workflow.clone())
-        .await
-        .unwrap();
+    pg_workflow_review::persist_workflow_review(
+        &rig.pool,
+        workflow.clone(),
+        &workflow_store_policy(),
+    )
+    .await
+    .unwrap();
+    pg_workflow_review::persist_workflow_review(
+        &rig.pool,
+        workflow.clone(),
+        &workflow_store_policy(),
+    )
+    .await
+    .unwrap();
     let reviews = Arc::new(StructuralReviewSet::prepare(inspected).unwrap());
     assert_eq!(reviews.references().len(), 1);
     let python_components: std::collections::BTreeSet<_> = binding
@@ -756,7 +777,7 @@ async fn retained_workflow_review_uses_each_steps_accepted_limits_for_complete_h
         evidence["report"]["observations"][1]["data_limits"]["max_nodes"],
         second_bounds.max_value_nodes
     );
-    persist_workflow_review(&rig.pool, review.clone())
+    persist_workflow_review(&rig.pool, review.clone(), &workflow_store_policy())
         .await
         .unwrap();
     let client = rig.pool.get().await.unwrap();
@@ -891,7 +912,7 @@ async fn pure_logic_workflow_evidence_observes_values_and_rejects_reordered_step
         .unwrap(),
     );
     let structural = Arc::new(WorkflowReview::structural(inspected.clone()).unwrap());
-    persist_workflow_review(&rig.pool, structural)
+    persist_workflow_review(&rig.pool, structural, &workflow_store_policy())
         .await
         .unwrap();
     for order in [["0:1", "0:2"], ["0:2", "0:1"]] {
@@ -987,7 +1008,9 @@ async fn pure_logic_workflow_evidence_observes_values_and_rejects_reordered_step
             assert_eq!(value["report"]["semantic_approval"], false);
             assert_eq!(value["report"]["task_completion"], false);
             assert!(!review.evidence().contains("host.forbidden"));
-            persist_workflow_review(&rig.pool, review).await.unwrap();
+            persist_workflow_review(&rig.pool, review, &workflow_store_policy())
+                .await
+                .unwrap();
         } else {
             assert!(matches!(
                 execution
@@ -1316,9 +1339,13 @@ async fn exercise_behavior_cases(observer: Option<&dyn ReviewObserver>, cases: &
         assert!(!workflow.evidence().contains("host.forbidden"));
         let client = rig.pool.get().await.unwrap();
         client.batch_execute("CREATE FUNCTION fail_workflow_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'actual workflow commit failure' USING ERRCODE='23514'; END; $$; CREATE CONSTRAINT TRIGGER workflow_commit_fault AFTER INSERT ON reborn_workflow_review_evidence DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_workflow_commit()").await.unwrap();
-        let error = pg_workflow_review::persist_workflow_review(&rig.pool, workflow.clone())
-            .await
-            .unwrap_err();
+        let error = pg_workflow_review::persist_workflow_review(
+            &rig.pool,
+            workflow.clone(),
+            &workflow_store_policy(),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(
             error.failure,
             StructuralReviewFailure::Database(_)
@@ -1327,12 +1354,20 @@ async fn exercise_behavior_cases(observer: Option<&dyn ReviewObserver>, cases: &
         assert!(!format!("{error:?}").contains("actual workflow commit failure"));
         assert!(!client.query_one("SELECT EXISTS(SELECT 1 FROM reborn_workflow_review_evidence WHERE evidence_id=$1)", &[&workflow.id()]).await.unwrap().get::<_, bool>(0));
         client.batch_execute("DROP TRIGGER workflow_commit_fault ON reborn_workflow_review_evidence; DROP FUNCTION fail_workflow_commit()").await.unwrap();
-        pg_workflow_review::persist_workflow_review(&rig.pool, error.retained.clone())
-            .await
-            .unwrap();
-        pg_workflow_review::persist_workflow_review(&rig.pool, error.retained)
-            .await
-            .unwrap();
+        pg_workflow_review::persist_workflow_review(
+            &rig.pool,
+            error.retained.clone(),
+            &workflow_store_policy(),
+        )
+        .await
+        .unwrap();
+        pg_workflow_review::persist_workflow_review(
+            &rig.pool,
+            error.retained,
+            &workflow_store_policy(),
+        )
+        .await
+        .unwrap();
         let stored = client.query_one("SELECT selection_bytes,evidence_bytes FROM reborn_workflow_review_evidence WHERE evidence_id=$1", &[&workflow.id()]).await.unwrap();
         let journal: String = client.query_one("SELECT selection_bytes FROM brassclaw_monty_recipe_selections WHERE run_id=$1 AND recipe_id=$2", &[&admitted.context.run_id.as_uuid(), &prepared.inputs().instruction().recipe().uuid]).await.unwrap().get(0);
         assert_eq!(stored.get::<_, &str>(0), journal);
@@ -1356,9 +1391,13 @@ async fn exercise_behavior_cases(observer: Option<&dyn ReviewObserver>, cases: &
                 serde_json::from_str::<Value>(reviewed.evidence()).unwrap()["succeeded"],
                 true
             );
-            pg_workflow_review::persist_workflow_review(&rig.pool, reviewed)
-                .await
-                .unwrap();
+            pg_workflow_review::persist_workflow_review(
+                &rig.pool,
+                reviewed,
+                &workflow_store_policy(),
+            )
+            .await
+            .unwrap();
         }
         drop(client);
         let reviews = Arc::new(BehavioralReviewSet::prepare(&execution, &expected).unwrap());

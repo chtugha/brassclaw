@@ -4,6 +4,22 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — supporting workflow-record custody accepted
+
+The actual validator source now supplies the acknowledged resource-store policy
+to its supporting workflow-record writer. Write/readback transactions use the
+shared custody-aware connection owner and bounded original readback after unknown
+COMMIT. Identical structural inspection facts reconstruct the same domain-bound
+record; behavioral identities and historical bytes retain their meaning. Seven
+real native cases cover lost ACK, replacement session, rollback, blocked readback,
+actual private Q1/Catalogue/Source and existing behavior/large handoff, plus affected
+three-package all-target strict lint. See
+[the scoped receipt](validation/2026-11-30-workflow-record-custody.md).
+This completes step 1 of [the persistence subplan](plans/subplan_step10_of_bob1.md).
+Captured capacity, V102/V106 SQL bounds/readers and the legacy Q1 writer's
+unbounded branch remain open in step 2. No larger-capacity, full-Q1 or Bob-plan
+completion is claimed.
+
 ## 2026-11-30 — canonical Catalogue checking workflow qualified
 
 The existing contained qualification owner now executes the unchanged canonical

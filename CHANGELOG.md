@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Workflow inspection-record custody — 2026-11-30**: Give identical structural
+  inspection facts a stable, domain-bound record identity while preserving
+  separate behavioral execution identities. Carry the acknowledged store
+  deadline through the actual validator source; discard uncertain connections
+  before bounded exact-original readback. This repairs supporting metadata,
+  without granting full Q1, approval or larger evidence capacity.
+
 - **Canonical Catalogue checking workflow — 2026-11-30**: Extend the existing
   contained qualifier with an explicit Recipe scope, exact canonical required
   rules and structural receipt handling. Preserve own function qualifications

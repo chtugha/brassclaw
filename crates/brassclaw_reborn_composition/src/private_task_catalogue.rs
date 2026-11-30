@@ -1160,6 +1160,7 @@ impl InstalledMontyCatalogue {
                             crate::pg_review_admission_source::ReviewAdmissionSource::from_prepared(
                                 prepared,
                                 self.pool.clone(),
+                                self.resource_store_settings.clone(),
                             )
                             .map_err(|_| failed())?,
                         )

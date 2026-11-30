@@ -251,7 +251,26 @@ impl WorkflowReview {
             })?;
         let selection = selected.exact_bytes().to_owned();
         let selection_checksum = hex(selected.checksum());
-        let id = Uuid::new_v4();
+        let id = if kind == "q1" {
+            // These facts certify the exact selected variant's structure, not
+            // a task/candidate execution. Reconstructing the same inspection
+            // after an uncertain acknowledgement must recover identical bytes.
+            let namespace = Uuid::new_v5(
+                &Uuid::NAMESPACE_OID,
+                b"brassclaw/workflow-selected-variant-structure/1",
+            );
+            Uuid::new_v5(
+                &namespace,
+                format!(
+                    "{kind}:{succeeded}:{selection_checksum}:{}",
+                    digest(&report.to_string())
+                )
+                .as_bytes(),
+            )
+        } else {
+            // Behavioral evidence keeps its existing distinct execution meaning.
+            Uuid::new_v4()
+        };
         let evidence = json!({"format":"workflow-review-evidence/1", "evidence_id":id,
             "kind":kind,"validation_mode":"authored", "selection_checksum":selection_checksum,
             "succeeded":succeeded,"report":report});
@@ -288,19 +307,46 @@ impl WorkflowReview {
 pub(crate) async fn persist_workflow_review(
     pool: &PgPool,
     review: Arc<WorkflowReview>,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
 ) -> Result<(), RetainedReviewPersistenceError<WorkflowReview>> {
-    persist(pool, &review)
+    persist(pool, &review, storage)
         .await
         .map_err(|failure| RetainedReviewPersistenceError {
             failure,
             retained: review,
         })
 }
-async fn persist(pool: &PgPool, review: &WorkflowReview) -> Result<(), StructuralReviewFailure> {
-    let mut client = pool
-        .get()
-        .await
-        .map_err(StructuralReviewFailure::Connection)?;
+async fn persist(
+    pool: &PgPool,
+    review: &WorkflowReview,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
+) -> Result<(), StructuralReviewFailure> {
+    let deadline = storage
+        .snapshot()
+        .and_then(|policy| policy.validate())
+        .map_err(|_| {
+            StructuralReviewFailure::Preparation(
+                "acknowledged workflow evidence store policy unavailable",
+            )
+        })?
+        .timeout;
+    // One metadata write only. Its future and custody-aware client have ended
+    // before a fresh bounded checkout can resolve an unknown commit.
+    if let Err(primary) = within_deadline(deadline, write(pool, review)).await {
+        match within_deadline(deadline, read(pool, review)).await {
+            Ok(true) => {}
+            Ok(false) => return Err(primary),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+async fn write(pool: &PgPool, review: &WorkflowReview) -> Result<(), StructuralReviewFailure> {
+    let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+        pool.get()
+            .await
+            .map_err(StructuralReviewFailure::Connection)?,
+    );
     let tx = client
         .build_transaction()
         .isolation_level(IsolationLevel::RepeatableRead)
@@ -339,16 +385,62 @@ async fn persist(pool: &PgPool, review: &WorkflowReview) -> Result<(), Structura
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (evidence_id) DO NOTHING",
         &[&review.id,&recipe.uuid,&version,&review.selection,&review.selection_checksum,&review.kind,&review.bytes,&review.checksum])
         .await.map_err(StructuralReviewFailure::Database)?;
-    let existing = tx.query_one("SELECT selection_bytes,selection_checksum,evidence_bytes,checksum FROM reborn_workflow_review_evidence WHERE evidence_id=$1", &[&review.id])
-        .await.map_err(StructuralReviewFailure::Database)?;
-    if existing.get::<_, &str>(0) != review.selection
-        || existing.get::<_, &str>(1) != review.selection_checksum
-        || existing.get::<_, &str>(2) != review.bytes
-        || existing.get::<_, &str>(3) != review.checksum
+    if !require_original(&tx, review).await? {
+        return Err(StructuralReviewFailure::Integrity);
+    }
+    tx.commit()
+        .await
+        .map_err(StructuralReviewFailure::Database)?;
+    client.recycle_after_commit();
+    Ok(())
+}
+async fn read(pool: &PgPool, review: &WorkflowReview) -> Result<bool, StructuralReviewFailure> {
+    let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+        pool.get()
+            .await
+            .map_err(StructuralReviewFailure::Connection)?,
+    );
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .map_err(StructuralReviewFailure::Database)?;
+    let found = require_original(&tx, review).await?;
+    tx.commit()
+        .await
+        .map_err(StructuralReviewFailure::Database)?;
+    client.recycle_after_commit();
+    Ok(found)
+}
+async fn require_original(
+    tx: &tokio_postgres::Transaction<'_>,
+    review: &WorkflowReview,
+) -> Result<bool, StructuralReviewFailure> {
+    let Some(existing) = tx.query_opt("SELECT recipe_id,recipe_version,selection_bytes,selection_checksum,evidence_kind,evidence_bytes,checksum FROM reborn_workflow_review_evidence WHERE evidence_id=$1", &[&review.id])
+        .await.map_err(StructuralReviewFailure::Database)? else { return Ok(false); };
+    let recipe = review.inspected.program().inputs().instruction().recipe();
+    let version = i64::try_from(recipe.version).map_err(|_| StructuralReviewFailure::Integrity)?;
+    if existing.get::<_, Uuid>(0) != recipe.uuid
+        || existing.get::<_, i64>(1) != version
+        || existing.get::<_, &str>(2) != review.selection
+        || existing.get::<_, &str>(3) != review.selection_checksum
+        || existing.get::<_, &str>(4) != review.kind
+        || existing.get::<_, &str>(5) != review.bytes
+        || existing.get::<_, &str>(6) != review.checksum
     {
         return Err(StructuralReviewFailure::Integrity);
     }
-    tx.commit().await.map_err(StructuralReviewFailure::Database)
+    Ok(true)
+}
+async fn within_deadline<T>(
+    deadline: std::time::Duration,
+    operation: impl std::future::Future<Output = Result<T, StructuralReviewFailure>>,
+) -> Result<T, StructuralReviewFailure> {
+    tokio::time::timeout(deadline, operation)
+        .await
+        .map_err(|_| StructuralReviewFailure::Unresolved)?
 }
 fn hex(checksum: [u8; 32]) -> String {
     checksum.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -356,3 +448,7 @@ fn hex(checksum: [u8; 32]) -> String {
 fn digest(bytes: &str) -> String {
     format!("{:x}", Sha256::digest(bytes.as_bytes()))
 }
+
+#[cfg(all(test, feature = "postgres", feature = "skills-db"))]
+#[path = "pg_workflow_review_tests.rs"]
+mod tests;

@@ -409,7 +409,12 @@ pub(crate) async fn assert_original_capture(
     // These existing real profiles contain the actual SourceInspection binding.
     // Their common input capture must never grant entry to Structural Q1.
     assert!(
-        ReviewAdmissionSource::from_prepared(prepared.clone(), catalogue.pool.clone()).is_err()
+        ReviewAdmissionSource::from_prepared(
+            prepared.clone(),
+            catalogue.pool.clone(),
+            catalogue.resource_store_settings.clone(),
+        )
+        .is_err()
     );
     let current = settings.get("default", "default").await.unwrap();
     let mut reduced = current.execution_limits;
