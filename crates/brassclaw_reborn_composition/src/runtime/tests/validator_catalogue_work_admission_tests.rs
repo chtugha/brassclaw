@@ -146,7 +146,7 @@ async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structu
         assert_eq!(evidence["submission_id"], json!(submission));
         assert_eq!(
             evidence["report"]["executed_steps"],
-            json!(["0:1", "0:2", "0:3", "0:4", "0:5"])
+            json!(["0:1", "0:2", "0:3", "0:4", "0:5", "0:6"])
         );
         assert_eq!(
             evidence["report"]["rules"][0]["rule_id"],
@@ -155,9 +155,14 @@ async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structu
         assert_eq!(evidence["report"]["rules"][0]["ok"], valid);
         assert_eq!(
             evidence["report"]["rules"][1]["rule_id"],
+            "catalogue_workflow_references"
+        );
+        assert_eq!(evidence["report"]["rules"][1]["ok"], valid);
+        assert_eq!(
+            evidence["report"]["rules"][2]["rule_id"],
             "structural_presence"
         );
-        assert_eq!(evidence["report"]["rules"][1]["ok"], true);
+        assert_eq!(evidence["report"]["rules"][2]["ok"], true);
         assert_eq!(evidence["report"]["q1_qualification"], false);
         let confirmation = client.query_one("SELECT confirmation_bytes,work_id FROM reborn_component_review_work_confirmations WHERE submission_id=$1",&[&submission]).await.unwrap();
         assert_eq!(confirmation.get::<_, Uuid>(1), submission);

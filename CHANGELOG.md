@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Catalogue workflow inventory — 2026-11-30**: Add a pure retained check
+  for direct child dependencies and exact task-group Recipe names. Reject
+  missing, wrong-class, ambiguous and context-only references, consume the
+  actual structure result and keep names as data rather than matching commands.
+  The class-23 graph collects all three actual checks while preserving original
+  one- and two-rule selections. Inventory checks grant no child or Q1 approval.
+
 - **Recursive validator coverage contracts — 2026-11-30**: Check the complete
   collector, aggregate diagnostic and receipt output contracts during retained
   preparation. Reject nullable or incorrectly typed nested results before

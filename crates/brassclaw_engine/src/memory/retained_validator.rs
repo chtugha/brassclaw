@@ -669,3 +669,7 @@ fn closed_required_fields(value: &Value, expected: &[(&str, &str)]) -> bool {
 #[cfg(test)]
 #[path = "retained_validator_contract_tests.rs"]
 mod contract_tests;
+
+#[cfg(all(test, feature = "skills-db"))]
+#[path = "retained_validator_catalogue_tests.rs"]
+mod catalogue_tests;

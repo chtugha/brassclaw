@@ -600,12 +600,19 @@ mod tests {
                 use brassclaw_skills::{
                     global_bootstrap_components::packaged_component_id,
                     validator_components::{
-                        catalogue_structure_draft, review_subject_reader_draft,
+                        catalogue_references_draft, catalogue_structure_draft,
+                        review_subject_reader_draft,
                     },
                 };
                 drafts.push(
                     catalogue_structure_draft(packaged_component_id(
                         "validator:catalogue-structure",
+                    ))
+                    .unwrap(),
+                );
+                drafts.push(
+                    catalogue_references_draft(packaged_component_id(
+                        "validator:catalogue-references",
                     ))
                     .unwrap(),
                 );

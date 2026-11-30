@@ -4,6 +4,19 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — original Catalogue workflow inventory accepted
+
+The existing class-23 graph now consumes three actual checks with typed
+predecessor/subject inputs and complete results. Exact Recipe-name references
+resolve only within declared original children; wrong-class, ambiguous and
+contextual/transitive-only references fail. Original one-/two-rule scopes and
+the other seven current constructors survive unchanged. All 18 selected tests,
+including eleven inventory cases, seven original executions, real private Work
+and Source admission, plus affected three-package all-target strict lint pass.
+See [the receipt](validation/2026-11-30-catalogue-workflow-inventory.md).
+The reference subplan is complete; independent required-rule qualification,
+full Q1/phase/verdict, behavior/Q2, approval and all Bob plans remain open.
+
 ## 2026-11-30 — recursive validator output preparation accepted
 
 The existing retained coverage owner now checks complete nonnullable collector,

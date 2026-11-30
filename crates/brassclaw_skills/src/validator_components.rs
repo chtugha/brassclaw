@@ -9,6 +9,10 @@ use uuid::Uuid;
 mod catalogue_structure;
 pub use catalogue_structure::{CATALOGUE_STRUCTURE_SOURCE, catalogue_structure_draft};
 
+#[path = "validator_catalogue_references.rs"]
+mod catalogue_references;
+pub use catalogue_references::{CATALOGUE_REFERENCES_SOURCE, catalogue_references_draft};
+
 #[path = "validator_coverage_contract.rs"]
 mod coverage;
 pub use coverage::{
@@ -556,7 +560,7 @@ pub const VALIDATOR_CLASS_CODES: &[i16] = &[0, 1, 2, 3, 13, 21, 22, 23];
 ///
 /// None of these drafts establish approval, Q1 evidence, activation or Tool
 /// permission. They supply preparation metadata for the retained validator path.
-/// Class 23 additionally references the shared catalogue checker and its subject
+/// Class 23 additionally references shared catalogue checkers and their subject
 /// reader; callers must resolve that existing shared dependency closure.
 pub fn structural_validator_recipe_drafts(
     class_code: i16,
@@ -572,10 +576,16 @@ pub fn structural_validator_recipe_drafts(
     let receipt_id = structural_validator_receipt_id(class_code);
     let recipe_id = structural_validator_recipe_id(class_code);
 
-    // Independent subject-only rules have canonical name order, matching the
-    // existing collector's deterministic named-input order. No candidate
-    // supplies this manifest, and pure checks need no synthetic Tool binding.
-    let mut rules = vec![("structural_presence", pc_id, "check_structural_presence")];
+    // Canonical rule-name order also follows each declared prerequisite edge
+    // and the collector's deterministic named-input order. Both the subject
+    // and prior result are typed data. No candidate supplies this manifest,
+    // and pure checks need no synthetic Tool binding.
+    let mut rules = vec![(
+        "structural_presence",
+        pc_id,
+        "check_structural_presence",
+        None,
+    )];
     if class_code == 23 {
         rules.push((
             "catalogue_structure",
@@ -583,14 +593,23 @@ pub fn structural_validator_recipe_drafts(
                 "validator:catalogue-structure",
             ),
             "check_review_catalogue_structure",
+            None,
+        ));
+        rules.push((
+            "catalogue_workflow_references",
+            crate::global_bootstrap_components::packaged_component_id(
+                "validator:catalogue-references",
+            ),
+            "check_review_catalogue_references",
+            Some("catalogue_structure"),
         ));
     }
-    rules.sort_by_key(|(name, _, _)| *name);
+    rules.sort_by_key(|(name, _, _, _)| *name);
     let mut names = std::collections::BTreeSet::new();
     let mut components = std::collections::BTreeSet::new();
     if rules
         .iter()
-        .any(|(name, component, _)| !names.insert(*name) || !components.insert(*component))
+        .any(|(name, component, _, _)| !names.insert(*name) || !components.insert(*component))
     {
         return Err(RevisionError::Invalid(
             "distinct validator rules and components required",
@@ -617,7 +636,10 @@ pub fn structural_validator_recipe_drafts(
             }
         })
         .collect();
-    let rule_ids: Vec<_> = rules.iter().map(|(name, _, _)| name.to_string()).collect();
+    let rule_ids: Vec<_> = rules
+        .iter()
+        .map(|(name, _, _, _)| name.to_string())
+        .collect();
     let collect_step = format!("0:{collect_number}");
     let aggregate_step = format!("0:{aggregate_number}");
     let receipt_step = format!("0:{receipt_number}");
@@ -812,18 +834,28 @@ pub fn structural_validator_recipe_drafts(
     let mut coverage = Vec::new();
     let mut steps = Vec::new();
     let mut dependencies = Vec::new();
-    for (index, ((name, component, export), step)) in rules.iter().zip(&rule_steps).enumerate() {
-        layout_steps.insert(
-            step.clone(),
-            json!({"subject_json":{"kind":"task_input","reference":"{{vars.subject_json}}"}}),
-        );
+    for (index, ((name, component, export, prerequisite), step)) in
+        rules.iter().zip(&rule_steps).enumerate()
+    {
+        let mut bindings =
+            json!({"subject_json":{"kind":"task_input","reference":"{{vars.subject_json}}"}});
+        if let Some(prerequisite) = prerequisite {
+            let prior = rules[..index]
+                .iter()
+                .position(|(rule, _, _, _)| rule == prerequisite)
+                .ok_or(RevisionError::Invalid(
+                    "validator rule prerequisite must precede its consumer",
+                ))?;
+            bindings["structure"] = json!({"kind":"result","step_id":rule_steps[prior],"path":[]});
+        }
+        layout_steps.insert(step.clone(), bindings);
         let binding = json!({"kind":"result","step_id":step,"path":[]});
         collect_inputs.insert(name.to_string(), binding.clone());
         receipt_bindings.insert(rule_inputs[index].clone(), binding);
         invocations.insert(step.clone(), json!(export));
         coverage.push(json!({"rule_id":name,"step_id":step}));
         steps.push(json!({"stepnumber":index + 1,"knowledge":"orchestrator",
-            "goal":if *name == "structural_presence" {"Run structural presence check"} else {"Check retained catalogue metadata"},
+            "goal":match *name {"structural_presence" => "Run structural presence check", "catalogue_workflow_references" => "Check original catalogue workflow inventory", _ => "Check retained catalogue metadata"},
             "content":"","type":"component","include":[component]}));
         dependencies.push(*component);
     }
@@ -857,7 +889,7 @@ pub fn structural_validator_recipe_drafts(
     let input_layouts = json!({variant_key.clone():layout});
     let invocations = json!({variant_key.clone():invocations});
     let description = if class_code == 23 {
-        "Private incomplete catalogue structural workflow: check retained catalogue metadata and structural presence, collect both actual results and encode their exact receipt. This supplies neither whole-class reference/workflow semantics, full Q1, human Q2 nor approval.".to_owned()
+        "Private incomplete catalogue structural workflow: check retained metadata, direct child dependencies, exact task-group Recipe-name inventory and structural presence; collect all actual results and encode their exact receipt. This supplies neither child approval, complete class Q1, human Q2 nor activation.".to_owned()
     } else {
         recipe_description
     };
@@ -986,7 +1018,8 @@ mod structural_validator_recipe_tests {
             let rules = coverage["rules"].as_array().unwrap();
             let expected = if class_code == 23 {
                 json!([{"rule_id":"catalogue_structure","step_id":"0:1"},
-                    {"rule_id":"structural_presence","step_id":"0:2"}])
+                    {"rule_id":"catalogue_workflow_references","step_id":"0:2"},
+                    {"rule_id":"structural_presence","step_id":"0:3"}])
             } else {
                 json!([{"rule_id":"structural_presence","step_id":"0:1"}])
             };

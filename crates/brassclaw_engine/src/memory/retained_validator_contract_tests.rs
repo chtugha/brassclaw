@@ -6,8 +6,8 @@ use brassclaw_skills::{
     component_revision::{ComponentRevisionDraft, RetainedComponentSnapshot},
     global_bootstrap_components::packaged_component_id,
     validator_components::{
-        STRUCTURAL_PRESENCE_SOURCE, VALIDATOR_CLASS_CODES, catalogue_structure_draft,
-        review_subject_reader_draft, structural_validator_aggregate_id,
+        STRUCTURAL_PRESENCE_SOURCE, VALIDATOR_CLASS_CODES, catalogue_references_draft,
+        catalogue_structure_draft, review_subject_reader_draft, structural_validator_aggregate_id,
         structural_validator_collect_id, structural_validator_receipt_id,
         structural_validator_recipe_drafts, structural_validator_recipe_id,
     },
@@ -27,6 +27,8 @@ fn canonical(class: i16) -> Vec<Value> {
             .unwrap();
     if class == 23 {
         drafts.extend([
+            catalogue_references_draft(packaged_component_id("validator:catalogue-references"))
+                .unwrap(),
             catalogue_structure_draft(packaged_component_id("validator:catalogue-structure"))
                 .unwrap(),
             review_subject_reader_draft(packaged_component_id("validator:review-subject-reader"))
@@ -92,6 +94,26 @@ fn canonical_and_historical_validator_contracts_remain_preparable() {
             .collect();
         assert!(coverage(drafts, *class).is_ok(), "historical class {class}");
     }
+    let original: Value = serde_json::from_str(include_str!(
+        "../../../brassclaw_skills/tests/fixtures/catalogue_structural_constructor_v2.json"
+    ))
+    .unwrap();
+    let mut drafts = original["drafts"].as_array().unwrap().clone();
+    drafts.extend([
+        serde_json::from_str(
+            catalogue_structure_draft(packaged_component_id("validator:catalogue-structure"))
+                .unwrap()
+                .exact_bytes(),
+        )
+        .unwrap(),
+        serde_json::from_str(
+            review_subject_reader_draft(packaged_component_id("validator:review-subject-reader"))
+                .unwrap()
+                .exact_bytes(),
+        )
+        .unwrap(),
+    ]);
+    assert!(coverage(drafts, 23).is_ok(), "original two-rule class 23");
 }
 
 #[test]

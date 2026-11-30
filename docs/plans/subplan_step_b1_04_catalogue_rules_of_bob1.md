@@ -7,8 +7,12 @@ The reusable structure block and a bounded retained/native matrix from steps
 The consumer/dead-code audit in step 6 is now complete with the actual successor
 owners and ten native cases plus default/production strict lint; see
 [the store receipt](../validation/2026-11-30-catalogue-store-successors.md).
-Whole-class workflow/reference semantics, complete required-rule qualification
-and graph consumption in steps 4–5 remain open. Existing owners are
+Direct child/task-group reference checking now also passes real originals,
+old/new retained execution and private Work with affected strict lint; see
+[the reference subplan](subplan_step7_of_bob1.md) and
+[its receipt](../validation/2026-11-30-catalogue-workflow-inventory.md).
+Complete required-rule qualification, prerequisite approval and full-Q1 graph
+consumption in steps 4–5 remain open. Existing owners are
 `validator_components`, the immutable review subject and
 `PgExtensionCatalogueStore`; this introduces no catalogue, approval service,
 intent-registration path or workflow loop. B1-04/full Q1 remains open.

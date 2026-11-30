@@ -23,7 +23,8 @@ use brassclaw_skills::{
     review_submission_store::{PgReviewSubmissionStore, ReviewSubmissionDraft, selection},
     revision_store::PgComponentRevisionStore,
     validator_components::{
-        catalogue_structure_draft, review_subject_reader_draft, structural_validator_recipe_id,
+        catalogue_references_draft, catalogue_structure_draft, review_subject_reader_draft,
+        structural_validator_recipe_id,
     },
 };
 use serde_json::{Value, json};
@@ -94,7 +95,7 @@ async fn retain_subject(
     pool: &Arc<brassclaw_pg::PgPool>,
     child_ref: brassclaw_skills::association_contract::ComponentRevisionRef,
     program: &InspectedRetainedProgram,
-    malformed: bool,
+    groups: Value,
 ) -> (
     brassclaw_skills::review_submission_store::RetainedValidatorSubject,
     selection::RetainedValidatorSelection,
@@ -103,7 +104,7 @@ async fn retain_subject(
     let id = Uuid::new_v4();
     let candidate = ComponentRevisionDraft::from_json(&json!({"format":"component-revision/1","uuid":Uuid::new_v4(),"class_code":23,
         "document":{"name":"Catalogue","description":"Documentation","version":"1","overview_doc":"Quotes '\"\n{{vars.code}} host.forbidden() are data",
-            "task_groups":if malformed {json!([{"group_name":"same"},{"group_name":"same"}])} else {json!([{"group_name":"read","recipe_ids":["documented-recipe-name"]}])},
+            "task_groups":groups,
             "child_component_ids":[child],"intent_index":{"pass":true},"override_prompt_creation":false,"prior_knowledge_content":null},
         "dependencies":[child],"association":null}).to_string()).unwrap();
     PgReviewSubmissionStore::new(pool.clone())
@@ -146,7 +147,7 @@ async fn retain_subject(
 }
 
 #[tokio::test]
-async fn catalogue_workflow_observes_both_rules_and_restores_original_without_approval() {
+async fn catalogue_workflow_preserves_original_selections_and_observes_reference_successor() {
     let rig = crate::runtime::test_pg::pg_rig().await;
     let store = PgComponentRevisionStore::new(rig.pool.clone());
     let legacy = inspect(original_drafts(), &store).await;
@@ -163,9 +164,13 @@ async fn catalogue_workflow_observes_both_rules_and_restores_original_without_ap
     let child_draft = ComponentRevisionDraft::from_json(&json!({"format":"component-revision/1","uuid":child,"class_code":23,
         "document":{"name":"Child catalogue","description":"Retained context","version":"1","overview_doc":"Child metadata","task_groups":[],"child_component_ids":[]},"dependencies":[],"association":null}).to_string()).unwrap();
     let child_ref = store.stage(&child_draft, 0).await.unwrap();
+    let old_groups = json!([{"group_name":"read","recipe_ids":["documented-recipe-name"]}]);
+    let valid_groups = json!([{"group_name":"read","description":"Child catalogue documentation"}]);
+    let invalid_groups = json!([{"group_name":"same"},{"group_name":"same"}]);
     // Seal actual old selections before the successor or operator draft exists.
-    let legacy_positive = retain_subject(&rig.pool, child_ref, &legacy, false).await;
-    let legacy_negative = retain_subject(&rig.pool, child_ref, &legacy, true).await;
+    let legacy_positive = retain_subject(&rig.pool, child_ref, &legacy, old_groups.clone()).await;
+    let legacy_negative =
+        retain_subject(&rig.pool, child_ref, &legacy, invalid_groups.clone()).await;
     let mut operator: Value = serde_json::from_str(
         legacy
             .program()
@@ -180,7 +185,34 @@ async fn catalogue_workflow_observes_both_rules_and_restores_original_without_ap
     operator["document"]["description"] = json!("Operator draft, never selected by this package");
     let operator = ComponentRevisionDraft::from_json(&operator.to_string()).unwrap();
     let operator_ref = store.stage(&operator, 1).await.unwrap();
+    // Actual accepted two-rule factory output, captured before its successor.
+    // Its names remain documentation under its original selection; do not
+    // rebuild that graph by deleting a rule from today's canonical factory.
+    let two_rule_original: Value = serde_json::from_str(include_str!(
+        "../../brassclaw_skills/tests/fixtures/catalogue_structural_constructor_v2.json"
+    ))
+    .unwrap();
+    let mut two_rule_drafts: Vec<_> = two_rule_original["drafts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| ComponentRevisionDraft::from_json(&value.to_string()).unwrap())
+        .collect();
+    two_rule_drafts.extend([
+        catalogue_structure_draft(packaged_component_id("validator:catalogue-structure")).unwrap(),
+        review_subject_reader_draft(packaged_component_id("validator:review-subject-reader"))
+            .unwrap(),
+    ]);
+    let two_rule = inspect(two_rule_drafts, &store).await;
+    let two_rule_positive =
+        retain_subject(&rig.pool, child_ref, &two_rule, old_groups.clone()).await;
+    let two_rule_negative =
+        retain_subject(&rig.pool, child_ref, &two_rule, invalid_groups.clone()).await;
     let mut drafts = crate::builtin_bootstrap::validator_recipe_drafts_for_class(23).unwrap();
+    drafts.push(
+        catalogue_references_draft(packaged_component_id("validator:catalogue-references"))
+            .unwrap(),
+    );
     drafts.push(
         catalogue_structure_draft(packaged_component_id("validator:catalogue-structure")).unwrap(),
     );
@@ -262,13 +294,17 @@ async fn catalogue_workflow_observes_both_rules_and_restores_original_without_ap
     let mut parent = RetainedTaskContext::new(task);
     let parent = parent.open(&transport).await.unwrap();
 
-    let successor_positive = retain_subject(&rig.pool, child_ref, &successor, false).await;
-    let successor_negative = retain_subject(&rig.pool, child_ref, &successor, true).await;
+    let successor_positive = retain_subject(&rig.pool, child_ref, &successor, valid_groups).await;
+    let successor_negative = retain_subject(&rig.pool, child_ref, &successor, invalid_groups).await;
+    let successor_missing = retain_subject(&rig.pool, child_ref, &successor, old_groups).await;
     for ((subject, saved), expected_pass, expected_rules) in [
         (legacy_positive, true, 1),
         (legacy_negative, true, 1),
-        (successor_positive, true, 2),
-        (successor_negative, false, 2),
+        (two_rule_positive, true, 2),
+        (two_rule_negative, false, 2),
+        (successor_positive, true, 3),
+        (successor_negative, false, 3),
+        (successor_missing, false, 3),
     ] {
         // Restore from actual persisted original, never today's allocation head.
         let restored = RetainedValidatorCoverage::restore_preparation(&saved).unwrap();
@@ -288,6 +324,12 @@ async fn catalogue_workflow_observes_both_rules_and_restores_original_without_ap
             assert_eq!(coverage.rules()["structural_presence"], "0:2");
             assert_eq!(coverage.aggregate_step(), "0:4");
             assert_eq!(coverage.receipt_step(), "0:5");
+        }
+        if expected_rules == 3 {
+            assert_eq!(coverage.rules()["catalogue_workflow_references"], "0:2");
+            assert_eq!(coverage.rules()["structural_presence"], "0:3");
+            assert_eq!(coverage.aggregate_step(), "0:5");
+            assert_eq!(coverage.receipt_step(), "0:6");
         }
         let inputs = coverage
             .subject_task_inputs(&subject, inspected.program().inputs(), REVISION_LIMITS)
@@ -356,12 +398,28 @@ async fn catalogue_workflow_observes_both_rules_and_restores_original_without_ap
         assert_eq!(verified, results);
         assert_eq!(observed.report()["aggregation"]["pass"], expected_pass);
         if !expected_pass {
-            assert_eq!(results["0:1"]["ok"], false);
-            assert_eq!(results["0:2"]["ok"], true);
             assert_eq!(
-                observed.report()["aggregation"]["errors"][0]["rule_id"],
-                "catalogue_structure"
+                results[&coverage.rules()["structural_presence"]]["ok"],
+                true
             );
+            let failed = observed.report()["aggregation"]["errors"]
+                .as_array()
+                .unwrap();
+            assert!(!failed.is_empty());
+            assert!(
+                failed
+                    .iter()
+                    .any(|result| result["rule_id"] == "catalogue_structure"
+                        || result["rule_id"] == "catalogue_workflow_references")
+            );
+            if results[&coverage.rules()["catalogue_structure"]]["ok"] == false
+                && expected_rules == 3
+            {
+                assert_eq!(
+                    results[&coverage.rules()["catalogue_workflow_references"]]["ok"],
+                    false
+                );
+            }
         }
         assert_eq!(observed.report()["q1_qualification"], false);
         assert_eq!(observed.report()["semantic_approval"], false);

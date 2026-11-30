@@ -315,6 +315,17 @@ Build the required-rule manifest in the existing validator owner; bind its
 revision/checksum to the selected validator graph. A candidate may supply data,
 never its required rule list, passing expectations or empty behavior matrix.
 
+**Catalogue inventory references accepted — 2026-11-30:** a pure successor
+check now verifies direct declared children and exact task-group Recipe names,
+after the actual structure result. The canonical three-rule graph preserves
+original one-/two-rule selections, with 18 selected tests (including eleven
+inventory cases, seven original executions and real private Work) plus affected
+three-package all-target strict lint. See
+[the completed reference subplan](docs/plans/subplan_step7_of_bob1.md) and
+[its receipt](docs/validation/2026-11-30-catalogue-workflow-inventory.md).
+Independent rule/helper qualification, prerequisite approval, full-Q1 phase
+and authored approval remain open; B1-04 is not closed.
+
 | Reviewed subject | Required coverage to implement/reuse before whole-subject Q1 |
 | --- | --- |
 | Tool, class 0 | Stable identity, registered capability/callable, actual retained native artifact and adapter/ABI, recursive parameters/results, technical/effect/failure contract and independently observed primitive behavior |

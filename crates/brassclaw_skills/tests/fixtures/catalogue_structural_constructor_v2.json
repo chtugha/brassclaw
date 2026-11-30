@@ -1,0 +1,755 @@
+{
+  "format": "canonical-catalogue-structural-constructor-fixture/1",
+  "source_commit": "e324e8e735f0f8e805ee8cd632711e0215adc931",
+  "constructor_source_sha256": "48ef639d3e04f159ebb9deadd1982ec8f18f9d6f4b4fce9d327387bf7927378c",
+  "constructor_library_sha256": "db0fcb9ec93fe64895b2f6ffa82f149e4554836cbf0ce9e928504908045020cc",
+  "drafts": [
+    {
+      "association": null,
+      "class_code": 22,
+      "dependencies": [],
+      "document": {
+        "content": "def check_structural_presence(inputs):\n    import json as _json\n    _subj = _json.loads(inputs[\"subject_json\"])\n    _doc = _subj[\"candidate\"][\"revision\"][\"document\"]\n    _name = _doc.get(\"name\", \"\")\n    _desc = _doc.get(\"description\", \"\")\n    _errors = []\n    if not _name or not str(_name).strip():\n        _errors.append(\"name is empty\")\n    if not _desc or not str(_desc).strip():\n        _errors.append(\"description is empty\")\n    if not _doc.get(\"overview_doc\") or not str(_doc[\"overview_doc\"]).strip():\n        _errors.append(\"overview_doc is absent or empty\")\n    return {\"rule_id\": \"structural_presence\", \"ok\": len(_errors) == 0, \"errors\": _errors}\n",
+        "dependency_registry": null,
+        "description": "Shipped shallow structural-checking function for class 23 (ExtensionCatalogue). Receives subject_json as typed string data and inspects the candidate document. Checks name/description and the class-specific presence markers in its actual body. Pure logic with no host calls; returns {rule_id: structural_presence, ok: bool, errors: list[string]}. Own-export qualification proves only this checking behavior, never complete candidate-class Q1, semantic agreement, primitive registration, workflow validity or component activation.",
+        "includes": [],
+        "input_contract": {
+          "subject_json": {
+            "checks": [],
+            "required": true,
+            "type": "string"
+          }
+        },
+        "name": "check-structural-presence-class-23",
+        "preload": {
+          "constants": [],
+          "default_export": "check_structural_presence",
+          "dependencies": [],
+          "exports": {
+            "check_structural_presence": {
+              "mapping": true,
+              "parameters": [
+                "inputs"
+              ],
+              "symbol": "check_structural_presence"
+            }
+          },
+          "format": "python-preload/2",
+          "imports": [
+            "json"
+          ],
+          "private_functions": {}
+        },
+        "result_contract": {
+          "allow_extra_fields": false,
+          "checks": [],
+          "fields": {
+            "errors": {
+              "checks": [],
+              "items": {
+                "checks": [
+                  {
+                    "kind": "min_length",
+                    "value": 1
+                  }
+                ],
+                "type": "string"
+              },
+              "required": true,
+              "type": "list"
+            },
+            "ok": {
+              "checks": [],
+              "required": true,
+              "type": "boolean"
+            },
+            "rule_id": {
+              "checks": [
+                {
+                  "kind": "min_length",
+                  "value": 1
+                }
+              ],
+              "required": true,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "format": "component-revision/1",
+      "uuid": "965580f4-27a5-5633-9a0d-4a58ff886985"
+    },
+    {
+      "association": null,
+      "class_code": 22,
+      "dependencies": [],
+      "document": {
+        "content": "def collect_validator_checks(inputs):\n    results = []\n    for name in inputs:\n        check = inputs[name]\n        if check[\"rule_id\"] != name:\n            raise ValueError(\"validator_rule_identity_invalid\")\n        results.append(check)\n    return results\n",
+        "dependency_registry": null,
+        "description": "Preserve every complete typed rule result supplied by pinned result bindings, without interpreting it or writing review evidence.",
+        "includes": [],
+        "input_contract": {
+          "catalogue_structure": {
+            "allow_extra_fields": false,
+            "checks": [],
+            "fields": {
+              "errors": {
+                "checks": [],
+                "items": {
+                  "checks": [
+                    {
+                      "kind": "min_length",
+                      "value": 1
+                    }
+                  ],
+                  "type": "string"
+                },
+                "required": true,
+                "type": "list"
+              },
+              "ok": {
+                "checks": [],
+                "required": true,
+                "type": "boolean"
+              },
+              "rule_id": {
+                "checks": [
+                  {
+                    "kind": "min_length",
+                    "value": 1
+                  }
+                ],
+                "required": true,
+                "type": "string"
+              }
+            },
+            "required": true,
+            "type": "object"
+          },
+          "structural_presence": {
+            "allow_extra_fields": false,
+            "checks": [],
+            "fields": {
+              "errors": {
+                "checks": [],
+                "items": {
+                  "checks": [
+                    {
+                      "kind": "min_length",
+                      "value": 1
+                    }
+                  ],
+                  "type": "string"
+                },
+                "required": true,
+                "type": "list"
+              },
+              "ok": {
+                "checks": [],
+                "required": true,
+                "type": "boolean"
+              },
+              "rule_id": {
+                "checks": [
+                  {
+                    "kind": "min_length",
+                    "value": 1
+                  }
+                ],
+                "required": true,
+                "type": "string"
+              }
+            },
+            "required": true,
+            "type": "object"
+          }
+        },
+        "name": "collect-validator-checks",
+        "preload": {
+          "constants": [],
+          "default_export": "collect_validator_checks",
+          "dependencies": [],
+          "exports": {
+            "collect_validator_checks": {
+              "mapping": true,
+              "parameters": [
+                "inputs"
+              ],
+              "symbol": "collect_validator_checks"
+            }
+          },
+          "format": "python-preload/2",
+          "imports": [],
+          "private_functions": {}
+        },
+        "result_contract": {
+          "checks": [],
+          "items": {
+            "allow_extra_fields": false,
+            "checks": [],
+            "fields": {
+              "errors": {
+                "checks": [],
+                "items": {
+                  "checks": [
+                    {
+                      "kind": "min_length",
+                      "value": 1
+                    }
+                  ],
+                  "type": "string"
+                },
+                "required": true,
+                "type": "list"
+              },
+              "ok": {
+                "checks": [],
+                "required": true,
+                "type": "boolean"
+              },
+              "rule_id": {
+                "checks": [
+                  {
+                    "kind": "min_length",
+                    "value": 1
+                  }
+                ],
+                "required": true,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "list"
+        }
+      },
+      "format": "component-revision/1",
+      "uuid": "b21533eb-03f8-5d08-948c-7916feb3712b"
+    },
+    {
+      "association": null,
+      "class_code": 22,
+      "dependencies": [],
+      "document": {
+        "content": "def aggregate_validator_checks(inputs):\n    required = inputs[\"required_rule_ids\"]\n    checks = inputs[\"checks\"]\n    if type(required) is not list or type(checks) is not list or not required:\n        raise ValueError(\"validator_rule_coverage_invalid\")\n    required_ids = set()\n    for rule_id in required:\n        if type(rule_id) is not str or not rule_id or rule_id in required_ids:\n            raise ValueError(\"validator_required_rule_invalid\")\n        required_ids.add(rule_id)\n    seen = set()\n    errors = []\n    for check in checks:\n        if type(check) is not dict or set(check) != {\"rule_id\", \"ok\", \"errors\"}:\n            raise ValueError(\"validator_rule_result_invalid\")\n        rule_id = check[\"rule_id\"]\n        ok = check[\"ok\"]\n        diagnostics = check[\"errors\"]\n        if type(rule_id) is not str or rule_id not in required_ids or rule_id in seen:\n            raise ValueError(\"validator_rule_identity_invalid\")\n        if type(ok) is not bool or type(diagnostics) is not list:\n            raise ValueError(\"validator_rule_result_invalid\")\n        if (ok and diagnostics) or (not ok and not diagnostics):\n            raise ValueError(\"validator_rule_result_contradictory\")\n        for diagnostic in diagnostics:\n            if type(diagnostic) is not str or not diagnostic:\n                raise ValueError(\"validator_diagnostic_invalid\")\n        seen.add(rule_id)\n        if not ok:\n            errors.append({\"rule_id\": rule_id, \"errors\": diagnostics[:]})\n    if seen != required_ids:\n        raise ValueError(\"validator_rule_coverage_incomplete\")\n    return {\"pass\": len(errors) == 0, \"errors\": errors}\n",
+        "dependency_registry": null,
+        "description": "Require complete unique pinned rule coverage and consistent typed results; preserve rule-correlated diagnostics without writing evidence or approval.",
+        "includes": [],
+        "input_contract": {
+          "checks": {
+            "checks": [],
+            "items": {
+              "allow_extra_fields": false,
+              "checks": [],
+              "fields": {
+                "errors": {
+                  "checks": [],
+                  "items": {
+                    "checks": [
+                      {
+                        "kind": "min_length",
+                        "value": 1
+                      }
+                    ],
+                    "type": "string"
+                  },
+                  "required": true,
+                  "type": "list"
+                },
+                "ok": {
+                  "checks": [],
+                  "required": true,
+                  "type": "boolean"
+                },
+                "rule_id": {
+                  "checks": [
+                    {
+                      "kind": "min_length",
+                      "value": 1
+                    }
+                  ],
+                  "required": true,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "required": true,
+            "type": "list"
+          },
+          "required_rule_ids": {
+            "checks": [],
+            "items": {
+              "checks": [
+                {
+                  "kind": "min_length",
+                  "value": 1
+                }
+              ],
+              "type": "string"
+            },
+            "required": true,
+            "type": "list"
+          }
+        },
+        "name": "aggregate-validator-checks",
+        "preload": {
+          "constants": [],
+          "default_export": "aggregate_validator_checks",
+          "dependencies": [],
+          "exports": {
+            "aggregate_validator_checks": {
+              "mapping": true,
+              "parameters": [
+                "inputs"
+              ],
+              "symbol": "aggregate_validator_checks"
+            }
+          },
+          "format": "python-preload/2",
+          "imports": [],
+          "private_functions": {}
+        },
+        "result_contract": {
+          "allow_extra_fields": false,
+          "checks": [],
+          "fields": {
+            "errors": {
+              "checks": [],
+              "items": {
+                "allow_extra_fields": false,
+                "checks": [],
+                "fields": {
+                  "errors": {
+                    "checks": [],
+                    "items": {
+                      "checks": [
+                        {
+                          "kind": "min_length",
+                          "value": 1
+                        }
+                      ],
+                      "type": "string"
+                    },
+                    "required": true,
+                    "type": "list"
+                  },
+                  "rule_id": {
+                    "checks": [
+                      {
+                        "kind": "min_length",
+                        "value": 1
+                      }
+                    ],
+                    "required": true,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "required": true,
+              "type": "list"
+            },
+            "pass": {
+              "checks": [],
+              "required": true,
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "format": "component-revision/1",
+      "uuid": "1e5c2f1c-023f-5873-85a3-efddbeba86f0"
+    },
+    {
+      "association": null,
+      "class_code": 22,
+      "dependencies": [],
+      "document": {
+        "content": "def encode_structural_receipt(inputs):\n    import json as _json\n    _receipt = _json.dumps({\n        \"format\": \"validator-structural-receipt/1\",\n        \"results\": {\n            \"0:1\": inputs[\"rule_result\"],\n            \"0:2\": inputs[\"rule_result_1\"],\n            \"0:3\": inputs[\"collect_result\"],\n            \"0:4\": inputs[\"aggregate\"],\n        }\n    })\n    return _receipt\n",
+        "dependency_registry": null,
+        "description": "Encode class-23 structural validator step results into the validator-structural-receipt/1 JSON string. Pure-logic, no host calls.",
+        "includes": [],
+        "input_contract": {
+          "aggregate": {
+            "allow_extra_fields": false,
+            "checks": [],
+            "fields": {
+              "errors": {
+                "checks": [],
+                "items": {
+                  "allow_extra_fields": false,
+                  "checks": [],
+                  "fields": {
+                    "errors": {
+                      "checks": [],
+                      "items": {
+                        "checks": [
+                          {
+                            "kind": "min_length",
+                            "value": 1
+                          }
+                        ],
+                        "type": "string"
+                      },
+                      "required": true,
+                      "type": "list"
+                    },
+                    "rule_id": {
+                      "checks": [
+                        {
+                          "kind": "min_length",
+                          "value": 1
+                        }
+                      ],
+                      "required": true,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "required": true,
+                "type": "list"
+              },
+              "pass": {
+                "checks": [],
+                "required": true,
+                "type": "boolean"
+              }
+            },
+            "required": true,
+            "type": "object"
+          },
+          "collect_result": {
+            "checks": [],
+            "items": {
+              "allow_extra_fields": false,
+              "checks": [],
+              "fields": {
+                "errors": {
+                  "checks": [],
+                  "items": {
+                    "checks": [
+                      {
+                        "kind": "min_length",
+                        "value": 1
+                      }
+                    ],
+                    "type": "string"
+                  },
+                  "required": true,
+                  "type": "list"
+                },
+                "ok": {
+                  "checks": [],
+                  "required": true,
+                  "type": "boolean"
+                },
+                "rule_id": {
+                  "checks": [
+                    {
+                      "kind": "min_length",
+                      "value": 1
+                    }
+                  ],
+                  "required": true,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "required": true,
+            "type": "list"
+          },
+          "rule_result": {
+            "allow_extra_fields": false,
+            "checks": [],
+            "fields": {
+              "errors": {
+                "checks": [],
+                "items": {
+                  "checks": [
+                    {
+                      "kind": "min_length",
+                      "value": 1
+                    }
+                  ],
+                  "type": "string"
+                },
+                "required": true,
+                "type": "list"
+              },
+              "ok": {
+                "checks": [],
+                "required": true,
+                "type": "boolean"
+              },
+              "rule_id": {
+                "checks": [
+                  {
+                    "kind": "min_length",
+                    "value": 1
+                  }
+                ],
+                "required": true,
+                "type": "string"
+              }
+            },
+            "required": true,
+            "type": "object"
+          },
+          "rule_result_1": {
+            "allow_extra_fields": false,
+            "checks": [],
+            "fields": {
+              "errors": {
+                "checks": [],
+                "items": {
+                  "checks": [
+                    {
+                      "kind": "min_length",
+                      "value": 1
+                    }
+                  ],
+                  "type": "string"
+                },
+                "required": true,
+                "type": "list"
+              },
+              "ok": {
+                "checks": [],
+                "required": true,
+                "type": "boolean"
+              },
+              "rule_id": {
+                "checks": [
+                  {
+                    "kind": "min_length",
+                    "value": 1
+                  }
+                ],
+                "required": true,
+                "type": "string"
+              }
+            },
+            "required": true,
+            "type": "object"
+          }
+        },
+        "name": "encode-structural-receipt-class-23",
+        "preload": {
+          "constants": [],
+          "default_export": "encode_structural_receipt",
+          "dependencies": [],
+          "exports": {
+            "encode_structural_receipt": {
+              "mapping": true,
+              "parameters": [
+                "inputs"
+              ],
+              "symbol": "encode_structural_receipt"
+            }
+          },
+          "format": "python-preload/2",
+          "imports": [
+            "json"
+          ],
+          "private_functions": {}
+        },
+        "result_contract": {
+          "type": "string"
+        }
+      },
+      "format": "component-revision/1",
+      "uuid": "5868f4d0-352c-538b-abc2-9a14375c1b1f"
+    },
+    {
+      "association": null,
+      "class_code": 21,
+      "dependencies": [
+        "dc73aad5-a0a0-534b-9cbe-a1cebf98b351",
+        "965580f4-27a5-5633-9a0d-4a58ff886985",
+        "b21533eb-03f8-5d08-948c-7916feb3712b",
+        "1e5c2f1c-023f-5873-85a3-efddbeba86f0",
+        "5868f4d0-352c-538b-abc2-9a14375c1b1f"
+      ],
+      "document": {
+        "consumer_tags": [
+          "05:validator"
+        ],
+        "description": "Private incomplete catalogue structural workflow: check retained catalogue metadata and structural presence, collect both actual results and encode their exact receipt. This supplies neither whole-class reference/workflow semantics, full Q1, human Q2 nor approval.",
+        "input_layouts": {
+          "validator-class-23": {
+            "format": "recipe-input-layout/1",
+            "steps": {
+              "0:1": {
+                "subject_json": {
+                  "kind": "task_input",
+                  "reference": "{{vars.subject_json}}"
+                }
+              },
+              "0:2": {
+                "subject_json": {
+                  "kind": "task_input",
+                  "reference": "{{vars.subject_json}}"
+                }
+              },
+              "0:3": {
+                "catalogue_structure": {
+                  "kind": "result",
+                  "path": [],
+                  "step_id": "0:1"
+                },
+                "structural_presence": {
+                  "kind": "result",
+                  "path": [],
+                  "step_id": "0:2"
+                }
+              },
+              "0:4": {
+                "checks": {
+                  "kind": "result",
+                  "path": [],
+                  "step_id": "0:3"
+                },
+                "required_rule_ids": {
+                  "kind": "constant",
+                  "value": [
+                    "catalogue_structure",
+                    "structural_presence"
+                  ]
+                }
+              },
+              "0:5": {
+                "aggregate": {
+                  "kind": "result",
+                  "path": [],
+                  "step_id": "0:4"
+                },
+                "collect_result": {
+                  "kind": "result",
+                  "path": [],
+                  "step_id": "0:3"
+                },
+                "rule_result": {
+                  "kind": "result",
+                  "path": [],
+                  "step_id": "0:1"
+                },
+                "rule_result_1": {
+                  "kind": "result",
+                  "path": [],
+                  "step_id": "0:2"
+                }
+              }
+            },
+            "task_inputs": {
+              "subject_json": {
+                "checks": [],
+                "required": true,
+                "type": "string"
+              }
+            }
+          }
+        },
+        "invocations": {
+          "validator-class-23": {
+            "0:1": "check_review_catalogue_structure",
+            "0:2": "check_structural_presence",
+            "0:3": "collect_validator_checks",
+            "0:4": "aggregate_validator_checks",
+            "0:5": "encode_structural_receipt"
+          }
+        },
+        "name": "validator-class-23",
+        "step_descriptions": [
+          {
+            "desc_idx": 0,
+            "label": "Structural check class 23",
+            "steps": [
+              {
+                "content": "",
+                "goal": "Check retained catalogue metadata",
+                "include": [
+                  "dc73aad5-a0a0-534b-9cbe-a1cebf98b351"
+                ],
+                "knowledge": "orchestrator",
+                "stepnumber": 1,
+                "type": "component"
+              },
+              {
+                "content": "",
+                "goal": "Run structural presence check",
+                "include": [
+                  "965580f4-27a5-5633-9a0d-4a58ff886985"
+                ],
+                "knowledge": "orchestrator",
+                "stepnumber": 2,
+                "type": "component"
+              },
+              {
+                "content": "",
+                "goal": "Collect rule results",
+                "include": [
+                  "b21533eb-03f8-5d08-948c-7916feb3712b"
+                ],
+                "knowledge": "orchestrator",
+                "stepnumber": 3,
+                "type": "component"
+              },
+              {
+                "content": "",
+                "goal": "Aggregate required rule set",
+                "include": [
+                  "1e5c2f1c-023f-5873-85a3-efddbeba86f0"
+                ],
+                "knowledge": "orchestrator",
+                "stepnumber": 4,
+                "type": "component"
+              },
+              {
+                "content": "",
+                "goal": "Encode step results into receipt JSON string",
+                "include": [
+                  "5868f4d0-352c-538b-abc2-9a14375c1b1f"
+                ],
+                "knowledge": "orchestrator",
+                "stepnumber": 5,
+                "type": "component"
+              }
+            ],
+            "yaml_source": ""
+          }
+        ],
+        "validates_class_code": 23,
+        "validator_coverage": {
+          "aggregate_step": "0:4",
+          "format": "validator-coverage/1",
+          "receipt_step": "0:5",
+          "rules": [
+            {
+              "rule_id": "catalogue_structure",
+              "step_id": "0:1"
+            },
+            {
+              "rule_id": "structural_presence",
+              "step_id": "0:2"
+            }
+          ]
+        },
+        "variants": [
+          {
+            "intent_examples": [],
+            "step_link": "0:1-0:E",
+            "variable_patterns": [],
+            "variant_key": "validator-class-23"
+          }
+        ]
+      },
+      "format": "component-revision/1",
+      "uuid": "8960686b-27c6-54ef-83a0-682d7ffd6141"
+    }
+  ]
+}

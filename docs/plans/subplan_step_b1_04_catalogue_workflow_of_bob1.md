@@ -1,5 +1,14 @@
 # B1-04 — execute the retained Catalogue structure rule
 
+**Accepted successor — 2026-11-30:** the canonical graph now has three checks,
+including actual direct-child/task-group Recipe-name reference resolution.
+[The successor subplan](subplan_step7_of_bob1.md) is complete with 18 selected
+tests and affected strict lint; see
+[its receipt](../validation/2026-11-30-catalogue-workflow-inventory.md).
+The two-rule steps below record the earlier accepted implementation; original
+one- and two-rule selections retain their exact meaning and are freshly exercised
+alongside the new graph. Full-Q1 qualification and approval remain open.
+
 Status: bounded structural workflow steps 1–9 accepted, 2026-11-30. See
 [the scoped receipt](../validation/2026-11-30-catalogue-structural-workflow.md).
 The subsequent [private Work receipt](../validation/2026-11-30-catalogue-private-work.md)
