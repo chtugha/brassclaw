@@ -343,6 +343,23 @@ all-target strict lint pass. See
 This closes checking-function qualification only, not full class Q1, qualified
 phase Work, behavior/human Q2, general authored approval or any Bob plan.
 
+**Canonical Catalogue checking workflow accepted — 2026-11-30:** the existing
+contained qualifier now also executes the actual canonical class-21 checking
+Recipe, with all three required rules, original typed edges and structural
+receipt. Four independent positive/negative cases retain their exact native
+observations and settlement. Every selected checker/support revision must equal
+its independent proof subject; identical source under a newer revision is not
+accepted. Real staged revision/rule changes are refused, and completed originals
+are restored without new native admissions while newer allocation heads survive.
+The Recipe receives workflow qualification, never Pure approval. Ordinary startup
+transfers the complete exact canonical graph without executing these cases.
+Both native selectors and affected three-package all-target strict lint pass.
+See [the completed subplan](docs/plans/subplan_step9_of_bob1.md) and
+[its scoped receipt](docs/validation/2026-11-30-catalogue-workflow-qualification.md).
+Continue the complete required class check-sets, candidate prerequisite approval,
+full-Q1 phase Work/verdict, behavior and exact human Q2 in their existing owners.
+This checking-workflow prerequisite does not close B1-04 or any Bob plan.
+
 | Reviewed subject | Required coverage to implement/reuse before whole-subject Q1 |
 | --- | --- |
 | Tool, class 0 | Stable identity, registered capability/callable, actual retained native artifact and adapter/ABI, recursive parameters/results, technical/effect/failure contract and independently observed primitive behavior |

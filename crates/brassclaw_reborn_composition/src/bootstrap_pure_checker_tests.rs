@@ -187,7 +187,7 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     let mut proof = qualify_catalogue(base.clone(), &pure).await.unwrap();
     // The extracted extension mechanism must still qualify the other actual
     // consumer's independent four checking roots, not just transferred labels.
-    let function = qualify_function(base, &pure).await.unwrap();
+    let function = qualify_function(base.clone(), &pure).await.unwrap();
     let mut client = rig.pool.get().await.unwrap();
     let tx = client
         .build_transaction()
@@ -272,6 +272,84 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     );
     proof.checked.inherited[0] = original;
     proof.verify_in_transaction(&tx, &pure).await.unwrap();
+    assert_eq!(proof.workflow.contexts.len(), 4);
+    for (context, expected_pass) in proof
+        .workflow
+        .contexts
+        .iter()
+        .zip([true, true, false, false])
+    {
+        assert!(context.profile.as_ref().unwrap().is_workflow());
+        assert_eq!(context.claim.root.class_code, 21);
+        assert!(
+            context.approval_bytes().is_err(),
+            "checking Recipe qualification is not Pure approval"
+        );
+        assert!(
+            !tx.query_one(
+                "SELECT EXISTS(SELECT 1 FROM reborn_pure_component_approvals WHERE approval_id=$1)",
+                &[&context.id("approval")]
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+        );
+        let suite = &context.claim.suites[0];
+        let (_, mut observed) = context
+            .read::<Observed>(
+                &tx,
+                context.id(&format!("{}:observed", suite.variant)),
+                "behavior",
+                false,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        context.verify_observed(suite, &observed).unwrap();
+        let receipt: Value = serde_json::from_str(observed.receipt.as_ref().unwrap()).unwrap();
+        let coverage =
+            brassclaw_engine::memory::retained_validator::RetainedValidatorCoverage::from_inputs(
+                context.program(&suite.variant).unwrap().inputs(),
+            )
+            .unwrap();
+        assert_eq!(
+            receipt["results"][coverage.aggregate_step()]["pass"],
+            expected_pass
+        );
+        observed.steps[0].input_checksum = "00".repeat(32);
+        assert!(
+            context.verify_observed(suite, &observed).is_err(),
+            "changed workflow input must fail"
+        );
+        let (_, mut altered) = context
+            .read::<Observed>(
+                &tx,
+                context.id(&format!("{}:observed", suite.variant)),
+                "behavior",
+                false,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        altered.steps.last_mut().unwrap().result_checksum = Some("00".repeat(32));
+        assert!(
+            context.verify_observed(suite, &altered).is_err(),
+            "changed actual receipt must fail"
+        );
+    }
+    let workflow = proof.workflow.contexts.pop().unwrap();
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "all original workflow cases required"
+    );
+    proof.workflow.contexts.push(workflow);
+    proof.workflow.contexts.swap(0, 1);
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "a different positive original cannot fill this case"
+    );
+    proof.workflow.contexts.swap(0, 1);
+    proof.verify_in_transaction(&tx, &pure).await.unwrap();
     // Contained qualification genuinely admits each native suite. Reconcile
     // every admission against its actual original instead of demanding zero
     // executions or accepting a matching total with unrelated run identities.
@@ -283,6 +361,7 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         .iter()
         .chain(&pure.contexts)
         .chain(&proof.checked.contexts)
+        .chain(&proof.workflow.contexts)
         .chain(&function.checked.contexts)
     {
         for suite in &context.claim.suites {
@@ -337,7 +416,151 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         (before.1, before.2, before.3),
         "pure checking-function qualification creates no Tool effect or authored submission"
     );
+    let context = &proof.workflow.contexts[0];
+    let program = context.program(&context.claim.suites[0].variant).unwrap();
+    let graph = program.inputs().instruction().snapshot().revisions();
+    let store = PgComponentRevisionStore::new(rig.pool.clone());
+    let checker_id = catalogue_checker_ids()[0];
+    let checker = &graph[&checker_id];
+    let old_head = store
+        .read_allocation_head(checker_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .1;
+    let replacement = store.stage(checker.draft(), old_head).await.unwrap();
+    assert_eq!(replacement.checksum, checker.reference().checksum);
+    assert_ne!(replacement.version, checker.reference().version);
+    let changed = workflow_with_revision(&base, program, replacement).await;
+    catalogue_workflow::require_program(&changed).unwrap();
+    assert!(
+        catalogue_workflow::require_checkers(&changed, &proof.checked, &pure).is_err(),
+        "identical source under a new revision has no independent own proof"
+    );
+
+    let root = &graph[&program.inputs().instruction().recipe().uuid];
+    let mut envelope: Value = serde_json::from_str(root.draft().exact_bytes()).unwrap();
+    envelope["document"]["validator_coverage"]["rules"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    let incomplete = ComponentRevisionDraft::from_json(&envelope.to_string()).unwrap();
+    let root_head = store
+        .read_allocation_head(root.reference().uuid)
+        .await
+        .unwrap()
+        .unwrap()
+        .1;
+    let changed_root = store.stage(&incomplete, root_head).await.unwrap();
+    let changed = workflow_with_revision(&base, program, changed_root).await;
+    assert!(
+        catalogue_workflow::require_program(&changed).is_err(),
+        "omitting a required rule cannot qualify a changed checking workflow"
+    );
+
+    let replay = qualify_catalogue(base, &pure).await.unwrap();
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    replay.verify_in_transaction(&tx, &pure).await.unwrap();
+    for (original, restored) in proof
+        .checked
+        .contexts
+        .iter()
+        .chain(&proof.workflow.contexts)
+        .zip(
+            replay
+                .checked
+                .contexts
+                .iter()
+                .chain(&replay.workflow.contexts),
+        )
+    {
+        assert!(
+            original.op() == restored.op(),
+            "completed original must be reused"
+        );
+        assert!(
+            original.claim.components == restored.claim.components,
+            "restore must retain every exact original revision"
+        );
+    }
+    tx.commit().await.unwrap();
+    drop(client);
+    assert_eq!(
+        counts(&rig.pool).await,
+        after,
+        "restore must not execute cases again"
+    );
+    assert_eq!(
+        store
+            .read_allocation_head(checker_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .1,
+        replacement.version,
+        "canonical restore must preserve a newer authored head"
+    );
+    assert_eq!(
+        store
+            .read_allocation_head(root.reference().uuid)
+            .await
+            .unwrap()
+            .unwrap()
+            .1,
+        changed_root.version,
+        "canonical restore must preserve an altered Recipe head"
+    );
     runtime.shutdown().await.unwrap();
+}
+
+/// Prepare an actual exact database selection with one staged replacement. No
+/// reference is fabricated and no newer allocation head is selected implicitly.
+async fn workflow_with_revision(
+    base: &SessionInput,
+    program: &RetainedToolProgram,
+    replacement: ComponentRevisionRef,
+) -> RetainedToolProgram {
+    let instruction = program.inputs().instruction();
+    let references = instruction
+        .snapshot()
+        .revisions()
+        .values()
+        .map(|revision| {
+            if revision.reference().uuid == replacement.uuid {
+                replacement
+            } else {
+                revision.reference()
+            }
+        })
+        .collect::<Vec<_>>();
+    let snapshot = PgComponentRevisionStore::new(base.pool.clone())
+        .read_exact(
+            &[instruction.recipe().uuid],
+            &references,
+            brassclaw_skills::revision_store::SnapshotReadLimits::captured(
+                base.preparation.original(),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    prepare_retained_tool_program(
+        compile_retained_recipe(
+            Arc::new(snapshot),
+            instruction.recipe().uuid,
+            &instruction.variant().variant_key,
+            WorkflowClass::Deterministic,
+        )
+        .unwrap(),
+    )
+    .unwrap()
 }
 async fn counts(pool: &PgPool) -> (i64, i64, i64, i64) {
     let client = pool.get().await.unwrap();

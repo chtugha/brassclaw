@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Canonical Catalogue checking workflow — 2026-11-30**: Extend the existing
+  contained qualifier with an explicit Recipe scope, exact canonical required
+  rules and structural receipt handling. Preserve own function qualifications
+  and inherited prerequisites separately from workflow qualification. Native
+  cases execute the unchanged checking Recipe; installation transfers its exact
+  graph. Checking-workflow evidence cannot grant Pure or authored approval.
+
 - **Independent Catalogue checking functions — 2026-11-30**: Extend the
   existing contained qualification owner to cover the exact metadata,
   inventory-reference, collection, aggregation and receipt functions. Keep

@@ -9,14 +9,14 @@ const STRUCTURE: &str = "catalogue_structure";
 const REFERENCES: &str = "catalogue_workflow_references";
 const PRESENCE: &str = "structural_presence";
 
-fn entry(id: Uuid, class: i16, document: Value, dependencies: Vec<Uuid>) -> Value {
+pub(super) fn entry(id: Uuid, class: i16, document: Value, dependencies: Vec<Uuid>) -> Value {
     let revision = json!({"format":"component-revision/1","uuid":id,"class_code":class,
         "document":document,"dependencies":dependencies,"association":null});
     let bytes = revision.to_string();
     json!({"reference":{"uuid":id,"class_code":class,"version":1,
         "checksum":evidence::checksum(&bytes)},"revision_bytes":bytes,"revision":revision})
 }
-fn subject(document: Value, children: Vec<Value>, declared: Vec<Uuid>) -> Value {
+pub(super) fn subject(document: Value, children: Vec<Value>, declared: Vec<Uuid>) -> Value {
     let id = packaged_component_id("validator:catalogue-qualification:fixture-data");
     // A literal checking-function fixture is not an original submitted candidate.
     // Even internally consistent revision bytes confer no host approval.
@@ -25,7 +25,7 @@ fn subject(document: Value, children: Vec<Value>, declared: Vec<Uuid>) -> Value 
         "subject_bytes":bytes,"subject_checksum":evidence::checksum(bytes),
         "candidate":entry(id,23,document,declared),"dependencies":children,"base_comparison":null})
 }
-fn document() -> Value {
+pub(super) fn document() -> Value {
     json!({"name":"Catalogue fixture","description":"Literal fixture data",
         "version":"1","overview_doc":"Documentary inventory",
         "task_groups":[],"child_component_ids":[]})

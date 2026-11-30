@@ -747,9 +747,19 @@ impl Context {
             }
             completed.push(self.verify_completed(tx, suite, &source).await?);
         }
+        let workflow = self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile.is_workflow());
         let qualified = Qualified {
-            format: self.format("qualified-own-function"),
-            scope: if self.record_policy.is_some() {
+            format: self.format(if workflow {
+                "qualified-workflow"
+            } else {
+                "qualified-own-function"
+            }),
+            scope: if workflow {
+                "installation-catalogue-checking-workflow-only"
+            } else if self.record_policy.is_some() {
                 "installation-shipped-pure-r1-only"
             } else {
                 "installation-own-checker-only"
@@ -1367,8 +1377,11 @@ async fn qualify_specs_traced(
         }
         note("construct_fixture_claim");
         let shipped = profile.as_ref().is_some_and(|p| p.is_shipped());
+        let workflow = profile.as_ref().is_some_and(|p| p.is_workflow());
         let claim = Claim {
-            format: if shipped {
+            format: if workflow {
+                "catalogue-checking-execution-context/1"
+            } else if shipped {
                 "shipped-pure-r1-execution-context/1"
             } else if profile.is_some() {
                 "pure-checker-execution-context/1"
@@ -1376,7 +1389,9 @@ async fn qualify_specs_traced(
                 "structural-checker-claim/1"
             }
             .into(),
-            scope: if shipped {
+            scope: if workflow {
+                "installation-catalogue-checking-fixture"
+            } else if shipped {
                 "installation-shipped-pure-r1-fixture"
             } else if profile.is_some() {
                 "installation-closed-pure-fixture"

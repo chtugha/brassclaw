@@ -4,6 +4,21 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — canonical Catalogue checking workflow qualified
+
+The existing contained qualification owner now executes the unchanged canonical
+class-21 checking Recipe in four independent positive/negative cases. It binds
+all three rules, typed edges and complete structural receipt to the exact own
+checker/support proofs and actual native close. Real same-byte successor revisions
+and missing-rule drafts fail; completed originals restore without new admissions,
+preserving newer allocation heads. Workflow qualification grants no Pure approval.
+Ordinary startup transfers the full exact graph without running these fixtures.
+Both native selectors and affected three-package all-target strict lint pass;
+see [the scoped receipt](validation/2026-11-30-catalogue-workflow-qualification.md).
+The bounded subplan is complete. Complete candidate-class required check-sets,
+qualified phase Work/verdict, behavior, authenticated Q2 and authored approval
+remain open; no Bob plan is complete.
+
 ## 2026-11-30 — independent Catalogue checking functions accepted
 
 The existing contained qualifier now independently exercises the exact metadata,

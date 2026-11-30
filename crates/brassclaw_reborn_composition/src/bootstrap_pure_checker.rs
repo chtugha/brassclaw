@@ -10,6 +10,8 @@ mod cases;
 
 #[path = "bootstrap_catalogue_checker_cases.rs"]
 mod catalogue_cases;
+#[path = "bootstrap_catalogue_workflow.rs"]
+pub(super) mod catalogue_workflow;
 #[path = "bootstrap_pure_source_cases.rs"]
 mod source_gallery;
 #[cfg(test)]
@@ -36,6 +38,7 @@ enum Scope {
     Instrument,
     ShippedFunction,
     ShippedInstrument,
+    CatalogueWorkflow,
 }
 impl Scope {
     fn name(self) -> &'static str {
@@ -45,9 +48,13 @@ impl Scope {
             Self::Instrument => "installation-pure-fixture-instrument",
             Self::ShippedFunction => "installation-shipped-pure-r1-function",
             Self::ShippedInstrument => "installation-shipped-pure-r1-instrument",
+            Self::CatalogueWorkflow => "installation-catalogue-checking-workflow-only",
         }
     }
     fn format(self, stage: &str) -> String {
+        if matches!(self, Self::CatalogueWorkflow) {
+            return format!("catalogue-checking-workflow-{stage}/1");
+        }
         if matches!(self, Self::ShippedFunction | Self::ShippedInstrument) {
             let kind = if matches!(self, Self::ShippedFunction) {
                 "function"
@@ -60,7 +67,9 @@ impl Scope {
             Self::Function => "function",
             Self::Support => "support",
             Self::Instrument => "fixture",
-            Self::ShippedFunction | Self::ShippedInstrument => unreachable!("handled above"),
+            Self::ShippedFunction | Self::ShippedInstrument | Self::CatalogueWorkflow => {
+                unreachable!("handled above")
+            }
         };
         format!("pure-checker-{kind}-{stage}/1")
     }
@@ -76,6 +85,19 @@ pub(super) struct Profile {
     native_inputs: Vec<(RecordRef, String)>,
 }
 impl Profile {
+    pub(super) fn is_workflow(&self) -> bool {
+        matches!(self.scope, Scope::CatalogueWorkflow)
+    }
+    fn interface(&self, document: &Value, dependencies: &BTreeSet<Uuid>) -> Value {
+        if self.is_workflow() {
+            json!({"variants":document["variants"],"steps":document["step_descriptions"],
+                "layouts":document["input_layouts"],"invocations":document["invocations"],
+                "coverage":document["validator_coverage"],"dependencies":dependencies})
+        } else {
+            json!({"preload":document["preload"],"inputs":document.get("input_contract"),
+                "result":document.get("result_contract"),"dependencies":dependencies})
+        }
+    }
     pub(super) fn shipped(
         subject: Uuid,
         drafts: BTreeMap<Uuid, ComponentRevisionDraft>,
@@ -104,6 +126,8 @@ impl Profile {
     pub(super) fn record_domain(&self) -> &'static str {
         if self.is_shipped() {
             "shipped-pure-r1"
+        } else if self.is_workflow() {
+            "catalogue-checking-workflow"
         } else {
             "pure-checker"
         }
@@ -166,9 +190,7 @@ impl Profile {
     ) -> Result<String, RebornBuildError> {
         let subject = &self.drafts[&self.subject];
         let document = subject.document();
-        let interface = json!({"preload":document["preload"],
-            "inputs":document.get("input_contract"),"result":document.get("result_contract"),
-            "dependencies":subject.dependencies()});
+        let interface = self.interface(document, subject.dependencies());
         // Native owners expose exact bytes/digests, not fictitious record UUIDs.
         // The winning reservation supplies execution_request_id separately.
         let pin = |value: Value| {
@@ -186,6 +208,11 @@ impl Profile {
         let mut value = json!({"format":self.scope.format("claim"),"scope":self.scope.name(),"base":base,
             "subject_closure":self.components(claim)?,"private_signatures":pin(document["preload"]["private_functions"].clone()),
             "prerequisites":self.prerequisites});
+        if self.is_workflow() {
+            value["workflow_fixture_source_checksum"] = json!(evidence::checksum(include_str!(
+                "bootstrap_catalogue_workflow.rs"
+            )));
+        }
         if function_checker_ids().contains(&self.subject) {
             value["joint_fixture_sources"] = json!({
                 "gallery_checksum":evidence::checksum(include_str!("bootstrap_function_source_cases.rs")),
@@ -213,6 +240,14 @@ impl Profile {
             value["constants"] = document["preload"]["constants"].clone();
             value["witness"] = json!(claim.root);
             value["witness_interface_checksum"] = json!(evidence::checksum(&interface.to_string()));
+        } else if self.is_workflow() {
+            value["root"] = json!(self.subject(claim)?);
+            value["interface_checksum"] = json!(evidence::checksum(&interface.to_string()));
+            value["workflow_coverage"] = document["validator_coverage"].clone();
+            value
+                .as_object_mut()
+                .ok_or_else(|| invalid("workflow claim missing"))?
+                .remove("private_signatures");
         } else {
             value["root"] = json!(self.subject(claim)?);
             value["interface_checksum"] = json!(evidence::checksum(&interface.to_string()));
@@ -321,6 +356,13 @@ impl Profile {
             }
         }
         let root = &snapshot.revisions()[&context.claim.root.uuid];
+        if self.is_workflow() {
+            catalogue_workflow::require_program(program)?;
+            if !proof.exports.is_empty() {
+                return Err(invalid("Recipe workflow has no Python export"));
+            }
+            return Ok((reference(context.id("source"), bytes), BTreeMap::new()));
+        }
         let preload = brassclaw_engine::executor::retained_preload::PreloadDeclaration::parse(
             root.draft().document(),
             root.draft().dependencies(),
@@ -398,8 +440,7 @@ impl Profile {
     ) -> Result<Value, RebornBuildError> {
         let subject = &self.drafts[&self.subject];
         let document = subject.document();
-        let interface = json!({"preload":document["preload"],"inputs":document.get("input_contract"),
-            "result":document.get("result_contract"),"dependencies":subject.dependencies()});
+        let interface = self.interface(document, subject.dependencies());
         let mut report = json!({"format":self.scope.format("report"),"scope":self.scope.name(),
             "claim":context.reservation,
             "source":qualified.source,"executions":qualified.completed,"outcome":"qualified","diagnostics":[]});
@@ -418,6 +459,12 @@ impl Profile {
                     "instrument":context.claim.root,"execution":execution}))
             }).collect::<Vec<_>>();
             report["private_observations"] = json!(observations);
+        } else if self.is_workflow() {
+            report["root"] = json!(self.subject(&context.claim)?);
+            report["interface_checksum"] = json!(evidence::checksum(&interface.to_string()));
+            report["workflow_coverage"] = document["validator_coverage"].clone();
+            report["cases"] = json!(context.claim.suites);
+            report["expected_step_returns"] = json!(self.expected);
         } else {
             report["root"] =
                 serde_json::to_value(self.subject(&context.claim)?).map_err(invalid)?;
@@ -758,6 +805,7 @@ pub(crate) struct CheckedFunctionCheckerClosure {
 /// Independent checking functions, not complete class-23 Q1 or phase authority.
 pub(crate) struct CheckedCatalogueCheckerClosure {
     checked: CheckedCheckerExtension,
+    workflow: catalogue_workflow::CheckedWorkflow,
 }
 impl CheckedCatalogueCheckerClosure {
     pub(crate) async fn verify_in_transaction(
@@ -765,7 +813,10 @@ impl CheckedCatalogueCheckerClosure {
         tx: &Transaction<'_>,
         pure: &CheckedPureCheckerClosure,
     ) -> Result<(), RebornBuildError> {
-        self.checked.proof_references(tx, pure).await.map(|_| ())
+        let functions = self.checked.proof_references(tx, pure).await?;
+        self.workflow
+            .verify(tx, pure, &self.checked, &functions)
+            .await
     }
 }
 
@@ -962,9 +1013,9 @@ pub(crate) async fn qualify_catalogue(
     base: SessionInput,
     pure: &CheckedPureCheckerClosure,
 ) -> Result<CheckedCatalogueCheckerClosure, RebornBuildError> {
-    Ok(CheckedCatalogueCheckerClosure {
-        checked: qualify_extension(base, pure, CheckerExtensionKind::Catalogue).await?,
-    })
+    let checked = qualify_extension(base.clone(), pure, CheckerExtensionKind::Catalogue).await?;
+    let workflow = catalogue_workflow::qualify(base, &checked, pure).await?;
+    Ok(CheckedCatalogueCheckerClosure { checked, workflow })
 }
 async fn qualify_extension(
     base: SessionInput,

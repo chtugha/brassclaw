@@ -50,8 +50,33 @@ impl Context {
                     .iter()
                     .map(|s| s.id.as_str())
                     .collect::<Vec<_>>();
+                let workflow = self
+                    .profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.is_workflow());
+                if workflow {
+                    // Strengthen only the new checking-workflow scope. Preserve
+                    // historical Structural receipt meaning while refusing
+                    // duplicate keys, extra fields and undeclared results here.
+                    let value = strict_json(receipt, self.limits()?).map_err(invalid)?;
+                    if value.as_object().is_none_or(|object| object.len() != 2)
+                        || value
+                            .get("results")
+                            .and_then(Value::as_object)
+                            .is_none_or(|results| {
+                                results.len() != expected.len()
+                                    || expected.iter().any(|step| !results.contains_key(*step))
+                            })
+                    {
+                        return Err(invalid("exact checking-workflow receipt required"));
+                    }
+                }
                 crate::pg_review_admission_source::recorded_receipt_results(
-                    crate::pg_review_admission_source::ValidatorReceiptProfile::Inventory,
+                    if workflow {
+                        crate::pg_review_admission_source::ValidatorReceiptProfile::Structural
+                    } else {
+                        crate::pg_review_admission_source::ValidatorReceiptProfile::Inventory
+                    },
                     receipt,
                     &expected,
                     &suite
@@ -236,20 +261,47 @@ impl Context {
             .await
             .map_err(invalid)?,
         );
-        let pure = inspected
-            .pure_component(self.claim.root.uuid)
-            .map_err(invalid)?;
+        let (root, closure, exports) = if self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile.is_workflow())
+        {
+            pure::catalogue_workflow::require_program(source_program)?;
+            let graph = source_program
+                .inputs()
+                .instruction()
+                .snapshot()
+                .select_roots(&[self.claim.root.uuid])
+                .map_err(invalid)?;
+            (
+                graph.revisions()[&self.claim.root.uuid].reference().into(),
+                graph
+                    .revisions()
+                    .values()
+                    .map(|revision| Reference::from(revision.reference()))
+                    .collect(),
+                BTreeMap::new(),
+            )
+        } else {
+            let pure = inspected
+                .pure_component(self.claim.root.uuid)
+                .map_err(invalid)?;
+            (
+                pure.component().into(),
+                pure.components()
+                    .values()
+                    .copied()
+                    .map(Into::into)
+                    .collect(),
+                pure.export_invocations().clone(),
+            )
+        };
         let source = SourceProof {
             format: self.format("source"),
             operation: self.op(),
-            root: pure.component().into(),
-            closure: pure
-                .components()
-                .values()
-                .copied()
-                .map(Into::into)
-                .collect(),
-            exports: pure.export_invocations().clone(),
+            root,
+            closure,
+            exports,
             sources: inspected
                 .source_checks()
                 .iter()
@@ -360,9 +412,17 @@ impl Context {
                 .await
                 .map_err(invalid)?,
             );
-            inspected
-                .pure_component(self.claim.root.uuid)
-                .map_err(invalid)?;
+            if self
+                .profile
+                .as_ref()
+                .is_some_and(|profile| profile.is_workflow())
+            {
+                pure::catalogue_workflow::require_program(program)?;
+            } else {
+                inspected
+                    .pure_component(self.claim.root.uuid)
+                    .map_err(invalid)?;
+            }
             let inputs = program
                 .inputs()
                 .bind_task_inputs(&suite.task_input()?)
