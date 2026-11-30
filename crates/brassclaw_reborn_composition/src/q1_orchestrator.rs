@@ -1,8 +1,9 @@
 //! Gate-1 (Q1) validation orchestrator — retained IBS/Recipe path.
 //!
 //! Production queue notifications wake original discovery only. The historical
-//! draft-head preparation path is restricted to controlled native tests until
-//! B1-07/B2-04 supplies an actually qualified coherent selection.
+//! unqualified structural entrance is restricted to controlled native tests
+//! until B1-07/B2-04 supplies an actually qualified coherent selection. That
+//! fixture reads exact canonical checksums, never allocation-head substitutes.
 //!
 //! # Column fix (V079 — FIND-P0-01)
 //!
@@ -151,14 +152,11 @@ pub(crate) async fn run_q1_validation_retained(
         },
     };
     use brassclaw_skills::{
-        component_revision::{REVISION_LIMITS, RetainedComponentSnapshot},
+        association_contract::ComponentRevisionRef,
+        component_revision::REVISION_LIMITS,
         review_submission_store::PgReviewSubmissionStore,
-        revision_store::PgComponentRevisionStore,
-        validator_components::{
-            structural_validator_aggregate_id, structural_validator_collect_id,
-            structural_validator_pc_id, structural_validator_receipt_id,
-            structural_validator_recipe_id,
-        },
+        revision_store::{PgComponentRevisionStore, SnapshotReadLimits},
+        validator_components::structural_validator_recipe_id,
     };
 
     // Step 1 — require wired bridge; defer if not yet available.
@@ -279,109 +277,88 @@ pub(crate) async fn run_q1_validation_retained(
         ));
     }
 
-    let revision_store = PgComponentRevisionStore::new(Arc::new(pool.clone()));
+    // Controlled native fixture only: resolve the exact canonical package
+    // definitions, including their shared closure. No allocation head selects
+    // an operator edit. Production selection remains in its qualified owner.
     let recipe_id = structural_validator_recipe_id(class_i16);
-    let Some((_, recipe_version)) = revision_store
-        .read_allocation_head(recipe_id)
-        .await
+    let owned =
+        crate::builtin_bootstrap::validator_recipe_drafts_for_class(class_i16).map_err(|e| {
+            Q1Error::Db {
+                reason: e.to_string(),
+            }
+        })?;
+    let shared = crate::builtin_bootstrap::validator_check_drafts()
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
         .map_err(|e| Q1Error::Db {
             reason: e.to_string(),
-        })?
-    else {
+        })?;
+    let mut definitions = std::collections::BTreeMap::new();
+    for draft in owned.into_iter().chain(shared) {
+        if definitions.insert(draft.uuid(), draft).is_some() {
+            return Err(Q1Error::Db {
+                reason: "duplicate canonical validator definition".into(),
+            });
+        }
+    }
+    let mut selected = std::collections::BTreeSet::new();
+    let mut pending = vec![recipe_id];
+    while let Some(id) = pending.pop() {
+        if selected.insert(id) {
+            let draft = definitions.get(&id).ok_or_else(|| Q1Error::Db {
+                reason: "canonical validator dependency missing".into(),
+            })?;
+            pending.extend(draft.dependencies());
+        }
+    }
+    let ids: Vec<_> = selected.into_iter().collect();
+    let checksums: Vec<_> = ids
+        .iter()
+        .map(|id| hex::encode(definitions[id].checksum()))
+        .collect();
+    let io =
+        crate::pg_review_submission_io::SubmissionIo::compatibility().map_err(|e| Q1Error::Db {
+            reason: e.to_string(),
+        })?;
+    let snapshot = io.run("native_validator_original_graph", async {
+        let mut client = crate::bootstrap_evidence::io::acquire(pool).await
+            .map_err(|_| Q1Error::Db { reason: "validator original graph unavailable".into() })?;
+        let tx = client.build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .read_only(true).start().await.map_err(q1_db)?;
+        // Earliest exact bytes agree with retain_packaged_draft. Duplicate
+        // re-staging neither changes this original nor selects today's head.
+        let rows = tx.query(
+            "SELECT r.component_id,r.class_code,r.version FROM unnest($1::uuid[],$2::text[]) AS wanted(component_id,checksum)
+             JOIN LATERAL (SELECT component_id,class_code,version FROM reborn_component_revisions
+                 WHERE component_id=wanted.component_id AND checksum=wanted.checksum
+                 ORDER BY version LIMIT 1) r ON TRUE", &[&ids,&checksums],
+        ).await.map_err(q1_db)?;
+        if rows.len() != ids.len() { return Ok(None); }
+        let references = rows.into_iter().map(|row| {
+            let id: Uuid = row.get(0);
+            let draft = &definitions[&id];
+            let version = u64::try_from(row.get::<_,i64>(2)).ok().filter(|v| *v > 0)
+                .ok_or_else(|| Q1Error::Db { reason: "invalid retained validator revision".into() })?;
+            if i32::from(row.get::<_,i16>(1)) != draft.class_code() {
+                return Err(Q1Error::Db { reason: "retained validator class changed".into() });
+            }
+            Ok(ComponentRevisionRef { uuid:id, class_code:draft.class_code(), version, checksum:draft.checksum() })
+        }).collect::<Result<Vec<_>,Q1Error>>()?;
+        // This existing test-only /1 route retains its historical preparation
+        // scope. It confers no qualified Source/full-Q1 or production authority.
+        let snapshot = PgComponentRevisionStore::read_exact_in_transaction(&tx,
+            &[recipe_id], &references, SnapshotReadLimits::legacy_graph()).await
+            .map_err(|e| Q1Error::Db { reason:e.to_string() })?;
+        tx.commit().await.map_err(q1_db)?;
+        client.recycle_after_commit();
+        Ok::<_,Q1Error>(Some(Arc::new(snapshot)))
+    }).await.map_err(|_| Q1Error::Db { reason:"validator original graph deadline elapsed".into() })??;
+    let Some(snapshot) = snapshot else {
         return Ok(Q1Outcome::deferred(format!(
-            "no structural validator revision draft for class {class_code}"
+            "canonical validator originals missing for class {class_code}"
         )));
     };
-
-    // Step 3 — read all 5 drafts and build a RetainedComponentSnapshot.
-    let pc_id = structural_validator_pc_id(class_i16);
-    let collect_id = structural_validator_collect_id(class_i16);
-    let aggregate_id = structural_validator_aggregate_id(class_i16);
-    let receipt_id = structural_validator_receipt_id(class_i16);
-
-    let pc_version = revision_store
-        .read_allocation_head(pc_id)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?
-        .map(|(_, v)| v)
-        .ok_or_else(|| Q1Error::Db {
-            reason: format!("structural validator PC draft missing for class {class_code}"),
-        })?;
-    let collect_version = revision_store
-        .read_allocation_head(collect_id)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?
-        .map(|(_, v)| v)
-        .ok_or_else(|| Q1Error::Db {
-            reason: format!("structural validator collect draft missing for class {class_code}"),
-        })?;
-    let aggregate_version = revision_store
-        .read_allocation_head(aggregate_id)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?
-        .map(|(_, v)| v)
-        .ok_or_else(|| Q1Error::Db {
-            reason: format!("structural validator aggregate draft missing for class {class_code}"),
-        })?;
-    let receipt_version = revision_store
-        .read_allocation_head(receipt_id)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?
-        .map(|(_, v)| v)
-        .ok_or_else(|| Q1Error::Db {
-            reason: format!(
-                "structural validator receipt encoder draft missing for class {class_code}"
-            ),
-        })?;
-
-    let recipe_rev = revision_store
-        .read_revision(recipe_id, recipe_version)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?;
-    let pc_rev = revision_store
-        .read_revision(pc_id, pc_version)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?;
-    let collect_rev = revision_store
-        .read_revision(collect_id, collect_version)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?;
-    let aggregate_rev = revision_store
-        .read_revision(aggregate_id, aggregate_version)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?;
-    let receipt_rev = revision_store
-        .read_revision(receipt_id, receipt_version)
-        .await
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?;
-
-    let snapshot = Arc::new(
-        RetainedComponentSnapshot::new(
-            &[recipe_id],
-            vec![recipe_rev, pc_rev, collect_rev, aggregate_rev, receipt_rev],
-        )
-        .map_err(|e| Q1Error::Db {
-            reason: e.to_string(),
-        })?,
-    );
 
     // Step 4 — compile, prepare and inspect the retained program.
     // Variant key must match what structural_validator_recipe_drafts emits.

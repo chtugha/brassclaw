@@ -283,8 +283,9 @@ presence checks with exact collection/aggregate/receipt binding. Native stored
 old/new selections, negative metadata, eight-class preparation and Source-startup
 checks plus strict lint pass; see [the workflow receipt](docs/validation/2026-11-30-catalogue-structural-workflow.md).
 Continue [its subplan](docs/plans/subplan_step_b1_04_catalogue_workflow_of_bob1.md)
-with explicit class-23 private Work/admission acceptance. The complete required-rule
-graph, full-Q1 phase and authored approval remain open.
+whose explicit class-23 private Work/admission now passes for both actual outcomes;
+see [the subsequent receipt](docs/validation/2026-11-30-catalogue-private-work.md).
+The complete required-rule graph, full-Q1 phase and authored approval remain open.
 
 Build the required-rule manifest in the existing validator owner; bind its
 revision/checksum to the selected validator graph. A candidate may supply data,

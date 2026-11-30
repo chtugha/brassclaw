@@ -4,6 +4,17 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — Catalogue original private Work accepted
+
+Actual atomic Catalogue authoring, private Work/global Monty execution and
+original confirmation now pass for valid and negative metadata. The controlled
+structural entrance loads exact canonical closure checksums coherently, including
+shared helpers; it stays test-only. The class-22 caller's applicable result is
+reused under a checked one-line unrelated test delta. Strict lint passes. See
+[the scoped receipt](validation/2026-11-30-catalogue-private-work.md).
+Candidates stay pending/state 1 without Pure-Approval or public chats. Full
+qualified Q1/phase/verdict, behavior/Q2 and consumer connections remain open.
+
 ## 2026-11-30 — retained Catalogue structural workflow accepted
 
 The canonical class-23 Recipe now executes the shared metadata checker and its
@@ -12,8 +23,9 @@ encoded receipt. Real PG/native execution covers old/new stored originals and
 negative metadata without approval; the other seven constructor profiles remain
 byte-identical. Eight-class preparation, ordinary Source startup and affected
 strict lint pass. See [the scoped receipt](validation/2026-11-30-catalogue-structural-workflow.md).
-Explicit class-23 private Work/admission acceptance, complete required-rule Q1,
-phase settlement and human approval remain open in the existing B1 owners.
+The later private Work entry supplies that explicit class-23 acceptance.
+Complete required-rule Q1, phase settlement and human approval remain open in
+the existing B1 owners.
 
 ## 2026-11-29 — canonical private Catalogue checker retention accepted
 

@@ -1,0 +1,219 @@
+//! Actual original authoring -> private Work -> global driver -> confirmation.
+//! This exercises the controlled structural entrance, not full Q1/approval.
+use crate::{
+    RebornRuntimeInput, build_reborn_runtime,
+    installed_monty_catalogue::ValidatorServiceBridge,
+    pg_extension_catalogue_store::{NewPgExtensionCatalogue, PgExtensionCatalogueStore},
+    pg_review_submission_io::SubmissionIo,
+    q1_orchestrator::{Q1Outcome, run_q1_validation_retained},
+    validation_queue::ValidationQueueStore,
+    validator_task_driver::ValidatorTaskDriver,
+};
+use brassclaw_engine::memory::retrieval_source::ComponentScope;
+use brassclaw_skills::{
+    component_revision::ComponentRevisionDraft, review_submission_store::ReviewSubmissionDraft,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use uuid::Uuid;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structural_outcomes() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
+        rig.build_input("catalogue-retained-review", directory.path())
+            .with_runtime_policy(crate::local_dev_runtime_policy().unwrap()),
+    )))
+    .await
+    .unwrap();
+    let bridge = ValidatorServiceBridge {
+        driver: Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
+        pool: rig.pool.clone(),
+    };
+    let store = PgExtensionCatalogueStore::new(rig.pool.clone());
+    let queue = ValidationQueueStore::new(rig.pool.clone());
+    let io = SubmissionIo::compatibility().unwrap();
+    let scope = ComponentScope {
+        tenant_id: "catalogue-native-tenant".into(),
+        user_id: "catalogue-native-user".into(),
+        agent_id: "catalogue-native-agent".into(),
+        project_id: "catalogue-native-project".into(),
+    };
+    let counts = rig.pool.get().await.unwrap().query_one("SELECT (SELECT count(*) FROM brassclaw_session_threads), (SELECT count(*) FROM brassclaw_inbound_message_receipts)",&[]).await.unwrap();
+    let before = (counts.get::<_, i64>(0), counts.get::<_, i64>(1));
+    for valid in [true, false] {
+        let component = Uuid::new_v4();
+        let submission = Uuid::new_v4();
+        let name = format!("catalogue-review-{}", component.as_simple());
+        let groups = if valid {
+            json!([{"group_name":"documented-domain","description":"Usage documentation"}])
+        } else {
+            json!([{"group_name":"duplicate"},{"group_name":"duplicate"}])
+        };
+        let document = json!({"name":name,"description":"Catalogue review original","version":"1.0",
+            "overview_doc":"Unicode Übersicht and host.forbidden() remain prose", "task_groups":groups,
+            "child_component_ids":[],"intent_index":null,"prior_knowledge_content":null,"override_prompt_creation":false,
+            "consumer_tags":["02:orchestrator","05:validator"],"intent_examples":null,"dependency_registry":null,
+            "similarity_parent_id":null,"replaces_id":null,"parent_version":null});
+        let candidate = ComponentRevisionDraft::from_json(
+            &json!({"format":"component-revision/1","uuid":component,"class_code":23,
+            "document":document,"dependencies":[],"association":null})
+            .to_string(),
+        )
+        .unwrap();
+        let draft = ReviewSubmissionDraft::new(
+            submission,
+            "catalogue-native-author",
+            candidate,
+            None,
+            vec![],
+        )
+        .unwrap();
+        let row = NewPgExtensionCatalogue {
+            tenant_id: scope.tenant_id.clone(),
+            user_id: scope.user_id.clone(),
+            agent_id: scope.agent_id.clone(),
+            project_id: scope.project_id.clone(),
+            name,
+            description: "Catalogue review original".into(),
+            version: "1.0".into(),
+            overview_doc: "Unicode Übersicht and host.forbidden() remain prose".into(),
+            task_groups: groups,
+            child_component_ids: vec![],
+            intent_index: None,
+            prior_knowledge_content: None,
+            override_prompt_creation: false,
+            consumer_tags: vec!["02:orchestrator".into(), "05:validator".into()],
+            intent_examples: None,
+            source: "authored".into(),
+            dependency_registry: None,
+        };
+        // The production atomic authoring transaction, including exact legacy
+        // projection binding and original queue/submission linkage.
+        let authored = store
+            .create_and_submit_review(row, &draft, &queue, &io)
+            .await
+            .unwrap();
+        assert_eq!(authored.id, submission);
+        let preparation = runtime
+            .installed_catalogue
+            .capture_task_preparation()
+            .await
+            .unwrap();
+        let outcome = run_q1_validation_retained(
+            &rig.pool,
+            &scope,
+            component,
+            23,
+            &queue,
+            brassclaw_monty_host::utility::UtilityLimits::from_execution(preparation.policy())
+                .unwrap(),
+            Some(&bridge),
+        )
+        .await
+        .unwrap();
+        if valid {
+            assert_eq!(outcome, Q1Outcome::StructuralObserved);
+        } else {
+            let Q1Outcome::Failed { errors } = outcome else {
+                panic!("negative metadata must complete negatively, got {outcome:?}")
+            };
+            assert!(
+                errors
+                    .iter()
+                    .any(|message| message.contains("duplicate group name")),
+                "{errors:?}"
+            );
+        }
+        let client = rig.pool.get().await.unwrap();
+        let evidence = client
+            .query_one(
+                "SELECT r.succeeded,e.evidence_bytes FROM reborn_validator_q1_runs r
+            JOIN reborn_component_review_evidence e ON e.evidence_id=r.evidence_id
+            WHERE r.submission_id=$1 AND r.candidate_class_code=23",
+                &[&submission],
+            )
+            .await
+            .unwrap();
+        assert_eq!(evidence.get::<_, bool>(0), valid);
+        let evidence: Value = serde_json::from_str(evidence.get::<_, &str>(1)).unwrap();
+        assert_eq!(evidence["submission_id"], json!(submission));
+        assert_eq!(
+            evidence["report"]["executed_steps"],
+            json!(["0:1", "0:2", "0:3", "0:4", "0:5"])
+        );
+        assert_eq!(
+            evidence["report"]["rules"][0]["rule_id"],
+            "catalogue_structure"
+        );
+        assert_eq!(evidence["report"]["rules"][0]["ok"], valid);
+        assert_eq!(
+            evidence["report"]["rules"][1]["rule_id"],
+            "structural_presence"
+        );
+        assert_eq!(evidence["report"]["rules"][1]["ok"], true);
+        assert_eq!(evidence["report"]["q1_qualification"], false);
+        let confirmation = client.query_one("SELECT confirmation_bytes,work_id FROM reborn_component_review_work_confirmations WHERE submission_id=$1",&[&submission]).await.unwrap();
+        assert_eq!(confirmation.get::<_, Uuid>(1), submission);
+        let confirmation: Value = serde_json::from_str(confirmation.get::<_, &str>(0)).unwrap();
+        assert_eq!(confirmation["checks_succeeded"], valid);
+        for key in ["q1_qualified", "human_q2", "activation"] {
+            assert_eq!(confirmation[key], false, "{key}");
+        }
+        let custody = client
+            .query_one(
+                "SELECT w.record_kind,w.turn_id,
+            (SELECT count(*) FROM brassclaw_monty_private_terminals WHERE work_id=w.work_id),
+            (SELECT count(*) FROM brassclaw_monty_private_deliveries WHERE work_id=w.work_id),
+            (SELECT count(*) FROM reborn_pure_component_approvals WHERE root_id=$2)
+            FROM brassclaw_turns w WHERE work_id=$1",
+                &[&submission, &component],
+            )
+            .await
+            .unwrap();
+        assert_eq!(custody.get::<_, &str>(0), "private_work");
+        assert_eq!(custody.get::<_, Option<String>>(1), None);
+        assert_eq!(
+            (
+                custody.get::<_, i64>(2),
+                custody.get::<_, i64>(3),
+                custody.get::<_, i64>(4)
+            ),
+            (1, 1, 0)
+        );
+        drop(client);
+        let queues = queue.list(&scope, Some(1)).await.unwrap();
+        assert!(
+            queues
+                .iter()
+                .any(|row| row.component_id == component && row.state == 1)
+        );
+        assert_eq!(
+            store
+                .get(
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                    component
+                )
+                .await
+                .unwrap()
+                .unwrap()
+                .validation_status,
+            "pending"
+        );
+    }
+    let counts = rig.pool.get().await.unwrap().query_one("SELECT (SELECT count(*) FROM brassclaw_session_threads), (SELECT count(*) FROM brassclaw_inbound_message_receipts)",&[]).await.unwrap();
+    assert_eq!(
+        (counts.get::<_, i64>(0), counts.get::<_, i64>(1)),
+        before,
+        "no fabricated chats or inbound messages"
+    );
+    drop(bridge);
+    runtime.shutdown().await.unwrap();
+}

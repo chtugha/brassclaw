@@ -1,10 +1,14 @@
 # B1-04 — execute the retained Catalogue structure rule
 
-Status: constructor/retained execution slice accepted, 2026-11-30. See
+Status: bounded structural workflow steps 1–9 accepted, 2026-11-30. See
 [the scoped receipt](../validation/2026-11-30-catalogue-structural-workflow.md).
-Steps 1–7 and the affected strict checks pass. Step 8's explicit class-23 private
-Work/admission acceptance remains next; ordinary Source startup passed but does
-not substitute for that class-specific execution. This is the
+The subsequent [private Work receipt](../validation/2026-11-30-catalogue-private-work.md)
+adds actual class-23 atomic authoring, private admission/global execution and
+confirmation for positive/negative metadata, plus the unchanged class-22 caller
+and strict lint. The common controlled entrance now loads exact canonical shared
+closure bytes in one snapshot; it stays test-only, not a qualified production
+selector. Continue whole-class reference/workflow semantics, the required-rule
+qualification/phase/verdict and consumer audit in the parent/B1 owners. This is the
 next consuming-workflow slice of the Catalogue subplan, not full class Q1 or an
 approval service. Reuse the existing canonical Recipe factory and observer.
 
@@ -77,6 +81,18 @@ the aggregate fingerprint; actual code uses the receipt step.
    explicit. This extended structural workflow is not the independent full-Q1
    qualification record required by B1-06/B1-07, does not mint authored approval
    and never adds ordinary-startup qualification fixtures.
+   For the existing `cfg(test)` retained Q1 entrance, remove the five-draft/head
+   assumption: derive the actual canonical shared closure and load its exact
+   stored checksums in one repeatable-read snapshot through the existing reader.
+   Missing originals defer; operator allocation heads never supply substitutes.
+   Keep this controlled original-only fixture scope explicitly test-only; it is
+   not the qualified production selector. Exercise the actual atomic Catalogue
+   row/subject/queue authoring owner and existing private driver for both valid
+   and negative metadata. Verify native terminal/delivery/confirmation, both
+   actual rule results, state-1 preservation, exact diagnostics, no public chat
+   creation and no candidate approval. Reuse an existing class-22 actual caller
+   to check the changed common fixture reader; do not rerun unrelated lifecycle
+   matrices without an affected invariant.
 9. Accept with one coherent required native artifact, nonempty exact test
    selectors and affected strict lint. Reuse accepted checking-body evidence
    where definitions are unchanged. Retain failures and exact source/artifact

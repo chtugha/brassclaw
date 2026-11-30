@@ -24,8 +24,10 @@ types. Original old/new selections, negative metadata, eight-class preparation,
 Source startup and affected strict lint pass; see
 [the scoped receipt](../validation/2026-11-30-catalogue-structural-workflow.md).
 Continue [the connected workflow subplan](subplan_step_b1_04_catalogue_workflow_of_bob1.md)
-with explicit class-23 private admission, then this plan's complete required-rule
-and qualification/consumer work. This adds no full-Q1 or approval claim.
+whose explicit class-23 private admission is now also accepted with both actual
+outcomes; see [the private Work receipt](../validation/2026-11-30-catalogue-private-work.md).
+Continue this plan's complete required-rule and qualification/consumer work.
+This adds no full-Q1 or approval claim.
 
 ## Verified contracts
 

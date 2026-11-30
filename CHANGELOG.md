@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Catalogue private Work acceptance — 2026-11-30**: Extend the controlled
+  structural review entrance to load its complete canonical dependency closure
+  by exact checksum in one snapshot. Exercise actual Catalogue authoring,
+  private Work, global Monty execution and original confirmation for positive
+  and negative metadata. The entrance stays test-only and grants no full Q1.
+
 - **Catalogue structural workflow — 2026-11-29**: Connect the existing retained
   metadata checker to the canonical class-23 Recipe alongside its presence
   check, with both actual results collected into the aggregate and receipt.
