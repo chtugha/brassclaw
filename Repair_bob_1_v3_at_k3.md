@@ -266,6 +266,15 @@ the class-specific checking graph and full Q1 remain open. Continue
 [the catalogue subplan](docs/plans/subplan_step_b1_04_catalogue_rules_of_bob1.md)
 and reuse [its scoped receipt](docs/validation/2026-11-29-catalogue-reader-completeness.md).
 
+**Actual public retrieval — accepted 2026-11-30:** Runtime's Engine readers now
+exclude private rows, preserve UUID/class pairs and complete unbudgeted ordering,
+and reject unavailable matched Recipes before compatibility assembly. All 23
+native delivery cases and affected all-target strict lint pass. See
+[the receipt](docs/validation/2026-11-30-public-component-delivery.md) and
+[the ordered consumer subplan](docs/plans/subplan_step_b1_04_catalogue_consumers_of_bob1.md).
+Prefix sweep and Catalogue API cleanup remain its next slices; this is not Q1
+or approval and does not close B1-04.
+
 **Class-23 structure block — 2026-11-29:** a reusable private PythonCode check
 now consumes genuine retained catalogue subjects, preserves both current group
 forms and audit data, verifies child-context identity and rejects executable

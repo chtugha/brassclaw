@@ -1,17 +1,8 @@
-//!
-//! Integration tests for the Phase F `__fetch_component__` path and the
-//! cross-tenant isolation guarantee (the core F.1–F.4 security fix).
-//!
-//! `__fetch_component__(uuid, class_code)` (registered F.6) delegates to
-//! [`fetch_component_by_id`]; these tests drive that live engine API — the same
-//! approach `fetch_for_turn.rs` takes with `PostgresSource::fetch_for_turn`
-//! (the dormant Python-VM handler is thin glue over it, and `brassclaw_engine`
-//! has no testcontainers dev-dep, so DB-backed tests live here at the
-//! composition `tests/` tier). Each test starts an isolated Postgres-16
-//! testcontainer, runs the full migration set (V000–V062), seeds, calls, and
-//! asserts. Returns early (pass) when docker/testcontainers is unavailable.
-//! Gated to `skills-db` because `fetch_component_by_id` / `PostgresSource` are
-//! skills-db-only.
+//! Real native PostgreSQL acceptance for public retrieval/compatibility assembly.
+//! The shared owned rig applies current migrations; initialization fails rather
+//! than skipping when Docker is absent. Legacy fixture bodies/status labels are
+//! data for these readers, not component approval, v3 activation or ordinary
+//! global-Monty execution evidence.
 //!
 //! Plan Phase F / G DB-integration test list → test fn map:
 //! - #8 `__fetch_component__(uuid, 16)` → correct Action item
@@ -36,62 +27,9 @@ use uuid::Uuid;
 const SENDER: &str = "02:orchestrator";
 const TOKEN_BUDGET: Option<usize> = Some(8000);
 
-struct PgRig {
-    // Held for the test's lifetime so the container stays up.
-    _container: testcontainers_modules::testcontainers::ContainerAsync<
-        testcontainers_modules::postgres::Postgres,
-    >,
-    pool: deadpool_postgres::Pool,
-}
-
-/// Start an isolated Postgres-16 testcontainer, build a pool, and run every
-/// migration (V000–V061). Returns `None` (skip) when docker is unavailable.
-async fn pg_rig_or_skip() -> Option<PgRig> {
-    use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
-
-    let image = testcontainers_modules::postgres::Postgres::default()
-        .with_db_name("brassclaw_test")
-        .with_user("postgres")
-        .with_password("postgres")
-        .with_tag("16-alpine");
-    let container = match image.start().await {
-        Ok(c) => c,
-        Err(error) => {
-            eprintln!(
-                "skipping fetch_component tests: docker/testcontainers unavailable ({error})"
-            );
-            return None;
-        }
-    };
-    let host = match container.get_host().await {
-        Ok(h) => h,
-        Err(error) => {
-            eprintln!("skipping fetch_component tests: no host ({error})");
-            return None;
-        }
-    };
-    let port = match container.get_host_port_ipv4(5432).await {
-        Ok(p) => p,
-        Err(error) => {
-            eprintln!("skipping fetch_component tests: no port ({error})");
-            return None;
-        }
-    };
-    let url = format!("postgres://postgres:postgres@{host}:{port}/brassclaw_test");
-    let cfg: tokio_postgres::Config = url.parse().expect("testcontainer url parses");
-    let manager = deadpool_postgres::Manager::new(cfg, tokio_postgres::NoTls);
-    let pool = deadpool_postgres::Pool::builder(manager)
-        .max_size(4)
-        .build()
-        .expect("Postgres pool must build");
-    brassclaw_pg::migrations::run_migrations(&pool)
-        .await
-        .expect("migrations must apply");
-    Some(PgRig {
-        _container: container,
-        pool,
-    })
-}
+#[path = "common/retrieval_pg.rs"]
+mod native_pg;
+use native_pg::PgRig;
 
 /// A fresh, isolated scope per test (unique tenant) so parallel tests never
 /// collide on any component / intent row.
@@ -150,14 +88,12 @@ async fn insert_action(
         .expect("insert reborn_actions");
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn insert_intent_input(
     pool: &deadpool_postgres::Pool,
     scope: &ComponentScope,
     input_text: &str,
     input_class: i16,
-    component_id: Uuid,
-    component_class_code: i32,
+    (component_id, component_class_code): (Uuid, i32),
     score: i32,
     step_link: Option<String>,
 ) {
@@ -192,10 +128,7 @@ async fn insert_intent_input(
 
 #[tokio::test]
 async fn fetch_component_by_id_returns_action_item() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let action_id = Uuid::new_v4();
@@ -234,10 +167,7 @@ async fn fetch_component_by_id_returns_action_item() {
 
 #[tokio::test]
 async fn fetch_component_by_name_resolves_action_item() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let action_id = Uuid::new_v4();
@@ -264,10 +194,7 @@ async fn fetch_component_by_name_resolves_action_item() {
 
 #[tokio::test]
 async fn fetch_component_by_name_is_tenant_scoped() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope_a = unique_scope();
     let scope_b = unique_scope();
 
@@ -353,10 +280,7 @@ fn known_procedure() -> (serde_json::Value, Vec<String>) {
 async fn fetch_component_by_id_with_procedure_returns_action_item() {
     // Post-HI.1: `steps`/`allowed_tools` are not in ComponentItem even when
     // the DB row was seeded with them. The fetch returns id + class_code only.
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let action_id = Uuid::new_v4();
@@ -388,10 +312,7 @@ async fn fetch_component_by_id_with_procedure_returns_action_item() {
 async fn fetch_component_by_name_returns_action_item() {
     // Symmetric by-name variant: ComponentItem has id + class_code but no
     // steps/allowed_tools post-HI.1.
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let action_id = Uuid::new_v4();
@@ -426,10 +347,7 @@ async fn fetch_component_by_name_returns_action_item() {
 
 #[tokio::test]
 async fn cross_tenant_intent_isolation() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope_a = unique_scope();
     let scope_b = unique_scope();
 
@@ -437,7 +355,7 @@ async fn cross_tenant_intent_isolation() {
     let action_id = Uuid::new_v4();
     let action_name = unique_name("act");
     insert_action(&rig.pool, &scope_a, action_id, &action_name).await;
-    insert_intent_input(&rig.pool, &scope_a, "run job", 2, action_id, 16, 10, None).await;
+    insert_intent_input(&rig.pool, &scope_a, "run job", 2, (action_id, 16), 10, None).await;
 
     // Positive control: tenant A's query resolves to A's action (Components arm,
     // HI.1 — ActionShortCircuit was removed; class-16 routes through
@@ -485,10 +403,7 @@ async fn cross_tenant_intent_isolation() {
 
 #[tokio::test]
 async fn call_action_resolves_nested_action_by_uuid() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     // Child Action: a trivial executable procedure (a single return step).
@@ -542,3 +457,6 @@ async fn call_action_resolves_nested_action_by_uuid() {
     assert_eq!(parent.id, parent_id, "correct parent id");
     assert_eq!(parent.class_code, 16);
 }
+
+#[path = "cases/typed_component_delivery.rs"]
+mod typed_delivery;

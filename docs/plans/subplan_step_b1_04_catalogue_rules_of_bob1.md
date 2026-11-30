@@ -41,9 +41,13 @@ Reconcile these actual forms before defining a checking contract; do not infer
 one closed group schema from a single constructor or treat names as UUIDs.
 Do not invent Recipe fields or reinterpret older sealed submissions.
 
-The store currently applies a silent 1,000-row limit in both full-list readers.
-Its documented deliverable reader also omits the private `05:validator` filter.
-These are actual reader defects, independently of missing full-Q1 activation.
+The store's former silent 1,000-row limit and missing private `05:validator`
+filter were repaired in accepted steps 1–2. Runtime's separate Engine retrieval
+is now also accepted with 23 actual native cases and affected strict lint; see
+[the delivery receipt](../validation/2026-11-30-public-component-delivery.md).
+Continue prefix sweep and the store consumer/dead-code audit through
+[the ordered consumer subplan](subplan_step_b1_04_catalogue_consumers_of_bob1.md).
+Neither reader acceptance establishes full-Q1 activation.
 
 ## Ordered implementation
 

@@ -1,15 +1,10 @@
-#![cfg(feature = "skills-db")]
-//! Phase B integration tests for the class-22 (PythonCode) retrieval arms in
-//! `brassclaw_engine::memory::retrieval_source`:
-//! - `PostgresSource::fetch_for_consumer` UNION ALL arm (class 22) — the
-//!   `02:orchestrator` consumer-tag delivery path.
-//! - `fetch_component_by_id` UUID-lookup arm (class 22) — the direct UUID path.
+//! Real native PostgreSQL acceptance for public retrieval/compatibility assembly.
+//! The shared owned rig applies current migrations; initialization fails rather
+//! than skipping when Docker is absent. Legacy fixture bodies/status labels are
+//! data for these readers, not component approval, v3 activation or ordinary
+//! global-Monty execution evidence.
 //!
-//! Each test starts an isolated Postgres-16 testcontainer, runs the full
-//! migration set (V000–V052, so `reborn_python_code` exists), and returns
-//! early (pass) when docker/testcontainers is unavailable. Gated to
-//! `skills-db` because `PostgresSource` / `fetch_component_by_id` are
-//! skills-db-only.
+#![cfg(feature = "skills-db")]
 
 use std::sync::Arc;
 
@@ -17,62 +12,9 @@ use brassclaw_engine::memory::retrieval_source::{
     ComponentScope, PostgresSource, RetrievalSource, fetch_component_by_id,
 };
 
-struct PgRig {
-    // Held for the test's lifetime so the container stays up.
-    _container: testcontainers_modules::testcontainers::ContainerAsync<
-        testcontainers_modules::postgres::Postgres,
-    >,
-    pool: deadpool_postgres::Pool,
-}
-
-/// Start an isolated Postgres-16 testcontainer, build a pool, and run every
-/// migration (V000–V052). Returns `None` (skip) when docker is unavailable.
-async fn pg_rig_or_skip() -> Option<PgRig> {
-    use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
-
-    let image = testcontainers_modules::postgres::Postgres::default()
-        .with_db_name("brassclaw_test")
-        .with_user("postgres")
-        .with_password("postgres")
-        .with_tag("16-alpine");
-    let container = match image.start().await {
-        Ok(c) => c,
-        Err(error) => {
-            eprintln!(
-                "skipping python_code_component tests: docker/testcontainers unavailable ({error})"
-            );
-            return None;
-        }
-    };
-    let host = match container.get_host().await {
-        Ok(h) => h,
-        Err(error) => {
-            eprintln!("skipping python_code_component tests: no host ({error})");
-            return None;
-        }
-    };
-    let port = match container.get_host_port_ipv4(5432).await {
-        Ok(p) => p,
-        Err(error) => {
-            eprintln!("skipping python_code_component tests: no port ({error})");
-            return None;
-        }
-    };
-    let url = format!("postgres://postgres:postgres@{host}:{port}/brassclaw_test");
-    let cfg: tokio_postgres::Config = url.parse().expect("testcontainer url parses");
-    let manager = deadpool_postgres::Manager::new(cfg, tokio_postgres::NoTls);
-    let pool = deadpool_postgres::Pool::builder(manager)
-        .max_size(4)
-        .build()
-        .expect("Postgres pool must build");
-    brassclaw_pg::migrations::run_migrations(&pool)
-        .await
-        .expect("migrations must apply");
-    Some(PgRig {
-        _container: container,
-        pool,
-    })
-}
+#[path = "common/retrieval_pg.rs"]
+mod native_pg;
+use native_pg::PgRig;
 
 fn test_scope() -> ComponentScope {
     ComponentScope {
@@ -122,9 +64,7 @@ async fn insert_validated_python_code(
 
 #[tokio::test]
 async fn python_code_retrieved_via_fetch_for_consumer() {
-    let Some(rig) = pg_rig_or_skip().await else {
-        return;
-    };
+    let rig = PgRig::start().await;
     let scope = test_scope();
     let id = insert_validated_python_code(&rig.pool, &scope).await;
 
@@ -147,9 +87,7 @@ async fn python_code_retrieved_via_fetch_for_consumer() {
 
 #[tokio::test]
 async fn python_code_retrieved_via_fetch_component_by_id() {
-    let Some(rig) = pg_rig_or_skip().await else {
-        return;
-    };
+    let rig = PgRig::start().await;
     let scope = test_scope();
     let id = insert_validated_python_code(&rig.pool, &scope).await;
 

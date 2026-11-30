@@ -1,21 +1,8 @@
-//!
-//! Integration tests for `PostgresSource::fetch_for_turn` against a real
-//! Postgres-16 schema (V000–V061, so `reborn_components` + its triggers, the
-//! `reborn_intent_inputs.step_link` column from V054, and the
-//! `reborn_recipes.step_descriptions`/`variants` JSONB columns from V050 all
-//! exist). The `engine` crate has no testcontainers dev-dep, so these DB-backed
-//! tests live in the composition `tests/` tier (established Phase B/C/D/E.1
-//! pattern) and mirror `components_registry.rs` / `intent_step_link`.
-//!
-//! These cover the Phase E.6 DB-dependent half of the plan's test list (the
-//! pure-mechanism half — `knowledge: both` UUID-in-both-channels and the
-//! `{{vars.dir}}` capture→substitute chain — lives as true unit tests in
-//! `brassclaw_engine::memory::instruction_builder::tests`). Each test starts an
-//! isolated Postgres-16 testcontainer, runs the full migration set, seeds
-//! components + an intent input, calls `fetch_for_turn`, and asserts the
-//! `FetchForTurnResult` variant + channel split + routing signals. Returns
-//! early (pass) when docker/testcontainers is unavailable. Gated to `skills-db`
-//! because `PostgresSource`/`fetch_for_turn` are skills-db-only.
+//! Real native PostgreSQL acceptance for public retrieval/compatibility assembly.
+//! The shared owned rig applies current migrations; initialization fails rather
+//! than skipping when Docker is absent. Legacy fixture bodies/status labels are
+//! data for these readers, not component approval, v3 activation or ordinary
+//! global-Monty execution evidence.
 //!
 //! Plan E.6 test list → test fn map:
 //! - #1 SplitResult channel split by class     → `split_result_channels_split_by_class`
@@ -42,60 +29,9 @@ const STEP_LINK: &str = "0:0-0:E";
 const SENDER: &str = "02:orchestrator";
 const TOKEN_BUDGET: Option<usize> = Some(8000);
 
-struct PgRig {
-    // Held for the test's lifetime so the container stays up.
-    _container: testcontainers_modules::testcontainers::ContainerAsync<
-        testcontainers_modules::postgres::Postgres,
-    >,
-    pool: deadpool_postgres::Pool,
-}
-
-/// Start an isolated Postgres-16 testcontainer, build a pool, and run every
-/// migration (V000–V061). Returns `None` (skip) when docker is unavailable.
-async fn pg_rig_or_skip() -> Option<PgRig> {
-    use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
-
-    let image = testcontainers_modules::postgres::Postgres::default()
-        .with_db_name("brassclaw_test")
-        .with_user("postgres")
-        .with_password("postgres")
-        .with_tag("16-alpine");
-    let container = match image.start().await {
-        Ok(c) => c,
-        Err(error) => {
-            eprintln!("skipping fetch_for_turn tests: docker/testcontainers unavailable ({error})");
-            return None;
-        }
-    };
-    let host = match container.get_host().await {
-        Ok(h) => h,
-        Err(error) => {
-            eprintln!("skipping fetch_for_turn tests: no host ({error})");
-            return None;
-        }
-    };
-    let port = match container.get_host_port_ipv4(5432).await {
-        Ok(p) => p,
-        Err(error) => {
-            eprintln!("skipping fetch_for_turn tests: no port ({error})");
-            return None;
-        }
-    };
-    let url = format!("postgres://postgres:postgres@{host}:{port}/brassclaw_test");
-    let cfg: tokio_postgres::Config = url.parse().expect("testcontainer url parses");
-    let manager = deadpool_postgres::Manager::new(cfg, tokio_postgres::NoTls);
-    let pool = deadpool_postgres::Pool::builder(manager)
-        .max_size(4)
-        .build()
-        .expect("Postgres pool must build");
-    brassclaw_pg::migrations::run_migrations(&pool)
-        .await
-        .expect("migrations must apply");
-    Some(PgRig {
-        _container: container,
-        pool,
-    })
-}
+#[path = "common/retrieval_pg.rs"]
+mod native_pg;
+use native_pg::PgRig;
 
 /// A fresh, isolated scope per test (unique tenant) so parallel tests never
 /// collide on any component / intent row.
@@ -173,25 +109,33 @@ fn variants_text(variable_patterns: Vec<serde_json::Value>) -> String {
 // seeded UUIDs without any manual registry row.
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
+struct RecipeFixtureRouting<'a> {
+    tier: &'a str,
+    wilson_lower: f64,
+    validation_status: &'a str,
+}
+
 async fn insert_recipe(
     pool: &deadpool_postgres::Pool,
     scope: &ComponentScope,
     id: Uuid,
     step_descs: Option<String>,
     variants: Option<String>,
-    tier: &str,
-    wilson_lower: f64,
-    validation_status: &str,
+    routing: RecipeFixtureRouting<'_>,
 ) {
+    let RecipeFixtureRouting {
+        tier,
+        wilson_lower,
+        validation_status,
+    } = routing;
     let name = unique_name("recipe");
     let client = pool.get().await.expect("pool client");
     client
         .execute(
             "INSERT INTO reborn_recipes
                  (id, tenant_id, user_id, agent_id, project_id, name, description,
-                  step_descriptions, variants, tier, wilson_lower, validation_status)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10,$11,$12)",
+                  step_descriptions, variants, tier, wilson_lower, validation_status, consumer_tags)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text::jsonb,$9::text::jsonb,$10,$11,$12,ARRAY['02:orchestrator'])",
             &[
                 &id as &(dyn ToSql + Sync),
                 &scope.tenant_id,
@@ -223,8 +167,8 @@ async fn insert_tool_skill(
         .execute(
             "INSERT INTO reborn_tool_skills
                  (id, tenant_id, user_id, agent_id, project_id, name, description,
-                  content, validation_status)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'validated')",
+                  content, validation_status, consumer_tags)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'validated',ARRAY['02:orchestrator'])",
             &[
                 &id as &(dyn ToSql + Sync),
                 &scope.tenant_id,
@@ -253,8 +197,8 @@ async fn insert_skill(
         .execute(
             "INSERT INTO reborn_skills
                  (id, tenant_id, user_id, agent_id, project_id, name, description,
-                  body, class_code, validation_status)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                  body, class_code, validation_status, consumer_tags)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,ARRAY['02:orchestrator'])",
             &[
                 &id as &(dyn ToSql + Sync),
                 &scope.tenant_id,
@@ -284,8 +228,8 @@ async fn insert_python_code(
         .execute(
             "INSERT INTO reborn_python_code
                  (id, tenant_id, user_id, agent_id, project_id, name, description,
-                  content, validation_status)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'validated')",
+                  content, validation_status, consumer_tags)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'validated',ARRAY['02:orchestrator'])",
             &[
                 &id as &(dyn ToSql + Sync),
                 &scope.tenant_id,
@@ -329,14 +273,12 @@ async fn insert_action(
         .expect("insert reborn_actions");
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn insert_intent_input(
     pool: &deadpool_postgres::Pool,
     scope: &ComponentScope,
     input_text: &str,
     input_class: i16,
-    component_id: Uuid,
-    component_class_code: i32,
+    (component_id, component_class_code): (Uuid, i32),
     score: i32,
     step_link: Option<String>,
 ) {
@@ -381,10 +323,7 @@ async fn insert_intent_input(
 
 #[tokio::test]
 async fn split_result_channels_split_by_class() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let tool_skill_id = Uuid::new_v4();
@@ -407,9 +346,11 @@ async fn split_result_channels_split_by_class() {
         recipe_id,
         Some(step_descs),
         Some(variants),
-        "seedling",
-        0.0,
-        "pending",
+        RecipeFixtureRouting {
+            tier: "seedling",
+            wilson_lower: 0.0,
+            validation_status: "validated",
+        },
     )
     .await;
 
@@ -419,8 +360,7 @@ async fn split_result_channels_split_by_class() {
         &scope,
         "list files",
         2,
-        recipe_id,
-        21,
+        (recipe_id, 21),
         10,
         Some(STEP_LINK.into()),
     )
@@ -465,17 +405,14 @@ async fn split_result_channels_split_by_class() {
 
 #[tokio::test]
 async fn action_match_returns_components() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let action_id = Uuid::new_v4();
     let action_name = unique_name("act");
     insert_action(&rig.pool, &scope, action_id, &action_name).await;
 
-    insert_intent_input(&rig.pool, &scope, "run job", 2, action_id, 16, 10, None).await;
+    insert_intent_input(&rig.pool, &scope, "run job", 2, (action_id, 16), 10, None).await;
 
     let result = source(&rig)
         .fetch_for_turn(&scope, "run job", TOKEN_BUDGET, SENDER)
@@ -502,10 +439,7 @@ async fn action_match_returns_components() {
 
 #[tokio::test]
 async fn recipe_match_step_link_none_returns_components() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let recipe_id = Uuid::new_v4();
@@ -516,13 +450,15 @@ async fn recipe_match_step_link_none_returns_components() {
         recipe_id,
         None,
         None,
-        "seedling",
-        0.0,
-        "validated",
+        RecipeFixtureRouting {
+            tier: "seedling",
+            wilson_lower: 0.0,
+            validation_status: "validated",
+        },
     )
     .await;
 
-    insert_intent_input(&rig.pool, &scope, "show help", 2, recipe_id, 21, 10, None).await;
+    insert_intent_input(&rig.pool, &scope, "show help", 2, (recipe_id, 21), 10, None).await;
 
     let result = source(&rig)
         .fetch_for_turn(&scope, "show help", TOKEN_BUDGET, SENDER)
@@ -546,10 +482,7 @@ async fn recipe_match_step_link_none_returns_components() {
 
 #[tokio::test]
 async fn substitution_noop_at_phase_e_preserves_placeholder() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let skill_id = Uuid::new_v4();
@@ -574,9 +507,11 @@ async fn substitution_noop_at_phase_e_preserves_placeholder() {
         recipe_id,
         Some(step_descs),
         Some(variants),
-        "seedling",
-        0.0,
-        "pending",
+        RecipeFixtureRouting {
+            tier: "seedling",
+            wilson_lower: 0.0,
+            validation_status: "validated",
+        },
     )
     .await;
 
@@ -585,8 +520,7 @@ async fn substitution_noop_at_phase_e_preserves_placeholder() {
         &scope,
         "list files",
         2,
-        recipe_id,
-        21,
+        (recipe_id, 21),
         10,
         Some(STEP_LINK.into()),
     )
@@ -624,10 +558,7 @@ async fn substitution_noop_at_phase_e_preserves_placeholder() {
 
 #[tokio::test]
 async fn template_intent_match_substitutes_captured_slot_into_body() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let skill_id = Uuid::new_v4();
@@ -650,9 +581,11 @@ async fn template_intent_match_substitutes_captured_slot_into_body() {
         recipe_id,
         Some(step_descs),
         Some(variants),
-        "seedling",
-        0.0,
-        "pending",
+        RecipeFixtureRouting {
+            tier: "seedling",
+            wilson_lower: 0.0,
+            validation_status: "validated",
+        },
     )
     .await;
 
@@ -664,8 +597,7 @@ async fn template_intent_match_substitutes_captured_slot_into_body() {
         &scope,
         template,
         3, // Sentence — the concrete query is ≥5 tokens
-        recipe_id,
-        21,
+        (recipe_id, 21),
         10,
         Some(STEP_LINK.into()),
     )
@@ -709,10 +641,7 @@ async fn template_intent_match_substitutes_captured_slot_into_body() {
 
 #[tokio::test]
 async fn template_intent_match_auto_extracts_positional_slot0() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let skill_id = Uuid::new_v4();
@@ -736,9 +665,11 @@ async fn template_intent_match_auto_extracts_positional_slot0() {
         recipe_id,
         Some(step_descs),
         Some(variants),
-        "seedling",
-        0.0,
-        "pending",
+        RecipeFixtureRouting {
+            tier: "seedling",
+            wilson_lower: 0.0,
+            validation_status: "validated",
+        },
     )
     .await;
 
@@ -748,8 +679,7 @@ async fn template_intent_match_auto_extracts_positional_slot0() {
         &scope,
         template,
         3, // Sentence — the concrete query is ≥5 tokens
-        recipe_id,
-        21,
+        (recipe_id, 21),
         10,
         Some(STEP_LINK.into()),
     )
@@ -790,10 +720,7 @@ async fn template_intent_match_auto_extracts_positional_slot0() {
 
 #[tokio::test]
 async fn routing_wilson_lower_populated_from_recipe_row() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let skill_id = Uuid::new_v4();
@@ -808,9 +735,11 @@ async fn routing_wilson_lower_populated_from_recipe_row() {
         recipe_id,
         Some(step_descs),
         Some(variants),
-        "mature",
-        0.82,
-        "validated",
+        RecipeFixtureRouting {
+            tier: "mature",
+            wilson_lower: 0.82,
+            validation_status: "validated",
+        },
     )
     .await;
 
@@ -819,8 +748,7 @@ async fn routing_wilson_lower_populated_from_recipe_row() {
         &scope,
         "run job",
         2,
-        recipe_id,
-        21,
+        (recipe_id, 21),
         10,
         Some(STEP_LINK.into()),
     )
@@ -853,10 +781,7 @@ async fn routing_wilson_lower_populated_from_recipe_row() {
 
 #[tokio::test]
 async fn registry_lookup_resolves_seeded_step_include_uuids() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let tool_skill_id = Uuid::new_v4();
@@ -876,9 +801,11 @@ async fn registry_lookup_resolves_seeded_step_include_uuids() {
         recipe_id,
         Some(step_descs),
         Some(variants),
-        "seedling",
-        0.0,
-        "pending",
+        RecipeFixtureRouting {
+            tier: "seedling",
+            wilson_lower: 0.0,
+            validation_status: "validated",
+        },
     )
     .await;
 
@@ -887,8 +814,7 @@ async fn registry_lookup_resolves_seeded_step_include_uuids() {
         &scope,
         "do thing",
         2,
-        recipe_id,
-        21,
+        (recipe_id, 21),
         10,
         Some(STEP_LINK.into()),
     )
@@ -934,10 +860,7 @@ async fn registry_lookup_resolves_seeded_step_include_uuids() {
 
 #[tokio::test]
 async fn full_intent_match_correct_channel_split_by_class_code() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = PgRig::start().await;
     let scope = unique_scope();
 
     let tool_skill_a = Uuid::new_v4();
@@ -960,9 +883,11 @@ async fn full_intent_match_correct_channel_split_by_class_code() {
         recipe_id,
         Some(step_descs),
         Some(variants),
-        "mature",
-        0.75,
-        "validated",
+        RecipeFixtureRouting {
+            tier: "mature",
+            wilson_lower: 0.75,
+            validation_status: "validated",
+        },
     )
     .await;
 
@@ -971,8 +896,7 @@ async fn full_intent_match_correct_channel_split_by_class_code() {
         &scope,
         "full match",
         2,
-        recipe_id,
-        21,
+        (recipe_id, 21),
         10,
         Some(STEP_LINK.into()),
     )
@@ -1038,3 +962,6 @@ async fn full_intent_match_correct_channel_split_by_class_code() {
         other => panic!("expected SplitResult, got {other:?}"),
     }
 }
+
+#[path = "cases/matched_recipe_visibility.rs"]
+mod matched_visibility;

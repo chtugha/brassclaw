@@ -45,6 +45,17 @@ the resulting original selections without creating another reader or queue.
 
 ## 2. Reconcile actual source and build the complete reader inventory
 
+**Shared reader correction — accepted 2026-11-30:** reuse Engine's public
+delivery correction under B1's
+[consumer subplan](docs/plans/subplan_step_b1_04_catalogue_consumers_of_bob1.md).
+Actual Runtime retrieval excludes private Validator rows, preserves exact
+UUID/class pairs and complete unbudgeted ordering, and refuses unavailable
+matched Recipes before compatibility assembly. All 23 native delivery cases
+and affected strict lint pass; see
+[the scoped receipt](docs/validation/2026-11-30-public-component-delivery.md).
+Do not duplicate this implementation in B2. Prefix/store audit, immutable
+approval selection, publication and retained-original cutovers remain open.
+
 - [x] **B2-01 — Record current producer-to-consumer paths.**
 
 **Completed source inventory — 2026-11-03:** the detailed inventory below is

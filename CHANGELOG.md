@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Public component delivery — 2026-11-30**: Exclude private Validator rows
+  from the actual Runtime retrieval readers, including system-labelled rows.
+  Preserve exact UUID/class pairs in batched lookup, reject invalid identities
+  and use deterministic ordering without truncating unbudgeted retrieval.
+  An unavailable matched Recipe remains an error before compatibility assembly.
+  Administrative inspection and retained private originals keep their own scope;
+  delivery status is not component approval or activation.
+
 - **Catalogue private Work acceptance — 2026-11-30**: Extend the controlled
   structural review entrance to load its complete canonical dependency closure
   by exact checksum in one snapshot. Exercise actual Catalogue authoring,

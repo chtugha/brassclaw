@@ -338,6 +338,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_skills
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -352,6 +353,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_extensions_unified
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -366,6 +368,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_actions
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -380,6 +383,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_specs
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -394,6 +398,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_tool_skills
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -408,6 +413,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_plans
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -422,6 +428,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_summaries
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -436,6 +443,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_docus
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -450,6 +458,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_lessons
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -464,6 +473,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_issues
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -478,6 +488,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_notes
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -492,6 +503,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_recipes
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -506,6 +518,7 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_python_code
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
@@ -520,11 +533,12 @@ impl RetrievalSource for PostgresSource {
                 FROM reborn_extension_catalogues
                 WHERE tenant_id = $1
                   AND validation_status = 'validated'
+                  AND NOT ('05:validator' = ANY(consumer_tags))
                   AND $5 = ANY(consumer_tags)
                   AND ( (user_id = $2 AND agent_id = $3 AND project_id = $4)
                         OR source = 'system' )
             ) AS components
-            ORDER BY class_code ASC, prompt_uid ASC
+            ORDER BY class_code ASC, prompt_uid ASC, id ASC
         ";
 
         let params: &[&(dyn ToSql + Sync)] = &[
@@ -544,13 +558,7 @@ impl RetrievalSource for PostgresSource {
         let mut tokens_used = 0usize;
 
         for row in rows {
-            let id_str: &str = row.get(0);
-            let class_code: i32 = row.get(1);
-            let prompt_uid: i64 = row.get(2);
-            let name: &str = row.get(3);
-            let description: &str = row.get(4);
             let effective_content: &str = row.get(5);
-            let override_prompt_creation: bool = row.get(6);
 
             let cost = estimate_tokens(effective_content.len());
             if token_budget.is_some_and(|budget| tokens_used.saturating_add(cost) > budget)
@@ -560,19 +568,7 @@ impl RetrievalSource for PostgresSource {
             }
             tokens_used = tokens_used.saturating_add(cost);
 
-            let id = id_str
-                .parse::<uuid::Uuid>()
-                .unwrap_or_else(|_| uuid::Uuid::nil());
-
-            items.push(ComponentItem {
-                id,
-                class_code,
-                prompt_uid,
-                name: name.to_string(),
-                description: description.to_string(),
-                effective_content: effective_content.to_string(),
-                override_prompt_creation,
-            });
+            items.push(component_item_from_row(&row)?);
         }
 
         Ok(items)
@@ -745,7 +741,9 @@ impl PostgresSource {
         use crate::types::recipe::RecipeVariant;
         use tokio_postgres::types::ToSql;
 
-        // 1. Recipe row — scope filter only (§7.2). JSONB read as text +
+        // 1. Already matched public Recipe; missing/private/nonvalidated rows
+        // stay errors. Tenant-anchored system visibility matches other readers.
+        // JSONB read as text +
         //    serde_json::from_str (engine idiom; avoids relying on
         //    tokio_postgres serde_json feature availability in this crate).
         let client = self
@@ -762,9 +760,10 @@ impl PostgresSource {
                  FROM reborn_recipes
                  WHERE id = $1
                    AND tenant_id  = $2
-                   AND user_id    = $3
-                   AND agent_id   = $4
-                   AND project_id = $5",
+                   AND (source = 'system' OR
+                        (user_id = $3 AND agent_id = $4 AND project_id = $5))
+                   AND validation_status = 'validated'
+                   AND NOT ('05:validator' = ANY(consumer_tags))",
                 &[
                     &recipe_id as &(dyn ToSql + Sync),
                     &scope.tenant_id,
@@ -1227,26 +1226,33 @@ fn class_code_to_table(code: i32) -> Option<(&'static str, &'static str)> {
 /// Row shape (columns 0–6): `id::text, class_code::int, prompt_uid::bigint,
 /// name, description, effective_content, override_prompt_creation`.
 #[cfg(feature = "skills-db")]
-fn component_item_from_row(row: &tokio_postgres::Row) -> ComponentItem {
-    let id_str: &str = row.get(0);
-    let id = id_str
+fn component_item_from_row(
+    row: &tokio_postgres::Row,
+) -> Result<ComponentItem, RetrievalSourceError> {
+    let id = row
+        .get::<_, &str>(0)
         .parse::<uuid::Uuid>()
-        .unwrap_or_else(|_| uuid::Uuid::nil());
-    ComponentItem {
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| {
+            RetrievalSourceError::Engine("retrieved component identity is invalid".into())
+        })?;
+    Ok(ComponentItem {
         id,
         class_code: row.get(1),
         prompt_uid: row.get(2),
-        name: row.get::<_, &str>(3).to_string(),
-        description: row.get::<_, &str>(4).to_string(),
-        effective_content: row.get::<_, &str>(5).to_string(),
+        name: row.get::<_, &str>(3).to_owned(),
+        description: row.get::<_, &str>(4).to_owned(),
+        effective_content: row.get::<_, &str>(5).to_owned(),
         override_prompt_creation: row.get(6),
-    }
+    })
 }
 
 /// Fetch a single component from its class-specific table by ID (Step 6.7).
 ///
 /// Enforces the SEC-01 validation gate:
-///   `validation_status = 'validated'`
+///   `validation_status = 'validated'` and no `05:validator` tag.
+/// The actual class must also equal the caller's requested class.
 ///
 /// Returns an empty vec if the component is not found or fails the gate (e.g.
 /// it was demoted to pending/rejected between the intent lookup and this fetch).
@@ -1282,7 +1288,9 @@ pub async fn fetch_component_by_id(
            AND tenant_id  = $2
            AND (source = 'system' OR
                 (user_id = $3 AND agent_id = $4 AND project_id = $5))
-           AND validation_status = 'validated'"
+           AND validation_status = 'validated'
+           AND NOT ('05:validator' = ANY(consumer_tags))
+           AND class_code::int = $6"
     );
 
     let params: &[&(dyn ToSql + Sync)] = &[
@@ -1291,6 +1299,7 @@ pub async fn fetch_component_by_id(
         &scope.user_id,
         &scope.agent_id,
         &scope.project_id,
+        &component_class_code,
     ];
 
     let rows = client
@@ -1298,9 +1307,7 @@ pub async fn fetch_component_by_id(
         .await
         .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
 
-    let items: Vec<ComponentItem> = rows.iter().map(component_item_from_row).collect();
-
-    Ok(items)
+    rows.iter().map(component_item_from_row).collect()
 }
 
 /// Fetch a single validated component from its class-specific table by
@@ -1309,7 +1316,7 @@ pub async fn fetch_component_by_id(
 ///
 /// Mirrors [`fetch_component_by_id`]: same `class_code_to_table` mapping,
 /// the same SEC-01 validation gate
-/// (`validation_status = 'validated'`),
+/// (`validation_status = 'validated'` without `05:validator`),
 /// and the same tenant-anchored visibility: exact caller scope or validated
 /// system components. A caller-scoped row takes precedence over a system row
 /// with the same name; UUID ordering makes ties deterministic. The requested
@@ -1346,6 +1353,7 @@ pub async fn fetch_component_by_name(
            AND (source = 'system' OR
                 (user_id = $3 AND agent_id = $4 AND project_id = $5))
            AND validation_status = 'validated'
+           AND NOT ('05:validator' = ANY(consumer_tags))
            AND class_code::int = $6
          ORDER BY (user_id = $3 AND agent_id = $4 AND project_id = $5) DESC, id
          LIMIT 1"
@@ -1365,9 +1373,7 @@ pub async fn fetch_component_by_name(
         .await
         .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
 
-    let items: Vec<ComponentItem> = rows.iter().map(component_item_from_row).collect();
-
-    Ok(items)
+    rows.iter().map(component_item_from_row).collect()
 }
 
 /// Batch-fetch multiple components in O(tables) round-trips instead of O(N)
@@ -1375,17 +1381,18 @@ pub async fn fetch_component_by_name(
 ///
 /// Groups `ids_by_class` by `(table, content_expr)` using the same
 /// [`class_code_to_table`] match arm as [`fetch_component_by_id`], then emits
-/// one `WHERE id = ANY($1) AND scope… AND validation_status = 'validated'`
-/// query per group. Unknown class codes are silently skipped (same behaviour
-/// as `fetch_component_by_id` returning `None` — the caller handles missing
-/// items via the returned `Vec` length).
+/// one paired UUID/class query per group, enforcing scope, validated status
+/// and public delivery. Pairing is preserved even for classes sharing a table.
+/// The returned rows are unique and ordered by class, prompt UID and UUID.
+/// Unknown class codes yield no rows, matching `fetch_component_by_id`; callers
+/// check whether the returned items cover their requested identities.
 ///
 /// SECURITY: `table_name` and `content_expr` are ALWAYS `&'static str`
 /// literals from the `class_code_to_table` match arm — never user input. This
 /// is the same invariant as `fetch_component_by_id`. NEVER extend this
 /// function to accept user-supplied table names or column expressions. The
-/// `class_code` is an `i32` from the DB (`reborn_components.class_code`), not
-/// from user input. Uses `tokio_postgres` directly (`pool.get()` +
+/// `class_code` is bound as typed data; it never becomes SQL syntax. Uses
+/// `tokio_postgres` directly (`pool.get()` +
 /// `client.query()`) — this codebase does NOT use sqlx.
 #[cfg(feature = "skills-db")]
 pub async fn fetch_components_by_ids(
@@ -1398,11 +1405,16 @@ pub async fn fetch_components_by_ids(
     // 1. Group by (table, content_expr) using the shared match arm. Unknown
     //    class codes are skipped (class 0 tools / unallocated codes have no
     //    prompt text).
-    let mut groups: std::collections::HashMap<(&'static str, &'static str), Vec<uuid::Uuid>> =
-        std::collections::HashMap::new();
+    let mut groups: std::collections::BTreeMap<
+        (&'static str, &'static str),
+        Vec<(uuid::Uuid, i32)>,
+    > = std::collections::BTreeMap::new();
     for (id, class_code) in ids_by_class {
         if let Some((table, content_expr)) = class_code_to_table(*class_code) {
-            groups.entry((table, content_expr)).or_default().push(*id);
+            groups
+                .entry((table, content_expr))
+                .or_default()
+                .push((*id, *class_code));
         }
     }
 
@@ -1416,11 +1428,12 @@ pub async fn fetch_components_by_ids(
         .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
 
     let mut results = Vec::new();
-    for ((table, content_expr), ids) in &groups {
-        // Empty id vec would produce an empty ANY array; skip (no rows anyway).
-        if ids.is_empty() {
+    for ((table, content_expr), pairs) in &groups {
+        // No requested pairs means no rows for this table.
+        if pairs.is_empty() {
             continue;
         }
+        let (ids, classes): (Vec<_>, Vec<_>) = pairs.iter().copied().unzip();
         // SECURITY: `table` + `content_expr` are &'static str literals from
         // class_code_to_table (never user input) — safe to interpolate.
         let sql = format!(
@@ -1429,39 +1442,31 @@ pub async fn fetch_components_by_ids(
                     {content_expr} AS effective_content,
                     override_prompt_creation
              FROM {table}
-             WHERE id = ANY($1)
+             WHERE (id, class_code::int) IN (SELECT * FROM unnest($1::uuid[], $6::int[]))
                AND tenant_id  = $2
                AND (source = 'system' OR
                     (user_id = $3 AND agent_id = $4 AND project_id = $5))
-               AND validation_status = 'validated'"
+               AND validation_status = 'validated'
+               AND NOT ('05:validator' = ANY(consumer_tags))
+             ORDER BY class_code, prompt_uid, id"
         );
         let params: &[&(dyn ToSql + Sync)] = &[
-            ids,
+            &ids,
             &scope.tenant_id,
             &scope.user_id,
             &scope.agent_id,
             &scope.project_id,
+            &classes,
         ];
         let rows = client
             .query(&sql, params)
             .await
             .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
         for row in rows {
-            let id_str: &str = row.get(0);
-            let id = id_str
-                .parse::<uuid::Uuid>()
-                .unwrap_or_else(|_| uuid::Uuid::nil());
-            results.push(ComponentItem {
-                id,
-                class_code: row.get(1),
-                prompt_uid: row.get(2),
-                name: row.get::<_, &str>(3).to_string(),
-                description: row.get::<_, &str>(4).to_string(),
-                effective_content: row.get::<_, &str>(5).to_string(),
-                override_prompt_creation: row.get(6),
-            });
+            results.push(component_item_from_row(&row)?);
         }
     }
+    results.sort_by_key(|item| (item.class_code, item.prompt_uid, item.id));
     Ok(results)
 }
 
