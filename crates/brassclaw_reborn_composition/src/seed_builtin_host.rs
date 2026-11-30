@@ -282,7 +282,7 @@ pub async fn seed_builtin_host_components(
     // get-or-insert the class-23 `builtin-host` catalogue row → cat_id.
     let cat_id = match stores
         .catalogue
-        .get_by_name(
+        .find_id_by_name(
             tenant_id,
             SEED_USER,
             SEED_AGENT,
@@ -293,7 +293,7 @@ pub async fn seed_builtin_host_components(
         .map_err(|e| SeedBuiltinHostError::Db {
             reason: e.to_string(),
         })? {
-        Some(existing) => existing.id,
+        Some(existing) => existing,
         None => stores
             .catalogue
             .insert_installation_projection(catalogue_row)

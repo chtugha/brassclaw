@@ -4,9 +4,11 @@ Status: reader steps 1–2 accepted with real native PG and strict lint, 2026-11
 See [the reader receipt](../validation/2026-11-29-catalogue-reader-completeness.md).
 The reusable structure block and a bounded retained/native matrix from steps
 3–4 are also accepted; see [the component receipt](../validation/2026-11-29-catalogue-structure-check.md).
-Complete canonical-constructor uptake/acceptance, whole-class workflow/reference
-semantics, qualified graph consumption and the consumer/dead-code audit in
-steps 4–6 remain open. Existing owners are
+The consumer/dead-code audit in step 6 is now complete with the actual successor
+owners and ten native cases plus default/production strict lint; see
+[the store receipt](../validation/2026-11-30-catalogue-store-successors.md).
+Whole-class workflow/reference semantics, complete required-rule qualification
+and graph consumption in steps 4–5 remain open. Existing owners are
 `validator_components`, the immutable review subject and
 `PgExtensionCatalogueStore`; this introduces no catalogue, approval service,
 intent-registration path or workflow loop. B1-04/full Q1 remains open.
@@ -26,7 +28,8 @@ Source startup and affected strict lint pass; see
 Continue [the connected workflow subplan](subplan_step_b1_04_catalogue_workflow_of_bob1.md)
 whose explicit class-23 private admission is now also accepted with both actual
 outcomes; see [the private Work receipt](../validation/2026-11-30-catalogue-private-work.md).
-Continue this plan's complete required-rule and qualification/consumer work.
+Continue this plan's complete required-rule and qualification work; the bounded
+consumer/store audit is now accepted separately above.
 This adds no full-Q1 or approval claim.
 
 ## Verified contracts
@@ -45,8 +48,8 @@ The store's former silent 1,000-row limit and missing private `05:validator`
 filter were repaired in accepted steps 1–2. Runtime's separate Engine retrieval
 is now also accepted with 23 actual native cases and affected strict lint; see
 [the delivery receipt](../validation/2026-11-30-public-component-delivery.md).
-Continue prefix sweep and the store consumer/dead-code audit through
-[the ordered consumer subplan](subplan_step_b1_04_catalogue_consumers_of_bob1.md).
+The Prefix sweep and store consumer/dead-code audit are now also complete in
+[the bounded consumer subplan](subplan_step_b1_04_catalogue_consumers_of_bob1.md).
 Neither reader acceptance establishes full-Q1 activation.
 
 ## Ordered implementation

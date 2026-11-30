@@ -386,11 +386,11 @@ impl BootstrapStores {
         };
         if let Some(existing) = self
             .catalogue
-            .get_by_name(&self.tenant, SEED_USER, SEED_AGENT, SEED_PROJECT, name)
+            .find_id_by_name(&self.tenant, SEED_USER, SEED_AGENT, SEED_PROJECT, name)
             .await
             .map_err(map)?
         {
-            return Ok(existing.id);
+            return Ok(existing);
         }
         let id = self
             .catalogue
@@ -19929,3 +19929,7 @@ async fn seed_additional_pure_helpers(
 
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "catalogue_seed_projection_tests.rs"]
+mod catalogue_projection_tests;

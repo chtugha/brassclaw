@@ -490,8 +490,9 @@ impl PgRecipeStore {
     /// recipe authoring (WebUI manual, Sempai auto-creation, DocPlan dissector).
     /// Returns the new component UUID.
     ///
-    /// Mirrors `PgPythonCodeStore::create_and_submit` and
-    /// `PgExtensionCatalogueStore::create_and_submit`. All non-builtin
+    /// Mirrors the still-live `PgPythonCodeStore::create_and_submit` legacy
+    /// surface. Catalogue creation instead uses its original-bound writer.
+    /// All non-builtin
     /// components use the queue; builtin installation projections use
     /// `builtin_bootstrap.rs`. This queue entry remains visibly unresolved and
     /// cannot acknowledge an immutable v3 review submission or approval.

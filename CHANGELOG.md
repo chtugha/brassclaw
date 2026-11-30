@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Catalogue store and administrative readers — 2026-11-30**: Retire unused
+  duplicate row/list/status and unbound Catalogue-write paths in favor of the
+  existing complete Settings reader and original-bound authoring transaction.
+  Preserve all persisted metadata and canonical constructor fields; use scoped
+  UUID-only seed lookup and explicit missing-target errors for child appends.
+  Remove the Settings list's silent 500-row cutoff and dropped-row decoding;
+  preserve signed stored UIDs instead of unsigned wrapping. The Catalogue store
+  no longer needs its blanket dead-code suppression. Full Q1/approval remains
+  separate from these metadata and persistence operations.
+
 - **Complete scoped Prefix sweep — 2026-11-30**: Read eligible component rows
   from one consistent database snapshot, exclude private Validator rows and
   remove the silent per-table cutoff. Preserve signed prompt identities, stable

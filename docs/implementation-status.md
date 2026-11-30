@@ -4,6 +4,20 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — Catalogue store successors and complete administration accepted
+
+The duplicate Catalogue row/list/status and unbound write APIs are retired in
+favor of their real existing Settings/delivery/original-authoring owners.
+Complete constructor/insert/original-writer bytes and SQL metadata survive;
+seed lookup is UUID-only and nonempty child append reports missing targets.
+The store's blanket suppression is removed. Shared Settings delivery also loses
+its hidden 500-row cap and silent decoding defaults, preserving signed UIDs.
+All ten actual native cases, fresh private Work/global Monty and both default/
+production strict lint pass; see
+[the receipt](validation/2026-11-30-catalogue-store-successors.md).
+The bounded consumer/store subplans are complete. Complete required-rule Q1,
+qualified phases, behavior/human Q2, approval/publication and all Bob plans remain open.
+
 ## 2026-11-30 — actual ticket-bound Prefix sweep accepted
 
 The existing factory-wired sweep now reads complete eligible public rows from
@@ -12,8 +26,8 @@ identity failures. Both real PG cases pass, including a genuine interleaved
 update behind a table lock, plus affected strict lint. See
 [the receipt](validation/2026-11-30-prefix-sweep-delivery.md).
 Stored finished Prefixes, model-specific design/generation, qualification and
-serving are separate unchanged owners. Catalogue API cleanup and full B1/Q1/
-approval remain open; this is not completion of the Bob plans.
+serving are separate unchanged owners. The later store entry completes that
+bounded audit. Full B1/Q1/approval remains open; the Bob plans are not complete.
 
 ## 2026-11-30 — actual public retrieval accepted
 
@@ -23,7 +37,7 @@ delivery deterministically. Unavailable matched Recipes remain errors before
 compatibility assembly. All 23 real native retrieval cases and affected strict
 lint pass; see [the receipt](validation/2026-11-30-public-component-delivery.md).
 Administrative/private original readers retain their own purpose. The later
-Prefix entry supplies its acceptance; Catalogue API cleanup remains next. Full Q1,
+Prefix/store entries supply their later acceptance. Full Q1,
 approval and the Bob plans remain open.
 
 ## 2026-11-30 — Catalogue original private Work accepted
@@ -77,8 +91,9 @@ The existing administrative/deliverable list methods no longer silently stop at
 tie-breaking makes equal prompt UIDs deterministic. A real PG test covers all
 returned identities, independent status/tag/scope exclusions and metadata;
 affected strict lint passes. See [the receipt](validation/2026-11-29-catalogue-reader-completeness.md).
-This is store-level acceptance; the class-23 checking component, real consuming
-graph and unused/unfinished consumer audit remain open in B1-04's subplan.
+This historical store-level slice is superseded by the actual successor-reader
+audit above; its original receipt remains valid for that earlier source. Full
+required-rule qualification and phase/approval work remain open in B1-04.
 
 ## 2026-11-29 — separate passive review preparations accepted
 

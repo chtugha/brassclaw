@@ -304,8 +304,7 @@ pub(crate) mod inner {
                  WHERE tenant_id = $1 \
                    AND validation_status != 'rejected' \
                    {class_filter_sql} \
-                 ORDER BY class_code ASC, prompt_uid ASC \
-                 LIMIT 500",
+                 ORDER BY class_code ASC, prompt_uid ASC, id ASC",
                 table = spec.table,
                 tier_expr = spec.tier_expr,
             );
@@ -330,22 +329,24 @@ pub(crate) mod inner {
 
             let items = rows
                 .into_iter()
-                .filter_map(|row| {
-                    let id: String = row.try_get("id").ok()?;
-                    let name: String = row.try_get("name").ok()?;
-                    let class_code: i16 = row.try_get("class_code").ok()?;
-                    let prompt_uid: i64 = row.try_get("prompt_uid").ok()?;
-                    let validation_status: String = row.try_get("validation_status").ok()?;
-                    let description: String = row.try_get("description").ok()?;
-                    let version: Option<String> = row.try_get("version").ok().flatten();
-                    let tier: Option<String> = row.try_get("exec_tier").ok().flatten();
-                    let consumer_tags: Vec<String> =
-                        row.try_get("consumer_tags").unwrap_or_default();
-                    Some(SettingsComponentSummary {
+                .map(|row| -> Result<_, SettingsListingError> {
+                    let id: String = row.try_get("id")?;
+                    let name: String = row.try_get("name")?;
+                    let class_code: i16 = row.try_get("class_code")?;
+                    let class_code = u16::try_from(class_code).map_err(|_| {
+                        SettingsListingError::Query("component class is out of range".into())
+                    })?;
+                    let prompt_uid: i64 = row.try_get("prompt_uid")?;
+                    let validation_status: String = row.try_get("validation_status")?;
+                    let description: String = row.try_get("description")?;
+                    let version: Option<String> = row.try_get("version")?;
+                    let tier: Option<String> = row.try_get("exec_tier")?;
+                    let consumer_tags: Vec<String> = row.try_get("consumer_tags")?;
+                    Ok(SettingsComponentSummary {
                         id,
                         name,
-                        class_code: class_code as u16,
-                        prompt_uid: Some(prompt_uid as u64),
+                        class_code,
+                        prompt_uid: Some(prompt_uid),
                         validation_status,
                         tier,
                         consumer_tags,
@@ -357,7 +358,7 @@ pub(crate) mod inner {
                         version,
                     })
                 })
-                .collect();
+                .collect::<Result<Vec<_>, _>>()?;
 
             Ok(SettingsListResponse { items })
         }

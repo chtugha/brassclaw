@@ -1,11 +1,14 @@
 # B1-04 / B2 retained-reader contribution — real delivery consumers
 
-Status: reader steps 1–4 and prefix step 5 accepted, 2026-11-30; store step 6 remains open.
+Status: all bounded consumer/store steps accepted, 2026-11-30. This subplan is
+complete; required-rule/full-Q1/approval work remains open in its parent B1 owner.
+The per-method store repair, complete administrative list and ten actual native
+cases plus default/production strict lint pass; see
+[the store receipt](../validation/2026-11-30-catalogue-store-successors.md).
 See [the real native/strict receipt](../validation/2026-11-30-public-component-delivery.md).
 The actual ticket/snapshot Prefix cases and strict lint also pass; see
 [the Prefix receipt](../validation/2026-11-30-prefix-sweep-delivery.md).
-Continue after
-the accepted Catalogue structural/private-Work subplan. This extends the existing
+This extends the accepted Catalogue structural/private-Work subplan and existing
 Engine retrieval, prefix backend and original authoring owners; no new catalogue,
 approval service, VM, matcher or workflow loop.
 
@@ -27,14 +30,14 @@ approval service, VM, matcher or workflow loop.
   pending/private inspection with tenant authorization; preserve that contract.
   Original subject/revision/snapshot readers serve private review and retained
   execution and must not acquire a public-delivery filter.
-- `PgExtensionCatalogueStore` has an old blanket dead-code allowance and legacy
-  mutation/queue methods. Real current authoring uses
-  `queued_review_submission` -> `create_and_submit_review`; bootstrap uses its
-  installation projection/get-by-name/append operations. Inspect each real caller
-  before retiring a duplicate or completing missing support. Do not manufacture
-  consumers, delete valid retained support or replace functionality with an error
-  stub. The Sempai sink's legacy Recipe/PythonCode paths are separate open B1/B3
-  custody work, not proof of a Catalogue caller.
+- `PgExtensionCatalogueStore` no longer has its blanket suppression, duplicate
+  full-row/list/status APIs or unbound writers. Actual authoring uses
+  `queued_review_submission` -> `create_and_submit_review`; bootstrap keeps the
+  complete constructor, scoped UUID-only lookup and idempotent child projection.
+  Administrative full detail/list remains with the existing Settings service,
+  now complete and fallible without unsigned UID wrapping. The Sempai sink's
+  legacy Recipe/PythonCode paths remain separate open B1/B3 custody work; no
+  required future support or historical records were deleted as unused code.
 
 ## Ordered connected work
 
@@ -85,6 +88,9 @@ approval service, VM, matcher or workflow loop.
    consumers before removing the blanket allowance; do not add replacement
    suppressions. Record exact supersession or unfinished responsibility for each
    old API so a later agent cannot delete required half-finished v3 support.
+   Apply [the verified per-method repair sequence](subplan_step6_of_bob1.md)
+   rather than deleting metadata, adding fake consumers or restoring unbound
+   queue/status writers. Its native tests exercise the actual successor owners.
 7. Update B1/B2 and the Catalogue parent/status records with actual receipts.
    Reader correctness does not qualify all components, full Q1, authored behavior
    or human Q2. Continue those real producers/phase/verdict owners afterward.

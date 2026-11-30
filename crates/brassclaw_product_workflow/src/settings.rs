@@ -15,7 +15,8 @@ pub struct SettingsComponentSummary {
     pub id: String,
     pub name: String,
     pub class_code: u16,
-    pub prompt_uid: Option<u64>,
+    /// The stored PostgreSQL BIGINT, preserved without an unsigned wrap.
+    pub prompt_uid: Option<i64>,
     pub validation_status: String,
     pub tier: Option<String>,
     pub consumer_tags: Vec<String>,

@@ -8,9 +8,8 @@ use crate::{
 use serde_json::json;
 
 #[tokio::test]
-async fn native_authored_system_label_stays_pending_and_catalogue_queue_failure_rolls_back() {
+async fn native_legacy_recipe_and_python_system_labels_stay_pending() {
     use crate::{
-        pg_extension_catalogue_store::{NewPgExtensionCatalogue, PgExtensionCatalogueStore},
         pg_python_code_store::{NewPgPythonCode, PgPythonCodeStore},
         pg_recipe_store::{NewPgRecipe, PgRecipeStore},
         validation_queue::ValidationQueueStore,
@@ -18,7 +17,6 @@ async fn native_authored_system_label_stays_pending_and_catalogue_queue_failure_
     let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
     let recipes = PgRecipeStore::new(rig.pool.clone());
     let codes = PgPythonCodeStore::new(rig.pool.clone());
-    let catalogues = PgExtensionCatalogueStore::new(rig.pool.clone());
     let queue = ValidationQueueStore::new(rig.pool.clone());
     // Incomplete unreviewed legacy drafts, deliberately not activated or run.
     let recipe = NewPgRecipe {
@@ -57,55 +55,26 @@ async fn native_authored_system_label_stays_pending_and_catalogue_queue_failure_
         includes: vec![],
         content_checksum: None,
     };
-    let catalogue = NewPgExtensionCatalogue {
-        tenant_id: recipe.tenant_id.clone(),
-        user_id: recipe.user_id.clone(),
-        agent_id: recipe.agent_id.clone(),
-        project_id: recipe.project_id.clone(),
-        name: "pending-system-catalogue".into(),
-        description: "Unreviewed draft".into(),
-        version: "1.0".into(),
-        overview_doc: "Draft metadata only".into(),
-        task_groups: json!([]),
-        child_component_ids: vec![],
-        intent_index: None,
-        prior_knowledge_content: None,
-        override_prompt_creation: false,
-        consumer_tags: vec![],
-        intent_examples: None,
-        source: "system".into(),
-        dependency_registry: None,
-    };
     let plain = [
         recipes.insert(recipe.clone()).await.unwrap(),
         codes.insert(code.clone()).await.unwrap(),
-        catalogues.insert(catalogue.clone()).await.unwrap(),
     ];
     let mut queued_recipe = recipe.clone();
     queued_recipe.name.push_str("-queued");
     let mut queued_code = code.clone();
     queued_code.name.push_str("-queued");
-    let mut queued_catalogue = catalogue.clone();
-    queued_catalogue.name.push_str("-queued");
     let queued = [
         recipes
             .create_and_submit(queued_recipe, &queue)
             .await
             .unwrap(),
         codes.create_and_submit(queued_code, &queue).await.unwrap(),
-        catalogues
-            .create_and_submit(queued_catalogue, &queue)
-            .await
-            .unwrap(),
     ];
     let client = rig.pool.get().await.unwrap();
-    for ((table, class), (plain_id, queued_id)) in [
-        ("reborn_recipes", 21),
-        ("reborn_python_code", 22),
-        ("reborn_extension_catalogues", 23),
-    ]
-    .into_iter()
-    .zip(plain.into_iter().zip(queued))
+    for ((table, class), (plain_id, queued_id)) in
+        [("reborn_recipes", 21), ("reborn_python_code", 22)]
+            .into_iter()
+            .zip(plain.into_iter().zip(queued))
     {
         let query = format!("SELECT validation_status FROM {table} WHERE id=ANY($1) ORDER BY id");
         let rows = client
@@ -141,8 +110,6 @@ async fn native_authored_system_label_stays_pending_and_catalogue_queue_failure_
     wrong_recipe.source = "user".into();
     let mut wrong_code = code;
     wrong_code.source = "user".into();
-    let mut wrong_catalogue = catalogue.clone();
-    wrong_catalogue.source = "user".into();
     assert!(
         recipes
             .insert_installation_projection(wrong_recipe, true)
@@ -155,27 +122,9 @@ async fn native_authored_system_label_stays_pending_and_catalogue_queue_failure_
             .await
             .is_err()
     );
-    assert!(
-        catalogues
-            .insert_installation_projection(wrong_catalogue)
-            .await
-            .is_err()
-    );
-    client.batch_execute("CREATE FUNCTION reject_metadata_catalogue_queue() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.tenant_id='authored-status-test' AND NEW.component_class=23 THEN RAISE EXCEPTION 'deliberate queue rejection'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_metadata_catalogue_queue BEFORE INSERT ON reborn_validation_queue FOR EACH ROW EXECUTE FUNCTION reject_metadata_catalogue_queue();").await.unwrap();
-    let mut rejected = catalogue;
-    rejected.name = "atomic-queue-rejected".into();
-    assert!(
-        catalogues
-            .create_and_submit(rejected, &queue)
-            .await
-            .is_err()
-    );
-    let count:i64=client.query_one("SELECT count(*) FROM reborn_extension_catalogues WHERE tenant_id='authored-status-test' AND name='atomic-queue-rejected'",&[]).await.unwrap().get(0);
-    assert_eq!(
-        count, 0,
-        "queue failure must roll back the newly inserted catalogue"
-    );
-    client.batch_execute("DROP TRIGGER reject_metadata_catalogue_queue ON reborn_validation_queue; DROP FUNCTION reject_metadata_catalogue_queue();").await.unwrap();
+    // Catalogue original-bound authoring, pending inspection and genuine queue
+    // rollback/retry are exercised at their actual successor owner in
+    // catalogue_store_tests; its constructor-only path has been retired.
 }
 
 #[tokio::test]

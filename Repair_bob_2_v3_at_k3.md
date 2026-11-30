@@ -56,7 +56,11 @@ and affected strict lint pass; see
 Do not duplicate this implementation in B2. The same subplan's actual Prefix
 sweep now also passes native completeness/scope/snapshot and strict acceptance;
 see [the receipt](docs/validation/2026-11-30-prefix-sweep-delivery.md).
-Store audit, immutable
+The store audit is now accepted through its real successors, including full
+administrative metadata/listing, original-bound writing and unchanged canonical
+constructors. Ten native cases and default/production strict lint pass; see
+[the receipt](docs/validation/2026-11-30-catalogue-store-successors.md).
+Immutable
 approval selection, publication and retained-original cutovers remain open.
 
 - [x] **B2-01 — Record current producer-to-consumer paths.**

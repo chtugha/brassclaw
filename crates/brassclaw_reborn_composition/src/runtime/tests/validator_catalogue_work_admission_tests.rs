@@ -5,6 +5,7 @@ use crate::{
     installed_monty_catalogue::ValidatorServiceBridge,
     pg_extension_catalogue_store::{NewPgExtensionCatalogue, PgExtensionCatalogueStore},
     pg_review_submission_io::SubmissionIo,
+    pg_settings_listing::inner::{PgSettingsListingService, SPEC_EXTENSION_CATALOGUES},
     q1_orchestrator::{Q1Outcome, run_q1_validation_retained},
     validation_queue::ValidationQueueStore,
     validator_task_driver::ValidatorTaskDriver,
@@ -43,6 +44,7 @@ async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structu
         agent_id: "catalogue-native-agent".into(),
         project_id: "catalogue-native-project".into(),
     };
+    let metadata = PgSettingsListingService::new(rig.pool.clone(), scope.tenant_id.clone());
     let counts = rig.pool.get().await.unwrap().query_one("SELECT (SELECT count(*) FROM brassclaw_session_threads), (SELECT count(*) FROM brassclaw_inbound_message_receipts)",&[]).await.unwrap();
     let before = (counts.get::<_, i64>(0), counts.get::<_, i64>(1));
     for valid in [true, false] {
@@ -193,18 +195,11 @@ async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structu
                 .any(|row| row.component_id == component && row.state == 1)
         );
         assert_eq!(
-            store
-                .get(
-                    &scope.tenant_id,
-                    &scope.user_id,
-                    &scope.agent_id,
-                    &scope.project_id,
-                    component
-                )
+            metadata
+                .get(SPEC_EXTENSION_CATALOGUES, &component.to_string())
                 .await
                 .unwrap()
-                .unwrap()
-                .validation_status,
+                .1["validation_status"],
             "pending"
         );
     }
