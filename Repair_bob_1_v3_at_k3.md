@@ -204,6 +204,15 @@ the public submission DTO cannot manufacture this seal.
 
 - [ ] **B1-03 — Reconcile typed inputs, rule results, aggregation and receipts.**
 
+**Recursive contracts accepted — 2026-11-30:** the actual retained coverage
+owner now checks the collector's full rule list, aggregate diagnostics and
+nonnullable receipt recursively. Four real compiler/preparation regressions
+cover all eight current and historical profiles and thirteen invalid contract
+variants; affected production-feature all-target strict lint passes. See
+[the receipt](docs/validation/2026-11-30-validator-recursive-coverage.md).
+This repairs preparation consistency only; full required-rule qualification and
+authored approval below remain open.
+
 **Already implemented, scoped:** `0f1236a6c` supplies the canonical separate
 receipt encoder and its fingerprint observation, while retaining the aggregate
 object and strict rule result shape. T1–T5b and twelve utility body cases are

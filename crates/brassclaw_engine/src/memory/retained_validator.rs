@@ -403,26 +403,20 @@ impl RetainedValidatorCoverage {
         {
             return Err("collection must follow every required rule step");
         }
+        let collection_component = inputs.components()[step_id];
+        let collection_result = &instruction.snapshot().revisions()[&collection_component.uuid]
+            .draft()
+            .document()["result_contract"];
+        if !nonnullable_kind(collection_result, "list")
+            || !rule_result_shape(&collection_result["items"])
+        {
+            return Err("collection result contract is incomplete");
+        }
         let component = inputs.components()[&aggregate_step];
         let result = &instruction.snapshot().revisions()[&component.uuid]
             .draft()
             .document()["result_contract"];
-        if result["type"] != "object"
-            || result["allow_extra_fields"] != false
-            || result.get("nullable").is_some_and(|value| value != false)
-            || result["fields"]
-                .as_object()
-                .is_none_or(|fields| fields.len() != 2)
-            || result["fields"]["pass"]["type"] != "boolean"
-            || result["fields"]["pass"]["required"] != true
-            || result["fields"]["errors"]["type"] != "list"
-            || result["fields"]["errors"]["required"] != true
-            || ["pass", "errors"].iter().any(|name| {
-                result["fields"][*name]
-                    .get("nullable")
-                    .is_some_and(|value| value != false)
-            })
-        {
+        if !aggregate_result_shape(result) {
             return Err("aggregation result contract is incomplete");
         }
         // Validate receipt_step: must be present in the ordered step list,
@@ -440,7 +434,7 @@ impl RetainedValidatorCoverage {
         let receipt_result = &instruction.snapshot().revisions()[&receipt_component.uuid]
             .draft()
             .document()["result_contract"];
-        if receipt_result["type"] != "string" {
+        if !nonnullable_kind(receipt_result, "string") {
             return Err("receipt step result contract must be string");
         }
         Ok(Self {
@@ -637,31 +631,41 @@ impl RetainedValidatorCoverage {
 }
 
 fn rule_result_shape(value: &Value) -> bool {
-    if value["type"] != "object"
-        || value["allow_extra_fields"] != false
-        || value.get("nullable").is_some_and(|value| value != false)
-    {
-        return false;
-    }
-    let Some(fields) = value["fields"].as_object() else {
-        return false;
-    };
-    if fields.len() != 3 {
-        return false;
-    }
-    for (name, kind) in [("rule_id", "string"), ("ok", "boolean"), ("errors", "list")] {
-        let Some(field) = fields.get(name) else {
-            return false;
-        };
-        if field["type"] != kind
-            || field["required"] != true
-            || field.get("nullable").is_some_and(|value| value != false)
-        {
-            return false;
-        }
-    }
-    fields["errors"]["items"]["type"] == "string"
-        && fields["errors"]["items"]
-            .get("nullable")
-            .is_none_or(|value| value == false)
+    closed_required_fields(
+        value,
+        &[("rule_id", "string"), ("ok", "boolean"), ("errors", "list")],
+    ) && nonnullable_kind(&value["fields"]["errors"]["items"], "string")
 }
+
+fn aggregate_result_shape(value: &Value) -> bool {
+    closed_required_fields(value, &[("pass", "boolean"), ("errors", "list")])
+        && closed_required_fields(
+            &value["fields"]["errors"]["items"],
+            &[("rule_id", "string"), ("errors", "list")],
+        )
+        && nonnullable_kind(
+            &value["fields"]["errors"]["items"]["fields"]["errors"]["items"],
+            "string",
+        )
+}
+
+fn nonnullable_kind(value: &Value, kind: &str) -> bool {
+    value["type"] == kind && value.get("nullable").is_none_or(|value| value == false)
+}
+
+fn closed_required_fields(value: &Value, expected: &[(&str, &str)]) -> bool {
+    nonnullable_kind(value, "object")
+        && value["allow_extra_fields"] == false
+        && value["fields"].as_object().is_some_and(|fields| {
+            fields.len() == expected.len()
+                && expected.iter().all(|(name, kind)| {
+                    fields.get(*name).is_some_and(|field| {
+                        field["required"] == true && nonnullable_kind(field, kind)
+                    })
+                })
+        })
+}
+
+#[cfg(test)]
+#[path = "retained_validator_contract_tests.rs"]
+mod contract_tests;

@@ -4,6 +4,16 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — recursive validator output preparation accepted
+
+The existing retained coverage owner now checks complete nonnullable collector,
+aggregate diagnostic and receipt contracts. Four actual compiler/preparation
+regressions preserve all eight current and historical class profiles and reject
+thirteen invalid variants; production-feature all-target strict lint passes.
+See [the scoped receipt](validation/2026-11-30-validator-recursive-coverage.md).
+This is B1-03 preparation consistency, not full Q1, qualification or approval.
+All Bob plans remain open.
+
 ## 2026-11-30 — Catalogue store successors and complete administration accepted
 
 The duplicate Catalogue row/list/status and unbound write APIs are retired in

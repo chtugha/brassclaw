@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Recursive validator coverage contracts — 2026-11-30**: Check the complete
+  collector, aggregate diagnostic and receipt output contracts during retained
+  preparation. Reject nullable or incorrectly typed nested results before
+  execution while preserving canonical and historical well-typed definitions.
+  This strengthens structural preparation, not full-Q1 qualification or approval.
+
 - **Catalogue store and administrative readers — 2026-11-30**: Retire unused
   duplicate row/list/status and unbound Catalogue-write paths in favor of the
   existing complete Settings reader and original-bound authoring transaction.
