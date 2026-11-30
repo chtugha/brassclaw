@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Complete scoped Prefix sweep — 2026-11-30**: Read eligible component rows
+  from one consistent database snapshot, exclude private Validator rows and
+  remove the silent per-table cutoff. Preserve signed prompt identities, stable
+  UUID ordering, original content and existing trusted ticket/scope checks.
+  Invalid component identities fail explicitly; this does not activate a Prefix
+  or replace its separate model-specific generation and qualification.
+
 - **Public component delivery — 2026-11-30**: Exclude private Validator rows
   from the actual Runtime retrieval readers, including system-labelled rows.
   Preserve exact UUID/class pairs in batched lookup, reject invalid identities

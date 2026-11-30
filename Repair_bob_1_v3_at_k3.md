@@ -272,8 +272,9 @@ and reject unavailable matched Recipes before compatibility assembly. All 23
 native delivery cases and affected all-target strict lint pass. See
 [the receipt](docs/validation/2026-11-30-public-component-delivery.md) and
 [the ordered consumer subplan](docs/plans/subplan_step_b1_04_catalogue_consumers_of_bob1.md).
-Prefix sweep and Catalogue API cleanup remain its next slices; this is not Q1
-or approval and does not close B1-04.
+Its Prefix sweep now also passes complete ticket/scope and real snapshot-update
+cases plus strict lint; see [that receipt](docs/validation/2026-11-30-prefix-sweep-delivery.md).
+Catalogue API cleanup remains next; this is not Q1 or approval and does not close B1-04.
 
 **Class-23 structure block — 2026-11-29:** a reusable private PythonCode check
 now consumes genuine retained catalogue subjects, preserves both current group

@@ -53,7 +53,10 @@ UUID/class pairs and complete unbudgeted ordering, and refuses unavailable
 matched Recipes before compatibility assembly. All 23 native delivery cases
 and affected strict lint pass; see
 [the scoped receipt](docs/validation/2026-11-30-public-component-delivery.md).
-Do not duplicate this implementation in B2. Prefix/store audit, immutable
+Do not duplicate this implementation in B2. The same subplan's actual Prefix
+sweep now also passes native completeness/scope/snapshot and strict acceptance;
+see [the receipt](docs/validation/2026-11-30-prefix-sweep-delivery.md).
+Store audit, immutable
 approval selection, publication and retained-original cutovers remain open.
 
 - [x] **B2-01 — Record current producer-to-consumer paths.**

@@ -9,6 +9,7 @@ use brassclaw_host_runtime::{
     SweepValidatedComponentsBackend, SweepValidatedComponentsResult,
 };
 use brassclaw_pg::PgPool;
+use uuid::Uuid;
 
 use crate::{
     builtin_bootstrap::{AGENTS_MD_SEED, CLAUDE_MD_SEED},
@@ -149,6 +150,14 @@ pub(crate) struct PgSweepValidatedComponentsBackend {
     tickets: PgPrefixScopeTicketStore,
 }
 
+struct SweepComponent {
+    class_code: u16,
+    prompt_uid: i64,
+    id: Uuid,
+    name: String,
+    content: String,
+}
+
 impl PgSweepValidatedComponentsBackend {
     pub(crate) fn new(pool: Arc<PgPool>) -> Self {
         Self {
@@ -172,22 +181,35 @@ impl SweepValidatedComponentsBackend for PgSweepValidatedComponentsBackend {
             .await
             .map_err(backend_error)?;
         validate_runtime_scope(&scope, runtime_scope)?;
-        let client = self.pool.get().await.map_err(backend_error)?;
-        let mut parts: Vec<(u16, i64, String, String)> = Vec::new();
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(backend_error)?,
+        );
+        let tx = client
+            .build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await
+            .map_err(backend_error)?;
+        let mut parts = Vec::new();
 
         for &(table, class_code, content_expr, has_dynamic_class) in PREFIX_COMPONENT_TABLES {
-            let sql = if has_dynamic_class {
-                format!("SELECT class_code::int, prompt_uid, name, ({content_expr}) AS content
-                    FROM {table} WHERE validation_status='validated'
-                      AND tenant_id=$1 AND ((user_id=$2 AND agent_id=$3 AND project_id=$4) OR source='system')
-                    ORDER BY class_code, prompt_uid LIMIT 1000")
+            let selected_class = if has_dynamic_class {
+                "class_code::int".to_owned()
             } else {
-                format!("SELECT prompt_uid, name, ({content_expr}) AS content
-                    FROM {table} WHERE validation_status='validated'
-                      AND tenant_id=$1 AND ((user_id=$2 AND agent_id=$3 AND project_id=$4) OR source='system')
-                    ORDER BY prompt_uid LIMIT 1000")
+                class_code.to_string()
             };
-            let rows = client
+            // All interpolated values come from the static reviewed table list.
+            // Ticket values remain bound parameters; every table shares the
+            // same snapshot and public-delivery predicate.
+            let sql = format!(
+                "SELECT {selected_class} AS class_code, prompt_uid, id, name, ({content_expr}) AS content
+                 FROM {table} WHERE validation_status='validated'
+                   AND NOT ('05:validator'=ANY(consumer_tags))
+                   AND tenant_id=$1 AND ((user_id=$2 AND agent_id=$3 AND project_id=$4) OR source='system')
+                 ORDER BY class_code, prompt_uid, id"
+            );
+            let rows = tx
                 .query(
                     &sql,
                     &[
@@ -200,32 +222,34 @@ impl SweepValidatedComponentsBackend for PgSweepValidatedComponentsBackend {
                 .await
                 .map_err(backend_error)?;
             for row in rows {
-                let (code, uid, name, content) = if has_dynamic_class {
-                    (
-                        row.get::<_, i32>(0) as u16,
-                        row.get::<_, i64>(1),
-                        row.get::<_, String>(2),
-                        row.get::<_, String>(3),
-                    )
-                } else {
-                    (
-                        class_code,
-                        row.get::<_, i64>(0),
-                        row.get::<_, String>(1),
-                        row.get::<_, String>(2),
-                    )
-                };
-                if uid >= 0 {
-                    parts.push((code, uid, name, content));
+                let class_code = u16::try_from(row.get::<_, i32>(0))
+                    .map_err(|_| backend_error("prefix component class is invalid"))?;
+                let id: Uuid = row.get(2);
+                if id.is_nil() {
+                    return Err(backend_error("prefix component identity is invalid"));
                 }
+                parts.push(SweepComponent {
+                    class_code,
+                    prompt_uid: row.get(1),
+                    id,
+                    name: row.get(3),
+                    content: row.get(4),
+                });
             }
         }
-        parts.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        tx.commit().await.map_err(backend_error)?;
+        client.recycle_after_commit();
+        drop(client);
+        parts.sort_by_key(|part| (part.class_code, part.prompt_uid, part.id));
         let mut bundle = String::new();
-        for (code, uid, name, content) in &parts {
+        for part in &parts {
             bundle.push_str(&format!(
-                "\n\n## {code}:{uid}  {}  \"{name}\"\n\n{content}",
-                class_label(*code)
+                "\n\n## {}:{}  {}  \"{}\"\n\n{}",
+                part.class_code,
+                part.prompt_uid,
+                class_label(part.class_code),
+                part.name,
+                part.content
             ));
         }
         append_markdown_section(
@@ -387,3 +411,7 @@ fn append_markdown_section(output: &mut String, title: &str, source: &str, marke
 fn backend_error(error: impl std::fmt::Display) -> PrefixBundleCapabilityError {
     PrefixBundleCapabilityError::Backend(error.to_string())
 }
+
+#[cfg(test)]
+#[path = "prefix_bundle_delivery_tests.rs"]
+mod delivery_tests;

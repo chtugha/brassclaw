@@ -4,6 +4,17 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — actual ticket-bound Prefix sweep accepted
+
+The existing factory-wired sweep now reads complete eligible public rows from
+one guarded read-only snapshot, with deterministic UUID ordering and explicit
+identity failures. Both real PG cases pass, including a genuine interleaved
+update behind a table lock, plus affected strict lint. See
+[the receipt](validation/2026-11-30-prefix-sweep-delivery.md).
+Stored finished Prefixes, model-specific design/generation, qualification and
+serving are separate unchanged owners. Catalogue API cleanup and full B1/Q1/
+approval remain open; this is not completion of the Bob plans.
+
 ## 2026-11-30 — actual public retrieval accepted
 
 Runtime's Engine retrieval now excludes private Validator rows, preserves paired
@@ -11,8 +22,8 @@ UUID/class identities, rejects corrupt identities and orders complete unbudgeted
 delivery deterministically. Unavailable matched Recipes remain errors before
 compatibility assembly. All 23 real native retrieval cases and affected strict
 lint pass; see [the receipt](validation/2026-11-30-public-component-delivery.md).
-Administrative/private original readers retain their own purpose. Prefix sweep
-and Catalogue API cleanup remain the next ordered consumer slices; full Q1,
+Administrative/private original readers retain their own purpose. The later
+Prefix entry supplies its acceptance; Catalogue API cleanup remains next. Full Q1,
 approval and the Bob plans remain open.
 
 ## 2026-11-30 — Catalogue original private Work accepted

@@ -1,7 +1,9 @@
 # B1-04 / B2 retained-reader contribution — real delivery consumers
 
-Status: reader steps 1–4 accepted, 2026-11-30; prefix/store steps 5–6 remain open.
+Status: reader steps 1–4 and prefix step 5 accepted, 2026-11-30; store step 6 remains open.
 See [the real native/strict receipt](../validation/2026-11-30-public-component-delivery.md).
+The actual ticket/snapshot Prefix cases and strict lint also pass; see
+[the Prefix receipt](../validation/2026-11-30-prefix-sweep-delivery.md).
 Continue after
 the accepted Catalogue structural/private-Work subplan. This extends the existing
 Engine retrieval, prefix backend and original authoring owners; no new catalogue,
@@ -18,8 +20,9 @@ approval service, VM, matcher or workflow loop.
   each UUID/class pair even in shared tables. Name lookup retains its class
   check. All these readers reuse a fallible UUID decoder without a nil fallback.
 - `factory.rs` wires `PgSweepValidatedComponentsBackend`; its static table sweep
-  omits the same exclusion and silently limits every table to 1,000 rows. This
-  is a real producer, unlike the separately accepted Catalogue store list slice.
+  now reads all eligible public rows under one guarded read-only snapshot, with
+  UUID tie-breaking and no silent cutoff. This is an accepted real producer,
+  unlike the separately accepted Catalogue store list slice alone.
 - The existing Settings listing/detail owner intentionally serves administrative
   pending/private inspection with tenant authorization; preserve that contract.
   Original subject/revision/snapshot readers serve private review and retained
@@ -61,11 +64,18 @@ approval service, VM, matcher or workflow loop.
    APIs. Fixtures' status labels test retrieval only and grant no approval.
    Run affected-feature strict lint; reuse unchanged Monty/approval evidence.
 5. Then repair the existing prefix sweep: no per-table silent cutoff, the same
-   public-delivery exclusion and deterministic UUID tie-breaking. Keep legitimate
+   public-delivery exclusion and deterministic UUID tie-breaking. Read the full
+   sweep in one read-only RepeatableRead transaction through the existing guarded
+   connection owner, releasing it only after an acknowledged commit. Preserve
+   stored signed prompt UIDs instead of silently discarding negative values;
+   reject corrupt UUID/class identities explicitly, without inventing caps.
+   Keep legitimate
    full-original/model-context bounds and exact ticket/scope validation; do not
    replace truncation with an invented cap or change accepted prefix/design bytes.
    Test its real scoped-ticket/backend path with enough rows, private and foreign
-   rows, complete content and authorization failures. Preserve separately owned
+   rows, complete content and authorization failures. Prove snapshot consistency
+   with a real database lock/interleaved update, not an in-memory simulation.
+   Preserve separately owned
    semantic generation/target formatting and immutable historical generations.
 6. Complete the Catalogue store consumer/dead-code audit against the actual
    current Settings/detail, retrieval, bootstrap, original-authoring and approval

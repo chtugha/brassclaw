@@ -2,6 +2,15 @@
 
 # Prefix v3 upgrade: compiler, source catalogue and WebUI
 
+> **Bounded delivery repair — 2026-11-30:** B1's existing-owner
+> [consumer subplan](subplan_step_b1_04_catalogue_consumers_of_bob1.md) now repairs
+> the factory-wired legacy component sweep: complete public rows, no private
+> Validator leakage, stable UUID ordering and one guarded read-only snapshot.
+> Actual ticket/scope and interleaved-update PG cases plus strict lint pass; see
+> [the receipt](../validation/2026-11-30-prefix-sweep-delivery.md). Reuse that
+> implementation rather than adding another sweep here. This does not establish
+> model-design/generation/serving acceptance or alter stored finished Prefixes.
+
 > **Installation contract — 2026-11-15:** package qualification runs during
 > development/release before provisioning. Installation, restart and upgrade
 > inherit validation of exact canonical shipped definitions and check technical
