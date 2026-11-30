@@ -276,8 +276,12 @@ Seven real native cases, including lost ACK/rollback/blocked readback, private
 Q1/Catalogue/Source and existing behavior/handoff callers, plus affected all-target
 strict lint pass. See [the scoped receipt](docs/validation/2026-11-30-workflow-record-custody.md)
 and [the persistence subplan](docs/plans/subplan_step10_of_bob1.md).
-Its captured-capacity/SQL/reader cutover and the legacy Q1 writer's unbounded
-branch remain open. This supporting metadata is not full Q1 or approval.
+The workflow captured-policy/SQL/readback cutover now also passes real above-old-
+limit, settings-change, malformed carrier and actual V218 upgrade cases plus
+strict lint; see [the capacity receipt](docs/validation/2026-11-30-workflow-captured-capacity.md).
+The component-Q1 storage/reader cutover, legacy unbounded branch and final shared
+boundary matrix remain open in that subplan. Neither slice establishes full Q1
+or approval.
 
 **Class-23 reader prerequisite — 2026-11-29:** the existing Catalogue store now
 returns complete scoped lists, with stable UUID tie-breaking and the documented

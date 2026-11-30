@@ -3,7 +3,8 @@
 Status: step 1 accepted with seven real native cases and affected three-package
 all-target strict lint, 2026-11-30. See
 [the scoped receipt](../validation/2026-11-30-workflow-record-custody.md).
-Step 2's captured-policy/SQL/reader cutover remains open. This subplan and the
+Step 2a's captured workflow storage/readback is accepted; step 2b's component-Q1
+storage/readers and the final shared boundary matrix remain open. This subplan and the
 parent Bob plans are not complete.
 This repairs the existing structural/Source observation writers. It creates no
 approval, full-Q1 check set, private phase, queue or execution service.
@@ -52,6 +53,27 @@ approval, full-Q1 check set, private phase, queue or execution service.
    parser, database, task or receipt establishes acceptance.
 
 ## 2. Connect captured evidence capacity and every reader
+
+**2a implementation accepted — 2026-11-30:** V219, the actual captured structural
+producer, complete escaped-JSON/wire preflight, carrier-first readback and the
+separate bounded historical provisioning reader pass eight native cases and
+three-package all-target strict lint. Real facts exceed the previous eight-MiB
+limit, survive a later smaller live setting, reject incomplete/corrupt/smaller
+carriers, recover lost ACKs and preserve a row actually written on V218. See
+[the exact receipt](../validation/2026-11-30-workflow-captured-capacity.md).
+Do not infer complete component-Q1 support. The final shared acceptance must
+still exercise exact whole-record one-byte boundaries and escaped output for
+both new writers; include those cases in 2b's connected build instead of claiming
+they ran here or rebuilding the unchanged broad regression set just for them.
+
+
+Implement two connected storage boundaries in sequence. **2a** is the actual
+supporting workflow record: V106 table, its structural producer and exact
+readback. New production structural records must use the real input capture;
+legacy contained fixtures/behavior keep their old format and limits. **2b** is
+the authored Q1 observation table/writer/verdict and its supported consumers.
+Do not claim 2b from 2a. Each boundary needs its own real old/new and above-limit
+acceptance; neither one enables full Q1 or opens authored approval.
 
 1. Inventory the exact V102/V106 constraints, V200–V218 writers/readers and
    current migration head before allocating a successor. Preserve immutable old

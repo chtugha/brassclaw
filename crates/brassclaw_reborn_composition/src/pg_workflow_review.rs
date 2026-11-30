@@ -13,15 +13,20 @@ use brassclaw_engine::executor::{
 };
 use brassclaw_monty_host::process::PortAnswer;
 use brassclaw_pg::PgPool;
-use brassclaw_skills::{component_revision::REVISION_LIMITS, value_contract::validate_data_bounds};
+use brassclaw_skills::value_contract::validate_data_bounds;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio_postgres::IsolationLevel;
+use tokio_postgres::{IsolationLevel, types::Type};
 use uuid::Uuid;
 
 use super::pg_retained_q1::{
     ExpectedStepResult, RetainedReviewPersistenceError, StructuralReviewFailure,
 };
+use crate::installed_monty_catalogue::PreparationCapture;
+
+const REVIEW_INSERT: &str = "INSERT INTO reborn_workflow_review_evidence
+    (evidence_id,recipe_id,recipe_version,selection_bytes,selection_checksum,evidence_kind,evidence_bytes,checksum,preparation_bytes,preparation_checksum)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (evidence_id) DO NOTHING";
 
 /// Expectations are authoring data. Only comparisons with executor-owned
 /// observations determine the persisted result, including negative cases.
@@ -50,11 +55,44 @@ pub(crate) struct WorkflowReview {
     kind: &'static str,
     bytes: String,
     checksum: String,
+    preparation: Option<PreparationCapture>,
 }
 impl WorkflowReview {
+    /// Historical contained fixtures keep their original bounded profile.
+    #[cfg(test)]
     pub(crate) fn structural(
         inspected: Arc<InspectedRetainedProgram>,
     ) -> Result<Self, StructuralReviewFailure> {
+        Self::structural_record(inspected, None)
+    }
+    pub(crate) fn structural_captured(
+        inspected: Arc<InspectedRetainedProgram>,
+        preparation: PreparationCapture,
+    ) -> Result<Self, StructuralReviewFailure> {
+        let original = preparation.limits();
+        let actual = inspected.preparation_limits();
+        if actual.bounds != original.bounds
+            || actual.process.hard_memory_bytes != original.process.hard_memory_bytes
+            || actual.process.max_frame_bytes != original.process.max_frame_bytes
+            || actual.process.response_timeout != original.process.response_timeout
+            || actual.max_native_artifact_bytes != original.max_native_artifact_bytes
+        {
+            return Err(StructuralReviewFailure::Integrity);
+        }
+        preparation.original().require_canonical().map_err(|_| {
+            StructuralReviewFailure::Preparation("workflow original preparation is not canonical")
+        })?;
+        Self::structural_record(inspected, Some(preparation))
+    }
+    fn structural_record(
+        inspected: Arc<InspectedRetainedProgram>,
+        preparation: Option<PreparationCapture>,
+    ) -> Result<Self, StructuralReviewFailure> {
+        #[derive(serde::Serialize)]
+        struct SourceFacts<'a> {
+            python_code_uuid: Uuid,
+            observations: &'a brassclaw_monty_host::source_structure::SourceStructure,
+        }
         let mut sources = BTreeMap::new();
         let program = inspected.program();
         if program.program().steplist.is_empty() {
@@ -75,18 +113,30 @@ impl WorkflowReview {
                 .ok_or(StructuralReviewFailure::Integrity)?;
             sources.insert(
                 step.step_id.clone(),
-                json!({"python_code_uuid":reference.uuid,"observations":source.observations()}),
+                SourceFacts {
+                    python_code_uuid: reference.uuid,
+                    observations: source.observations(),
+                },
             );
         }
-        Self::record(
-            inspected,
-            "q1",
-            true,
-            json!({
-                "scope":"selected-variant-structure", "semantic_approval":false,
-                "task_completion":false, "sources":sources,
-            }),
+        // Repeated static steps may share one inspected source. Bound the
+        // complete borrowed inventory before JSON duplicates those facts.
+        let limits = brassclaw_skills::component_revision::revision_limits(
+            preparation.as_ref().map(PreparationCapture::original),
         )
+        .map_err(|_| {
+            StructuralReviewFailure::Preparation("workflow original value profile unsupported")
+        })?;
+        brassclaw_common::json::count_json_bytes(
+            &sources,
+            Some(u64::try_from(limits.max_bytes).map_err(|_| StructuralReviewFailure::Integrity)?),
+        )
+        .map_err(|_| {
+            StructuralReviewFailure::Preparation("workflow source inventory exceeds capacity")
+        })?;
+        let report = json!({"scope":"selected-variant-structure", "semantic_approval":false,
+            "task_completion":false, "sources":sources});
+        Self::record(inspected, "q1", true, report, preparation)
     }
 
     #[allow(dead_code)] // behavior path — wired by Step 9
@@ -218,6 +268,7 @@ impl WorkflowReview {
                 "scope":"selected-variant-step-execution", "semantic_approval":false,
                 "task_completion":false, "execution_order":order, "observations":observations,
             }),
+            None,
         )
     }
 
@@ -225,7 +276,8 @@ impl WorkflowReview {
         inspected: Arc<InspectedRetainedProgram>,
         kind: &'static str,
         succeeded: bool,
-        report: Value,
+        mut report: Value,
+        preparation: Option<PreparationCapture>,
     ) -> Result<Self, StructuralReviewFailure> {
         if inspected
             .program()
@@ -251,13 +303,37 @@ impl WorkflowReview {
             })?;
         let selection = selected.exact_bytes().to_owned();
         let selection_checksum = hex(selected.checksum());
+        if let Some(original) = &preparation {
+            report["record_profile"] = json!("captured-structure/1");
+            report["preparation_checksum"] = json!(original.checksum());
+        }
+        let limits = brassclaw_skills::component_revision::revision_limits(
+            preparation.as_ref().map(PreparationCapture::original),
+        )
+        .map_err(|_| {
+            StructuralReviewFailure::Preparation("workflow original value profile unsupported")
+        })?;
+        validate_data_bounds(&report, limits).map_err(|_| {
+            StructuralReviewFailure::Preparation("workflow report exceeds capacity")
+        })?;
+        brassclaw_common::json::count_json_bytes(
+            &report,
+            Some(u64::try_from(limits.max_bytes).map_err(|_| StructuralReviewFailure::Integrity)?),
+        )
+        .map_err(|_| {
+            StructuralReviewFailure::Preparation("serialized workflow report exceeds capacity")
+        })?;
         let id = if kind == "q1" {
             // These facts certify the exact selected variant's structure, not
             // a task/candidate execution. Reconstructing the same inspection
             // after an uncertain acknowledgement must recover identical bytes.
             let namespace = Uuid::new_v5(
                 &Uuid::NAMESPACE_OID,
-                b"brassclaw/workflow-selected-variant-structure/1",
+                if preparation.is_some() {
+                    b"brassclaw/workflow-selected-variant-structure-captured/1"
+                } else {
+                    b"brassclaw/workflow-selected-variant-structure/1"
+                },
             );
             Uuid::new_v5(
                 &namespace,
@@ -274,13 +350,28 @@ impl WorkflowReview {
         let evidence = json!({"format":"workflow-review-evidence/1", "evidence_id":id,
             "kind":kind,"validation_mode":"authored", "selection_checksum":selection_checksum,
             "succeeded":succeeded,"report":report});
-        validate_data_bounds(&evidence, REVISION_LIMITS).map_err(|_| {
+        validate_data_bounds(&evidence, limits).map_err(|_| {
             StructuralReviewFailure::Preparation("workflow evidence exceeds capacity")
         })?;
+        let expected_bytes = brassclaw_common::json::count_json_bytes(
+            &evidence,
+            Some(u64::try_from(limits.max_bytes).map_err(|_| StructuralReviewFailure::Integrity)?),
+        )
+        .map_err(|_| {
+            StructuralReviewFailure::Preparation("serialized workflow evidence exceeds capacity")
+        })?;
+        let expected_bytes =
+            usize::try_from(expected_bytes).map_err(|_| StructuralReviewFailure::Integrity)?;
+        storage_capacity(
+            selection.len(),
+            expected_bytes,
+            kind.len(),
+            preparation.as_ref(),
+        )?;
         let bytes = evidence.to_string();
-        if bytes.len() > REVISION_LIMITS.max_bytes {
+        if bytes.len() != expected_bytes {
             return Err(StructuralReviewFailure::Preparation(
-                "serialized workflow evidence exceeds capacity",
+                "workflow evidence serialization differs from counted bytes",
             ));
         }
         let checksum = digest(&bytes);
@@ -292,6 +383,7 @@ impl WorkflowReview {
             kind,
             bytes,
             checksum,
+            preparation,
         })
     }
     #[allow(dead_code)] // used by behavior path and evidence accessor
@@ -380,11 +472,29 @@ async fn write(pool: &PgPool, review: &WorkflowReview) -> Result<(), StructuralR
     }
     let recipe = instruction.recipe();
     let version = i64::try_from(recipe.version).map_err(|_| StructuralReviewFailure::Integrity)?;
-    tx.execute("INSERT INTO reborn_workflow_review_evidence
-        (evidence_id,recipe_id,recipe_version,selection_bytes,selection_checksum,evidence_kind,evidence_bytes,checksum)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (evidence_id) DO NOTHING",
-        &[&review.id,&recipe.uuid,&version,&review.selection,&review.selection_checksum,&review.kind,&review.bytes,&review.checksum])
-        .await.map_err(StructuralReviewFailure::Database)?;
+    let preparation_bytes = review.preparation.as_ref().map(PreparationCapture::bytes);
+    let preparation_checksum = review
+        .preparation
+        .as_ref()
+        .map(PreparationCapture::checksum);
+    // Explicit types use the existing unnamed-protocol capacity calculation.
+    tx.execute_typed(
+        REVIEW_INSERT,
+        &[
+            (&review.id, Type::UUID),
+            (&recipe.uuid, Type::UUID),
+            (&version, Type::INT8),
+            (&review.selection, Type::TEXT),
+            (&review.selection_checksum, Type::TEXT),
+            (&review.kind, Type::TEXT),
+            (&review.bytes, Type::TEXT),
+            (&review.checksum, Type::TEXT),
+            (&preparation_bytes, Type::TEXT),
+            (&preparation_checksum, Type::TEXT),
+        ],
+    )
+    .await
+    .map_err(StructuralReviewFailure::Database)?;
     if !require_original(&tx, review).await? {
         return Err(StructuralReviewFailure::Integrity);
     }
@@ -418,21 +528,95 @@ async fn require_original(
     tx: &tokio_postgres::Transaction<'_>,
     review: &WorkflowReview,
 ) -> Result<bool, StructuralReviewFailure> {
-    let Some(existing) = tx.query_opt("SELECT recipe_id,recipe_version,selection_bytes,selection_checksum,evidence_kind,evidence_bytes,checksum FROM reborn_workflow_review_evidence WHERE evidence_id=$1", &[&review.id])
+    // Authenticate the small original carrier and exact lengths first. The
+    // second query cannot copy an unrelated large record into host memory.
+    let carrier = i32::try_from(
+        brassclaw_host_api::task_preparation::RetainedPreparation::maximum_canonical_bytes()
+            .map_err(|_| StructuralReviewFailure::Integrity)?,
+    )
+    .map_err(|_| StructuralReviewFailure::Integrity)?;
+    let Some(existing) = tx.query_typed_opt("SELECT recipe_id,recipe_version,octet_length(selection_bytes),selection_checksum,evidence_kind,octet_length(evidence_bytes),checksum,
+        CASE WHEN octet_length(preparation_bytes)<=$2 THEN preparation_bytes END,
+        CASE WHEN octet_length(preparation_checksum)=64 THEN preparation_checksum END,
+        preparation_bytes IS NULL AND preparation_checksum IS NULL
+        FROM reborn_workflow_review_evidence WHERE evidence_id=$1", &[(&review.id,Type::UUID),(&carrier,Type::INT4)])
         .await.map_err(StructuralReviewFailure::Database)? else { return Ok(false); };
     let recipe = review.inspected.program().inputs().instruction().recipe();
     let version = i64::try_from(recipe.version).map_err(|_| StructuralReviewFailure::Integrity)?;
+    let selection_bytes =
+        i32::try_from(review.selection.len()).map_err(|_| StructuralReviewFailure::Integrity)?;
+    let evidence_bytes =
+        i32::try_from(review.bytes.len()).map_err(|_| StructuralReviewFailure::Integrity)?;
+    let original_bytes = review.preparation.as_ref().map(PreparationCapture::bytes);
+    let original_checksum = review
+        .preparation
+        .as_ref()
+        .map(PreparationCapture::checksum);
     if existing.get::<_, Uuid>(0) != recipe.uuid
         || existing.get::<_, i64>(1) != version
-        || existing.get::<_, &str>(2) != review.selection
+        || existing.get::<_, i32>(2) != selection_bytes
         || existing.get::<_, &str>(3) != review.selection_checksum
         || existing.get::<_, &str>(4) != review.kind
-        || existing.get::<_, &str>(5) != review.bytes
+        || existing.get::<_, i32>(5) != evidence_bytes
         || existing.get::<_, &str>(6) != review.checksum
+        || existing.get::<_, Option<&str>>(7) != original_bytes
+        || existing.get::<_, Option<&str>>(8) != original_checksum
+        || existing.get::<_, bool>(9) != review.preparation.is_none()
     {
         return Err(StructuralReviewFailure::Integrity);
     }
+    let bytes = tx.query_typed_opt("SELECT selection_bytes,evidence_bytes FROM reborn_workflow_review_evidence
+        WHERE evidence_id=$1 AND octet_length(selection_bytes)=$2 AND octet_length(evidence_bytes)=$3",
+        &[(&review.id,Type::UUID),(&selection_bytes,Type::INT4),(&evidence_bytes,Type::INT4)])
+        .await.map_err(StructuralReviewFailure::Database)?.ok_or(StructuralReviewFailure::Integrity)?;
+    if bytes.get::<_, &str>(0) != review.selection || bytes.get::<_, &str>(1) != review.bytes {
+        return Err(StructuralReviewFailure::Integrity);
+    }
     Ok(true)
+}
+
+fn storage_capacity(
+    selection: usize,
+    evidence: usize,
+    kind: usize,
+    preparation: Option<&PreparationCapture>,
+) -> Result<(), StructuralReviewFailure> {
+    let carrier = preparation.map_or(0, |original| original.bytes().len());
+    let digest = preparation.map_or(0, |original| original.checksum().len());
+    let request = brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(
+        REVIEW_INSERT.len(),
+        &[
+            16, 16, 8, selection, 64, kind, evidence, 64, carrier, digest,
+        ],
+    )
+    .ok_or(StructuralReviewFailure::Preparation(
+        "workflow evidence PostgreSQL request unrepresentable",
+    ))?;
+    let response = brassclaw_pg::wire_capacity::binary_data_row_bytes(&[
+        Some(16),
+        Some(8),
+        Some(selection),
+        Some(64),
+        Some(kind),
+        Some(evidence),
+        Some(64),
+        preparation.map(|original| original.bytes().len()),
+        preparation.map(|original| original.checksum().len()),
+    ])
+    .ok_or(StructuralReviewFailure::Preparation(
+        "workflow evidence PostgreSQL response unrepresentable",
+    ))?;
+    if let Some(original) = preparation
+        && (u64::try_from(request).map_err(|_| StructuralReviewFailure::Integrity)?
+            > original.policy().max_ipc_frame_bytes
+            || u64::try_from(response).map_err(|_| StructuralReviewFailure::Integrity)?
+                > original.policy().max_ipc_frame_bytes)
+    {
+        return Err(StructuralReviewFailure::Preparation(
+            "workflow evidence exceeds original frame capacity",
+        ));
+    }
+    Ok(())
 }
 async fn within_deadline<T>(
     deadline: std::time::Duration,

@@ -4,6 +4,19 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — workflow original capacity accepted, component-Q1 still open
+
+The actual structural producer retains its acknowledged Preparation. V219 admits
+larger workflow inspection metadata only under that original; bounded carrier/
+length authentication precedes exact readback. Provisioning retains its distinct
+historical profile. Eight actual native cases and affected all-target strict lint
+pass, including above-eight-MiB facts after a settings change, malformed policy,
+lost ACK and a genuine V218 row preserved through upgrade. See
+[the scoped receipt](validation/2026-11-30-workflow-captured-capacity.md) and
+[the remaining persistence steps](plans/subplan_step10_of_bob1.md).
+Component-Q1 capacity/deadlines/readers, the final shared one-byte/escaping matrix,
+full class Q1, phase work, behavior/Q2 and authored approval remain open.
+
 ## 2026-11-30 — supporting workflow-record custody accepted
 
 The actual validator source now supplies the acknowledged resource-store policy

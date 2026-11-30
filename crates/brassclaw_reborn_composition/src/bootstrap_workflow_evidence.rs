@@ -73,6 +73,24 @@ pub(super) async fn read_workflow(
 ) -> Result<Option<String>, RebornBuildError> {
     require_coherent(tx).await?;
     let fields = workflow_fields(inspected)?;
+    // This provisioning owner still consumes only its historical system_seed
+    // profile. Authenticate that profile and bounded lengths before fetching
+    // bytes; captured authored inspection is not provisioning evidence.
+    let Some(header) = tx.query_opt("SELECT octet_length(selection_bytes),octet_length(evidence_bytes),preparation_bytes IS NULL AND preparation_checksum IS NULL
+        FROM reborn_workflow_review_evidence WHERE evidence_id=$1", &[&id]).await.map_err(invalid)? else { return Ok(None); };
+    let legacy = brassclaw_skills::component_revision::REVISION_LIMITS.max_bytes;
+    let selection_bytes = usize::try_from(header.get::<_, i32>(0)).map_err(invalid)?;
+    let evidence_bytes = usize::try_from(header.get::<_, i32>(1)).map_err(invalid)?;
+    if !header.get::<_, bool>(2)
+        || selection_bytes == 0
+        || evidence_bytes == 0
+        || selection_bytes > legacy
+        || evidence_bytes > legacy
+    {
+        return Err(invalid(
+            "bootstrap workflow evidence profile or capacity differs",
+        ));
+    }
     let Some(row)=tx.query_opt("SELECT recipe_id,recipe_version,selection_bytes,selection_checksum,evidence_kind,evidence_bytes,checksum FROM reborn_workflow_review_evidence WHERE evidence_id=$1",&[&id]).await.map_err(invalid)? else {return Ok(None);};
     let bytes: String = row.get(5);
     if row.get::<_, Uuid>(0) != fields.recipe

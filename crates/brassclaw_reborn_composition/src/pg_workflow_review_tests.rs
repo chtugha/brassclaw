@@ -13,10 +13,13 @@ use brassclaw_skills::revision_store::{PgComponentRevisionStore, SnapshotReadLim
 use secrecy::ExposeSecret;
 use std::time::Duration;
 
+#[path = "pg_workflow_review_capacity_tests.rs"]
+mod capacity;
+
 async fn inspected_validator(
     runtime: &crate::RebornRuntime,
     class: i16,
-) -> Arc<InspectedRetainedProgram> {
+) -> (Arc<InspectedRetainedProgram>, PreparationCapture) {
     let catalogue = &runtime.installed_catalogue;
     let preparation = catalogue.capture_task_preparation().await.unwrap();
     let drafts = crate::builtin_bootstrap::validator_recipe_drafts_for_class(class).unwrap();
@@ -57,14 +60,17 @@ async fn inspected_validator(
     )
     .await
     .unwrap();
-    Arc::new(
-        InspectedRetainedProgram::inspect_with_limits(
-            RetainedProgram::Tools(Arc::new(program)),
-            &worker.path(),
-            preparation.limits(),
-        )
-        .await
-        .unwrap(),
+    (
+        Arc::new(
+            InspectedRetainedProgram::inspect_with_limits(
+                RetainedProgram::Tools(Arc::new(program)),
+                &worker.path(),
+                preparation.limits(),
+            )
+            .await
+            .unwrap(),
+        ),
+        preparation,
     )
 }
 
@@ -83,9 +89,12 @@ async fn native_workflow_observation_recovers_commit_ack_and_bounds_locked_readb
     .await
     .unwrap();
     crate::runtime::test_pg::stop_worker_for_state_fixture(&runtime).await;
-    let inspected = inspected_validator(&runtime, 22).await;
-    let first = Arc::new(WorkflowReview::structural(inspected.clone()).unwrap());
-    let reconstructed = Arc::new(WorkflowReview::structural(inspected).unwrap());
+    let (inspected, preparation) = inspected_validator(&runtime, 22).await;
+    let first = Arc::new(
+        WorkflowReview::structural_captured(inspected.clone(), preparation.clone()).unwrap(),
+    );
+    let reconstructed =
+        Arc::new(WorkflowReview::structural_captured(inspected, preparation).unwrap());
     assert_eq!(first.id, reconstructed.id);
     assert_eq!(first.bytes, reconstructed.bytes);
     assert_eq!(first.checksum, reconstructed.checksum);
@@ -144,8 +153,9 @@ async fn native_workflow_observation_recovers_commit_ack_and_bounds_locked_readb
 
     // A different real canonical graph supplies a distinct original. The actual
     // trigger aborts its INSERT; a nontransactional sequence proves it fired.
+    let (other_inspected, other_preparation) = inspected_validator(&runtime, 21).await;
     let other =
-        Arc::new(WorkflowReview::structural(inspected_validator(&runtime, 21).await).unwrap());
+        Arc::new(WorkflowReview::structural_captured(other_inspected, other_preparation).unwrap());
     assert_ne!(other.id, first.id);
     let mut direct = rig.pool.get().await.unwrap();
     direct.batch_execute(&format!("CREATE SEQUENCE workflow_observation_fault_calls;

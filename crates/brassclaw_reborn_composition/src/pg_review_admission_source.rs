@@ -239,21 +239,24 @@ impl InternalRecipeSource for ReviewAdmissionSource {
         // derives its report from the sealed inspected programme — no receipt values
         // are needed for this record. Placed after observe_subject so no structural
         // evidence is written unless the fingerprint and observations are consistent.
-        let structural_review = WorkflowReview::structural(Arc::clone(&self.prepared.inspected))
-            .map_err(|e| match e {
-                StructuralReviewFailure::Preparation(reason) => {
-                    tracing::warn!(reason, "validator structural review preparation failed");
-                    failure("validator_receipt_structural_review_failed")
-                }
-                StructuralReviewFailure::Integrity | StructuralReviewFailure::Observation => {
-                    failure("validator_receipt_structural_review_integrity")
-                }
-                StructuralReviewFailure::Connection(_)
-                | StructuralReviewFailure::Database(_)
-                | StructuralReviewFailure::Unresolved => {
-                    failure("validator_receipt_structural_review_failed")
-                }
-            })?;
+        let structural_review = WorkflowReview::structural_captured(
+            Arc::clone(&self.prepared.inspected),
+            self.input_capture().preparation().clone(),
+        )
+        .map_err(|e| match e {
+            StructuralReviewFailure::Preparation(reason) => {
+                tracing::warn!(reason, "validator structural review preparation failed");
+                failure("validator_receipt_structural_review_failed")
+            }
+            StructuralReviewFailure::Integrity | StructuralReviewFailure::Observation => {
+                failure("validator_receipt_structural_review_integrity")
+            }
+            StructuralReviewFailure::Connection(_)
+            | StructuralReviewFailure::Database(_)
+            | StructuralReviewFailure::Unresolved => {
+                failure("validator_receipt_structural_review_failed")
+            }
+        })?;
         persist_workflow_review(
             &self.pool,
             Arc::new(structural_review),

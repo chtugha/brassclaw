@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Captured workflow inspection capacity — 2026-11-30**: Retain the actual
+  acknowledged preparation with new structural inspection records. Bound complete
+  serialized evidence and PostgreSQL exchanges against that original, including
+  after settings change. Preserve historical records and provisioning profiles;
+  inspect carrier and lengths before fetching large metadata. Component-Q1
+  capacity, complete class Q1 and authored approval remain separate work.
+
 - **Workflow inspection-record custody — 2026-11-30**: Give identical structural
   inspection facts a stable, domain-bound record identity while preserving
   separate behavioral execution identities. Carry the acknowledged store
