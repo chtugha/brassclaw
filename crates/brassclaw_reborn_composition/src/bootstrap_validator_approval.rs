@@ -60,6 +60,7 @@ mod shipped_policy;
 pub(crate) use shipped_policy::OriginalPolicy as OriginalShippedR1Policy;
 #[path = "bootstrap_shipped_r1.rs"]
 mod shipped;
+pub(crate) use pure::qualify_catalogue as qualify_catalogue_checkers;
 pub(crate) use pure::{
     CheckedFunctionCheckerClosure, qualify_function as qualify_function_checkers,
 };
@@ -1228,24 +1229,52 @@ async fn qualify_specs_traced(
         if let Some(selected) = &mut profile {
             note("capture_profile_prerequisites");
             let mut next = (**selected).clone();
-            let mut client = io::acquire(&pool).await?;
-            let tx = client
-                .build_transaction()
-                .isolation_level(IsolationLevel::RepeatableRead)
-                .read_only(true)
-                .start()
-                .await
-                .map_err(invalid)?;
+            let mut client = io::bounded_for(
+                storage.as_ref(),
+                "checker_prerequisites_acquire",
+                candidate.uuid(),
+                io::acquire(&pool),
+            )
+            .await?;
+            let tx = io::bounded_for(
+                storage.as_ref(),
+                "checker_prerequisites_begin",
+                candidate.uuid(),
+                async {
+                    client
+                        .build_transaction()
+                        .isolation_level(IsolationLevel::RepeatableRead)
+                        .read_only(true)
+                        .start()
+                        .await
+                        .map_err(invalid)
+                },
+            )
+            .await?;
             for previous in &contexts {
                 let prerequisite = previous
                     .profile
                     .as_ref()
                     .ok_or_else(|| invalid("pure prerequisite scope missing"))?;
                 if next.requires_subject(prerequisite.subject_id()) {
-                    next.prerequisites.push(previous.verify_final(&tx).await?);
+                    next.prerequisites.push(
+                        io::bounded_for(
+                            storage.as_ref(),
+                            "checker_prerequisite_original",
+                            previous.claim.root.uuid,
+                            previous.verify_final(&tx),
+                        )
+                        .await?,
+                    );
                 }
             }
-            tx.commit().await.map_err(invalid)?;
+            io::bounded_for(
+                storage.as_ref(),
+                "checker_prerequisites_commit",
+                candidate.uuid(),
+                async { tx.commit().await.map_err(invalid) },
+            )
+            .await?;
             client.recycle_after_commit();
             *selected = Arc::new(next);
         }

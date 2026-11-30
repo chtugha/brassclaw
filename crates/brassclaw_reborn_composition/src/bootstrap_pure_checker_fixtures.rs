@@ -13,16 +13,16 @@ pub(super) fn rule_contract() -> Value {
         "ok":{"type":"boolean","required":true,"checks":[]},
         "errors":{"type":"list","required":true,"checks":[],"items":{"type":"string","checks":[]}}}})
 }
-fn rule(name: &str, errors: &[&str]) -> Value {
+pub(super) fn rule(name: &str, errors: &[&str]) -> Value {
     json!({"rule_id":name,"ok":errors.is_empty(),"errors":errors})
 }
-struct Case {
+pub(super) struct Case {
     name: String,
     input: Value,
     expected: Value,
     failure: Option<String>,
 }
-fn case(name: impl Into<String>, input: Value, expected: Value) -> Case {
+pub(super) fn case(name: impl Into<String>, input: Value, expected: Value) -> Case {
     Case {
         name: name.into(),
         input,
@@ -30,7 +30,7 @@ fn case(name: impl Into<String>, input: Value, expected: Value) -> Case {
         failure: None,
     }
 }
-fn stop(name: &str, input: Value, message: &str) -> Case {
+pub(super) fn stop(name: &str, input: Value, message: &str) -> Case {
     Case {
         name: name.into(),
         input,
@@ -690,13 +690,17 @@ fn suites(
             results: BTreeMap::new(),
         }];
         let direct = kind == "text";
+        // Some functions return a domain receipt as a string. Qualify that
+        // string as data through the already-qualified text instrument rather
+        // than asking the transport to reinterpret its domain-specific format.
+        let encoded_kind = if kind == "encoded_text" { "text" } else { kind };
         if value.failure.is_none() && !direct {
             steps.push(FixtureStep {
                 id: "0:2".into(),
                 component: encoder_id(),
                 export: "encode_pure_fixture_result".into(),
-                constants: json!({"kind":kind,"step_id":"0:1"}),
-                results: BTreeMap::from([(kind.into(), "0:1".into())]),
+                constants: json!({"kind":encoded_kind,"step_id":"0:1"}),
+                results: BTreeMap::from([(encoded_kind.into(), "0:1".into())]),
             });
         }
         if value.failure.is_none() && !direct {
@@ -1033,7 +1037,7 @@ pub(super) async fn specs(base: &SessionInput) -> Result<Vec<Spec>, RebornBuildE
     make_specs(&all, &native_inputs, subjects)
 }
 
-fn make_specs(
+pub(super) fn make_specs(
     all: &BTreeMap<Uuid, ComponentRevisionDraft>,
     native_inputs: &[(RecordRef, String)],
     subjects: Vec<(ComponentRevisionDraft, Scope, Uuid, Vec<Case>, &str)>,

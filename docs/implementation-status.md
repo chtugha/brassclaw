@@ -4,6 +4,23 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-11-30 — independent Catalogue checking functions accepted
+
+The existing contained qualifier now independently exercises the exact metadata,
+inventory-reference, collector, aggregate and receipt roots in 36 native cases.
+It verifies original inherited proofs, own approvals and typed inputs/results
+through actual terminal close; incomplete/foreign proof groups fail. Shared
+extension mechanics keep the existing four-function Source extension and full
+twelve-subject Pure proof distinct. The native admission inventory exactly
+matches the actual contained case originals; no Tool effect, public chat or
+authored submission is produced. Ordinary startup still transfers validation
+without executing qualification fixtures. Both selected native tests and affected
+three-package all-target strict lint pass. See
+[the scoped receipt](validation/2026-11-30-catalogue-checker-qualification.md).
+The bounded subplan is complete. Required check-set/workflow qualification,
+candidate prerequisite approval, full Q1/phase/verdict, behavior/Q2 and authored
+approval remain open; no Bob plan is complete.
+
 ## 2026-11-30 — original Catalogue workflow inventory accepted
 
 The existing class-23 graph now consumes three actual checks with typed

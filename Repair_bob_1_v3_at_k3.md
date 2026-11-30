@@ -323,8 +323,25 @@ inventory cases, seven original executions and real private Work) plus affected
 three-package all-target strict lint. See
 [the completed reference subplan](docs/plans/subplan_step7_of_bob1.md) and
 [its receipt](docs/validation/2026-11-30-catalogue-workflow-inventory.md).
-Independent rule/helper qualification, prerequisite approval, full-Q1 phase
-and authored approval remain open; B1-04 is not closed.
+The bounded independent rule/helper qualification is accepted below. Complete
+required-check-set/workflow qualification, candidate prerequisite approval,
+full-Q1 phase and authored approval remain open; B1-04 is not closed.
+
+**Independent Catalogue checking functions accepted — 2026-11-30:** the existing
+contained qualification owner now runs 36 independent cases for the metadata,
+inventory-reference, collector, aggregate and receipt functions. Actual original
+inherited proofs, own approvals and typed/native close are checked; wrong roots,
+subsets, changed inherited references and altered input fingerprints fail.
+The shared extension mechanics preserve the four-function Source extension and
+the twelve-subject Pure proof as separate scopes. Native cases reconcile their
+actual internal bootstrap admissions; they create no Tool effects, public chats
+or authored submissions. Ordinary startup transfers canonical shipped validation
+without running these fixtures. Both native selectors and affected three-package
+all-target strict lint pass. See
+[the completed subplan](docs/plans/subplan_step8_of_bob1.md) and
+[its receipt](docs/validation/2026-11-30-catalogue-checker-qualification.md).
+This closes checking-function qualification only, not full class Q1, qualified
+phase Work, behavior/human Q2, general authored approval or any Bob plan.
 
 | Reviewed subject | Required coverage to implement/reuse before whole-subject Q1 |
 | --- | --- |

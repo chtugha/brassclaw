@@ -8,6 +8,8 @@ pub(super) mod case_encoder;
 #[path = "bootstrap_pure_checker_fixtures.rs"]
 mod cases;
 
+#[path = "bootstrap_catalogue_checker_cases.rs"]
+mod catalogue_cases;
 #[path = "bootstrap_pure_source_cases.rs"]
 mod source_gallery;
 #[cfg(test)]
@@ -189,6 +191,11 @@ impl Profile {
                 "gallery_checksum":evidence::checksum(include_str!("bootstrap_function_source_cases.rs")),
                 "boundary_factory_checksum":evidence::checksum(include_str!("bootstrap_function_checker_cases.rs")),
             });
+        }
+        if catalogue_checker_ids().contains(&self.subject) {
+            value["catalogue_fixture_source_checksum"] = json!(evidence::checksum(include_str!(
+                "bootstrap_catalogue_checker_cases.rs"
+            )));
         }
         if self.is_shipped() {
             value["shipped_factory_checksum"] =
@@ -745,6 +752,38 @@ pub(crate) async fn qualify(
 /// This is an extension of the same contained qualification owner, never a
 /// replacement or weaker interpretation of the complete historical Pure proof.
 pub(crate) struct CheckedFunctionCheckerClosure {
+    checked: CheckedCheckerExtension,
+}
+
+/// Independent checking functions, not complete class-23 Q1 or phase authority.
+pub(crate) struct CheckedCatalogueCheckerClosure {
+    checked: CheckedCheckerExtension,
+}
+impl CheckedCatalogueCheckerClosure {
+    pub(crate) async fn verify_in_transaction(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+    ) -> Result<(), RebornBuildError> {
+        self.checked.proof_references(tx, pure).await.map(|_| ())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CheckerExtensionKind {
+    FunctionSource,
+    Catalogue,
+}
+impl CheckerExtensionKind {
+    fn subjects(self) -> Vec<Uuid> {
+        match self {
+            Self::FunctionSource => function_checker_ids().to_vec(),
+            Self::Catalogue => catalogue_checker_ids().to_vec(),
+        }
+    }
+}
+struct CheckedCheckerExtension {
+    kind: CheckerExtensionKind,
     storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
     deployment: Option<crate::shipped_validation::Components>,
     contexts: Vec<Arc<Context>>,
@@ -758,6 +797,16 @@ fn function_checker_ids() -> [Uuid; 4] {
         "function-source:receipt",
     ]
     .map(|part| packaged_component_id(&format!("validator:{part}")))
+}
+fn catalogue_checker_ids() -> [Uuid; 5] {
+    use brassclaw_skills::validator_components as components;
+    [
+        packaged_component_id("validator:catalogue-structure"),
+        packaged_component_id("validator:catalogue-references"),
+        components::structural_validator_collect_id(23),
+        components::structural_validator_aggregate_id(23),
+        components::structural_validator_receipt_id(23),
+    ]
 }
 impl CheckedFunctionCheckerClosure {
     pub(crate) fn require_program(
@@ -786,13 +835,13 @@ impl CheckedFunctionCheckerClosure {
                 }
             }
         }
-        if let Some(deployment) = &self.deployment {
+        if let Some(deployment) = &self.checked.deployment {
             deployment.require_program(program)?;
             for reference in deployment.selected_references(program)? {
                 qualified.insert(reference.uuid, Reference::from(reference));
             }
         } else {
-            for context in &self.contexts {
+            for context in &self.checked.contexts {
                 let profile = context
                     .profile
                     .as_ref()
@@ -828,12 +877,21 @@ impl CheckedFunctionCheckerClosure {
         tx: &Transaction<'_>,
         pure: &CheckedPureCheckerClosure,
     ) -> Result<Vec<Value>, RebornBuildError> {
+        self.checked.proof_references(tx, pure).await
+    }
+}
+impl CheckedCheckerExtension {
+    async fn proof_references(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+    ) -> Result<Vec<Value>, RebornBuildError> {
         let mut inherited = pure.proof_references(tx).await?;
         if let Some(deployment) = &self.deployment {
             inherited.push(
                 io::bounded_for(
                     self.storage.as_ref(),
-                    "function_checkers_shipped",
+                    "checker_extension_shipped",
                     deployment.id(),
                     deployment.verify(tx),
                 )
@@ -847,15 +905,16 @@ impl CheckedFunctionCheckerClosure {
             .map(serde_json::from_value)
             .collect::<Result<Vec<RecordRef>, _>>()
             .map_err(invalid)?;
-        if original != self.inherited || self.contexts.len() != function_checker_ids().len() {
-            return Err(invalid("function checker inherited qualification differs"));
+        let subjects = self.kind.subjects();
+        if original != self.inherited || self.contexts.len() != subjects.len() {
+            return Err(invalid("checker extension inherited qualification differs"));
         }
         let mut previous: Vec<(&Profile, RecordRef)> = Vec::new();
-        for (context, subject) in self.contexts.iter().zip(function_checker_ids()) {
+        for (context, subject) in self.contexts.iter().zip(subjects) {
             let profile = context
                 .profile
                 .as_ref()
-                .ok_or_else(|| invalid("function checker profile missing"))?;
+                .ok_or_else(|| invalid("checker extension profile missing"))?;
             let mut required = self.inherited.clone();
             required.extend(
                 previous
@@ -874,12 +933,12 @@ impl CheckedFunctionCheckerClosure {
                 || profile.prerequisites != required
             {
                 return Err(invalid(
-                    "function checker exact subject/prerequisites differ",
+                    "checker extension exact subject/prerequisites differ",
                 ));
             }
             let proof = io::bounded_for(
                 self.storage.as_ref(),
-                "function_checker_original",
+                "checker_extension_original",
                 subject,
                 context.verify_final(tx),
             )
@@ -895,45 +954,78 @@ pub(crate) async fn qualify_function(
     base: SessionInput,
     pure: &CheckedPureCheckerClosure,
 ) -> Result<CheckedFunctionCheckerClosure, RebornBuildError> {
+    Ok(CheckedFunctionCheckerClosure {
+        checked: qualify_extension(base, pure, CheckerExtensionKind::FunctionSource).await?,
+    })
+}
+pub(crate) async fn qualify_catalogue(
+    base: SessionInput,
+    pure: &CheckedPureCheckerClosure,
+) -> Result<CheckedCatalogueCheckerClosure, RebornBuildError> {
+    Ok(CheckedCatalogueCheckerClosure {
+        checked: qualify_extension(base, pure, CheckerExtensionKind::Catalogue).await?,
+    })
+}
+async fn qualify_extension(
+    base: SessionInput,
+    pure: &CheckedPureCheckerClosure,
+    kind: CheckerExtensionKind,
+) -> Result<CheckedCheckerExtension, RebornBuildError> {
+    let subjects = kind.subjects();
     if crate::shipped_validation::transferring() {
         let mut drafts = crate::builtin_bootstrap::validator_check_drafts()
             .into_iter()
             .collect::<Result<Vec<_>, _>>()
             .map_err(invalid)?;
-        drafts.retain(|draft| function_checker_ids().contains(&draft.uuid()));
-        drafts.extend(
-            brassclaw_skills::validator_components::function_source_drafts(
-                crate::source_inspection_components::usage_ids(
-                    packaged_component_id("validator:inspection:tool"),
-                    true,
-                ),
-                1,
-                serde_json::to_value(brassclaw_engine::executor::retained_profile::profile())
-                    .map_err(invalid)?,
-            )
-            .map_err(invalid)?
-            .into_iter()
-            .filter(|draft| function_checker_ids().contains(&draft.uuid())),
-        );
+        match kind {
+            CheckerExtensionKind::FunctionSource => drafts.extend(
+                brassclaw_skills::validator_components::function_source_drafts(
+                    crate::source_inspection_components::usage_ids(
+                        packaged_component_id("validator:inspection:tool"),
+                        true,
+                    ),
+                    1,
+                    serde_json::to_value(brassclaw_engine::executor::retained_profile::profile())
+                        .map_err(invalid)?,
+                )
+                .map_err(invalid)?
+                .into_iter()
+                .filter(|draft| subjects.contains(&draft.uuid())),
+            ),
+            CheckerExtensionKind::Catalogue => drafts.extend(
+                crate::builtin_bootstrap::validator_recipe_drafts_for_class(23).map_err(invalid)?,
+            ),
+        }
+        drafts.retain(|draft| subjects.contains(&draft.uuid()));
+        if drafts.len() != subjects.len()
+            || drafts
+                .iter()
+                .map(|draft| draft.uuid())
+                .collect::<BTreeSet<_>>()
+                != subjects.iter().copied().collect()
+        {
+            return Err(invalid("complete canonical checker extension required"));
+        }
         let deployment = crate::shipped_validation::Components::install(base.pool, drafts).await?;
-        return Ok(CheckedFunctionCheckerClosure {
+        return Ok(CheckedCheckerExtension {
+            kind,
             storage: base.storage,
             deployment: Some(deployment),
             contexts: Vec::new(),
             inherited: Vec::new(),
         });
     }
-    let identity = function_checker_ids()[0];
+    let identity = subjects[0];
     let mut client = io::bounded_for(
         base.storage.as_ref(),
-        "function_checker_prerequisites_acquire",
+        "checker_extension_prerequisites_acquire",
         identity,
         io::acquire(&base.pool),
     )
     .await?;
     let tx = io::bounded_for(
         base.storage.as_ref(),
-        "function_checker_prerequisites_begin",
+        "checker_extension_prerequisites_begin",
         identity,
         async {
             client
@@ -957,24 +1049,36 @@ pub(crate) async fn qualify_function(
         .map_err(invalid)?;
     io::bounded_for(
         base.storage.as_ref(),
-        "function_checker_prerequisites_commit",
+        "checker_extension_prerequisites_commit",
         identity,
         async { tx.commit().await.map_err(invalid) },
     )
     .await?;
     client.recycle_after_commit();
     drop(client);
-    let mut specs = cases::function_specs(&base).await?;
+    let mut specs = match kind {
+        CheckerExtensionKind::FunctionSource => cases::function_specs(&base).await?,
+        CheckerExtensionKind::Catalogue => catalogue_cases::specs()?,
+    };
+    if specs
+        .iter()
+        .map(|spec| spec.candidate.uuid())
+        .collect::<Vec<_>>()
+        != subjects
+    {
+        return Err(invalid("checker extension fixture roots differ"));
+    }
     for spec in &mut specs {
         let profile = spec
             .profile
             .as_mut()
-            .ok_or_else(|| invalid("function checker fixture scope missing"))?;
+            .ok_or_else(|| invalid("checker extension fixture scope missing"))?;
         Arc::make_mut(profile).prerequisites = inherited.clone();
     }
     let storage = base.storage.clone();
     let contexts = qualify_specs(base, specs).await?;
-    Ok(CheckedFunctionCheckerClosure {
+    Ok(CheckedCheckerExtension {
+        kind,
         storage,
         deployment: None,
         contexts,

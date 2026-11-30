@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Independent Catalogue checking functions — 2026-11-30**: Extend the
+  existing contained qualification owner to cover the exact metadata,
+  inventory-reference, collection, aggregation and receipt functions. Keep
+  independent inherited proofs, native observations and original close bound
+  to each root; share extension mechanics with function-source qualification.
+  Installation transfers shipped validation without rerunning the fixtures.
+  This does not open authored approval or certify complete candidate-class Q1.
+
 - **Catalogue workflow inventory — 2026-11-30**: Add a pure retained check
   for direct child dependencies and exact task-group Recipe names. Reject
   missing, wrong-class, ambiguous and context-only references, consume the

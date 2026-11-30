@@ -980,6 +980,19 @@ impl InstalledMontyCatalogue {
             &structural_helpers,
         )
         .await?;
+        let catalogue_checkers = crate::bootstrap_validator_approval::qualify_catalogue_checkers(
+            crate::bootstrap_validator_approval::SessionInput {
+                pool: pool.clone(),
+                worker: worker_image.clone(),
+                root: root_definition.clone(),
+                executor: startup_executor.clone(),
+                preparation: initial_preparation.clone(),
+                storage: resource_store_settings.clone(),
+                application_checksum: hex::encode(image.checksum()),
+            },
+            &pure_checkers,
+        )
+        .await?;
         let pure_workflow = crate::validator_inventory_review::qualify_pure_workflow(
             &inventory_observations,
             &pure_checkers,
@@ -1142,6 +1155,9 @@ impl InstalledMontyCatalogue {
         inventory_observations.verify_in_transaction(&tx).await?;
         structural_helpers.verify_in_transaction(&tx).await?;
         pure_checkers.verify_in_transaction(&tx).await?;
+        catalogue_checkers
+            .verify_in_transaction(&tx, &pure_checkers)
+            .await?;
         pure_workflow
             .verify_in_transaction(&tx, &pure_checkers)
             .await?;

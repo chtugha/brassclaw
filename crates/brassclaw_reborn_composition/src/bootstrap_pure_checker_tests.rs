@@ -140,6 +140,205 @@ async fn read_proof(
     .await
     .unwrap()
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_proofs() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _database = rig.lock_db().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let home = tempfile::tempdir().unwrap();
+    // Ordinary construction transfers shipped validation. Invoke the native
+    // checking-function qualification explicitly, outside installation scope.
+    let runtime = crate::build_reborn_runtime(crate::RebornRuntimeInput::from_services(
+        rig.build_input("catalogue-checkers-native", home.path())
+            .with_runtime_policy(crate::local_dev_runtime_policy().unwrap()),
+    ))
+    .await
+    .unwrap();
+    let before = counts(&rig.pool).await;
+    assert_eq!(
+        before.0, 0,
+        "ordinary installation must not run native qualification cases"
+    );
+    let public_threads_before: i64 = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT count(*) FROM brassclaw_session_threads WHERE tenant_id<>$1",
+            &[&crate::bootstrap_validation::NAMESPACE],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let pure = read_proof(&runtime, rig.pool.clone()).await;
+    let catalogue = &runtime.installed_catalogue;
+    let base = SessionInput {
+        pool: rig.pool.clone(),
+        worker: catalogue.worker_image.clone(),
+        root: catalogue.root_definition.clone(),
+        executor: catalogue.startup_executor.clone(),
+        preparation: catalogue.capture_task_preparation().await.unwrap(),
+        storage: catalogue.resource_store_settings.clone(),
+        application_checksum: hex::encode(catalogue._image.checksum()),
+    };
+    let mut proof = qualify_catalogue(base.clone(), &pure).await.unwrap();
+    // The extracted extension mechanism must still qualify the other actual
+    // consumer's independent four checking roots, not just transferred labels.
+    let function = qualify_function(base, &pure).await.unwrap();
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    let inherited = pure.proof_references(&tx).await.unwrap();
+    let verified = proof.checked.proof_references(&tx, &pure).await.unwrap();
+    assert_eq!(
+        verified.len(),
+        inherited.len() + catalogue_checker_ids().len()
+    );
+    assert_eq!(&verified[..inherited.len()], inherited);
+    assert_eq!(
+        function.proof_references(&tx, &pure).await.unwrap().len(),
+        inherited.len() + function_checker_ids().len()
+    );
+    let expected_cases = [14, 10, 3, 7, 2];
+    for ((context, id), expected_cases) in proof
+        .checked
+        .contexts
+        .iter()
+        .zip(catalogue_checker_ids())
+        .zip(expected_cases)
+    {
+        assert_eq!(context.claim.root.uuid, id);
+        assert_eq!(context.claim.suites.len(), expected_cases);
+        let profile = context.profile.as_ref().unwrap();
+        assert!(matches!(profile.scope, Scope::Function));
+        assert_eq!(profile.subject_id(), id);
+        assert!(
+            profile.prerequisites == proof.checked.inherited,
+            "each own root must retain the exact inherited originals"
+        );
+        let row = tx
+            .query_one(
+                "SELECT root_id, q2_ref FROM reborn_pure_component_approvals WHERE approval_id=$1",
+                &[&context.id("approval")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, Uuid>(0), id);
+        assert!(row.get::<_, Option<Uuid>>(1).is_none());
+        for suite in &context.claim.suites {
+            let (_, mut observed) = context
+                .read::<Observed>(
+                    &tx,
+                    context.id(&format!("{}:observed", suite.variant)),
+                    "behavior",
+                    false,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            context.verify_observed(suite, &observed).unwrap();
+            observed.steps[0].input_checksum = "00".repeat(32);
+            assert!(
+                context.verify_observed(suite, &observed).is_err(),
+                "a matching return cannot replace original typed inputs"
+            );
+        }
+    }
+    let last = proof.checked.contexts.pop().unwrap();
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "a subset is not the complete qualified extension"
+    );
+    proof.checked.contexts.push(last);
+    proof.checked.contexts.swap(0, 1);
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "an approval of another root cannot qualify the expected root"
+    );
+    proof.checked.contexts.swap(0, 1);
+    let original = proof.checked.inherited[0].clone();
+    proof.checked.inherited[0].checksum = "00".repeat(32);
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "inherited original proof bytes must agree"
+    );
+    proof.checked.inherited[0] = original;
+    proof.verify_in_transaction(&tx, &pure).await.unwrap();
+    // Contained qualification genuinely admits each native suite. Reconcile
+    // every admission against its actual original instead of demanding zero
+    // executions or accepting a matching total with unrelated run identities.
+    let mut native_runs = BTreeSet::new();
+    let mut native_cases = 0;
+    for context in pure
+        .structural
+        .contexts
+        .iter()
+        .chain(&pure.contexts)
+        .chain(&proof.checked.contexts)
+        .chain(&function.checked.contexts)
+    {
+        for suite in &context.claim.suites {
+            native_cases += 1;
+            let (_, admission) = context
+                .read::<Admission>(
+                    &tx,
+                    context.id(&format!("{}:admission", suite.variant)),
+                    "behavior",
+                    false,
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                admission.scope.tenant_id.as_str(),
+                crate::bootstrap_validation::NAMESPACE
+            );
+            assert!(
+                native_runs.insert(admission.run_id),
+                "distinct native cases need distinct admissions"
+            );
+        }
+    }
+    assert_eq!(native_runs.len(), native_cases);
+    let actual_runs = tx
+        .query("SELECT run_id FROM brassclaw_monty_task_admissions", &[])
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.get::<_, Uuid>(0))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        actual_runs, native_runs,
+        "only the exact contained case originals may be admitted"
+    );
+    let public_threads_after: i64 = tx
+        .query_one(
+            "SELECT count(*) FROM brassclaw_session_threads WHERE tenant_id<>$1",
+            &[&crate::bootstrap_validation::NAMESPACE],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(public_threads_after, public_threads_before);
+    tx.commit().await.unwrap();
+    drop(client);
+    let after = counts(&rig.pool).await;
+    assert_eq!(after.0, i64::try_from(native_cases).unwrap());
+    assert_eq!(
+        (after.1, after.2, after.3),
+        (before.1, before.2, before.3),
+        "pure checking-function qualification creates no Tool effect or authored submission"
+    );
+    runtime.shutdown().await.unwrap();
+}
 async fn counts(pool: &PgPool) -> (i64, i64, i64, i64) {
     let client = pool.get().await.unwrap();
     let row=client.query_one("SELECT (SELECT count(*) FROM brassclaw_monty_task_admissions),(SELECT count(*) FROM brassclaw_monty_tool_invocations),(SELECT count(*) FROM reborn_component_review_submissions),(SELECT count(*) FROM reborn_component_review_requests)",&[]).await.unwrap();
