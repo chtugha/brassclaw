@@ -17,6 +17,9 @@ use uuid::Uuid;
 #[path = "review_phase_selection_tests.rs"]
 mod phase_regressions;
 
+#[path = "validator_evidence_capacity_tests.rs"]
+mod evidence_capacity;
+
 async fn start(
     rig: &crate::runtime::test_pg::PgRig,
     home: &std::path::Path,

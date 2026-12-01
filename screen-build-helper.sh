@@ -1,6 +1,6 @@
 #!/bin/bash
 # Shell entry point with a Python supervisor for argv-safe execution, timed
-# notifications and signal forwarding to the whole build process group.
+# local monitoring, one daemon completion message and process-group signals.
 set -euo pipefail
 exec python3 - "$0" "$@" <<'PY'
 import argparse
@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -37,22 +38,22 @@ def write_json(path, value):
 def launch(arguments):
     parser = argparse.ArgumentParser(prog='screen-startscript.sh',
         description='Run a command in detached Screen and report to this Codex chat.',
-        epilog='Example: ./screen-startscript.sh --build-path /path/to/repo -- cargo build\n'
+        epilog=f'Example: {shlex.quote(str(Path(helper).with_name("screen-startscript.sh")))} --build-path /path/to/repo -- cargo build\n'
         'Multiple commands: -- sh -c \'command1 && command2\'\n'
-        'Requires bash, Python 3, GNU Screen and a running desktop app owning this chat.\n'
+        'Requires bash, Python 3, GNU Screen and Desktop connected to the shared daemon.\n'
         'The starter prints launch JSON and exits; the helper runs inside Screen.\n'
-        'Notifications use the versioned local Desktop IPC protocol without Node,\n'
-        'a bridge or a chat queue. Messages wait for observed tool completion.\n'
+        'Monitoring is local: status.json updates each second; alive is recorded\n'
+        'locally at the heartbeat interval. Only one final message is sent through\n'
+        'the daemon Unix WebSocket, without Node or a chat queue.\n'
         'A 300ms quiet interval reduces the non-atomic check/send race.\n'
         'Final delivery waits at most 600s from build end; uncertain sends are not replayed.\n'
         'Active chats are steered; inactive chats get a new\n'
         'turn using their existing settings. No turn ID is needed.\n'
-        'The protocol is internal and may change with desktop app updates.\n'
+        'No daemon is started and no saved thread is resumed by this helper.\n'
         'Launch exit status covers startup; inspect status.json for the build result\n'
         'and notification acceptance. Actual receipt is confirmed by the agent.\n'
-        'Keep the chat turn open until all its Screen sessions have closed. If no\n'
-        'message arrives for 300 seconds after launch/last alive, inspect Screen,\n'
-        'the process and logs. This script does not enforce the chat turn policy.\n'
+        'Keep the chat turn open until all its Screen sessions have closed. Read\n'
+        'local status and logs about every 60s; investigate stale local updates.\n'
         'SIGKILL/host shutdown cannot send a final message. Native Cargo still\n'
         'requires the repository serial lock and configured canonical target.',
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -60,11 +61,11 @@ def launch(arguments):
     parser.add_argument('--thread', default=os.environ.get('CODEX_THREAD_ID'), help='Codex chat UUID (default: CODEX_THREAD_ID)')
     parser.add_argument('--name', help='Unique Screen name (default: chat prefix plus random ID)')
     parser.add_argument('--state-root', default=tempfile.gettempdir(), help='Parent of private per-run logs/state directory (default: system temporary directory)')
-    parser.add_argument('--heartbeat-seconds', type=float, default=180, help='alive interval; default 180, smaller values for tests')
-    parser.add_argument('--notify-timeout', type=float, default=20, help='Maximum seconds per IPC operation/send attempt')
+    parser.add_argument('--heartbeat-seconds', type=float, default=180, help='Local alive interval; no heartbeat chat messages')
+    parser.add_argument('--notify-timeout', type=float, default=20, help='Maximum seconds per daemon observation/send')
     parser.add_argument('--notify-quiet-seconds', type=float, default=.3, help='Tool-free quiet interval before sending')
     parser.add_argument('--notify-final-wait-seconds', type=float, default=600, help='Final notification deadline from build end')
-    parser.add_argument('--ipc-socket', default=default_socket(), help='Local Desktop IPC socket (default: CODEX_HOME/ipc/ipc.sock)')
+    parser.add_argument('--daemon-socket', '--ipc-socket', dest='ipc_socket', default=default_socket(), help='Shared daemon Unix socket (legacy option name remains an alias)')
     parser.add_argument('--env', action='append', default=[], metavar='NAME=VALUE', help='Additional build environment variable; repeatable')
     parser.add_argument('command', nargs=argparse.REMAINDER, help='Executable and arguments after --')
     args = parser.parse_args(arguments)
@@ -87,6 +88,17 @@ def launch(arguments):
     screen = shutil.which('screen')
     if not screen:
         parser.error('screen must be available')
+    # macOS TMPDIR is long enough to truncate Screen's Unix socket names and
+    # prevent helper startup. Keep sockets under the short POSIX temporary root;
+    # build/state data still use their selected directories. Validate the actual
+    # private socket directory below before Screen receives it.
+    socket_root = Path('/tmp') if Path('/tmp').is_dir() else Path(tempfile.gettempdir())
+    socket_dir = Path(os.environ.get('SCREENDIR', str(socket_root / ('screen-sockets-'+str(os.getuid()))))).resolve()
+    socket_dir.mkdir(mode=0o700, exist_ok=True)
+    info = socket_dir.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        parser.error('SCREENDIR must be a private directory owned by this user')
+    os.environ['SCREENDIR'] = str(socket_dir)
     # Read-only readiness check before launching any build or Screen session.
     if not check_channel(args.ipc_socket, args.thread, args.notify_timeout).get('ready'):
         raise RuntimeError('Direct chat channel unavailable')
@@ -101,7 +113,7 @@ def launch(arguments):
                   environment=environment, heartbeat=args.heartbeat_seconds,
                   timeout=args.notify_timeout, socket=args.ipc_socket,
                   quiet=args.notify_quiet_seconds, final_wait=args.notify_final_wait_seconds,
-                  started_at=stamp())
+                  screen_dir=str(socket_dir), started_at=stamp())
     write_json(state / 'launch.json', config)
     write_json(state / 'status.json', dict(state='launching', name=name, thread=args.thread, started_at=config['started_at']))
     # Lowercase -dm forks and returns immediately, unlike uppercase -Dm.
@@ -119,6 +131,7 @@ def launch(arguments):
             raise RuntimeError('Helper did not acknowledge startup; inspect ' + str(state))
         time.sleep(0.02)
     print(json.dumps(dict(session=name, thread=args.thread, state_dir=str(state),
+                          screen_dir=str(socket_dir),
                           log=str(state / 'build.log'), status=str(state / 'status.json'))))
 
 
@@ -159,9 +172,12 @@ def run(state):
                                      start_new_session=True)
             status = dict(state='running', name=config['name'], thread=config['thread'],
                           pid=child.pid, helper_pid=os.getpid(), started_at=config['started_at'],
+                          updated_at=stamp(), alive_at=config['started_at'], heartbeat_count=0,
+                          screen_dir=config.get('screen_dir'),
                           **notification_fields())
             write_json(state / 'status.json', status)
             next_heartbeat = started + config['heartbeat']
+            next_status = started + 1
             stop_deadline = None
             while child.poll() is None:
                 now = time.monotonic()
@@ -175,10 +191,11 @@ def run(state):
                             pass
                 elif now >= next_heartbeat:
                     next_heartbeat = now + config['heartbeat']
-                    dispatcher.submit('[Screen ' + config['name'] + '] alive')
-                fields = notification_fields()
-                if status.get('notification') != fields['notification']:
-                    status.update(fields)
+                    status.update(alive_at=stamp(), heartbeat_count=status['heartbeat_count']+1)
+                    next_status = now
+                if now >= next_status:
+                    next_status = now + 1
+                    status.update(updated_at=stamp(), elapsed_seconds=round(now-started,3))
                     write_json(state / 'status.json', status)
                 time.sleep(0.1)
             code = child.wait()
@@ -194,12 +211,17 @@ def run(state):
     status = dict(state='completed', name=config['name'], thread=config['thread'],
                   exit_code=code, signal=interrupted, error=error, message=message,
                   helper_pid=os.getpid(), finished_at=stamp(),
+                  screen_dir=config.get('screen_dir'), updated_at=stamp(),
+                  alive_at=status.get('alive_at') if 'status' in locals() else None,
+                  heartbeat_count=status.get('heartbeat_count',0) if 'status' in locals() else 0,
                   elapsed_seconds=round(finished - started, 3),
                   notification=dict(state='waiting_state', accepted=None, kind='final'),
                   notification_accepted=None)
     write_json(state / 'status.json', status)
     try:
-        dispatcher.submit('[Screen ' + config['name'] + '] ' + message, final=True, finished=finished)
+        dispatcher.submit('[Screen ' + config['name'] + '] ' + message +
+                          ' (exit_code=' + str(code) + '). Status: ' + str(state / 'status.json') +
+                          '; Log: ' + str(state / 'build.log'), final=True, finished=finished)
         while not dispatcher.done.wait(.05):
             fields = notification_fields()
             if status.get('notification') != fields['notification']:

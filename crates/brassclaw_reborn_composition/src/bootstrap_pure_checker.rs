@@ -12,6 +12,7 @@ mod cases;
 mod catalogue_cases;
 #[path = "bootstrap_catalogue_workflow.rs"]
 pub(super) mod catalogue_workflow;
+pub(crate) use catalogue_workflow::QualifiedCatalogueCheckSet;
 #[path = "bootstrap_pure_source_cases.rs"]
 mod source_gallery;
 #[cfg(test)]
@@ -808,6 +809,18 @@ pub(crate) struct CheckedCatalogueCheckerClosure {
     workflow: catalogue_workflow::CheckedWorkflow,
 }
 impl CheckedCatalogueCheckerClosure {
+    pub(crate) async fn qualified_check_set(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+        worker_image: &PackagedExecutableImage,
+        validator_bytes: &str,
+    ) -> Result<Option<QualifiedCatalogueCheckSet>, RebornBuildError> {
+        self.workflow
+            .qualified_check_set(tx, pure, &self.checked, worker_image, validator_bytes)
+            .await
+    }
+
     pub(crate) async fn verify_in_transaction(
         &self,
         tx: &Transaction<'_>,

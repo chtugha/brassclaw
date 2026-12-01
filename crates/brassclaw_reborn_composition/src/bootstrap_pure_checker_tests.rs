@@ -184,6 +184,29 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         storage: catalogue.resource_store_settings.clone(),
         application_checksum: hex::encode(catalogue._image.checksum()),
     };
+    // Deliberately corrupt a streamed copy of the actual worker. Retaining
+    // these bytes establishes no executable qualification; the checked owner
+    // must reject their different identity before any attempt to execute them.
+    let altered_worker = {
+        use std::io::{Read, Seek, Write};
+        let mut copy = tempfile::NamedTempFile::new().unwrap();
+        std::io::copy(
+            &mut std::fs::File::open(catalogue.worker_image.path()).unwrap(),
+            copy.as_file_mut(),
+        )
+        .unwrap();
+        copy.rewind().unwrap();
+        let mut byte = [0];
+        copy.read_exact(&mut byte).unwrap();
+        copy.rewind().unwrap();
+        byte[0] ^= 1;
+        copy.write_all(&byte).unwrap();
+        copy.as_file().sync_all().unwrap();
+        PackagedExecutableImage::capture(copy.path(), copy.as_file().metadata().unwrap().len())
+            .await
+            .unwrap()
+    };
+    assert_ne!(altered_worker.checksum(), catalogue.worker_image.checksum());
     let mut proof = qualify_catalogue(base.clone(), &pure).await.unwrap();
     // The extracted extension mechanism must still qualify the other actual
     // consumer's independent four checking roots, not just transferred labels.
@@ -207,7 +230,10 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         function.proof_references(&tx, &pure).await.unwrap().len(),
         inherited.len() + function_checker_ids().len()
     );
-    let expected_cases = [14, 10, 3, 7, 2];
+    // The metadata checker adds empty/actual declarations for each of the
+    // three stored/typed Recipe fields. Keep this expectation independent of
+    // the producer, including their exact case identities below.
+    let expected_cases = [20, 10, 3, 7, 2];
     for ((context, id), expected_cases) in proof
         .checked
         .contexts
@@ -252,6 +278,26 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
             );
         }
     }
+    let structure_cases = proof.checked.contexts[0]
+        .claim
+        .suites
+        .iter()
+        .map(|suite| suite.variant.as_str())
+        .collect::<BTreeSet<_>>();
+    for required in [
+        "empty_recipe_steps",
+        "actual_recipe_steps",
+        "empty_recipe_input_layouts",
+        "actual_recipe_input_layouts",
+        "empty_recipe_validator_coverage",
+        "actual_recipe_validator_coverage",
+    ] {
+        assert!(
+            structure_cases.contains(required),
+            "missing independent case {required}"
+        );
+    }
+    drop(structure_cases);
     let last = proof.checked.contexts.pop().unwrap();
     assert!(
         proof.verify_in_transaction(&tx, &pure).await.is_err(),
@@ -272,13 +318,9 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     );
     proof.checked.inherited[0] = original;
     proof.verify_in_transaction(&tx, &pure).await.unwrap();
-    assert_eq!(proof.workflow.contexts.len(), 4);
-    for (context, expected_pass) in proof
-        .workflow
-        .contexts
-        .iter()
-        .zip([true, true, false, false])
-    {
+    let expected_passes = [true, true, false, false, false, false, false];
+    assert_eq!(proof.workflow.contexts.len(), expected_passes.len());
+    for (context, expected_pass) in proof.workflow.contexts.iter().zip(expected_passes) {
         assert!(context.profile.as_ref().unwrap().is_workflow());
         assert_eq!(context.claim.root.class_code, 21);
         assert!(
@@ -337,10 +379,76 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
             "changed actual receipt must fail"
         );
     }
+    let checking_bytes = {
+        let context = &proof.workflow.contexts[0];
+        context
+            .program(&context.claim.suites[0].variant)
+            .unwrap()
+            .inputs()
+            .instruction()
+            .retained_selection()
+            .unwrap()
+            .exact_bytes()
+            .to_owned()
+    };
+    let checked = proof
+        .qualified_check_set(&tx, &pure, &catalogue.worker_image, &checking_bytes)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!checked.transferred_workflow());
+    assert_eq!(checked.worker_checksum(), catalogue.worker_image.checksum());
+    assert_eq!(checked.checker_proofs().len(), verified.len());
+    assert_eq!(checked.workflow_proofs().len(), expected_passes.len());
+    assert_eq!(
+        checked
+            .program()
+            .inputs()
+            .instruction()
+            .retained_selection()
+            .unwrap()
+            .exact_bytes(),
+        checking_bytes
+    );
+    assert!(
+        proof
+            .qualified_check_set(&tx, &pure, &altered_worker, &checking_bytes)
+            .await
+            .is_err(),
+        "changed executable bytes cannot replace the original worker"
+    );
+    let other_context = &pure.contexts[0];
+    let other_bytes = other_context
+        .program(&other_context.claim.suites[0].variant)
+        .unwrap()
+        .inputs()
+        .instruction()
+        .retained_selection()
+        .unwrap();
+    assert!(
+        proof
+            .qualified_check_set(
+                &tx,
+                &pure,
+                &catalogue.worker_image,
+                other_bytes.exact_bytes(),
+            )
+            .await
+            .unwrap()
+            .is_none(),
+        "an unrelated retained graph gains no qualification"
+    );
     let workflow = proof.workflow.contexts.pop().unwrap();
     assert!(
         proof.verify_in_transaction(&tx, &pure).await.is_err(),
         "all original workflow cases required"
+    );
+    assert!(
+        proof
+            .qualified_check_set(&tx, &pure, &catalogue.worker_image, &checking_bytes,)
+            .await
+            .is_err(),
+        "a partial set cannot create the checked view"
     );
     proof.workflow.contexts.push(workflow);
     proof.workflow.contexts.swap(0, 1);

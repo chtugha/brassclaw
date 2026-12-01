@@ -244,7 +244,15 @@ pub(crate) fn projection_driver_error(error: &brassclaw_turns::run_profile::Agen
                 "review_work_original_conflict" => Some("review_work_original_conflict"),
                 "private_delivery_original_invalid" => Some("private_delivery_original_invalid"),
                 "private_terminal_original_invalid" => Some("private_terminal_original_invalid"),
+                "private_result_resource_limit" => Some("private_result_resource_limit"),
                 "monty_admission_database_failed" => Some("monty_admission_database_failed"),
+                "monty_admission_outcome_invalid" => Some("monty_admission_outcome_invalid"),
+                "monty_native_result_reconciliation_required" => {
+                    Some("monty_native_result_reconciliation_required")
+                }
+                "private_native_reconciliation_invalid" => {
+                    Some("private_native_reconciliation_invalid")
+                }
                 _ => None,
             },
         ),
@@ -255,6 +263,7 @@ pub(crate) fn projection_driver_error(error: &brassclaw_turns::run_profile::Agen
 pub(crate) fn projection_build_error(error: &crate::RebornBuildError) {
     use crate::RebornBuildError::*;
     let kind = match error {
+        NativeInventoryOriginal { .. } => "NativeInventoryOriginal",
         OriginalShippedPure { .. } => "OriginalShippedPure",
         OriginalPureEncoderQualification { .. } => "OriginalPureEncoderQualification",
         OriginalPureCaseQualification { .. } => "OriginalPureCaseQualification",

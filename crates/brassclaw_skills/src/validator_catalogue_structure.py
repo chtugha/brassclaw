@@ -32,7 +32,7 @@ def check_review_catalogue_structure(inputs):
     description = document.get("description")
     if type(description) is not str or len(description) > _CATALOGUE_DESCRIPTION_MAX_CHARS:
         errors.append("catalogue.description: stored text contract required")
-    for field in ["content", "preload", "input_contract", "result_contract", "invocations", "step_descriptions", "variants"]:
+    for field in ["content", "preload", "input_contract", "result_contract", "invocations", "steps", "step_descriptions", "variants", "input_layouts", "validator_coverage"]:
         if field in document:
             errors.append("catalogue.document: executable component fields are not catalogue columns")
     if "prior_knowledge_content" in document and document["prior_knowledge_content"] is not None and type(document["prior_knowledge_content"]) is not str:

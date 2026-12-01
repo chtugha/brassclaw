@@ -173,16 +173,19 @@ pub async fn retain_authored_association_reviews(
     let ids: Vec<_> = expected.keys().copied().collect();
     let totals = tx
         .query_one(
-            "SELECT count(*), COALESCE(sum(octet_length(evidence_bytes)),0)::bigint
+            "SELECT count(*), COALESCE(sum(octet_length(evidence_bytes)),0)::bigint,
+         bool_and(preparation_bytes IS NULL AND preparation_checksum IS NULL AND octet_length(evidence_bytes)<=$2::bigint)
          FROM reborn_component_review_evidence WHERE evidence_id=ANY($1::uuid[])",
-            &[&ids],
+            &[&ids,&i64::try_from(REVISION_LIMITS.max_bytes).map_err(|_|AssociationReviewStoreError::Capacity)?],
         )
         .await
         .map_err(database)?;
     if totals.get::<_, i64>(0) != ids.len() as i64 {
         return Err(AssociationReviewStoreError::Evidence);
     }
-    if totals.get::<_, i64>(1) > MAX_REVIEW_BYTES {
+    if !totals.get::<_, Option<bool>>(2).unwrap_or(false)
+        || totals.get::<_, i64>(1) > MAX_REVIEW_BYTES
+    {
         return Err(AssociationReviewStoreError::Capacity);
     }
     let rows = tx
@@ -347,16 +350,19 @@ pub async fn prepare_human_association_review(
         .collect();
     let totals = tx
         .query_one(
-            "SELECT count(*), COALESCE(sum(octet_length(evidence_bytes)),0)::bigint
+            "SELECT count(*), COALESCE(sum(octet_length(evidence_bytes)),0)::bigint,
+         bool_and(preparation_bytes IS NULL AND preparation_checksum IS NULL AND octet_length(evidence_bytes)<=$2::bigint)
          FROM reborn_component_review_evidence WHERE evidence_id=ANY($1::uuid[])",
-            &[&ids],
+            &[&ids,&i64::try_from(REVISION_LIMITS.max_bytes).map_err(|_|AssociationReviewStoreError::Capacity)?],
         )
         .await
         .map_err(database)?;
     if totals.get::<_, i64>(0) != ids.len() as i64 {
         return Err(AssociationReviewStoreError::Evidence);
     }
-    if totals.get::<_, i64>(1) > MAX_REVIEW_BYTES {
+    if !totals.get::<_, Option<bool>>(2).unwrap_or(false)
+        || totals.get::<_, i64>(1) > MAX_REVIEW_BYTES
+    {
         return Err(AssociationReviewStoreError::Capacity);
     }
     let rows = tx
@@ -539,15 +545,21 @@ pub async fn record_human_association_approval(
     )
     .await
     .map_err(database)?;
-    let actual = tx
-        .query_one(
-            "SELECT evidence_bytes,checksum FROM reborn_component_review_evidence
-        WHERE evidence_id=$1",
-            &[&decision.q2_id],
-        )
-        .await
-        .map_err(database)?;
-    if actual.get::<_, String>(0) != q2_bytes || actual.get::<_, String>(1) != digest(&q2_bytes) {
+    let (actual, record_checksum) = crate::review_evidence_store::read_legacy_in_transaction(
+        tx,
+        decision.q2_id,
+        REVISION_LIMITS.max_bytes,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::review_evidence_store::EvidenceReadError::Database(error) => database(error),
+        crate::review_evidence_store::EvidenceReadError::Capacity => {
+            AssociationReviewStoreError::Capacity
+        }
+        _ => AssociationReviewStoreError::Integrity,
+    })?
+    .ok_or(AssociationReviewStoreError::Integrity)?;
+    if actual != q2_bytes || record_checksum != digest(&q2_bytes) {
         return Err(AssociationReviewStoreError::Integrity);
     }
     tx.execute(

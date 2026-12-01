@@ -44,6 +44,8 @@ impl Subject {
             "association_bytes":binding.association().exact_bytes(),"components":components,"worker_checksum":hex::encode(worker.checksum()),
             "native":program.inputs().instruction().snapshot().revisions()[&binding.tool().uuid].draft().document()["implementation"]["identity"],
             "owner_code_checksum":crate::bootstrap_evidence::checksum(include_str!("bootstrap_inventory_qualification.rs")),
+            "native_observer_checksum":crate::bootstrap_evidence::checksum(include_str!("validator_inventory_review.rs")),
+            "native_original_io_checksum":native_original::owner_checksum(),
             "primitive_owner_checksum":crate::bootstrap_evidence::checksum(include_str!("bootstrap_inventory_primitives.rs")),
             "completion_owner_checksum":crate::bootstrap_evidence::checksum(include_str!("bootstrap_inventory_completion.rs")),
             "executor_owner_checksum":crate::bootstrap_evidence::checksum(include_str!("global_monty_startup.rs")),

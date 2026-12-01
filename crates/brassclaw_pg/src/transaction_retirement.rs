@@ -42,6 +42,7 @@ pub struct TransactionRetirement {
     confirmed: Arc<AtomicBool>,
     identity: Arc<OnceLock<BackendIdentity>>,
     job: Mutex<Option<Arc<tokio::sync::Mutex<RetirementJob>>>>,
+    observation: tokio::sync::Mutex<()>,
 }
 impl TransactionRetirement {
     pub fn new(pool: crate::PgPool, timeout: Duration) -> Arc<Self> {
@@ -52,6 +53,7 @@ impl TransactionRetirement {
             confirmed: Arc::new(AtomicBool::new(true)),
             identity: Arc::new(OnceLock::new()),
             job: Mutex::new(None),
+            observation: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -107,6 +109,39 @@ impl TransactionRetirement {
         self.is_confirmed()
             .then_some(())
             .ok_or(RetirementUnresolved)
+    }
+
+    /// After the original SQL caller has ended, explicitly acknowledge the same
+    /// backend's disappearance when its first retirement observation failed.
+    /// The caller supplies an acknowledged policy for this new read-only
+    /// observation. The original job/result is retained; no application SQL,
+    /// CancelRequest or uncertain write is repeated.
+    pub async fn acknowledge_ended_backend(
+        &self,
+        timeout: Duration,
+    ) -> Result<(), RetirementUnresolved> {
+        if self.join().await.is_ok() {
+            return Ok(());
+        }
+        let Some(deadline) = tokio::time::Instant::now().checked_add(timeout) else {
+            return Err(RetirementUnresolved);
+        };
+        if timeout.is_zero() {
+            return Err(RetirementUnresolved);
+        }
+        let original = self.identity.get().ok_or(RetirementUnresolved)?;
+        tokio::time::timeout_at(deadline, async {
+            // Serialize later observers too, including time spent waiting for
+            // this lock. Cancelling an observer leaves the original retained.
+            let _observation = self.observation.lock().await;
+            if !self.is_confirmed() {
+                observe_ended_backend(&self.pool, original).await?;
+                self.confirmed.store(true, Ordering::Release);
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| RetirementUnresolved)?
     }
 
     pub(super) fn recycled(&self) {
@@ -187,6 +222,13 @@ async fn retire_original(
     // then use a new checkout for actual server acknowledgement. Pool-one works
     // because no original checkout/permit remains at this point.
     drop(client);
+    observe_ended_backend(pool, original).await
+}
+
+async fn observe_ended_backend(
+    pool: &crate::PgPool,
+    original: &BackendIdentity,
+) -> Result<(), RetirementUnresolved> {
     let observer =
         TransactionClient::from_client(pool.get().await.map_err(|_| RetirementUnresolved)?);
     loop {

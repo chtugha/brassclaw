@@ -2,6 +2,11 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum RebornBuildError {
+    #[error("native source inventory original could not be verified")]
+    NativeInventoryOriginal {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     #[error("original shipped Pure qualification remains unresolved")]
     OriginalShippedPure {
         #[source]

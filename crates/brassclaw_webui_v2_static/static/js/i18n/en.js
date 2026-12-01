@@ -1595,7 +1595,7 @@ registerPack("en", {
   "montyVm.memoryHelp.sample_interval_secs": "Seconds between measurements in automatic mode only. At least 60 to avoid frequent monitoring. Startup and manual modes have no periodic memory measurements.",
   "montyVm.memoryHelp.growth_step_bytes": "Largest increase per automatic adjustment. A smaller step grows the ceiling more gradually; it does not allocate memory in advance.",
   "montyVm.memoryHelp.growth_headroom_bytes": "Free heap margin that triggers automatic growth. Without a usable measurement, reaching this margin can hold new work while existing tasks continue.",
-  "montyVm.executionHelp.max_ipc_frame_bytes": "Largest serialized message between Rust and the VM worker. Applies to new exchanges; accepted exchanges keep their bounds. Source, output and value limits must fit this size.",
+  "montyVm.executionHelp.max_ipc_frame_bytes": "Limits serialized Rust/VM messages, private-result database write requests and stored JSONB outcome transfers. Accepted exchanges keep their original bounds. Source, output and value limits must fit; database rows must also fit PostgreSQL's protocol.",
   "montyVm.preparationPolicyInvalid": "Preparation worker memory must be larger than the IPC frame size.",
   "componentSubmission.preparationRevision": "Original acknowledged preparation revision: {revision}",
   "montyVm.execution.max_catalogue_recipes": "Recipes per catalogue generation",

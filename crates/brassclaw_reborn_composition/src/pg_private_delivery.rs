@@ -4,6 +4,17 @@ use super::*;
 use brassclaw_turns::private_work::{PrivateExecutionContext, PrivateWorkStatus};
 use serde::{Deserialize, Serialize};
 
+// Closed read phases only; no payloads or proof-producing test inputs.
+macro_rules! observe_delivery {
+    ($phase:literal) => {
+        #[cfg(test)]
+        {
+            crate::pure_case_settlement::diagnostic::note($phase);
+            crate::pg_review_submission_io::projection_phase($phase, None);
+        }
+    };
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Delivery {
@@ -111,6 +122,10 @@ impl PgMontyAdmission {
             VALUES($1,$2,$3,$4,$5) ON CONFLICT(work_id) DO NOTHING",
             &[&record.work_id,&record.run_id,&&terminal_checksum[..],&bytes,&&checksum[..]])
             .await.map_err(database)?;
+            // The complete joined projection now includes this exact delivery.
+            // Check it before readback/COMMIT, using the verified original's
+            // checksum rather than today's settings or a reconstructed claim.
+            Self::preflight_private_result(&tx, request, original.request_checksum).await?;
         }
         let row = tx
             .query_one(
@@ -135,8 +150,7 @@ impl PgMontyAdmission {
         work_id: Uuid,
         context: &PrivateExecutionContext,
     ) -> Result<Option<DeliveredPrivateCompletion>, AgentLoopDriverError> {
-        #[cfg(test)]
-        crate::pure_case_settlement::diagnostic::note("h01_original_work_read");
+        observe_delivery!("h01_original_work_read");
         let Some(state) =
             brassclaw_turns::PgTurnStateStore::read_private_work_state_in_transaction(
                 tx,
@@ -151,8 +165,12 @@ impl PgMontyAdmission {
         if state.request.context() != context || state.request.work_id() != work_id {
             return Err(invalid());
         }
-        #[cfg(test)]
-        crate::pure_case_settlement::diagnostic::note("h01_original_delivery_join");
+        let preparation = if state.status == PrivateWorkStatus::Settled {
+            Some(Self::preflight_private_result(tx, &state.request, state.request_checksum).await?)
+        } else {
+            None
+        };
+        observe_delivery!("h01_original_delivery_join");
         let Some(row) = tx.query_opt("SELECT d.delivery_bytes,d.checksum,d.terminal_checksum,
             p.definition_bytes,p.checksum,t.terminal_bytes,t.execution_report_bytes,
             a.runner_id,a.claim_checksum,a.admission_key,a.private_claim_generation,a.private_request_checksum,
@@ -169,8 +187,7 @@ impl PgMontyAdmission {
                 &[&work_id]).await.map_err(database)?.get::<_, bool>(0) { return Err(invalid()); }
             return Ok(None);
         };
-        #[cfg(test)]
-        crate::pure_case_settlement::diagnostic::note("h01_original_delivery_identity");
+        observe_delivery!("h01_original_delivery_identity");
         if state.status != PrivateWorkStatus::Settled || state.cancellation_revision != 0 {
             return Err(invalid());
         }
@@ -191,8 +208,7 @@ impl PgMontyAdmission {
         }
         let definition_checksum: [u8; 32] =
             row.get::<_, Vec<u8>>(4).try_into().map_err(|_| invalid())?;
-        #[cfg(test)]
-        crate::pure_case_settlement::diagnostic::note("h01_original_definition_restore");
+        observe_delivery!("h01_original_definition_restore");
         let definition = crate::private_work_definition::PrivateWorkDefinition::restore(
             tx,
             &state.request,
@@ -202,13 +218,20 @@ impl PgMontyAdmission {
         )
         .await
         .map_err(|_| invalid())?;
-        #[cfg(test)]
-        crate::pure_case_settlement::diagnostic::note("h01_original_terminal_receipt");
+        observe_delivery!("h01_original_terminal_receipt");
         let report_bytes: &str = row.get::<_, Option<&str>>(6).ok_or_else(invalid)?;
         let native =
             terminal::Terminal::read_success(row.get(5), delivery.terminal_checksum, report_bytes)?;
         let report: Value = serde_json::from_str(report_bytes).map_err(|_| invalid())?;
         let outcome: Value = row.get::<_, Option<Value>>(12).ok_or_else(invalid)?;
+        let preparation = preparation.as_ref().ok_or_else(invalid)?;
+        if definition.preparation().bytes() != preparation.bytes()
+            || definition.preparation().checksum() != preparation.checksum()
+        {
+            return Err(invalid());
+        }
+        observe_delivery!("h01_original_outcome_policy");
+        preparation.validate(&outcome, state.request.run_id())?;
         let address = terminal::Address {
             work_id,
             run_id: state.request.run_id().as_uuid(),
@@ -219,8 +242,7 @@ impl PgMontyAdmission {
             admission_ref: Sha256::digest(row.get::<_, Vec<u8>>(9)).into(),
             cancellation_revision: 0,
         };
-        #[cfg(test)]
-        crate::pure_case_settlement::diagnostic::note("h01_original_relationships");
+        observe_delivery!("h01_original_relationships");
         if native.address != address
             || row.get::<_, i64>(10) != 1
             || row.get::<_, i64>(17) != 1
@@ -286,12 +308,12 @@ impl PgMontyAdmission {
             }));
             return Err(invalid());
         }
-        #[cfg(test)]
-        crate::pure_case_settlement::diagnostic::note("h01_original_result_reference");
+        observe_delivery!("h01_original_result_reference");
         Self::validate_private_result_reference(&outcome, state.request.run_id())?;
         Ok(Some(DeliveredPrivateCompletion {
             original: PrivateCompletionOriginal {
                 request: state.request,
+                request_checksum: state.request_checksum,
                 definition,
             },
             native,

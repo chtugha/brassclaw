@@ -1686,6 +1686,19 @@ impl RebornRuntime {
                 }
                 Err(_) => failures.push("global_monty_join_failed"),
             }
+            // The global service owns actual host callbacks independently of
+            // the worker's waiter. Drain those callers before strict metadata
+            // retirement, including cancelled native-original reads and after
+            // an earlier shutdown failure. Never close a still-active scope.
+            if self
+                .installed_catalogue
+                .confirmation_io
+                .close(self.installed_catalogue.resource_store_settings.as_ref())
+                .await
+                .is_err()
+            {
+                failures.push("review_confirmation_shutdown_failed");
+            }
             #[cfg(feature = "root-llm-provider")]
             if self.completed_turn_review_owner.join().await.is_err() {
                 failures.push("completed_turn_review_shutdown_failed");
@@ -3194,12 +3207,11 @@ pub async fn build_reborn_runtime(
         {
             // Required original-discovery notification attachment. A missing
             // owner must not silently become an inactive validation bridge.
-            let pool_for_validator = Arc::clone(&pool);
             let validator_driver = std::sync::Arc::new(
                 crate::validator_task_driver::ValidatorTaskDriver::new(&driver),
             );
             catalogue
-                .bind_validator_service(validator_driver, pool_for_validator)
+                .bind_validator_service(validator_driver)
                 .map_err(|error| RebornRuntimeError::InvalidArgument {
                     reason: error.to_string(),
                 })?;

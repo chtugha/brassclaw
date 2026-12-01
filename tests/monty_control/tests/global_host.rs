@@ -812,6 +812,64 @@ fn terminal_shared_account_is_visible_without_poisoning_global_vm() {
 }
 
 #[test]
+fn identical_interruption_exception_is_delivered_without_false_withholding() {
+    // Real Root continuations; explicit budget states are account fixtures,
+    // never claims of native Tool effects or durable task settlement.
+    for cancel in [true, false] {
+        for return_value in [false, true] {
+            let mut vm = GlobalVm::start_ready(
+                Arc::from(SOURCE),
+                Sha256::digest(SOURCE.as_bytes()).into(),
+                source_aliases(SOURCE),
+                bounds(),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+            let waits = vm.work_waits();
+            let budget = task_budget();
+            let intent = call(
+                vm.admit(waits[0].1, task("interrupted", "input"), budget.clone())
+                    .unwrap(),
+            );
+            vm.defer(intent.continuation).unwrap();
+            let reason = if cancel {
+                vm.request_task_cancellation("interrupted").unwrap();
+                "task_cancelled"
+            } else {
+                budget
+                    .record_compute_time(Duration::from_secs(601))
+                    .unwrap();
+                "task_compute_exceeded"
+            };
+            let answer = if return_value {
+                HostAnswer::Return(json!({"actual":"host answer"}).into())
+            } else {
+                HostAnswer::Raise(monty_types::MontyException::runtime_error(reason))
+            };
+            let finish = call(vm.resolve(intent.continuation, answer).unwrap());
+            assert_eq!(finish.name, "finish_task");
+            assert_eq!(finish.args[1]["reason_kind"], reason);
+            let withheld = vm.take_withheld_answers();
+            if return_value {
+                assert_eq!(withheld.len(), 1);
+                assert_eq!(withheld[0].continuation, intent.continuation);
+                assert!(matches!(&withheld[0].answer, HostAnswer::Return(value)
+                    if value == json!({"actual":"host answer"})));
+            } else {
+                assert!(
+                    withheld.is_empty(),
+                    "the exact exception reached its future"
+                );
+            }
+            assert_eq!(vm.lifecycle(), Lifecycle::Ready);
+            assert_eq!(vm.work_waits(), vec![waits[1]]);
+            // Genuine finish acknowledgement is still the service owner's job.
+            abandon_count(&mut vm);
+        }
+    }
+}
+
+#[test]
 fn terminal_account_retains_the_actual_host_error_before_python_observes_it() {
     let mut vm = GlobalVm::start_ready(
         Arc::from(SOURCE),

@@ -1239,6 +1239,8 @@ mod installed_monty_catalogue;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod private_work_definition;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod review_phase_inspection;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod review_work_confirmation;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod review_work_reconciliation;

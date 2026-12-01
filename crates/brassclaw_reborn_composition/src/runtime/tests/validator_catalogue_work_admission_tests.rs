@@ -1,20 +1,26 @@
 //! Actual original authoring -> private Work -> global driver -> confirmation.
 //! This exercises the controlled structural entrance, not full Q1/approval.
 use crate::{
-    RebornRuntimeInput, build_reborn_runtime,
-    installed_monty_catalogue::ValidatorServiceBridge,
+    RebornRuntime, RebornRuntimeInput, build_reborn_runtime,
     pg_extension_catalogue_store::{NewPgExtensionCatalogue, PgExtensionCatalogueStore},
     pg_review_submission_io::SubmissionIo,
     pg_settings_listing::inner::{PgSettingsListingService, SPEC_EXTENSION_CATALOGUES},
     q1_orchestrator::{Q1Outcome, run_q1_validation_retained},
     validation_queue::ValidationQueueStore,
-    validator_task_driver::ValidatorTaskDriver,
 };
-use brassclaw_engine::memory::retrieval_source::ComponentScope;
+use brassclaw_engine::{
+    executor::{retained_recipe::RetainedProgram, retained_source::InspectedRetainedProgram},
+    memory::{retained_validator::RetainedValidatorCoverage, retrieval_source::ComponentScope},
+};
 use brassclaw_skills::{
-    component_revision::ComponentRevisionDraft, review_submission_store::ReviewSubmissionDraft,
+    component_revision::{ComponentRevisionDraft, REVISION_LIMITS},
+    review_submission_store::{
+        PgReviewSubmissionStore, ReviewSubmissionDraft,
+        selection::{self, ReviewSelectionPhase},
+    },
 };
 use serde_json::{Value, json};
+use sha2::Digest;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -31,10 +37,9 @@ async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structu
     )))
     .await
     .unwrap();
-    let bridge = ValidatorServiceBridge {
-        driver: Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
-        pool: rig.pool.clone(),
-    };
+    let bridge = runtime
+        .installed_catalogue
+        .validator_bridge_for_test(&runtime.monty_test_controls.0);
     let store = PgExtensionCatalogueStore::new(rig.pool.clone());
     let queue = ValidationQueueStore::new(rig.pool.clone());
     let io = SubmissionIo::compatibility().unwrap();
@@ -207,6 +212,7 @@ async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structu
                 .1["validation_status"],
             "pending"
         );
+        assert_catalogue_checker_inspection(&runtime, submission).await;
     }
     let counts = rig.pool.get().await.unwrap().query_one("SELECT (SELECT count(*) FROM brassclaw_session_threads), (SELECT count(*) FROM brassclaw_inbound_message_receipts)",&[]).await.unwrap();
     assert_eq!(
@@ -216,4 +222,192 @@ async fn catalogue_original_work_reaches_global_driver_and_confirms_both_structu
     );
     drop(bridge);
     runtime.shutdown().await.unwrap();
+}
+
+/// A real positive or negative candidate keeps its original outcome. The
+/// checking workflow's transferred qualification is only inspected, never
+/// treated as the candidate's complete Q1 or permission to schedule phase Work.
+async fn assert_catalogue_checker_inspection(runtime: &RebornRuntime, id: Uuid) {
+    let catalogue = &runtime.installed_catalogue;
+    let captured = catalogue.capture_task_preparation().await.unwrap();
+    let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+        catalogue.pool.get().await.unwrap(),
+    );
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    let saved = selection::read_preparation_in_transaction(&tx, id, REVISION_LIMITS)
+        .await
+        .unwrap()
+        .unwrap();
+    let original_bytes = saved.bytes().to_owned();
+    let subject =
+        PgReviewSubmissionStore::read_validator_subject_in_transaction(&tx, id, REVISION_LIMITS)
+            .await
+            .unwrap()
+            .unwrap();
+    let before = tx
+        .query_one(
+            "SELECT
+        (SELECT count(*) FROM brassclaw_turns WHERE record_kind='private_work'),
+        (SELECT count(*) FROM brassclaw_monty_task_admissions),
+        (SELECT count(*) FROM reborn_component_review_evidence)",
+            &[],
+        )
+        .await
+        .unwrap();
+    let before = (
+        before.get::<_, i64>(0),
+        before.get::<_, i64>(1),
+        before.get::<_, i64>(2),
+    );
+    tx.commit().await.unwrap();
+    client.recycle_after_commit();
+    drop(client);
+    let inspected = InspectedRetainedProgram::inspect_with_limits(
+        RetainedProgram::Tools(Arc::new(
+            RetainedValidatorCoverage::restore_preparation(&saved).unwrap(),
+        )),
+        &catalogue.worker_image.path(),
+        captured.limits(),
+    )
+    .await
+    .unwrap();
+    let phase_bytes = RetainedValidatorCoverage::phase_preparation_bytes(
+        &subject,
+        &inspected,
+        captured.original(),
+    )
+    .unwrap();
+    let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+        catalogue.pool.get().await.unwrap(),
+    );
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .start()
+        .await
+        .unwrap();
+    selection::retain_phase_in_transaction(
+        &tx,
+        ReviewSelectionPhase::Q1,
+        &phase_bytes,
+        captured.original(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    client.recycle_after_commit();
+    drop(client);
+
+    let view = crate::pg_review_submission::get_with_catalogue(
+        &catalogue.pool,
+        &id.to_string(),
+        catalogue,
+    )
+    .await
+    .unwrap();
+    let work = view.work.unwrap();
+    assert!(!work.q1_qualified);
+    let phase = work.phase_preparation.unwrap();
+    assert_eq!(phase.phase, "q1");
+    assert_eq!(
+        phase.selection_checksum,
+        hex::encode(sha2::Sha256::digest(phase_bytes.as_bytes()))
+    );
+    assert_eq!(phase.preparation_checksum, captured.original().checksum());
+    let prerequisite = phase.checker_prerequisite.unwrap();
+    assert_eq!(prerequisite.scope, "catalogue-structural-checking-only");
+    assert!(matches!(
+        prerequisite.workflow_origin,
+        brassclaw_product_workflow::ReviewQualificationOrigin::Provisioning
+    ));
+    assert_eq!(
+        prerequisite.worker_checksum,
+        hex::encode(catalogue.worker_image.checksum())
+    );
+    assert_eq!(
+        prerequisite.validator_selection_checksum,
+        hex::encode(sha2::Sha256::digest(saved.validator_bytes().as_bytes()))
+    );
+    assert!(!prerequisite.checking_functions.is_empty());
+    assert_eq!(prerequisite.checking_workflows.len(), 1);
+    // Unconnected readers show the preparation without inventing qualification.
+    let view = crate::pg_review_submission::get(&catalogue.pool, &id.to_string())
+        .await
+        .unwrap();
+    assert!(
+        view.work
+            .unwrap()
+            .phase_preparation
+            .unwrap()
+            .checker_prerequisite
+            .is_none()
+    );
+    let mut client = catalogue.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    assert_eq!(
+        selection::read_preparation_in_transaction(&tx, id, REVISION_LIMITS)
+            .await
+            .unwrap()
+            .unwrap()
+            .bytes(),
+        original_bytes
+    );
+    assert_eq!(
+        selection::read_phase_in_transaction(&tx, id, ReviewSelectionPhase::Q1, REVISION_LIMITS,)
+            .await
+            .unwrap()
+            .unwrap()
+            .bytes(),
+        phase_bytes
+    );
+    for proof in prerequisite
+        .checking_functions
+        .iter()
+        .chain(&prerequisite.checking_workflows)
+    {
+        let evidence_id = Uuid::parse_str(&proof.id).unwrap();
+        let row = tx
+            .query_one(
+                "SELECT checksum,
+            encode(sha256(convert_to(evidence_bytes,'UTF8')),'hex')
+            FROM reborn_component_review_evidence WHERE evidence_id=$1",
+                &[&evidence_id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, String>(0), proof.checksum);
+        assert_eq!(row.get::<_, String>(1), proof.checksum);
+    }
+    let after = tx
+        .query_one(
+            "SELECT
+        (SELECT count(*) FROM brassclaw_turns WHERE record_kind='private_work'),
+        (SELECT count(*) FROM brassclaw_monty_task_admissions),
+        (SELECT count(*) FROM reborn_component_review_evidence)",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            after.get::<_, i64>(0),
+            after.get::<_, i64>(1),
+            after.get::<_, i64>(2)
+        ),
+        before,
+        "inspection creates neither phase Work, native execution nor evidence"
+    );
+    tx.commit().await.unwrap();
 }

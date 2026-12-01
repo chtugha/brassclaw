@@ -279,9 +279,15 @@ and [the persistence subplan](docs/plans/subplan_step10_of_bob1.md).
 The workflow captured-policy/SQL/readback cutover now also passes real above-old-
 limit, settings-change, malformed carrier and actual V218 upgrade cases plus
 strict lint; see [the capacity receipt](docs/validation/2026-11-30-workflow-captured-capacity.md).
-The component-Q1 storage/reader cutover, legacy unbounded branch and final shared
-boundary matrix remain open in that subplan. Neither slice establishes full Q1
-or approval.
+The component observation storage/reader cutover and shared boundary matrix are
+now also accepted through subplans 11–17: complete large native diagnostics,
+original limits after settings changes, V219/V220 historical originals, exact
+SQL boundaries, private terminal/delivery, bounded confirmation and lost-ACK
+recovery. See [the connected reader matrix and receipt](docs/validation/2026-12-01-original-observation-persistence.md).
+This closes the bounded persistence repair, not full class Q1, phase Work,
+behavior/human Q2 or approval. Historical association/behavior readers retain
+their existing separate scopes and limits; they do not consume captured authored
+observations as shipped or approved evidence.
 
 **Class-23 reader prerequisite — 2026-11-29:** the existing Catalogue store now
 returns complete scoped lists, with stable UUID tie-breaking and the documented

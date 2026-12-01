@@ -537,10 +537,30 @@ async def _worker(worker_id):
                               "capability_dispatch_incomplete"]:
                 reason_kind = safe_reason
             safe_reason = None
-        await host.finish_task(task_token, {
-            "status": outcome, "reply_ref": reply_ref, "reason_kind": reason_kind,
-            "receipt_ref": receipt_ref
-        })
+        try:
+            await host.finish_task(task_token, {
+                "status": outcome, "reply_ref": reply_ref, "reason_kind": reason_kind,
+                "receipt_ref": receipt_ref
+            })
+        except RuntimeError as error:
+            # Only the trusted host's typed review-storage failure reaches this
+            # boundary. Fail this same Work without repeating execution or an
+            # uncertain write. Invalid receipts and host contract failures stay
+            # fatal in the service; they cannot enter this recovery branch.
+            reason_kind = str(error)
+            if reason_kind not in [
+                "validator_receipt_structural_review_persist_failed",
+                "validator_receipt_evidence_persist_failed",
+                "validator_inventory_storage_unavailable",
+            ]:
+                raise
+            reply_ref = None
+            receipt_ref = None
+            outcome = "failed"
+            await host.finish_task(task_token, {
+                "status": outcome, "reply_ref": None, "reason_kind": reason_kind,
+                "receipt_ref": None
+            })
         # Release all task-local history and values before the next work wait.
         task = None
         task_token = None

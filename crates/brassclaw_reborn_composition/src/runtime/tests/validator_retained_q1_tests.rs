@@ -17,7 +17,6 @@
 //! verify_receipt → persist_validator_q1_evidence → native live settlement.
 use super::*;
 use crate::{
-    installed_monty_catalogue::ValidatorServiceBridge,
     pg_python_code_store::{NewPgPythonCode, PgPythonCodeStore},
     q1_orchestrator::{Q1Outcome, run_q1_validation_retained},
     validation_queue::ValidationQueueStore,
@@ -235,10 +234,9 @@ async fn retained_validator_pass(case: DeliveryCase) {
     .unwrap();
 
     // Build bridge from the real test-path driver.
-    let bridge = ValidatorServiceBridge {
-        driver: std::sync::Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
-        pool: rig.pool.clone(),
-    };
+    let bridge = runtime
+        .installed_catalogue
+        .validator_bridge_for_test(&runtime.monty_test_controls.0);
 
     // Seed validator drafts for all classes including class 22.
     crate::builtin_bootstrap::retain_validator_check_drafts(&rig.pool)
@@ -671,10 +669,9 @@ async fn run_q1_validation_retained_fails_for_empty_content() {
     .await
     .unwrap();
 
-    let bridge = ValidatorServiceBridge {
-        driver: std::sync::Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
-        pool: rig.pool.clone(),
-    };
+    let bridge = runtime
+        .installed_catalogue
+        .validator_bridge_for_test(&runtime.monty_test_controls.0);
 
     crate::builtin_bootstrap::retain_validator_check_drafts(&rig.pool)
         .await

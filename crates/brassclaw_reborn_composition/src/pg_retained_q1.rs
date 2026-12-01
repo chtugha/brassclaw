@@ -269,16 +269,21 @@ async fn persist(
         )
         .await
         .map_err(database)?;
-        let existing = tx
-            .query_one(
-                "SELECT evidence_bytes,checksum FROM reborn_component_review_evidence WHERE evidence_id=$1",
-                &[&record.id],
+        let (bytes, checksum) =
+            brassclaw_skills::review_evidence_store::read_legacy_in_transaction(
+                &tx,
+                record.id,
+                REVISION_LIMITS.max_bytes,
             )
             .await
-            .map_err(database)?;
-        if existing.get::<_, String>(0) != record.bytes
-            || existing.get::<_, String>(1) != record.checksum
-        {
+            .map_err(|error| match error {
+                brassclaw_skills::review_evidence_store::EvidenceReadError::Database(error) => {
+                    database(error)
+                }
+                _ => StructuralReviewFailure::Integrity,
+            })?
+            .ok_or(StructuralReviewFailure::Integrity)?;
+        if bytes != record.bytes || checksum != record.checksum {
             return Err(StructuralReviewFailure::Integrity);
         }
     }

@@ -215,6 +215,66 @@ pub(crate) struct PrivateWorkDefinition {
     checksum: [u8; 32],
 }
 impl PrivateWorkDefinition {
+    /// Resource provenance only. This does not restore a root/claim or authorize
+    /// execution. The immutable definition and Work FK bind this small carrier;
+    /// completion readers still restore and verify the complete original.
+    pub(crate) async fn read_preparation(
+        tx: &tokio_postgres::Transaction<'_>,
+        request: &PrivateWorkRequest,
+        request_checksum: [u8; 32],
+    ) -> Result<PreparationCapture, RebornBuildError> {
+        let maximum = i32::try_from(
+            brassclaw_host_api::task_preparation::RetainedPreparation::maximum_canonical_bytes()
+                .map_err(|_| invalid())?,
+        )
+        .map_err(|_| invalid())?;
+        let row = tx
+            .query_opt(
+                "SELECT d->>'format', (d->>'work_id')::uuid, (d->>'run_id')::uuid,
+                d->'request_checksum',
+                CASE WHEN octet_length(d->>'preparation_bytes')<=$4
+                    THEN d->>'preparation_bytes' END,
+                CASE WHEN octet_length(d->>'preparation_checksum')=64
+                    THEN d->>'preparation_checksum' END
+            FROM brassclaw_monty_private_preparations p
+            JOIN brassclaw_turns w USING(work_id)
+            CROSS JOIN LATERAL (SELECT p.definition_bytes::jsonb AS d) original
+            WHERE p.work_id=$1 AND w.record_kind='private_work'
+                AND w.execution_run_id=$2 AND w.private_request_checksum=$3
+                AND w.private_definition_checksum=p.checksum",
+                &[
+                    &request.work_id(),
+                    &request.run_id().as_uuid(),
+                    &&request_checksum[..],
+                    &maximum,
+                ],
+            )
+            .await
+            .map_err(|_| invalid())?
+            .ok_or_else(invalid)?;
+        if !matches!(
+            row.get::<_, &str>(0),
+            "private-work-definition/1" | "private-work-definition/2"
+        ) || row.get::<_, Uuid>(1) != request.work_id()
+            || row.get::<_, Uuid>(2) != request.run_id().as_uuid()
+            || row.get::<_, serde_json::Value>(3)
+                != serde_json::to_value(request_checksum).map_err(|_| invalid())?
+        {
+            return Err(invalid());
+        }
+        let bytes = row.get::<_, Option<&str>>(4).ok_or_else(invalid)?;
+        let hash = row.get::<_, Option<&str>>(5).ok_or_else(invalid)?;
+        let preparation =
+            PreparationCapture::restore_original(bytes, hash).map_err(|_| invalid())?;
+        if request
+            .original_preparation_checksum()
+            .is_some_and(|expected| Some(expected) != decode_checksum(hash).ok())
+        {
+            return Err(invalid());
+        }
+        Ok(preparation)
+    }
+
     pub(crate) fn capture(capture: DefinitionCapture<'_>) -> Result<Self, RebornBuildError> {
         let DefinitionCapture {
             request,

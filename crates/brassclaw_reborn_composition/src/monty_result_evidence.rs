@@ -32,7 +32,10 @@ impl MontyResultEvidence {
             reason: "internal completion evidence unavailable".into(),
         };
         let client = self.pool.get().await.map_err(|_| unavailable())?;
-        let row=client.query_opt("SELECT turn_id,scope,phase,result_only_completion,outcome FROM brassclaw_monty_task_admissions WHERE run_id=$1",&[&request.run_id.as_uuid()]).await.map_err(|_| unavailable())?;
+        // This is the ordinary Turnstate evidence port. Private Work uses its
+        // original-bound native terminal/delivery readers, never a NULL turn_id
+        // or a legacy resource profile borrowed from this chat-only reader.
+        let row=client.query_opt("SELECT turn_id,scope,phase,result_only_completion,outcome FROM brassclaw_monty_task_admissions WHERE run_id=$1 AND origin_kind='legacy_chat'",&[&request.run_id.as_uuid()]).await.map_err(|_| unavailable())?;
         let Some(row) = row else {
             return Ok(false);
         };
@@ -137,6 +140,49 @@ mod tests {
     use super::*;
     use brassclaw_turns::LoopResultRef;
     use serde_json::json;
+    #[test]
+    fn private_outcome_capacity_counts_complete_escaped_envelope() {
+        use crate::installed_monty_catalogue::PreparationCapture;
+        use brassclaw_host_api::task_preparation::{PreparationOrigin, RetainedPreparation};
+        let run = TurnRunId::new();
+        let receipt = "quoted \"text\", slash \\, newline\n, UTF-8 ß".repeat(1024);
+        let reference = result_reference(run, &receipt).unwrap();
+        let value = json!({"status":"completed","internal_receipt":receipt,"result_ref":reference.as_str(),
+            "execution":{"format":"monty-internal-task-execution/1","semantic_approval":false,"catalogue_activation":false,"root_completed":true,
+                "all_selected_recipes_complete":true,"recipes":[],"internal_receipt":receipt,"reply":null,
+                "withheld_root_answers":0,"withheld_host_answers":false,
+                "accounting":{"compute_time":{"secs":0,"nanos":1},"failure":null}}});
+        let size = brassclaw_common::json::count_json_bytes(&value, None).unwrap();
+        let capture = |bytes| {
+            let policy = brassclaw_host_api::MontyExecutionLimits {
+                max_value_bytes: bytes,
+                ..Default::default()
+            };
+            PreparationCapture::from_original(
+                RetainedPreparation::encode(1, PreparationOrigin::AcknowledgedLive, policy)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        // Mechanical shape/capacity checks only; these cannot mint a native
+        // receipt or substitute for the above-limit end-to-end Source case.
+        assert!(
+            crate::pg_monty_admission::validate_private_outcome(&value, run, &capture(size))
+                .is_ok()
+        );
+        assert!(
+            crate::pg_monty_admission::validate_private_outcome(&value, run, &capture(size - 1))
+                .is_err()
+        );
+        assert!(
+            crate::pg_monty_admission::validate_private_outcome(
+                &value,
+                TurnRunId::new(),
+                &capture(size)
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn internal_receipt_references_are_typed_stable_and_run_bound() {
         let run = TurnRunId::new();

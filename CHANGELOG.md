@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Screen completion protocol**: Use the shared app-server daemon and one
+  fenced final notification, with local heartbeat/status monitoring and no queue
+  or uncertain-send replay. Read every active-turn item page before concluding
+  idleness. Preserve build and delivery results separately; display the absolute
+  starter path in help. Correlate replies with the exact integer request ID;
+  nineteen private protocol/Screen regressions pass.
+
+- **Passive review prerequisite inspection — 2026-12-01**: Keep the verified
+  Catalogue checking prerequisites available after startup and expose their
+  original references for an exactly matching passive Q1 preparation. Distinguish
+  provisioning from native development qualification; preserve unrelated and
+  historical graphs without substituting current definitions. Inspection creates
+  no Work, execution, candidate Q1 verdict or approval.
+
+- **Catalogue workflow declarations — 2026-12-01**: Reject stored Recipe
+  `steps`, typed `input_layouts` and `validator_coverage` declarations in
+  Catalogue metadata. Independent function cases cover empty and actual
+  canonical declarations; consuming-workflow cases check the resulting negative
+  rule chain. Retained originals and their original qualification scopes remain
+  separate from this checking-function successor.
+
+- **Canonical structural rule inventory — 2026-12-01**: Recipe generation and
+  Catalogue workflow qualification use one checked inventory of rule identities,
+  components, exports and prerequisite order. Canonical component definitions
+  and independent fixture expectations are preserved. This structural scope
+  does not imply complete class Q1 or authored approval.
+
+- **Readable private completion commits — 2026-12-01**: Check PostgreSQL's actual
+  stored outcome, terminal and delivery representation before commit, using the
+  same original-bound guard as later readers. Preserve historical NULL profiles,
+  native/effect custody and explicit resource failures. Bind the actual private
+  custody dependencies in qualification identities and explain the existing
+  transfer setting in English and German. Nine connected PostgreSQL cases,
+  full-feature strict checks and local/Modal builds passed; general authored
+  approval remains outside this repair.
+
+- **Native original-read custody — 2026-12-01**: Capture acknowledged storage
+  policy for parser-journal reads and retain physical connection cleanup across
+  cancellation. Share the existing review metadata owner with controlled
+  qualification and drain it after actual runtime callbacks end. Later bounded
+  backend-identity observation can resolve a failed cleanup observer without
+  repeating application SQL or native execution. Active callers remain distinct
+  from abandoned exchanges. The controlled journal projection uses that same
+  custody and reads its original invocation count in one snapshot/query.
+
+- **Complete review confirmation — 2026-12-01**: Materialize small diagnostic
+  rows before ordered SQL aggregation, preserving complete original error order
+  and all subject/delivery/evidence checks. Bound original writes and fresh
+  readback by acknowledged storage policy; retain and join physical PostgreSQL
+  retirement across caller cancellation and runtime shutdown. No native replay,
+  truncation, per-instance requalification or new approval grant.
+
+- **Native cancellation custody — 2026-11-30**: Recheck the task fence after
+  actual selection persistence and retire uncertain transaction connections.
+  An identical delivered interruption exception no longer counts as withheld;
+  replaced successful returns and distinct failures retain reconciliation custody.
+
+- **Private native completion capacity — 2026-11-30**: Use the original Work's
+  immutable Preparation for native outcome/terminal settlement and subsequent
+  Prefix, historical-terminal and delivery reads. Count complete escaped
+  envelopes and PostgreSQL requests before encoding; preserve claim, result and
+  receipt checks and discard uncertain settlement connections. Bind new private
+  Admissions to their original policy without relabeling historical Admissions;
+  ordinary legacy chat evidence retains its separate scope. No native replay or
+  approval grant.
+
+- **Review completion storage failures — 2026-12-01**: Distinguish trusted
+  review-storage failures from invalid completion contracts. The global Monty
+  worker explicitly fails the same Work without repeating execution or storage.
+  Keep the original account fenced to one exact failed finish; successful
+  completion retries and further effect dispatch remain forbidden. Contract
+  violations and panics retain instance containment. No Q1 or approval is granted.
+  Historical native-observer fault tests explicitly enter the existing development
+  qualification scope; ordinary installation continues to inherit shipped validation.
+  Preserve typed catalogue-build failures through runtime startup instead of
+  reclassifying them as invalid identifiers.
+
+- **Original-bound component observations — 2026-11-30**: Carry the actual
+  preparation through both structural and qualified Source observation writers.
+  Bound observation persistence and authenticate report subject, validator and
+  native task before persistence. Native-original verification now uses the
+  bounded original-read custody described above. Add captured SQL capacity and guarded original
+  readback/settlement; preserve legacy and provisioning evidence scopes. These
+  observations remain prerequisites, without general Q1 or authored approval.
+
 - **Captured workflow inspection capacity — 2026-11-30**: Retain the actual
   acknowledged preparation with new structural inspection records. Bound complete
   serialized evidence and PostgreSQL exchanges against that original, including

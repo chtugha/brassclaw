@@ -235,6 +235,15 @@ pub(super) async fn assert_separate_passive_phase(runtime: &RebornRuntime, id: U
     assert_eq!(saved.validator_bytes(), original.validator_bytes());
     assert_eq!(saved.phase_preparation().unwrap().bytes(), captured.bytes());
     assert!(saved.source_qualification().is_none());
+    let inspected_phase =
+        crate::review_phase_inspection::inspect(&tx, id, Some(&runtime.installed_catalogue))
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(
+        inspected_phase.checker_prerequisite.is_none(),
+        "Catalogue qualification must not qualify a Pure or function Source graph"
+    );
     assert!(
         runtime
             .installed_catalogue

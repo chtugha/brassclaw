@@ -335,6 +335,7 @@ pub(crate) async fn qualify_function_workflows(
                 b"function-source-workflow-original",
             );
             let context = Arc::new(Context {
+                native_io: Arc::new(crate::review_work_confirmation::ConfirmationIo::default()),
                 pool: base.pool.clone(),
                 storage: base.storage.clone(),
                 kernel: base.kernel.clone(),

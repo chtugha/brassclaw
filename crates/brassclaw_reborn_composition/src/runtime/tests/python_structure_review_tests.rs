@@ -784,6 +784,8 @@ async fn check_private_structure_recipe(pure: bool) {
             None
         } else {
             let request = crate::validator_inventory_review::InventoryReviewRequest {
+                storage: catalogue.resource_store_settings.clone(),
+                io: catalogue.confirmation_io.clone(),
                 pool: rig.pool.clone(),
                 kernel: catalogue.kernel.clone(),
                 host: admitted.host.clone(),

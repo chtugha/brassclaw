@@ -60,6 +60,7 @@ mod shipped_policy;
 pub(crate) use shipped_policy::OriginalPolicy as OriginalShippedR1Policy;
 #[path = "bootstrap_shipped_r1.rs"]
 mod shipped;
+pub(crate) use pure::CheckedCatalogueCheckerClosure;
 pub(crate) use pure::qualify_catalogue as qualify_catalogue_checkers;
 pub(crate) use pure::{
     CheckedFunctionCheckerClosure, qualify_function as qualify_function_checkers,

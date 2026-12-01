@@ -311,14 +311,25 @@ impl brassclaw_turns::pg_turn_state_store::PgPrivateClaimReservation for PgMonty
         let actor =
             serde_json::to_value(&claimed.request().context().actor).map_err(|_| invalid())?;
         let generation = i64::try_from(claimed.generation()).map_err(|_| invalid())?;
+        let preparation = crate::private_work_definition::PrivateWorkDefinition::read_preparation(
+            transaction,
+            claimed.request(),
+            claimed.request_checksum(),
+        )
+        .await
+        .map_err(|_| invalid())?;
+        let policy_checksum =
+            crate::private_work_definition::decode_checksum(preparation.checksum())
+                .map_err(|_| invalid())?;
         let changed=transaction.execute("INSERT INTO brassclaw_monty_task_admissions(
             run_id,turn_id,scope,accepted_message_ref,runner_id,claim_checksum,admission_key,phase,
             trusted_internal_turn,catalogue_reference_version,task_model_selection_version,native_actor,
-            origin_kind,private_work_id,private_execution_context,private_request_checksum,private_claim_generation)
+            origin_kind,private_work_id,private_execution_context,private_request_checksum,private_claim_generation,
+            outcome_preparation_checksum)
             VALUES($1,NULL,NULL,NULL,$2,$3,$4,'reserved',false,1,1,$5,
-                'private_work',$6,$7,$8,$9)",&[
+                'private_work',$6,$7,$8,$9,$10)",&[
                 &self.attempt.run_id.as_uuid(),&self.attempt.runner_id.as_uuid(),&&self.checksum[..],&&self.key[..],
-                &actor,&claimed.request().work_id(),&scope,&&claimed.request_checksum()[..],&generation,
+                &actor,&claimed.request().work_id(),&scope,&&claimed.request_checksum()[..],&generation,&&policy_checksum[..],
             ]).await.map_err(|_|invalid())?;
         if changed != 1 {
             return Err(invalid());
@@ -429,16 +440,23 @@ impl PgMontyAdmission {
             return Err(failed("private_admission_origin_required"));
         };
         transaction
-            .execute(
-                "INSERT INTO brassclaw_monty_private_terminals
-            (work_id,run_id,terminal_bytes,checksum,execution_report_bytes)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT(work_id) DO NOTHING",
+            .execute_typed(
+                terminal::INSERT_TERMINAL,
                 &[
-                    &claimed.request().work_id(),
-                    &self.attempt.run_id.as_uuid(),
-                    &terminal.bytes(),
-                    &&terminal.checksum()[..],
-                    &terminal.report_bytes(),
+                    (
+                        &claimed.request().work_id(),
+                        tokio_postgres::types::Type::UUID,
+                    ),
+                    (
+                        &self.attempt.run_id.as_uuid(),
+                        tokio_postgres::types::Type::UUID,
+                    ),
+                    (&terminal.bytes(), tokio_postgres::types::Type::TEXT),
+                    (
+                        &&terminal.checksum()[..],
+                        tokio_postgres::types::Type::BYTEA,
+                    ),
+                    (&terminal.report_bytes(), tokio_postgres::types::Type::TEXT),
                 ],
             )
             .await
@@ -489,6 +507,12 @@ impl PgMontyAdmission {
                 return Err(failed("monty_admission_settlement_conflict"));
             }
         }
+        // Canonical request bytes are not PostgreSQL's JSONB transfer bytes.
+        // All original fields now exist in THIS transaction: reject an
+        // unreadable outcome/terminal before either native or unsubmitted
+        // settlement can commit. No native execution is repeated on failure.
+        Self::preflight_private_result(transaction, claimed.request(), claimed.request_checksum())
+            .await?;
         Ok(())
     }
 
@@ -512,9 +536,7 @@ impl PgMontyAdmission {
         let mut client_scope = observation.client_scope();
         #[cfg(test)]
         observation.note(SettlementPhase::AcquireStarted);
-        let mut client = self
-            .pool
-            .get()
+        let mut client = crate::bootstrap_evidence::io::acquire(&self.pool)
             .await
             .map_err(|_| failed("monty_admission_database_failed"))?;
         #[cfg(test)]
@@ -538,6 +560,13 @@ impl PgMontyAdmission {
         #[cfg(test)]
         observation.note(SettlementPhase::RefsAcknowledged);
         #[cfg(test)]
+        observation.note(SettlementPhase::CasStarted);
+        // This validates the complete outcome against its actual immutable
+        // Preparation before Terminal::native copies the execution report.
+        let preparation = self.settle_in_transaction(&transaction, &outcome).await?;
+        #[cfg(test)]
+        observation.note(SettlementPhase::CasAcknowledged);
+        #[cfg(test)]
         observation.note(SettlementPhase::EncodeStarted);
         let terminal = terminal::Terminal::native(
             address,
@@ -546,14 +575,10 @@ impl PgMontyAdmission {
                 .get("execution")
                 .ok_or_else(|| failed("private_terminal_original_invalid"))?,
             refs,
+            preparation.as_ref(),
         )?;
         #[cfg(test)]
         observation.note(SettlementPhase::EncodeCompleted);
-        #[cfg(test)]
-        observation.note(SettlementPhase::CasStarted);
-        self.settle_in_transaction(&transaction, &outcome).await?;
-        #[cfg(test)]
-        observation.note(SettlementPhase::CasAcknowledged);
         #[cfg(test)]
         observation.note(SettlementPhase::TerminalStarted);
         self.record_private_terminal(&transaction, &terminal)
@@ -568,6 +593,7 @@ impl PgMontyAdmission {
             .map_err(|_| failed("monty_admission_database_failed"))?;
         #[cfg(test)]
         observation.note(SettlementPhase::CommitAcknowledged);
+        client.recycle_after_commit();
         Ok(())
     }
 
@@ -575,9 +601,7 @@ impl PgMontyAdmission {
         &self,
         proof: &brassclaw_monty_host::service::UnsubmittedTask,
     ) -> Result<(), AgentLoopDriverError> {
-        let mut client = self
-            .pool
-            .get()
+        let mut client = crate::bootstrap_evidence::io::acquire(&self.pool)
             .await
             .map_err(|_| failed("monty_admission_database_failed"))?;
         let transaction = client
@@ -593,7 +617,9 @@ impl PgMontyAdmission {
         transaction
             .commit()
             .await
-            .map_err(|_| failed("monty_admission_database_failed"))
+            .map_err(|_| failed("monty_admission_database_failed"))?;
+        client.recycle_after_commit();
+        Ok(())
     }
 }
 
@@ -601,6 +627,7 @@ impl PgMontyAdmission {
 /// an approval or a proof reconstructed from terminal bytes.
 pub(crate) struct PrivateCompletionOriginal {
     request: brassclaw_turns::private_work::PrivateWorkRequest,
+    request_checksum: [u8; 32],
     definition: crate::private_work_definition::PrivateWorkDefinition,
 }
 impl PrivateCompletionOriginal {
@@ -635,7 +662,7 @@ impl PgMontyAdmission {
         let row = tx
             .query_opt(
                 "SELECT origin_kind,private_work_id,private_execution_context,
-            runner_id,claim_checksum,admission_key,phase,outcome,private_request_checksum
+            runner_id,claim_checksum,admission_key,phase,private_request_checksum
             FROM brassclaw_monty_task_admissions WHERE run_id=$1",
                 &[&attempt.run_id.as_uuid()],
             )
@@ -670,12 +697,15 @@ impl PgMontyAdmission {
         if state.status != brassclaw_turns::private_work::PrivateWorkStatus::Settled
             || state.request.context() != &context
             || state.request.run_id() != attempt.run_id
-            || row.get::<_, Vec<u8>>(8).as_slice() != state.request_checksum
+            || row.get::<_, Vec<u8>>(7).as_slice() != state.request_checksum
         {
             return Err(invalid());
         }
-        let original=tx.query_one("SELECT p.definition_bytes,p.checksum,t.terminal_bytes,t.checksum,t.execution_report_bytes
+        let preparation =
+            Self::preflight_private_result(tx, &state.request, state.request_checksum).await?;
+        let original=tx.query_one("SELECT p.definition_bytes,p.checksum,t.terminal_bytes,t.checksum,t.execution_report_bytes,a.outcome
             FROM brassclaw_monty_private_preparations p JOIN brassclaw_monty_private_terminals t USING(work_id)
+            JOIN brassclaw_monty_task_admissions a ON a.run_id=t.run_id AND a.private_work_id=p.work_id
             WHERE p.work_id=$1 AND t.run_id=$2",&[&work_id,&attempt.run_id.as_uuid()])
             .await.map_err(|_|failed("monty_admission_database_failed"))?;
         let definition_checksum: [u8; 32] = original
@@ -703,7 +733,13 @@ impl PgMontyAdmission {
         }
         let report_bytes = original.get::<_, Option<&str>>(4).ok_or_else(invalid)?;
         let report: Value = serde_json::from_str(report_bytes).map_err(|_| invalid())?;
-        let outcome: Value = row.get::<_, Option<Value>>(7).ok_or_else(invalid)?;
+        let outcome: Value = original.get::<_, Option<Value>>(5).ok_or_else(invalid)?;
+        if definition.preparation().bytes() != preparation.bytes()
+            || definition.preparation().checksum() != preparation.checksum()
+        {
+            return Err(invalid());
+        }
+        preparation.validate(&outcome, state.request.run_id())?;
         if outcome.get("execution") != Some(&report) {
             return Err(invalid());
         }
@@ -722,6 +758,7 @@ impl PgMontyAdmission {
             completion.receipt(),
             &report,
             Self::read_private_invocation_refs(tx, attempt.run_id, access).await?,
+            preparation.terminal_policy(),
         )?;
         if native.checksum() != terminal_checksum
             || native.bytes() != original.get::<_, &str>(2)
@@ -731,13 +768,117 @@ impl PgMontyAdmission {
         }
         Ok(Some(PrivateCompletionOriginal {
             request: state.request,
+            request_checksum: state.request_checksum,
             definition,
         }))
     }
 }
 
 pub(crate) use terminal::HistoricalOutcome as PrivateOriginalTerminalStatus;
+/// Checked resource profile only, never native completion or execution authority.
+pub(crate) struct PrivateResultPreparation {
+    original: crate::installed_monty_catalogue::PreparationCapture,
+    captured: bool,
+}
+impl PrivateResultPreparation {
+    pub(crate) fn bytes(&self) -> &str {
+        self.original.bytes()
+    }
+    pub(crate) fn checksum(&self) -> &str {
+        self.original.checksum()
+    }
+    pub(crate) fn validate(
+        &self,
+        outcome: &Value,
+        run: brassclaw_turns::TurnRunId,
+    ) -> Result<(), AgentLoopDriverError> {
+        if self.captured {
+            super::validate_private_outcome(outcome, run, &self.original)
+        } else {
+            super::validate_outcome(outcome, true, run)
+        }
+    }
+    pub(super) fn terminal_policy(
+        &self,
+    ) -> Option<&crate::installed_monty_catalogue::PreparationCapture> {
+        self.captured.then_some(&self.original)
+    }
+}
+
 impl PgMontyAdmission {
+    /// Authenticate the small original policy before fetching large native
+    /// outcomes/report strings. No receipt, claim or delivery is created here.
+    pub(crate) async fn preflight_private_result(
+        tx: &Transaction<'_>,
+        request: &brassclaw_turns::private_work::PrivateWorkRequest,
+        request_checksum: [u8; 32],
+    ) -> Result<PrivateResultPreparation, AgentLoopDriverError> {
+        let invalid = || failed("private_terminal_original_invalid");
+        let preparation = crate::private_work_definition::PrivateWorkDefinition::read_preparation(
+            tx,
+            request,
+            request_checksum,
+        )
+        .await
+        .map_err(|_| invalid())?;
+        let row = tx
+            .query_one(
+                "SELECT octet_length(a.outcome::text)::bigint + 1,
+                octet_length(t.execution_report_bytes)::bigint,
+                octet_length(t.terminal_bytes)::bigint,
+                octet_length(p.definition_bytes)::bigint,
+                octet_length(d.delivery_bytes)::bigint,
+                octet_length(a.private_execution_context::text)::bigint + 1,
+                octet_length(a.native_actor::text)::bigint + 1,
+                a.outcome_preparation_checksum
+            FROM brassclaw_turns w
+            JOIN brassclaw_monty_private_preparations p USING(work_id)
+            LEFT JOIN brassclaw_monty_task_admissions a
+                ON a.private_work_id=w.work_id AND a.run_id=w.execution_run_id
+            LEFT JOIN brassclaw_monty_private_terminals t
+                ON t.work_id=w.work_id AND t.run_id=w.execution_run_id
+            LEFT JOIN brassclaw_monty_private_deliveries d
+                ON d.work_id=w.work_id AND d.run_id=w.execution_run_id
+            WHERE w.work_id=$1 AND w.execution_run_id=$2
+                AND w.private_request_checksum=$3",
+                &[
+                    &request.work_id(),
+                    &request.run_id().as_uuid(),
+                    &&request_checksum[..],
+                ],
+            )
+            .await
+            .map_err(|_| failed("monty_admission_database_failed"))?;
+        let captured = match row.get::<_, Option<Vec<u8>>>(7) {
+            Some(checksum) => {
+                if checksum.as_slice()
+                    != crate::private_work_definition::decode_checksum(preparation.checksum())
+                        .map_err(|_| invalid())?
+                {
+                    return Err(invalid());
+                }
+                true
+            }
+            None => false,
+        };
+        validate_transfer_lengths(&row, &preparation, captured)?;
+        Ok(PrivateResultPreparation {
+            original: preparation,
+            captured,
+        })
+    }
+
+    /// Only the actual transfer-capacity guard; no original authentication or
+    /// completion/approval constructor is exposed to resource fixture tests.
+    #[cfg(test)]
+    pub(crate) fn check_private_transfer_for_test(
+        row: &tokio_postgres::Row,
+        preparation: &crate::installed_monty_catalogue::PreparationCapture,
+        captured: bool,
+    ) -> Result<(), AgentLoopDriverError> {
+        validate_transfer_lengths(row, preparation, captured)
+    }
+
     /// Authenticate historical failed/successful terminal metadata without
     /// minting a live claim, native completion, delivery or replay permission.
     pub(crate) async fn read_private_terminal_status(
@@ -760,6 +901,13 @@ impl PgMontyAdmission {
         if state.request.context() != context || state.request.work_id() != work_id {
             return Err(invalid());
         }
+        let preparation = if state.status
+            == brassclaw_turns::private_work::PrivateWorkStatus::Settled
+        {
+            Some(Self::preflight_private_result(tx, &state.request, state.request_checksum).await?)
+        } else {
+            None
+        };
         let Some(row)=tx.query_opt("SELECT p.definition_bytes,p.checksum,t.terminal_bytes,t.checksum,t.execution_report_bytes,
             a.runner_id,a.claim_checksum,a.admission_key,a.private_claim_generation,a.private_request_checksum,
             a.outcome,a.private_execution_context,a.native_actor,w.private_definition_checksum,w.private_claim_checksum,
@@ -790,6 +938,13 @@ impl PgMontyAdmission {
         let terminal_checksum: [u8; 32] =
             row.get::<_, Vec<u8>>(3).try_into().map_err(|_| invalid())?;
         let outcome: Value = row.get::<_, Option<Value>>(10).ok_or_else(invalid)?;
+        let preparation = preparation.as_ref().ok_or_else(invalid)?;
+        if definition.preparation().bytes() != preparation.bytes()
+            || definition.preparation().checksum() != preparation.checksum()
+        {
+            return Err(invalid());
+        }
+        preparation.validate(&outcome, state.request.run_id())?;
         let (address, status, refs) = terminal::Terminal::read_outcome(
             row.get(2),
             terminal_checksum,
@@ -833,5 +988,114 @@ impl PgMontyAdmission {
             return Err(invalid());
         }
         Ok(Some(status))
+    }
+}
+
+/// Resource-only guard shared by original readers and pre-COMMIT writers.
+/// Calling it does not authenticate a Work, native result, verdict or approval.
+fn validate_transfer_lengths(
+    row: &tokio_postgres::Row,
+    preparation: &crate::installed_monty_catalogue::PreparationCapture,
+    captured: bool,
+) -> Result<(), AgentLoopDriverError> {
+    let invalid = || failed("private_terminal_original_invalid");
+    let capacity = || failed("private_result_resource_limit");
+    // PostgreSQL JSONB's text transfer adds spaces and a protocol version
+    // byte. Its actual transfer size is distinct from canonical value size,
+    // which validate_private_outcome checks after loading the bounded value.
+    for index in 0..3 {
+        if let Some(bytes) = row.get::<_, Option<i64>>(index) {
+            let bytes = u64::try_from(bytes).map_err(|_| invalid())?;
+            let maximum = match (captured, index) {
+                (true, 0) => Some(preparation.policy().max_ipc_frame_bytes),
+                (true, _) => Some(preparation.policy().max_value_bytes),
+                // Historical REVISION_LIMITS count borrowed value strings
+                // and keys, not escaped JSON length. Reusing eight MiB as
+                // a wire quota would reject valid old escaped reports.
+                // Keep finite protocol checks before transfer and unchanged
+                // historical data checks after decoding.
+                (false, _) => None,
+            };
+            if maximum.is_some_and(|maximum| bytes > maximum)
+                || usize::try_from(bytes).ok().is_none_or(|bytes| {
+                    brassclaw_pg::wire_capacity::binary_data_row_bytes(&[Some(bytes)]).is_none()
+                })
+            {
+                return Err(capacity());
+            }
+        }
+    }
+    // Largest supported original/delivery projection: actual variable
+    // payload sizes plus binary UUID/checksum/integer columns. Every other
+    // native reader fetches a subset. This is PostgreSQL's representation
+    // bound, not a replacement operational quota for old definitions.
+    let length = |index| -> Result<Option<usize>, AgentLoopDriverError> {
+        row.get::<_, Option<i64>>(index)
+            .map(|bytes| usize::try_from(bytes).map_err(|_| invalid()))
+            .transpose()
+    };
+    brassclaw_pg::wire_capacity::binary_data_row_bytes(&[
+        length(4)?,
+        Some(32),
+        Some(32),
+        length(3)?,
+        Some(32),
+        length(2)?,
+        length(1)?,
+        Some(16),
+        Some(32),
+        Some(32),
+        Some(8),
+        Some(32),
+        length(0)?,
+        length(5)?,
+        length(6)?,
+        Some(32),
+        Some(32),
+        Some(8),
+        Some(16),
+        Some(16),
+    ])
+    .ok_or_else(capacity)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod outcome_profile_tests {
+    use super::*;
+    #[test]
+    fn historical_private_outcome_keeps_report_profile_after_upgrade() {
+        use brassclaw_host_api::task_preparation::{PreparationOrigin, RetainedPreparation};
+        let policy = brassclaw_host_api::MontyExecutionLimits {
+            max_value_bytes: 512,
+            ..Default::default()
+        };
+        let original = crate::installed_monty_catalogue::PreparationCapture::from_original(
+            RetainedPreparation::encode(1, PreparationOrigin::AcknowledgedLive, policy).unwrap(),
+        )
+        .unwrap();
+        let run = brassclaw_turns::TurnRunId::new();
+        let receipt = "ß\\\"\n".repeat(128);
+        let reference = crate::monty_result_reference::result_reference(run, &receipt).unwrap();
+        let value = serde_json::json!({"status":"completed","internal_receipt":receipt,"result_ref":reference.as_str(),
+            "execution":{"format":"monty-internal-task-execution/1","semantic_approval":false,
+                "catalogue_activation":false,"root_completed":true,"all_selected_recipes_complete":true,
+                "recipes":[],"internal_receipt":receipt,"reply":null,"withheld_root_answers":0,
+                "withheld_host_answers":false,"accounting":{"compute_time":{"secs":0,"nanos":1},"failure":null}}});
+        // Resource-profile compatibility only, not native receipt/approval proof.
+        // Historically the host envelope could exceed a utility value limit
+        // while its report still fit the old eight-MiB profile.
+        let old = PrivateResultPreparation {
+            original: original.clone(),
+            captured: false,
+        };
+        let new = PrivateResultPreparation {
+            original,
+            captured: true,
+        };
+        assert!(old.validate(&value, run).is_ok());
+        assert!(old.terminal_policy().is_none());
+        assert!(new.validate(&value, run).is_err());
+        assert!(new.terminal_policy().is_some());
     }
 }

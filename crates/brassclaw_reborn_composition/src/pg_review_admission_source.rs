@@ -263,7 +263,14 @@ impl InternalRecipeSource for ReviewAdmissionSource {
             self.storage.as_ref(),
         )
         .await
-        .map_err(|_| failure("validator_receipt_structural_review_persist_failed"))?;
+        .map_err(|error| match error.failure {
+            StructuralReviewFailure::Connection(_)
+            | StructuralReviewFailure::Database(_)
+            | StructuralReviewFailure::Unresolved => PortFailure::review_completion_storage(
+                brassclaw_monty_host::service::ReviewCompletionStorageFailure::StructuralReview,
+            ),
+            _ => failure("validator_receipt_structural_review_persist_failed"),
+        })?;
 
         // Step 6: persist the durable Q1 evidence row.
         // TaskHandle wraps Uuid and only exposes Display; the hyphenated form
@@ -276,10 +283,21 @@ impl InternalRecipeSource for ReviewAdmissionSource {
             &self.prepared.selection,
             &checks,
             task_handle,
+            self.input_capture().preparation(),
+            self.storage.as_ref(),
         )
         .await
         .map(|_| ())
-        .map_err(|_| failure("validator_receipt_evidence_persist_failed"))
+        .map_err(|error| match error {
+            crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Connection(_)
+            | crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Database(_)
+            | crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Unresolved => {
+                PortFailure::review_completion_storage(
+                    brassclaw_monty_host::service::ReviewCompletionStorageFailure::ComponentEvidence,
+                )
+            }
+            _ => failure("validator_receipt_evidence_persist_failed"),
+        })
     }
 }
 

@@ -37,6 +37,7 @@ unsafe_code = "forbid"
 [dev-dependencies]
 serde_json = { version = "1", features = ["unbounded_depth"] }
 tempfile = "3"
+tokio-util = { version = "0.7", features = ["rt"] }
 
 [[test]]
 name = "actor_host"

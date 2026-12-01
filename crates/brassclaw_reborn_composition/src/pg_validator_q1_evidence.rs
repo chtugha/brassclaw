@@ -33,19 +33,21 @@
 
 #![forbid(unsafe_code)]
 
+use crate::installed_monty_catalogue::PreparationCapture;
 use brassclaw_engine::memory::retained_validator::ObservedSubjectValidatorChecks;
 use brassclaw_pg::PgPool;
 use brassclaw_skills::{
-    component_revision::REVISION_LIMITS,
+    component_revision::{REVISION_LIMITS, revision_limits},
     review_submission_store::{RetainedValidatorSubject, selection::RetainedValidatorSelection},
     value_contract::validate_data_bounds,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use tokio_postgres::IsolationLevel;
+use tokio_postgres::{IsolationLevel, types::Type};
 use uuid::Uuid;
 
-const MAX_EVIDENCE_BYTES: usize = 8 * 1024 * 1024;
+const EVIDENCE_INSERT: &str = "INSERT INTO reborn_component_review_evidence(evidence_id,evidence_bytes,checksum,preparation_bytes,preparation_checksum)
+    VALUES($1,$2,$3,$4,$5) ON CONFLICT(evidence_id) DO NOTHING";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ValidatorQ1EvidenceError {
@@ -114,8 +116,19 @@ pub(crate) async fn persist_validator_q1_evidence(
     selection: &RetainedValidatorSelection,
     checks: &ObservedSubjectValidatorChecks,
     task_handle: Uuid,
+    preparation: &PreparationCapture,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
 ) -> Result<PersistedValidatorQ1Evidence, ValidatorQ1EvidenceError> {
-    persist_observation(pool, subject, selection, checks, task_handle, None, None).await
+    persist_observation(
+        pool,
+        subject,
+        selection,
+        checks,
+        task_handle,
+        preparation,
+        storage,
+    )
+    .await
 }
 /// Source-only observations use their original acknowledged whole-value bounds,
 /// not the legacy writer's fixed eight-MiB quota. They still grant no full Q1.
@@ -125,39 +138,44 @@ pub(crate) async fn persist_validator_source_evidence(
     selection: &RetainedValidatorSelection,
     checks: &ObservedSubjectValidatorChecks,
     task_handle: Uuid,
-    original_limits: brassclaw_skills::value_contract::ContractLimits,
+    preparation: &PreparationCapture,
     storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
 ) -> Result<PersistedValidatorQ1Evidence, ValidatorQ1EvidenceError> {
     if selection.source_qualification().is_none() {
         return Err(invalid("qualified Source selection required"));
     }
-    // Capture the existing acknowledged technical store deadline once. Both
-    // the single metadata write and any fresh original readback are bounded;
-    // a timeout does not authorize a second write or native replay.
-    let policy = storage
-        .snapshot()
-        .and_then(|p| p.validate())
-        .map_err(|_| ValidatorQ1EvidenceError::Unresolved)?;
     persist_observation(
         pool,
         subject,
         selection,
         checks,
         task_handle,
-        Some(original_limits),
-        Some(policy.timeout),
+        preparation,
+        storage,
     )
     .await
 }
+
 async fn persist_observation(
     pool: &PgPool,
     subject: &RetainedValidatorSubject,
     selection: &RetainedValidatorSelection,
     checks: &ObservedSubjectValidatorChecks,
     task_handle: Uuid,
-    original_limits: Option<brassclaw_skills::value_contract::ContractLimits>,
-    deadline: Option<std::time::Duration>,
+    preparation: &PreparationCapture,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
 ) -> Result<PersistedValidatorQ1Evidence, ValidatorQ1EvidenceError> {
+    let deadline = storage
+        .snapshot()
+        .and_then(|policy| policy.validate())
+        .map_err(|_| ValidatorQ1EvidenceError::Unresolved)?
+        .timeout;
+    preparation
+        .original()
+        .require_canonical()
+        .map_err(|_| invalid("observation original preparation is not canonical"))?;
+    let original_limits = revision_limits(Some(preparation.original()))
+        .map_err(|_| invalid("observation original profile unsupported"))?;
     if task_handle.is_nil() {
         return Err(invalid("task handle must be a non-nil UUID"));
     }
@@ -204,6 +222,84 @@ async fn persist_observation(
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+    // The sealed report must be for this exact original, not merely another
+    // successful observation passed with a valid subject/selection pair.
+    if report["format"] != "observed-subject-validator-checks/1"
+        || report["scope"] != "subject-bound-validator-execution"
+        || report["submission_id"] != subject.submission_id().to_string()
+        || report["subject_checksum"] != subject.subject_checksum()
+        || report["selection_checksum"] != validator_selection_checksum
+        || report["class_code"] != subject.candidate().class_code
+        || report["task_handle"] != task_handle.to_string()
+        || report["semantic_approval"] != false
+        || report["q1_qualification"] != false
+    {
+        return Err(invalid(
+            "observation report differs from original subject/selection/task",
+        ));
+    }
+    // Measure the complete borrowed envelope before json! copies a potentially
+    // large native report. The existing JSON record encoding remains unchanged.
+    #[derive(serde::Serialize)]
+    struct Envelope<'a> {
+        class_code: i32,
+        evidence_id: Uuid,
+        format: &'static str,
+        kind: &'static str,
+        report: &'a serde_json::Value,
+        reviewed_evidence: [serde_json::Value; 0],
+        subject_checksum: &'a str,
+        submission_id: Uuid,
+        succeeded: bool,
+        task_handle: Uuid,
+        validation_mode: &'static str,
+        validator_selection_checksum: &'a str,
+    }
+    let envelope = Envelope {
+        class_code: subject.candidate().class_code,
+        evidence_id,
+        format: "component-review-evidence/1",
+        kind: "q1",
+        report,
+        reviewed_evidence: [],
+        subject_checksum: subject.subject_checksum(),
+        submission_id: subject.submission_id(),
+        succeeded,
+        task_handle,
+        validation_mode: "authored",
+        validator_selection_checksum: &validator_selection_checksum,
+    };
+    let encoded = brassclaw_common::json::count_json_bytes(
+        &envelope,
+        Some(
+            u64::try_from(original_limits.max_bytes)
+                .map_err(|_| ValidatorQ1EvidenceError::Integrity)?,
+        ),
+    )
+    .map_err(|_| invalid("serialized observation exceeds original capacity"))?;
+    let encoded = usize::try_from(encoded).map_err(|_| ValidatorQ1EvidenceError::Integrity)?;
+    let request = brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(
+        EVIDENCE_INSERT.len(),
+        &[
+            16,
+            encoded,
+            64,
+            preparation.bytes().len(),
+            preparation.checksum().len(),
+        ],
+    )
+    .ok_or_else(|| invalid("observation PostgreSQL request unrepresentable"))?;
+    let response = brassclaw_pg::wire_capacity::binary_data_row_bytes(&[Some(encoded), Some(64)])
+        .ok_or_else(|| invalid("observation PostgreSQL response unrepresentable"))?;
+    if u64::try_from(request).map_err(|_| ValidatorQ1EvidenceError::Integrity)?
+        > preparation.policy().max_ipc_frame_bytes
+        || u64::try_from(response).map_err(|_| ValidatorQ1EvidenceError::Integrity)?
+            > preparation.policy().max_ipc_frame_bytes
+    {
+        return Err(invalid(
+            "observation PostgreSQL exchange exceeds original frame",
+        ));
+    }
     let record = json!({
         "format": "component-review-evidence/1",
         "evidence_id": evidence_id,
@@ -219,13 +315,11 @@ async fn persist_observation(
         "report": report,
     });
 
-    validate_data_bounds(&record, original_limits.unwrap_or(REVISION_LIMITS))
+    validate_data_bounds(&record, original_limits)
         .map_err(|_| invalid("Q1 evidence record exceeds technical data contract limits"))?;
     let bytes = record.to_string();
-    if bytes.len() > original_limits.map_or(MAX_EVIDENCE_BYTES, |limits| limits.max_bytes) {
-        return Err(invalid(
-            "serialized Q1 evidence record exceeds technical capacity",
-        ));
+    if bytes.len() != encoded {
+        return Err(ValidatorQ1EvidenceError::Integrity);
     }
     let checksum: String = Sha256::digest(bytes.as_bytes())
         .iter()
@@ -234,7 +328,7 @@ async fn persist_observation(
 
     let class_i16 = i16::try_from(subject.candidate().class_code)
         .map_err(|_| invalid("candidate class code is out of i16 range"))?;
-    let original = ObservationOriginal {
+    let original = std::sync::Arc::new(ObservationOriginal {
         evidence_id,
         submission_id: subject.submission_id(),
         selection_checksum: validator_selection_checksum,
@@ -243,18 +337,11 @@ async fn persist_observation(
         succeeded,
         bytes,
         checksum,
-    };
-    // At most one write transaction. A failed/lost response is not permission
-    // to repeat the metadata write, native parser, task or execution identity.
-    if let Err(primary) = within_deadline(deadline, original.write(pool)).await {
-        // write() has ended and its unacknowledged connection has been
-        // physically discarded before this fresh, read-only RR checkout.
-        match within_deadline(deadline, original.read(pool)).await {
-            Ok(true) => {}
-            Ok(false) => return Err(primary),
-            Err(error) => return Err(error),
-        }
-    }
+        preparation: preparation.clone(),
+    });
+    #[cfg(test)]
+    test_probe::created(&original);
+    original.persist(pool, deadline).await?;
     Ok(PersistedValidatorQ1Evidence { evidence_id })
 }
 
@@ -269,21 +356,64 @@ struct ObservationOriginal {
     succeeded: bool,
     bytes: String,
     checksum: String,
+    preparation: PreparationCapture,
 }
 impl ObservationOriginal {
+    async fn persist(
+        &self,
+        pool: &PgPool,
+        deadline: std::time::Duration,
+    ) -> Result<(), ValidatorQ1EvidenceError> {
+        // At most one write transaction. A failed/lost response is not permission
+        // to repeat the metadata write, native parser, task or execution identity.
+        if let Err(primary) = within_deadline(deadline, self.write(pool)).await {
+            // write() has ended and its unacknowledged connection has been
+            // physically discarded before this fresh, read-only RR checkout.
+            match within_deadline(deadline, self.read(pool)).await {
+                Ok(true) => {}
+                Ok(false) => return Err(primary),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
     async fn require_in_transaction(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
     ) -> Result<bool, ValidatorQ1EvidenceError> {
-        let evidence = tx.query_opt("SELECT evidence_bytes,checksum FROM reborn_component_review_evidence WHERE evidence_id=$1", &[&self.evidence_id]).await.map_err(db)?;
+        let carrier = i32::try_from(
+            brassclaw_host_api::task_preparation::RetainedPreparation::maximum_canonical_bytes()
+                .map_err(invalid)?,
+        )
+        .map_err(|_| ValidatorQ1EvidenceError::Integrity)?;
+        let evidence = tx
+            .query_typed_opt(
+                "SELECT octet_length(evidence_bytes),checksum,
+            CASE WHEN octet_length(preparation_bytes)<=$2 THEN preparation_bytes END,
+            CASE WHEN octet_length(preparation_checksum)=64 THEN preparation_checksum END,
+            preparation_bytes IS NULL AND preparation_checksum IS NULL
+            FROM reborn_component_review_evidence WHERE evidence_id=$1",
+                &[(&self.evidence_id, Type::UUID), (&carrier, Type::INT4)],
+            )
+            .await
+            .map_err(db)?;
         let run = tx.query_opt("SELECT run_id,submission_id,validator_selection_checksum,candidate_class_code,task_handle,evidence_id,succeeded FROM reborn_validator_q1_runs WHERE submission_id=$1 AND validator_selection_checksum=$2", &[&self.submission_id,&self.selection_checksum]).await.map_err(db)?;
         let (evidence, run) = match (evidence, run) {
             (None, None) => return Ok(false),
             (Some(evidence), Some(run)) => (evidence, run),
             _ => return Err(ValidatorQ1EvidenceError::Integrity),
         };
-        if evidence.get::<_, &str>(0) != self.bytes
+        let size =
+            i32::try_from(self.bytes.len()).map_err(|_| ValidatorQ1EvidenceError::Integrity)?;
+        let historical = evidence.get::<_, bool>(4);
+        if evidence.get::<_, i32>(0) != size
             || evidence.get::<_, &str>(1) != self.checksum
+            || if historical {
+                self.bytes.len() > REVISION_LIMITS.max_bytes
+            } else {
+                evidence.get::<_, Option<&str>>(2) != Some(self.preparation.bytes())
+                    || evidence.get::<_, Option<&str>>(3) != Some(self.preparation.checksum())
+            }
             || run.get::<_, Uuid>(0) != self.evidence_id
             || run.get::<_, Uuid>(1) != self.submission_id
             || run.get::<_, &str>(2) != self.selection_checksum
@@ -292,6 +422,11 @@ impl ObservationOriginal {
             || run.get::<_, Uuid>(5) != self.evidence_id
             || run.get::<_, bool>(6) != self.succeeded
         {
+            return Err(ValidatorQ1EvidenceError::Integrity);
+        }
+        let stored=tx.query_typed_opt("SELECT evidence_bytes FROM reborn_component_review_evidence WHERE evidence_id=$1 AND octet_length(evidence_bytes)=$2",
+            &[(&self.evidence_id,Type::UUID),(&size,Type::INT4)]).await.map_err(db)?.ok_or(ValidatorQ1EvidenceError::Integrity)?;
+        if stored.get::<_, &str>(0) != self.bytes {
             return Err(ValidatorQ1EvidenceError::Integrity);
         }
         Ok(true)
@@ -308,7 +443,18 @@ impl ObservationOriginal {
             .start()
             .await
             .map_err(db)?;
-        tx.execute("INSERT INTO reborn_component_review_evidence(evidence_id,evidence_bytes,checksum) VALUES($1,$2,$3) ON CONFLICT(evidence_id) DO NOTHING", &[&self.evidence_id,&self.bytes,&self.checksum]).await.map_err(db)?;
+        tx.execute_typed(
+            EVIDENCE_INSERT,
+            &[
+                (&self.evidence_id, Type::UUID),
+                (&self.bytes, Type::TEXT),
+                (&self.checksum, Type::TEXT),
+                (&self.preparation.bytes(), Type::TEXT),
+                (&self.preparation.checksum(), Type::TEXT),
+            ],
+        )
+        .await
+        .map_err(db)?;
         tx.execute("INSERT INTO reborn_validator_q1_runs(run_id,submission_id,validator_selection_checksum,candidate_class_code,task_handle,evidence_id,succeeded) VALUES($1,$2,$3,$4,$5,$1,$6) ON CONFLICT(submission_id,validator_selection_checksum) DO NOTHING", &[&self.evidence_id,&self.submission_id,&self.selection_checksum,&self.class_code,&self.task_handle,&self.succeeded]).await.map_err(db)?;
         if !self.require_in_transaction(&tx).await? {
             return Err(ValidatorQ1EvidenceError::Integrity);
@@ -337,15 +483,12 @@ impl ObservationOriginal {
     }
 }
 async fn within_deadline<T>(
-    deadline: Option<std::time::Duration>,
+    deadline: std::time::Duration,
     operation: impl std::future::Future<Output = Result<T, ValidatorQ1EvidenceError>>,
 ) -> Result<T, ValidatorQ1EvidenceError> {
-    match deadline {
-        Some(deadline) => tokio::time::timeout(deadline, operation)
-            .await
-            .map_err(|_| ValidatorQ1EvidenceError::Unresolved)?,
-        None => operation.await,
-    }
+    tokio::time::timeout(deadline, operation)
+        .await
+        .map_err(|_| ValidatorQ1EvidenceError::Unresolved)?
 }
 
 #[cfg(all(test, feature = "skills-db"))]
@@ -412,3 +555,7 @@ mod tests {
         assert_ne!(derive(sub1), derive(sub2));
     }
 }
+
+#[cfg(all(test, feature = "skills-db"))]
+#[path = "pg_validator_q1_evidence_probe.rs"]
+pub(crate) mod test_probe;

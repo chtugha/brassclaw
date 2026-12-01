@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start detached with direct Desktop IPC notifications (no Node or queue).
+# Start detached with local monitoring and one direct daemon completion message.
 # All options/command arguments are passed unchanged to the helper.
 # Prints launch JSON and exits; the helper and notifications run inside Screen.
 # See ./screen-startscript.sh --help for usage.

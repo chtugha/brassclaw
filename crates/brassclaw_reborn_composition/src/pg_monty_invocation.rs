@@ -134,9 +134,7 @@ impl PgMontyAdmission {
         instruction: &RetainedRecipeInstruction,
     ) -> Result<(), AgentLoopDriverError> {
         let selection = workflow_selection(instruction)?;
-        let mut client = self
-            .pool
-            .get()
+        let mut client = crate::bootstrap_evidence::io::acquire(&self.pool)
             .await
             .map_err(|_| failed("monty_invocation_database_failed"))?;
         let tx = client
@@ -149,7 +147,9 @@ impl PgMontyAdmission {
         self.verify_claim(&tx).await?;
         tx.commit()
             .await
-            .map_err(|_| failed("monty_invocation_database_failed"))
+            .map_err(|_| failed("monty_invocation_database_failed"))?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     async fn retain_selection_in_transaction(

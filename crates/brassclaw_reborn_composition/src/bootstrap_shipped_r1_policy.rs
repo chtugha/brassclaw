@@ -314,8 +314,9 @@ async fn metadata(
     tx: &Transaction<'_>,
     id: Uuid,
 ) -> Result<Option<(usize, String)>, RebornBuildError> {
-    tx.query_opt("SELECT octet_length(evidence_bytes),CASE WHEN octet_length(checksum)=64 THEN checksum END FROM reborn_component_review_evidence WHERE evidence_id=$1", &[&id])
+    tx.query_opt("SELECT octet_length(evidence_bytes),CASE WHEN octet_length(checksum)=64 THEN checksum END,preparation_bytes IS NULL AND preparation_checksum IS NULL FROM reborn_component_review_evidence WHERE evidence_id=$1", &[&id])
         .await.map_err(database)?.map(|row| {
+            if !row.get::<_,bool>(2) {return Err(invalid("captured authored evidence cannot be shipped R1 evidence"));}
             let length=usize::try_from(row.get::<_, i32>(0)).map_err(invalid)?;
             check_transfer(length)?;
             let digest=row.get::<_,Option<String>>(1).filter(|value| value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))

@@ -301,7 +301,9 @@ async fn qualify_inner(
         Err(error) => return Err(original.failure(storage.as_ref(), error).await),
     };
     let quiescence_proof = OnceLock::new();
+    let native_io = Arc::new(crate::review_work_confirmation::ConfirmationIo::default());
     let qualification = QualificationRequest {
+        native_io: native_io.clone(),
         quiescence_proof: &quiescence_proof,
         pool: pool.clone(),
         kernel,
@@ -324,6 +326,8 @@ async fn qualify_inner(
     }
     .observe()
     .await;
+    let qualification =
+        close_original_reads(native_io.as_ref(), storage.as_ref(), qualification).await;
     let closed = match quiescence_proof.get() {
         Some(proof) => {
             primitives::bounded(
@@ -392,6 +396,7 @@ async fn qualify_inner(
 }
 
 struct QualificationRequest<'a> {
+    native_io: Arc<crate::review_work_confirmation::ConfirmationIo>,
     quiescence_proof: &'a OnceLock<crate::bootstrap_recipe_flow::ModelFreeQuiescence>,
     pool: Arc<PgPool>,
     kernel: Arc<dyn MontyKernelSnapshot>,
@@ -415,6 +420,7 @@ struct QualificationRequest<'a> {
 impl QualificationRequest<'_> {
     async fn observe(self) -> Result<InventoryObservation, RebornBuildError> {
         let Self {
+            native_io,
             quiescence_proof,
             pool,
             kernel,
@@ -737,6 +743,7 @@ impl QualificationRequest<'_> {
             report: Mutex::new(None),
             proof: Mutex::new(None),
             proof_context: InventoryProofContext {
+                native_io,
                 intent,
                 intent_bytes: intent_bytes.clone(),
                 behavior,
@@ -869,6 +876,7 @@ fn evidence_record(
     crate::bootstrap_evidence::system_record(id, kind, succeeded, association, components, report)
 }
 struct InventoryProofContext {
+    native_io: Arc<crate::review_work_confirmation::ConfirmationIo>,
     intent: Uuid,
     intent_bytes: String,
     behavior: Uuid,
@@ -948,6 +956,8 @@ impl InternalRecipeSource for QualificationSource {
             step,
             worker: self.worker,
             limits: captured_limits(selected),
+            storage: self.proof_context.storage.as_ref(),
+            io: self.proof_context.native_io.as_ref(),
         }
         .verify(execution, &result)
         .await

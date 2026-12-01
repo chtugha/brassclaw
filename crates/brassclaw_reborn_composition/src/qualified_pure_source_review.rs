@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 pub(crate) struct QualifiedSourceReview {
     workflow: CheckedSourceWorkflow,
-    checkers: CheckedPureCheckerClosure,
+    checkers: Arc<CheckedPureCheckerClosure>,
     function_workflows: BTreeMap<i16, CheckedSourceWorkflow>,
     function_checkers: CheckedFunctionCheckerClosure,
 }
@@ -108,7 +108,7 @@ impl QualifiedSourceReview {
     }
     pub(crate) fn new(
         workflow: CheckedSourceWorkflow,
-        checkers: CheckedPureCheckerClosure,
+        checkers: Arc<CheckedPureCheckerClosure>,
         function_workflows: BTreeMap<i16, CheckedSourceWorkflow>,
         function_checkers: CheckedFunctionCheckerClosure,
     ) -> Self {

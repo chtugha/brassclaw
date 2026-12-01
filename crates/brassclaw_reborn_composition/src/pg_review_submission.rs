@@ -655,11 +655,8 @@ pub(crate) async fn get_with_catalogue(
             })?;
         #[cfg(test)]
         crate::pg_review_submission_io::projection_policy(io);
-        let timed = tokio::time::timeout(
-            io.timeout,
-            get_inner(pool, submission_id, Some(&catalogue.source_review)),
-        )
-        .await;
+        let timed =
+            tokio::time::timeout(io.timeout, get_inner(pool, submission_id, Some(catalogue))).await;
         #[cfg(test)]
         if timed.is_err() {
             crate::pg_review_submission_io::projection_deadline();
@@ -676,8 +673,8 @@ pub(crate) async fn get_with_catalogue(
 async fn get_inner(
     pool: &Arc<PgPool>,
     submission_id: &str,
-    #[cfg(feature = "skills-db")] source: Option<
-        &crate::validator_inventory_review::QualifiedSourceReview,
+    #[cfg(feature = "skills-db")] catalogue: Option<
+        &crate::installed_monty_catalogue::InstalledMontyCatalogue,
     >,
 ) -> Result<ComponentReviewSubmissionView, RecipeStoreError> {
     let id = identifier(submission_id)?;
@@ -751,16 +748,28 @@ async fn get_inner(
     #[cfg(all(test, feature = "skills-db"))]
     crate::pg_review_submission_io::projection_phase("work_inspection", None);
     #[cfg(feature = "skills-db")]
-    let work = Some(
-        crate::review_work_reconciliation::inspect_with_source(&tx, id, source)
+    let work = {
+        let mut view = crate::review_work_reconciliation::inspect_with_source(
+            &tx,
+            id,
+            catalogue.map(|c| &c.source_review),
+        )
+        .await
+        .map_err(|error| {
+            #[cfg(all(test, feature = "skills-db"))]
+            crate::pg_review_submission_io::projection_driver_error(&error);
+            let _ = error;
+            RecipeStoreError::Unavailable("original review work requires reconciliation".into())
+        })?;
+        view.phase_preparation = crate::review_phase_inspection::inspect(&tx, id, catalogue)
             .await
-            .map_err(|error| {
-                #[cfg(all(test, feature = "skills-db"))]
-                crate::pg_review_submission_io::projection_driver_error(&error);
-                let _ = error;
-                RecipeStoreError::Unavailable("original review work requires reconciliation".into())
-            })?,
-    );
+            .map_err(|_| {
+                RecipeStoreError::Unavailable(
+                    "original review phase requires reconciliation".into(),
+                )
+            })?;
+        Some(view)
+    };
     #[cfg(not(feature = "skills-db"))]
     let work = None;
     #[cfg(all(test, feature = "skills-db"))]

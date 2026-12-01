@@ -116,6 +116,8 @@ pub mod review_submission_store;
 /// decisions. Trusted Q1/behavior producers and catalogue activation are separate.
 #[cfg(feature = "db-store")]
 pub mod association_review_store;
+#[cfg(feature = "db-store")]
+pub mod review_evidence_store;
 
 /// `reborn_skills` DB reader/writer — gated on `db-store` feature.
 #[cfg(feature = "db-store")]

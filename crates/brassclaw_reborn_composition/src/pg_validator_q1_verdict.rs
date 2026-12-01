@@ -92,11 +92,46 @@ pub(crate) async fn read_delivered_validator_q1(
     let selection_checksum = hex::encode(Sha256::digest(selection.validator_bytes().as_bytes()));
     let class_code = i16::try_from(subject.candidate().class_code)
         .map_err(|_| invalid("validator class invalid"))?;
-    let row = tx.query_opt("SELECT r.evidence_id,r.succeeded,e.evidence_bytes,e.checksum
+    let preparation = delivery.original().definition().preparation();
+    let carrier = i32::try_from(
+        brassclaw_host_api::task_preparation::RetainedPreparation::maximum_canonical_bytes()
+            .map_err(invalid)?,
+    )
+    .map_err(|_| ValidatorQ1EvidenceError::Integrity)?;
+    let row = tx.query_opt("SELECT r.evidence_id,r.succeeded,octet_length(e.evidence_bytes),e.checksum,
+        CASE WHEN octet_length(e.preparation_bytes)<=$5 THEN e.preparation_bytes END,
+        CASE WHEN octet_length(e.preparation_checksum)=64 THEN e.preparation_checksum END,
+        e.preparation_bytes IS NULL AND e.preparation_checksum IS NULL
         FROM reborn_validator_q1_runs r JOIN reborn_component_review_evidence e USING(evidence_id)
         WHERE r.submission_id=$1 AND r.validator_selection_checksum=$2 AND r.task_handle=$3 AND r.candidate_class_code=$4",
-        &[&subject.submission_id(),&selection_checksum,&task,&class_code]).await.map_err(db)?
+        &[&subject.submission_id(),&selection_checksum,&task,&class_code,&carrier]).await.map_err(db)?
         .ok_or_else(|| invalid("original delivered validator evidence missing"))?;
+    let historical = row.get::<_, bool>(6);
+    let length = row.get::<_, i32>(2);
+    let size = usize::try_from(length).map_err(|_| ValidatorQ1EvidenceError::Integrity)?;
+    let maximum = if historical {
+        REVISION_LIMITS.max_bytes
+    } else {
+        if row.get::<_, Option<&str>>(4) != Some(preparation.bytes())
+            || row.get::<_, Option<&str>>(5) != Some(preparation.checksum())
+        {
+            return Err(invalid(
+                "observation carrier differs from delivered original",
+            ));
+        }
+        preparation.limits().bounds.max_value_bytes
+    };
+    if size == 0 || size > maximum {
+        return Err(invalid("observation exceeds its original record capacity"));
+    }
+    let frame = brassclaw_pg::wire_capacity::binary_data_row_bytes(&[Some(size)])
+        .ok_or_else(|| invalid("observation response unrepresentable"))?;
+    if !historical
+        && u64::try_from(frame).map_err(|_| ValidatorQ1EvidenceError::Integrity)?
+            > preparation.policy().max_ipc_frame_bytes
+    {
+        return Err(invalid("observation response exceeds original frame"));
+    }
     let report = delivery.report();
     if report["recipes"].as_array().is_none_or(|recipes| {
         recipes.len() != 1
@@ -108,7 +143,8 @@ pub(crate) async fn read_delivered_validator_q1(
         ));
     }
 
-    let evidence_bytes: &str = row.get(2);
+    let body=tx.query_opt("SELECT evidence_bytes FROM reborn_component_review_evidence WHERE evidence_id=$1 AND octet_length(evidence_bytes)=$2",&[&row.get::<_,Uuid>(0),&length]).await.map_err(db)?.ok_or(ValidatorQ1EvidenceError::Integrity)?;
+    let evidence_bytes: &str = body.get(0);
     if hex::encode(Sha256::digest(evidence_bytes.as_bytes())) != row.get::<_, &str>(3) {
         return Err(ValidatorQ1EvidenceError::Integrity);
     }
@@ -118,7 +154,7 @@ pub(crate) async fn read_delivered_validator_q1(
         .preparation()
         .limits()
         .bounds;
-    let evidence_limits = if selection.source_qualification().is_some() {
+    let evidence_limits = if !historical || selection.source_qualification().is_some() {
         brassclaw_skills::value_contract::ContractLimits {
             max_depth: bounds.max_value_depth,
             max_nodes: bounds.max_value_nodes,

@@ -332,6 +332,20 @@ async fn record_approval(
     // Retain borrowed legacy row views; the original-policy reader owns its
     // guarded strings. Do not clone whole legacy evidence just to unify loops.
     let legacy_rows = if policy.is_none() {
+        let header=tx.query_one("SELECT count(*),bool_and(preparation_bytes IS NULL AND preparation_checksum IS NULL AND octet_length(evidence_bytes)<=$2::bigint)
+            FROM reborn_component_review_evidence WHERE evidence_id=ANY($1::uuid[])",
+            &[&ids,&i64::try_from(limits.max_bytes.min(REVISION_LIMITS.max_bytes)).map_err(|_|invalid("legacy evidence capacity unrepresentable"))?]).await.map_err(db)?;
+        if header.get::<_, i64>(0)
+            != i64::try_from(ids.len())
+                .map_err(|_| invalid("evidence reference count unrepresentable"))?
+        {
+            return Err(invalid("referenced evidence record is missing"));
+        }
+        if header.get::<_, Option<bool>>(1) != Some(true) {
+            return Err(invalid(
+                "legacy approval evidence profile or capacity differs",
+            ));
+        }
         tx.query(
             "SELECT evidence_id,evidence_bytes,checksum FROM reborn_component_review_evidence
              WHERE evidence_id=ANY($1::uuid[])",

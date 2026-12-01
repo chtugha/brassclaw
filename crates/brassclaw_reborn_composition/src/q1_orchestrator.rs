@@ -406,7 +406,7 @@ pub(crate) async fn run_q1_validation_retained(
     // driver owns settlement and delivers its actual opaque completion.
     let driven = bridge
         .driver
-        .submit(Arc::new(pool.clone()), submission_id)
+        .submit(bridge.pool.clone(), submission_id)
         .await
         .map_err(|e| Q1Error::Admission(e.to_string()))?;
 
@@ -448,13 +448,14 @@ pub(crate) async fn run_q1_validation_retained(
     tx.commit().await.map_err(q1_db)?;
     client.recycle_after_commit();
     drop(client);
-    let policy = preparation.process.response_timeout;
-    tokio::time::timeout(
-        policy,
-        crate::review_work_confirmation::confirm_original(pool, submission_id, &context),
+    crate::review_work_confirmation::confirm_original(
+        pool,
+        bridge.resource_store_settings.as_ref(),
+        bridge.confirmation_io.as_ref(),
+        submission_id,
+        &context,
     )
     .await
-    .map_err(|_| Q1Error::Admission("review confirmation deadline elapsed".into()))?
     .map_err(|error| Q1Error::Admission(error.to_string()))?
     .ok_or_else(|| Q1Error::Admission("validator delivery missing".into()))?;
     if verdict.succeeded {

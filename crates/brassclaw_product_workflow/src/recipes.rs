@@ -434,6 +434,46 @@ pub struct ReviewWorkView {
     pub confirmation_checksum: Option<String>,
     pub selection_preparation_present: bool,
     pub q1_qualified: bool,
+    /// Passive later preparation and independently verified checker originals.
+    /// Neither this projection nor checker qualification authorizes execution
+    /// or establishes complete candidate-class Q1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase_preparation: Option<ReviewPhasePreparationView>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewPhasePreparationView {
+    pub phase: String,
+    pub selection_checksum: String,
+    pub preparation_checksum: String,
+    /// None includes an old/different graph whose qualification this installed
+    /// owner cannot authenticate. Never substitute the current graph for it.
+    pub checker_prerequisite: Option<ReviewCheckerPrerequisiteView>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewCheckerPrerequisiteView {
+    pub scope: String,
+    pub validator_selection_checksum: String,
+    pub worker_checksum: String,
+    pub workflow_origin: ReviewQualificationOrigin,
+    pub checking_functions: Vec<ReviewQualificationReference>,
+    pub checking_workflows: Vec<ReviewQualificationReference>,
+}
+
+/// Origin describes the workflow proof only; its prerequisites may have mixed
+/// origins. Provisioning never claims tests executed on this installation.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewQualificationOrigin {
+    Provisioning,
+    NativeDevelopment,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewQualificationReference {
+    pub id: String,
+    pub checksum: String,
 }
 
 /// Bounded, cursor-paginated operator projection of internal Sempai attempts.

@@ -792,11 +792,12 @@ impl GlobalRecipePorts {
                     .map_err(|_| failure("recipe_composition_failed"))?;
                 // Retain selection before any child feed, including pure logic.
                 // A failed or uncertain commit cannot expose a program reference.
-                self.admission
-                    .retain_recipe_selection(instruction)
-                    .await
-                    .map_err(|_| failure("recipe_selection_persistence_failed"))?;
+                let retained = self.admission.retain_recipe_selection(instruction).await;
+                // Await the actual transaction result before acknowledging the
+                // fence. A cancelled metadata preparation is not a new effect
+                // or an unrelated selection failure; no executable feed follows.
                 self.check_fence()?;
+                retained.map_err(|_| failure("recipe_selection_persistence_failed"))?;
                 let flow = program
                     .inputs()
                     .monty_flow()

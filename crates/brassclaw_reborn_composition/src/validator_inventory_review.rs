@@ -33,6 +33,49 @@ use uuid::Uuid;
 
 use crate::pg_review_admission_source::verified_worker;
 
+#[path = "validator_native_original.rs"]
+mod native_original;
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) enum NativeReadProjection {
+    Verification,
+    Journal,
+}
+#[cfg(test)]
+impl NativeReadProjection {
+    pub(crate) fn sql(self) -> &'static str {
+        match self {
+            Self::Verification => native_original::ORIGINAL_SQL,
+            Self::Journal => native_original::JOURNAL_SQL,
+        }
+    }
+}
+use native_original::{NativeInventoryError, close_original_reads, read_original};
+
+/// Exercise the real metadata read on a genuine existing journal, without
+/// exposing executor authentication, result constructors or approval authority.
+#[cfg(test)]
+pub(crate) async fn read_native_original_for_test(
+    pool: &PgPool,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
+    io: &crate::review_work_confirmation::ConfirmationIo,
+    run: Uuid,
+    recipe: Uuid,
+    step: &str,
+    projection: NativeReadProjection,
+) -> Result<(), RebornBuildError> {
+    match projection {
+        NativeReadProjection::Verification => {
+            read_original(pool, storage, io, run, recipe, step).await
+        }
+        NativeReadProjection::Journal => {
+            native_original::read_journal_original(pool, storage, io, run, recipe, step).await
+        }
+    }
+    .map(|_| ())
+    .map_err(NativeInventoryError::into_build_error)
+}
+
 use crate::{
     RebornBuildError,
     bootstrap_reply_validation::invalid,
@@ -216,7 +259,9 @@ pub(crate) struct InventoryReviewSource {
     #[cfg(test)]
     worker: Arc<PackagedExecutableImage>,
     persist: bool,
-    storage: Option<Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>>,
+    preparation: Option<crate::installed_monty_catalogue::PreparationCapture>,
+    storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
+    io: Arc<crate::review_work_confirmation::ConfirmationIo>,
     tools: Arc<dyn RetainedToolPort>,
     host: Arc<MontyTaskHost>,
     pool: Arc<PgPool>,
@@ -236,6 +281,8 @@ pub(crate) struct InventoryReviewRequest {
     pub(crate) inspected: Arc<InspectedRetainedProgram>,
     pub(crate) parser: Arc<QualifiedSourceInventoryUsage>,
     pub(crate) profile: InventoryReviewProfile,
+    pub(crate) storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
+    pub(crate) io: Arc<crate::review_work_confirmation::ConfirmationIo>,
 }
 #[cfg(test)]
 impl InventoryReviewSource {
@@ -252,6 +299,8 @@ impl InventoryReviewSource {
             inspected,
             parser,
             profile,
+            storage,
+            io,
         } = request;
         let limits = captured_limits(&inspected);
         parser.proof.verify(&pool).await?;
@@ -319,7 +368,9 @@ impl InventoryReviewSource {
             parser,
             worker,
             persist: false,
-            storage: None,
+            preparation: None,
+            storage,
+            io,
             tools,
             host,
             pool,
@@ -382,7 +433,9 @@ impl InventoryReviewSource {
             limits,
             observation: Mutex::new(None),
             persist: true,
-            storage: Some(catalogue.resource_store_settings.clone()),
+            preparation: Some(prepared.input_capture().preparation().clone()),
+            storage: catalogue.resource_store_settings.clone(),
+            io: catalogue.confirmation_io.clone(),
         })
     }
 }
@@ -449,10 +502,20 @@ impl InternalRecipeSource for InventoryReviewSource {
             step,
             worker: self.parser.worker.checksum(),
             limits: self.limits,
+            storage: self.storage.as_ref(),
+            io: self.io.as_ref(),
         }
         .verify(execution, &results[step])
         .await
-        .map_err(|_| failure())?;
+        .map_err(|error| match error {
+            NativeInventoryError::Policy(_)
+            | NativeInventoryError::Retirement(_)
+            | NativeInventoryError::Exchange(_)
+            | NativeInventoryError::ReadAndRetirement { .. }
+            | NativeInventoryError::Deadline
+            | NativeInventoryError::Database(_) => source_storage_failure(),
+            NativeInventoryError::Invalid(_) | NativeInventoryError::Cleanup { .. } => failure(),
+        })?;
         if self.persist {
             let task =
                 Uuid::parse_str(&execution.task_handle().to_string()).map_err(|_| failure())?;
@@ -462,11 +525,18 @@ impl InternalRecipeSource for InventoryReviewSource {
                 &self.saved,
                 &checks,
                 task,
-                self.limits,
-                self.storage.as_deref().ok_or_else(failure)?,
+                self.preparation.as_ref().ok_or_else(failure)?,
+                self.storage.as_ref(),
             )
             .await
-            .map_err(|_| failure())?;
+            .map_err(|error| match error {
+                crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Connection(_)
+                | crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Database(_)
+                | crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Unresolved => {
+                    source_storage_failure()
+                }
+                _ => failure(),
+            })?;
         }
         let mut retained = self.observation.lock().await;
         if retained.is_some() {
@@ -494,13 +564,21 @@ struct NativeInventoryObservation<'a> {
     step: &'a str,
     worker: [u8; 32],
     limits: ContractLimits,
+    storage: &'a dyn brassclaw_resources::PgResourceStoreSettingsSource,
+    io: &'a crate::review_work_confirmation::ConfirmationIo,
 }
+fn source_storage_failure() -> PortFailure {
+    PortFailure::review_completion_storage(
+        brassclaw_monty_host::service::ReviewCompletionStorageFailure::SourceObservation,
+    )
+}
+
 impl NativeInventoryObservation<'_> {
     async fn verify(
         self,
         execution: &RetainedRecipeExecution,
         result: &Value,
-    ) -> Result<Value, RebornBuildError> {
+    ) -> Result<Value, NativeInventoryError> {
         let Self {
             pool,
             host,
@@ -508,12 +586,14 @@ impl NativeInventoryObservation<'_> {
             step,
             worker,
             limits,
+            storage,
+            io,
         } = self;
         let [(actual_step, answer)] = execution.host_answers() else {
-            return Err(invalid("inventory requires one actual native answer"));
+            return Err(invalid("inventory requires one actual native answer").into());
         };
         let PortAnswer::Return { value } = answer else {
-            return Err(invalid("inventory native answer failed"));
+            return Err(invalid("inventory native answer failed").into());
         };
         let observed = execution
             .observations()
@@ -532,12 +612,19 @@ impl NativeInventoryObservation<'_> {
                         .map_err(invalid)?,
                 )
         {
-            return Err(invalid("inventory answer differs from original executor"));
+            return Err(invalid("inventory answer differs from original executor").into());
         }
-        let client = pool.get().await.map_err(invalid)?;
-        let rows = client.query("SELECT selection_bytes,selection_checksum,arguments_bytes,arguments_checksum,answer_bytes,answer_checksum,attempt_count,phase FROM brassclaw_monty_tool_invocations WHERE run_id=$1 AND recipe_id=$2 AND step_id=$3", &[&host.attempt().run_id.as_uuid(), &program.inputs().instruction().recipe().uuid, &step]).await.map_err(invalid)?;
+        let rows = read_original(
+            pool,
+            storage,
+            io,
+            host.attempt().run_id.as_uuid(),
+            program.inputs().instruction().recipe().uuid,
+            step,
+        )
+        .await?;
         let [row] = rows.as_slice() else {
-            return Err(invalid("original native inventory invocation missing"));
+            return Err(invalid("original native inventory invocation missing").into());
         };
         let bytes: &str = row.get(0);
         let arguments: &str = row.get(2);
@@ -554,7 +641,7 @@ impl NativeInventoryObservation<'_> {
             || row.get::<_, i16>(6) != 1
             || row.get::<_, &str>(7) != "answered"
         {
-            return Err(invalid("inventory original journal differs"));
+            return Err(invalid("inventory original journal differs").into());
         }
         let arguments = strict_json(arguments, limits).map_err(invalid)?;
         verify_inventory_fingerprints(
@@ -570,6 +657,7 @@ impl NativeInventoryObservation<'_> {
             observed.data_limits(),
             worker,
         )
+        .map_err(NativeInventoryError::from)
     }
 }
 

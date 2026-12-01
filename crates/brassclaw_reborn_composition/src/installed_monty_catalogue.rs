@@ -146,7 +146,12 @@ pub(crate) struct InstalledCatalogueStartup<'a> {
 }
 
 pub(crate) struct InstalledMontyCatalogue {
+    pub(crate) confirmation_io: Arc<crate::review_work_confirmation::ConfirmationIo>,
     pub(crate) source_review: crate::validator_inventory_review::QualifiedSourceReview,
+    pub(crate) checker_prerequisites:
+        Arc<crate::bootstrap_validator_approval::CheckedPureCheckerClosure>,
+    pub(crate) catalogue_checkers:
+        crate::bootstrap_validator_approval::CheckedCatalogueCheckerClosure,
     pub(crate) case_harness: Option<Arc<crate::pure_case_qualification::QualifiedCaseHarness>>,
     pub(crate) case_unready: Option<Arc<crate::pure_case_qualification::CaseUnavailable>>,
     initial_preparation: PreparationCapture,
@@ -225,17 +230,43 @@ impl InstalledMontyCatalogue {
             .map_err(|_| failed())
     }
 
-    /// Wire the live `ValidatorTaskDriver` and pool for the retained Q1 path.
-    /// Called once from `runtime.rs` immediately after `GlobalMontyDriver::new`.
-    /// A second call returns `Err` (OnceLock contract — must not replace).
+    fn validator_attachment(
+        &self,
+        driver: Arc<crate::validator_task_driver::ValidatorTaskDriver>,
+    ) -> ValidatorServiceBridge {
+        ValidatorServiceBridge {
+            driver,
+            #[cfg(test)]
+            pool: self.pool.clone(),
+            #[cfg(test)]
+            resource_store_settings: self.resource_store_settings.clone(),
+            #[cfg(test)]
+            confirmation_io: self.confirmation_io.clone(),
+        }
+    }
+
+    /// Original discovery uses one weak driver attachment, bound once after
+    /// global startup. This does not open the historical unqualified Q1 executor.
     pub(crate) fn bind_validator_service(
         &self,
-        driver: std::sync::Arc<crate::validator_task_driver::ValidatorTaskDriver>,
-        pool: std::sync::Arc<brassclaw_pg::PgPool>,
+        driver: Arc<crate::validator_task_driver::ValidatorTaskDriver>,
     ) -> Result<(), AgentLoopDriverError> {
         self.validator_service
-            .set(ValidatorServiceBridge { driver, pool })
+            .set(self.validator_attachment(driver))
             .map_err(|_| failed())
+    }
+
+    /// Controlled tests retain production's actual pool/settings/custody and
+    /// weak global-driver attachment, without changing the unit runtime's
+    /// deliberately unbound automatic discovery edge or granting qualification.
+    #[cfg(test)]
+    pub(crate) fn validator_bridge_for_test(
+        &self,
+        driver: &Arc<crate::global_monty_driver::GlobalMontyDriver>,
+    ) -> ValidatorServiceBridge {
+        self.validator_attachment(Arc::new(
+            crate::validator_task_driver::ValidatorTaskDriver::new(driver),
+        ))
     }
 
     /// Return the live validator service bridge if already wired, for
@@ -243,12 +274,9 @@ impl InstalledMontyCatalogue {
     /// Returns `None` when `bind_validator_service` has not yet been called
     /// (e.g. in tests or before the global Monty driver is started).
     pub(crate) fn validator_bridge(&self) -> Option<std::sync::Arc<ValidatorServiceBridge>> {
-        self.validator_service.get().map(|b| {
-            std::sync::Arc::new(ValidatorServiceBridge {
-                driver: std::sync::Arc::clone(&b.driver),
-                pool: std::sync::Arc::clone(&b.pool),
-            })
-        })
+        self.validator_service
+            .get()
+            .map(|bridge| Arc::new(bridge.clone()))
     }
 
     /// Closed behavioral review only; this cannot publish a draft catalogue or
@@ -967,19 +995,21 @@ impl InstalledMontyCatalogue {
             hex::encode(image.checksum()),
         )
         .await?;
-        let pure_checkers = crate::bootstrap_validator_approval::qualify_pure(
-            crate::bootstrap_validator_approval::SessionInput {
-                pool: pool.clone(),
-                worker: worker_image.clone(),
-                root: root_definition.clone(),
-                executor: startup_executor.clone(),
-                preparation: initial_preparation.clone(),
-                storage: resource_store_settings.clone(),
-                application_checksum: hex::encode(image.checksum()),
-            },
-            &structural_helpers,
-        )
-        .await?;
+        let pure_checkers = Arc::new(
+            crate::bootstrap_validator_approval::qualify_pure(
+                crate::bootstrap_validator_approval::SessionInput {
+                    pool: pool.clone(),
+                    worker: worker_image.clone(),
+                    root: root_definition.clone(),
+                    executor: startup_executor.clone(),
+                    preparation: initial_preparation.clone(),
+                    storage: resource_store_settings.clone(),
+                    application_checksum: hex::encode(image.checksum()),
+                },
+                &structural_helpers,
+            )
+            .await?,
+        );
         let catalogue_checkers = crate::bootstrap_validator_approval::qualify_catalogue_checkers(
             crate::bootstrap_validator_approval::SessionInput {
                 pool: pool.clone(),
@@ -1289,6 +1319,9 @@ impl InstalledMontyCatalogue {
         let catalogue = Arc::new(Self {
             case_harness,
             case_unready,
+            confirmation_io: Arc::new(crate::review_work_confirmation::ConfirmationIo::default()),
+            checker_prerequisites: pure_checkers.clone(),
+            catalogue_checkers,
             source_review: crate::validator_inventory_review::QualifiedSourceReview::new(
                 pure_workflow,
                 pure_checkers,
@@ -2601,10 +2634,19 @@ impl RetainedToolPort for SelectedTools {
 }
 
 /// Injected after `GlobalMontyDriver` is constructed; carries a non-owning driver
-/// attachment and pool for the retained Q1 validator path. The runtime owns the
-/// driver lifetime; an expired attachment reports unavailability.
+/// attachment for original discovery. Controlled legacy Q1 tests additionally
+/// retain the actual pool/policy/custody; production does not expose that executor.
+/// The runtime owns the driver lifetime; an expired attachment is unavailable.
 /// Set exactly once via `bind_validator_service`; never replaced.
+#[derive(Clone)]
 pub(crate) struct ValidatorServiceBridge {
     pub(crate) driver: std::sync::Arc<crate::validator_task_driver::ValidatorTaskDriver>,
+    #[cfg(test)]
     pub(crate) pool: std::sync::Arc<brassclaw_pg::PgPool>,
+    // The historical retained Q1 executor is test-only. It still consumes the
+    // real catalogue's acknowledged policy/custody, never a compatibility default.
+    #[cfg(test)]
+    pub(crate) resource_store_settings: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
+    #[cfg(test)]
+    pub(crate) confirmation_io: Arc<crate::review_work_confirmation::ConfirmationIo>,
 }

@@ -327,6 +327,7 @@ async fn captured_workflow_capacity_retains_large_native_facts_after_settings_ch
         assert_eq!(db.constraint(), Some("workflow_review_original_capacity"));
     }
     drop(client);
+    sql_workflow_boundaries(&runtime, &review).await;
     let current = settings.get("default", "default").await.unwrap();
     settings.upsert("default","default",&serde_json::from_value(json!({"expected_revision":current.revision,"execution_limits":initial.execution_limits})).unwrap()).await.unwrap();
     runtime.shutdown().await.unwrap();
@@ -410,4 +411,72 @@ async fn workflow_capacity_upgrade_preserves_actual_legacy_original() {
             .get::<_, i64>(0),
         1
     );
+}
+
+async fn sql_workflow_boundaries(runtime: &crate::RebornRuntime, review: &WorkflowReview) {
+    // A real capacity ACK does not grant observation authority. These are
+    // explicitly non-native negative SQL fixtures, never sealed workflow facts.
+    let mut record: Value = serde_json::from_str(&review.bytes).unwrap();
+    record["evidence_id"] = json!(Uuid::new_v4());
+    record["succeeded"] = json!(false);
+    record["report"]["scope"] = json!("sql-capacity-fixture");
+    record["report"]["escaping"] = json!("quoted \"text\", slash \\, newline\n, UTF-8 ß");
+    let size = record.to_string().len();
+    let settings = runtime.webui_monty_settings_store();
+    for (maximum, accepted) in [(size, true), (size - 1, false)] {
+        let current = settings.get("default", "default").await.unwrap();
+        let mut limits = current.execution_limits;
+        limits.max_value_bytes = u64::try_from(maximum).unwrap();
+        settings
+            .upsert(
+                "default",
+                "default",
+                &serde_json::from_value(
+                    json!({"expected_revision":current.revision,"execution_limits":limits}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let preparation = runtime
+            .installed_catalogue
+            .capture_task_preparation()
+            .await
+            .unwrap();
+        let id = Uuid::new_v4();
+        record["evidence_id"] = json!(id);
+        record["report"]["preparation_checksum"] = json!(preparation.checksum());
+        let bytes = record.to_string();
+        assert_eq!(bytes.len(), size);
+        let checksum = digest(&bytes);
+        let recipe = review.inspected.program().inputs().instruction().recipe();
+        let version = i64::try_from(recipe.version).unwrap();
+        let client = runtime.installed_catalogue.pool.get().await.unwrap();
+        let result = client
+            .execute(
+                REVIEW_INSERT,
+                &[
+                    &id,
+                    &recipe.uuid,
+                    &version,
+                    &review.selection,
+                    &review.selection_checksum,
+                    &review.kind,
+                    &bytes,
+                    &checksum,
+                    &preparation.bytes(),
+                    &preparation.checksum(),
+                ],
+            )
+            .await;
+        if accepted {
+            assert_eq!(result.unwrap(), 1);
+            assert_eq!(client.query_one("SELECT evidence_bytes FROM reborn_workflow_review_evidence WHERE evidence_id=$1",&[&id]).await.unwrap().get::<_,String>(0),bytes);
+        } else {
+            let error = result.unwrap_err();
+            let db = error.as_db_error().unwrap();
+            assert_eq!(db.code(), &tokio_postgres::error::SqlState::CHECK_VIOLATION);
+            assert_eq!(db.constraint(), Some("workflow_review_original_capacity"));
+        }
+    }
 }

@@ -125,6 +125,10 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
         Ok(())
     }
     async fn reconcile_originals(&self) -> Result<(), AgentLoopDriverError> {
+        self.catalogue
+            .confirmation_io
+            .recover_abandoned(self.catalogue.resource_store_settings.as_ref())
+            .await?;
         // This is the acknowledged outstanding DB-ownership work capacity,
         // not a quota on reviews or a newly invented polling/backoff setting.
         let policy = self
@@ -266,6 +270,8 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
                 Action::ConfirmDelivery(context) => {
                     crate::review_work_confirmation::confirm_original_with_source(
                         &self.pool,
+                        self.catalogue.resource_store_settings.as_ref(),
+                        self.catalogue.confirmation_io.as_ref(),
                         id,
                         &context,
                         Some(&self.catalogue.source_review),
@@ -327,6 +333,7 @@ pub(crate) async fn inspect_with_source(
         confirmation_checksum: None,
         selection_preparation_present: row.get(8),
         q1_qualified: false,
+        phase_preparation: None,
     };
     let Some(request_bytes) = row.get::<_, Option<&str>>(4) else {
         let doc: serde_json::Value = serde_json::from_str(subject).map_err(|_| invalid())?;

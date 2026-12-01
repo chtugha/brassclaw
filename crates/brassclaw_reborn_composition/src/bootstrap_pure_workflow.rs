@@ -779,6 +779,7 @@ pub(crate) async fn qualify_pure_workflow(
         .await?;
         let operation = Uuid::new_v5(&selection.reference().id, b"pure-checker-workflow-original");
         let context = Arc::new(Context {
+            native_io: Arc::new(crate::review_work_confirmation::ConfirmationIo::default()),
             pool: base.pool.clone(),
             storage: base.storage.clone(),
             kernel: base.kernel.clone(),

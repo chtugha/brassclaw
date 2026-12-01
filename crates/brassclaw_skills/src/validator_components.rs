@@ -542,6 +542,95 @@ pub fn structural_validator_recipe_id(class_code: i16) -> Uuid {
 /// Supported class codes for the eight packaged structural validator Recipes.
 pub const VALIDATOR_CLASS_CODES: &[i16] = &[0, 1, 2, 3, 13, 21, 22, 23];
 
+/// One canonical structural checking rule. This inventory supplies topology,
+/// not complete class-Q1 coverage, qualification, approval or dispatch authority.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructuralValidatorRule {
+    rule_id: &'static str,
+    component: Uuid,
+    export: &'static str,
+    prerequisite: Option<&'static str>,
+}
+impl StructuralValidatorRule {
+    pub fn rule_id(&self) -> &'static str {
+        self.rule_id
+    }
+    pub fn component(&self) -> Uuid {
+        self.component
+    }
+    pub fn export(&self) -> &'static str {
+        self.export
+    }
+    pub fn prerequisite(&self) -> Option<&'static str> {
+        self.prerequisite
+    }
+}
+
+/// Canonical topology for the existing structural scope. Candidate data cannot
+/// choose required rules. Complete class rules and their qualification remain
+/// separate; a successful structural check must never imply complete Q1.
+pub fn structural_validator_rules(
+    class_code: i16,
+) -> Result<Vec<StructuralValidatorRule>, RevisionError> {
+    if !VALIDATOR_CLASS_CODES.contains(&class_code) {
+        return Err(RevisionError::Invalid("unsupported validator class code"));
+    }
+    // Canonical rule-name order also follows each declared prerequisite edge
+    // and the collector's deterministic named-input order. Both the subject
+    // and prior result are typed data. No candidate supplies this manifest,
+    // and pure checks need no synthetic Tool binding.
+    let mut rules = vec![(
+        "structural_presence",
+        structural_validator_pc_id(class_code),
+        "check_structural_presence",
+        None,
+    )];
+    if class_code == 23 {
+        rules.push((
+            "catalogue_structure",
+            crate::global_bootstrap_components::packaged_component_id(
+                "validator:catalogue-structure",
+            ),
+            "check_review_catalogue_structure",
+            None,
+        ));
+        rules.push((
+            "catalogue_workflow_references",
+            crate::global_bootstrap_components::packaged_component_id(
+                "validator:catalogue-references",
+            ),
+            "check_review_catalogue_references",
+            Some("catalogue_structure"),
+        ));
+    }
+    rules.sort_by_key(|(name, _, _, _)| *name);
+    let mut names = std::collections::BTreeSet::new();
+    let mut components = std::collections::BTreeSet::new();
+    for (name, component, _, prerequisite) in &rules {
+        if !names.insert(*name) || !components.insert(*component) {
+            return Err(RevisionError::Invalid(
+                "distinct validator rules and components required",
+            ));
+        }
+        if prerequisite.is_some_and(|prior| prior == *name || !names.contains(prior)) {
+            return Err(RevisionError::Invalid(
+                "validator rule prerequisite must precede its consumer",
+            ));
+        }
+    }
+    Ok(rules
+        .into_iter()
+        .map(
+            |(rule_id, component, export, prerequisite)| StructuralValidatorRule {
+                rule_id,
+                component,
+                export,
+                prerequisite,
+            },
+        )
+        .collect())
+}
+
 /// Build the immutable `ComponentRevisionDraft` set for one structural class
 /// validator Recipe and its dependencies. This is the retained-revision path
 /// for `RetainedValidatorCoverage::from_inputs()`; it is separate from the
@@ -576,45 +665,17 @@ pub fn structural_validator_recipe_drafts(
     let receipt_id = structural_validator_receipt_id(class_code);
     let recipe_id = structural_validator_recipe_id(class_code);
 
-    // Canonical rule-name order also follows each declared prerequisite edge
-    // and the collector's deterministic named-input order. Both the subject
-    // and prior result are typed data. No candidate supplies this manifest,
-    // and pure checks need no synthetic Tool binding.
-    let mut rules = vec![(
-        "structural_presence",
-        pc_id,
-        "check_structural_presence",
-        None,
-    )];
-    if class_code == 23 {
-        rules.push((
-            "catalogue_structure",
-            crate::global_bootstrap_components::packaged_component_id(
-                "validator:catalogue-structure",
-            ),
-            "check_review_catalogue_structure",
-            None,
-        ));
-        rules.push((
-            "catalogue_workflow_references",
-            crate::global_bootstrap_components::packaged_component_id(
-                "validator:catalogue-references",
-            ),
-            "check_review_catalogue_references",
-            Some("catalogue_structure"),
-        ));
-    }
-    rules.sort_by_key(|(name, _, _, _)| *name);
-    let mut names = std::collections::BTreeSet::new();
-    let mut components = std::collections::BTreeSet::new();
-    if rules
-        .iter()
-        .any(|(name, component, _, _)| !names.insert(*name) || !components.insert(*component))
-    {
-        return Err(RevisionError::Invalid(
-            "distinct validator rules and components required",
-        ));
-    }
+    let rules: Vec<_> = structural_validator_rules(class_code)?
+        .into_iter()
+        .map(|rule| {
+            (
+                rule.rule_id(),
+                rule.component(),
+                rule.export(),
+                rule.prerequisite(),
+            )
+        })
+        .collect();
     let ordinal = |offset: usize| {
         rules
             .len()

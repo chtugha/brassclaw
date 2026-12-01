@@ -267,6 +267,97 @@ fn claim_request(runner_id: TurnRunnerId) -> ClaimRunRequest {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn private_admission_binds_immutable_original_outcome_policy() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let fixture = Fixture::start(&rig, rig.pool.clone()).await;
+    let id = Uuid::new_v4();
+    fixture.original(id).await;
+    fixture.ready(id).await;
+    let claim = fixture.claim(TurnRunnerId::new()).await.unwrap();
+    let client = rig.pool.get().await.unwrap();
+    let original: Vec<u8> = client
+        .query_one(
+            "SELECT a.outcome_preparation_checksum FROM brassclaw_monty_task_admissions a
+        JOIN brassclaw_monty_private_preparations p ON p.work_id=a.private_work_id
+        WHERE a.run_id=$1 AND a.outcome_preparation_checksum=
+            decode(p.definition_bytes::jsonb->>'preparation_checksum','hex')",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(original.len(), 32);
+    // Copy the actual reserved row, altering only the tested resource reference.
+    // BEFORE INSERT guards run before its duplicate PK check. No fake claim,
+    // completion or positive evidence is constructed by this negative SQL case.
+    let fields: String = client
+        .query_one(
+            "SELECT string_agg(quote_ident(attname),',' ORDER BY attnum)
+        FROM pg_attribute WHERE attrelid='brassclaw_monty_task_admissions'::regclass
+        AND attnum>0 AND NOT attisdropped AND attgenerated=''",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let projection: String = client
+        .query_one(
+            "SELECT string_agg('candidate_admission.'||quote_ident(attname),',' ORDER BY attnum)
+        FROM pg_attribute WHERE attrelid='brassclaw_monty_task_admissions'::regclass
+        AND attnum>0 AND NOT attisdropped AND attgenerated=''",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let insert = format!(
+        "INSERT INTO brassclaw_monty_task_admissions({fields})
+        SELECT {projection} FROM brassclaw_monty_task_admissions a
+        CROSS JOIN LATERAL jsonb_populate_record(NULL::brassclaw_monty_task_admissions,
+            to_jsonb(a)||jsonb_build_object('outcome_preparation_checksum',$2::bytea)) candidate_admission
+        WHERE a.run_id=$1"
+    );
+    for bad in [None, Some(vec![0_u8; 32])] {
+        let error = client.execute(&insert, &[&id, &bad]).await.unwrap_err();
+        let db = error.as_db_error().unwrap();
+        assert_eq!(db.code(), &tokio_postgres::error::SqlState::CHECK_VIOLATION);
+        assert_eq!(
+            db.message(),
+            "private outcome requires its original preparation"
+        );
+    }
+    let error = client
+        .execute(
+            "UPDATE brassclaw_monty_task_admissions
+        SET outcome_preparation_checksum=NULL WHERE run_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
+    );
+    let unchanged: Vec<u8> = client
+        .query_one(
+            "SELECT outcome_preparation_checksum
+        FROM brassclaw_monty_task_admissions WHERE run_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(unchanged, original);
+    drop(client);
+    fixture.drive(claim).await;
+    assert_eq!(fixture.counts(id).await, ("settled".into(), 1, 1, 1));
+    fixture.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn private_prepare_claim_cas_and_chat_execution_collision_preserve_one_original() {
     let rig = crate::runtime::test_pg::pg_rig().await;
     let _db = rig.lock_db().await;
@@ -655,6 +746,7 @@ async fn private_native_terminals(upgrade: bool) {
     assert_eq!((row.get::<_, i64>(3), row.get::<_, i64>(4)), (0, 0));
     assert!(fixture.claim(TurnRunnerId::new()).await.is_none());
 
+    let original_root = fixture.runtime.global_monty_owner.client().root_identity();
     let running = Uuid::new_v4();
     fixture.original(running).await;
     fixture.ready(running).await;
@@ -715,9 +807,24 @@ async fn private_native_terminals(upgrade: bool) {
         let early = futures::poll!(stop.as_mut());
         assert!(host.check_dispatch_open().is_err());
         tx.rollback().await.unwrap();
-        match early {
-            std::task::Poll::Ready(result) => result.unwrap(),
-            std::task::Poll::Pending => stop.await.unwrap(),
+        let stopped = match early {
+            std::task::Poll::Ready(result) => result,
+            std::task::Poll::Pending => stop.await,
+        };
+        if let Err(error) = stopped {
+            let owner = fixture.runtime.global_monty_owner.ownership_check();
+            let service = fixture.runtime.global_monty_owner.client();
+            let facts = tokio::select! {
+                biased;
+                () = service.closed() => {
+                    // The enclosing actual cancellation-test watchdog also
+                    // bounds this join observation; no late policy lookup can
+                    // mask the original failure after the service has closed.
+                    owner.wait_test_terminal_facts().await
+                }
+                () = std::future::ready(()) => owner.test_terminal_facts(),
+            };
+            panic!("actual running cancellation failed: {error:?}; owner={facts:?}");
         }
     };
     let (drive, ()) = tokio::time::timeout(Duration::from_secs(60), async {
@@ -747,6 +854,18 @@ async fn private_native_terminals(upgrade: bool) {
     assert!(
         driver.drive_private(claim).await.is_err(),
         "never replay a terminal original"
+    );
+    // A genuinely separate Work must still execute on the same global VM.
+    // Do not repair task cancellation by restarting/replacing the Root.
+    let next = Uuid::new_v4();
+    fixture.original(next).await;
+    fixture.ready(next).await;
+    let next_claim = fixture.claim(TurnRunnerId::new()).await.unwrap();
+    fixture.drive(next_claim).await;
+    assert_eq!(fixture.counts(next).await, ("settled".into(), 1, 1, 1));
+    assert_eq!(
+        fixture.runtime.global_monty_owner.client().root_identity(),
+        original_root
     );
     fixture.finish().await;
 }

@@ -33,7 +33,7 @@ pub(super) fn document() -> Value {
 fn structure_input(document: Value) -> Value {
     json!({"subject_json":subject(document, vec![], vec![]).to_string()})
 }
-fn structure_cases() -> Vec<Case> {
+fn structure_cases() -> Result<Vec<Case>, RebornBuildError> {
     let mut values = vec![case(
         "documentary",
         structure_input(document()),
@@ -126,7 +126,58 @@ fn structure_cases() -> Vec<Case> {
         structure_input(boundary),
         rule(STRUCTURE, &[]),
     ));
-    values
+    // V033's stored steps and the canonical typed Recipe declarations are not
+    // Catalogue columns, even when empty. Actual declarations remain data;
+    // expected errors are independent of the function being qualified.
+    let recipe = crate::builtin_bootstrap::validator_recipe_drafts_for_class(22)
+        .map_err(invalid)?
+        .into_iter()
+        .find(|draft| draft.class_code() == 21)
+        .ok_or_else(|| invalid("canonical checking Recipe missing"))?;
+    for (field, actual) in actual_recipe_declarations(recipe.document())? {
+        let empty = if field == "steps" {
+            json!([])
+        } else {
+            json!({})
+        };
+        for (kind, value) in [("empty", empty), ("actual", actual)] {
+            let mut candidate = document();
+            candidate[field] = value;
+            values.push(case(
+                format!("{kind}_recipe_{field}"),
+                structure_input(candidate),
+                rule(
+                    STRUCTURE,
+                    &["catalogue.document: executable component fields are not catalogue columns"],
+                ),
+            ));
+        }
+    }
+    Ok(values)
+}
+
+/// Literal fixture data from the actual canonical Recipe, never an invocation
+/// or a checker oracle. Both function and consuming-workflow cases use it.
+pub(super) fn actual_recipe_declarations(
+    document: &Value,
+) -> Result<[(&'static str, Value); 3], RebornBuildError> {
+    let steps = document["step_descriptions"][0]["steps"]
+        .as_array()
+        .filter(|steps| !steps.is_empty())
+        .ok_or_else(|| invalid("actual canonical Recipe step fixture missing"))?;
+    let layouts = document["input_layouts"]
+        .as_object()
+        .filter(|layouts| !layouts.is_empty())
+        .ok_or_else(|| invalid("actual canonical Recipe input layout fixture missing"))?;
+    let coverage = document["validator_coverage"]
+        .as_object()
+        .filter(|coverage| !coverage.is_empty())
+        .ok_or_else(|| invalid("actual canonical Recipe coverage fixture missing"))?;
+    Ok([
+        ("steps", Value::Array(steps.clone())),
+        ("input_layouts", Value::Object(layouts.clone())),
+        ("validator_coverage", Value::Object(coverage.clone())),
+    ])
 }
 
 fn reference_cases() -> Vec<Case> {
@@ -406,7 +457,7 @@ pub(super) fn specs() -> Result<Vec<Spec>, RebornBuildError> {
         .map(|draft| (draft.uuid(), draft))
         .collect::<BTreeMap<_, _>>();
     let galleries = [
-        structure_cases(),
+        structure_cases()?,
         reference_cases(),
         collector_cases(),
         aggregate_cases(),

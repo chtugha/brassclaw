@@ -14,6 +14,8 @@ pub(super) struct TestObservationFrame {
     original: brassclaw_host_api::task_preparation::RetainedPreparation,
     origin: brassclaw_host_api::task_preparation::PreparationOrigin,
     independent_diagnostic_pool: Option<Arc<brassclaw_pg::PgPool>>,
+    completion_watchdog: Duration,
+    task_settings_revision: u64,
 }
 impl TestObservationFrame {
     pub(super) async fn capture(runtime: &RebornRuntime) -> Self {
@@ -34,10 +36,27 @@ impl TestObservationFrame {
                 },
             ),
         };
+        let task_settings = runtime
+            .global_monty_owner
+            .client()
+            .live_task_settings()
+            .current();
+        // An entire native workflow and subsequent metadata confirmation are
+        // not one utility-worker RPC. Use the acknowledged task budget for this
+        // test-only watchdog; retain response_timeout for individual IO probes.
+        // This neither changes execution limits nor claims a wall-time deadline.
+        let completion_watchdog = task_settings
+            .limits
+            .max_compute_time
+            .max(Duration::from_millis(
+                captured.policy().response_timeout_millis,
+            ));
         Self {
             original: captured.original().clone(),
             origin: provenance.origin,
             independent_diagnostic_pool: None,
+            completion_watchdog,
+            task_settings_revision: task_settings.revision,
         }
     }
     pub(super) fn with_independent_diagnostic_pool(
@@ -77,7 +96,9 @@ impl TestObservationFrame {
         json!({"scope":"historical_test_observation_only", "current_ack_asserted":false,
             "revision":self.original.revision(), "origin":self.origin,
             "response_timeout_millis":self.original.policy().response_timeout_millis,
-            "capture_checksum":self.original.checksum()})
+            "capture_checksum":self.original.checksum(),
+            "task_settings_revision":self.task_settings_revision,
+            "completion_watchdog_millis":self.completion_watchdog.as_millis()})
     }
 }
 
@@ -140,10 +161,11 @@ impl OriginalReview {
     }
 
     pub(super) async fn confirmation(&mut self, runtime: &RebornRuntime) -> Value {
-        let duration = self.frame.duration();
+        let duration = self.frame.completion_watchdog;
         let id = self.id;
         let submission_id = id.to_string();
         let wait = async {
+            let mut inspected_delivery = false;
             loop {
                 // Keep the last successful projection even when a later read
                 // stalls. Race the original producer against every read.
@@ -169,6 +191,42 @@ impl OriginalReview {
                 }
                 let view = view.map_err(|_| "original_projection_error".to_owned())?;
                 self.last_work = view.work;
+                if self.completed
+                    && !inspected_delivery
+                    && self
+                        .last_work
+                        .as_ref()
+                        .is_some_and(|work| work.delivery_checksum.is_some())
+                {
+                    // Read-only authentication of this actual delivered original.
+                    // It cannot write the missing confirmation or advance Work;
+                    // the background owner must still do that before success.
+                    // Fail promptly with the existing phase observer on corrupt
+                    // originals instead of concealing an error behind polling.
+                    let observation = crate::pg_review_submission_io::ReadObservation::new();
+                    self.last_read = Some(observation.clone());
+                    let checked = observation.observe(async {
+                        crate::pg_review_submission_io::projection_start();
+                        let unavailable = || AgentLoopDriverError::Unavailable {
+                            reason: "test original confirmation read unavailable".into(),
+                        };
+                        let mut client = crate::bootstrap_evidence::io::acquire(
+                            &runtime.installed_catalogue.pool).await.map_err(|_| unavailable())?;
+                        let tx = client.build_transaction()
+                            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                            .read_only(true).start().await.map_err(|_| unavailable())?;
+                        let state = brassclaw_turns::PgTurnStateStore::read_private_work_state_in_transaction(
+                            &tx, runtime.thread_scope.tenant_id.as_str(), id).await
+                            .map_err(|_| unavailable())?.ok_or_else(unavailable)?;
+                        let result = crate::review_work_confirmation::read_with_source(
+                            &tx, id, state.request.context(), Some(&runtime.installed_catalogue.source_review)).await?;
+                        tx.commit().await.map_err(|_| unavailable())?;
+                        client.recycle_after_commit();
+                        Ok::<_, AgentLoopDriverError>(result)
+                    }).await;
+                    let _ = checked.map_err(|_| "confirmation_original_check_failed".to_owned())?;
+                    inspected_delivery = true;
+                }
                 if self.last_work.as_ref().is_some_and(|work| {
                     matches!(
                         work.status,

@@ -321,7 +321,7 @@ pub(crate) async fn start(
         },
     )
     .await
-    .map_err(|error| invalid(error.to_string()))?;
+    .map_err(RebornRuntimeError::Build)?;
     let task_settings = executor.task;
     let live = LiveMontyTaskSettings::new(task_settings.into())
         .map_err(|error| invalid(error.to_string()))?;

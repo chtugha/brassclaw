@@ -281,6 +281,22 @@ impl RebornRuntime {
         }) {
             return Err(unavailable());
         }
+        let preparation = if let Some(state) = state
+            .as_ref()
+            .filter(|state| state.status == PrivateWorkStatus::Settled)
+        {
+            Some(
+                crate::pg_monty_admission::PgMontyAdmission::preflight_private_result(
+                    &tx,
+                    &state.request,
+                    state.request_checksum,
+                )
+                .await
+                .map_err(|_| unavailable())?,
+            )
+        } else {
+            None
+        };
         let row = tx
             .query_opt(
                 "SELECT origin_kind,private_work_id,private_execution_context,
@@ -312,7 +328,10 @@ impl RebornRuntime {
                 return Err(unavailable());
             }
             if let Some(outcome) = row.get::<_, Option<Value>>(5) {
-                crate::pg_monty_admission::validate_outcome(&outcome, true, state.request.run_id())
+                preparation
+                    .as_ref()
+                    .ok_or_else(unavailable)?
+                    .validate(&outcome, state.request.run_id())
                     .map_err(|_| unavailable())?;
                 if actual != "settled" || state.terminal_checksum.is_none() {
                     return Err(unavailable());

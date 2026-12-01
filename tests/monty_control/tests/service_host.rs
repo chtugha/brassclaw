@@ -74,6 +74,14 @@ struct FilePorts {
     pause_read: bool,
     panic_after_read: bool,
     refuse_finish: bool,
+    completion_storage_failure:
+        Option<brassclaw_monty_host::service::ReviewCompletionStorageFailure>,
+    unclassified_storage_failure: bool,
+    pause_finish: bool,
+    finish_started: Notify,
+    finish_release: Notify,
+    finish_returned: AtomicBool,
+    finish_calls: AtomicUsize,
     retain_child_heap: bool,
     retained_vm_bytes: AtomicUsize,
     resume_child_after_edit: bool,
@@ -103,6 +111,13 @@ impl FilePorts {
             pause_read,
             panic_after_read: false,
             refuse_finish: false,
+            completion_storage_failure: None,
+            unclassified_storage_failure: false,
+            pause_finish: false,
+            finish_started: Notify::new(),
+            finish_release: Notify::new(),
+            finish_returned: AtomicBool::new(false),
+            finish_calls: AtomicUsize::new(0),
             retain_child_heap: false,
             retained_vm_bytes: AtomicUsize::new(0),
             resume_child_after_edit: false,
@@ -333,6 +348,7 @@ impl TaskPorts for FilePorts {
         outcome: TaskOutcome,
     ) -> BoxFuture<'static, Result<TaskOutcome, PortFailure>> {
         async move {
+            self.finish_calls.fetch_add(1, Ordering::AcqRel);
             if let TaskOutcome::Completed { reply_ref } = &outcome {
                 if reply_ref != &format!("msg:{}", self.expected["message_id"].as_str().unwrap()) {
                     return Err(failure("wrong_reply_reference"));
@@ -345,6 +361,17 @@ impl TaskPorts for FilePorts {
                     .map_err(|_| failure("file_read_failed"))?;
                 if actual != source {
                     return Err(failure("wrong_reply_content"));
+                }
+                if self.pause_finish {
+                    self.finish_started.notify_one();
+                    self.finish_release.notified().await;
+                }
+                self.finish_returned.store(true, Ordering::Release);
+                if let Some(kind) = self.completion_storage_failure {
+                    return Err(PortFailure::review_completion_storage(kind));
+                }
+                if self.unclassified_storage_failure {
+                    return Err(failure("validator_inventory_storage_unavailable"));
                 }
             }
             if self.refuse_finish {
@@ -1203,6 +1230,227 @@ async fn fatal_worker_exit_fences_and_retains_queued_inputs_before_held_io_finis
     assert!(transport.exit_status.is_some());
     assert!(transport.containment_error.is_none());
     assert!(transport.reap_error.is_none());
+}
+
+fn review_storage_root() -> String {
+    let original = "        await host.finish_task(token, outcome)";
+    assert_eq!(FILE_ROOT.matches(original).count(), 1);
+    FILE_ROOT.replace(original, r#"        try:
+            await host.finish_task(token, outcome)
+        except RuntimeError as error:
+            reason = str(error)
+            if reason not in ['validator_receipt_structural_review_persist_failed',
+                              'validator_receipt_evidence_persist_failed',
+                              'validator_inventory_storage_unavailable']:
+                raise
+            await host.finish_task(token, {'status': 'failed', 'reply_ref': None, 'reason_kind': reason})"#)
+}
+
+#[tokio::test]
+async fn typed_review_storage_failure_reaches_python_without_replaying_actual_file_effects() {
+    use brassclaw_monty_host::{heap::HeapSettings, service::ReviewCompletionStorageFailure};
+    // Controlled hosting fixture, not a production review/storage receipt. The
+    // production Source regression separately injects a real PostgreSQL fault.
+    let source = review_storage_root();
+    for (kind, reason) in [
+        (
+            ReviewCompletionStorageFailure::StructuralReview,
+            "validator_receipt_structural_review_persist_failed",
+        ),
+        (
+            ReviewCompletionStorageFailure::ComponentEvidence,
+            "validator_receipt_evidence_persist_failed",
+        ),
+        (
+            ReviewCompletionStorageFailure::SourceObservation,
+            "validator_inventory_storage_unavailable",
+        ),
+    ] {
+        for held_publication in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut owner = start(&source).await;
+            let client = owner.client();
+            let identity = client.root_identity();
+            let mut ports = FilePorts::new(directory.path(), "review-storage", false);
+            let fixture = Arc::get_mut(&mut ports).unwrap();
+            fixture.completion_storage_failure = Some(kind);
+            fixture.pause_finish = held_publication;
+            let ticket = client.submit(ports.input(), ports.clone()).unwrap();
+            let mut publication = None;
+            let mut committed_file = None;
+            let release = Arc::new(Notify::new());
+            if held_publication {
+                tokio::time::timeout(Duration::from_secs(10), ports.finish_started.notified())
+                    .await
+                    .unwrap();
+                let entered = Arc::new(Notify::new());
+                let initial = client.heap_observation().status.effective.unwrap();
+                let publishing = client.clone();
+                let entered_call = entered.clone();
+                let release_call = release.clone();
+                let commit_path = directory.path().join("actual-heap-settings.json");
+                let committing_path = commit_path.clone();
+                let next_heap = HeapSettings {
+                    revision: initial.revision.checked_add(1).unwrap(),
+                    max_vm_bytes: initial.max_vm_bytes,
+                };
+                let heap_bytes = serde_json::to_vec(&next_heap).unwrap();
+                committed_file = Some((commit_path, heap_bytes.clone()));
+                publication = Some(tokio_util::task::AbortOnDropHandle::new(tokio::spawn(
+                    async move {
+                        publishing
+                            .publish_heap_transaction(
+                                initial.revision,
+                                next_heap,
+                                Box::pin(async move {
+                                    entered_call.notify_one();
+                                    release_call.notified().await;
+                                    use std::io::Write;
+                                    let written = std::fs::OpenOptions::new()
+                                        .write(true)
+                                        .create_new(true)
+                                        .open(committing_path)
+                                        .and_then(|mut file| {
+                                            file.write_all(&heap_bytes)?;
+                                            file.sync_all()
+                                        });
+                                    if written.is_ok() {
+                                        brassclaw_monty_host::service::HeapCommitOutcome::Committed
+                                    } else {
+                                        brassclaw_monty_host::service::HeapCommitOutcome::Unknown
+                                    }
+                                }),
+                            )
+                            .await
+                    },
+                )));
+                tokio::time::timeout(Duration::from_secs(10), entered.notified())
+                    .await
+                    .unwrap();
+                ports.finish_release.notify_one();
+                // This flag is set by the actual future's final poll. During
+                // the held publication only with_host_progress can poll it.
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while !ports.finish_returned.load(Ordering::Acquire) {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+                assert!(ticket.control().receipt().is_none());
+                release.notify_one();
+            }
+            if let Some(publication) = publication {
+                tokio::time::timeout(Duration::from_secs(10), publication)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+            }
+            if let Some((path, expected)) = committed_file {
+                assert_eq!(std::fs::read(path).unwrap(), expected);
+            }
+            let receipt = tokio::time::timeout(Duration::from_secs(10), ticket.wait())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                receipt.outcome,
+                TaskOutcome::Failed {
+                    reason_kind: reason.into()
+                }
+            );
+            assert!(receipt.withheld.is_empty());
+            assert_eq!(ports.finish_calls.load(Ordering::Acquire), 2);
+            assert_eq!(ports.reads.load(Ordering::Acquire), 1);
+            assert_eq!(ports.writes.load(Ordering::Acquire), 1);
+            assert_eq!(
+                std::fs::read(&ports.reply).unwrap(),
+                std::fs::read(&ports.input).unwrap()
+            );
+            let next = FilePorts::new(directory.path(), "after-review-storage", false);
+            let next = client.submit(next.input(), next).unwrap();
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(10), next.wait())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .outcome,
+                TaskOutcome::Completed { .. }
+            ));
+            assert_eq!(client.root_identity(), identity);
+            graceful(&mut owner).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn review_storage_failure_cannot_retry_success_or_reopen_effect_ports() {
+    use brassclaw_monty_host::service::ReviewCompletionStorageFailure;
+    let failed_finish = "await host.finish_task(token, {'status': 'failed', 'reply_ref': None, 'reason_kind': reason})";
+    for (replacement, expected) in [
+        (
+            "await host.finish_task(token, outcome)",
+            ServiceFailure::InvalidPortResult,
+        ),
+        (
+            "await host.post_reply(token, 'must not publish again')",
+            ServiceFailure::Transport,
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let source = review_storage_root();
+        assert_eq!(source.matches(failed_finish).count(), 1);
+        let source = source.replace(failed_finish, replacement);
+        let mut owner = start(&source).await;
+        let client = owner.client();
+        let mut ports = FilePorts::new(directory.path(), "review-storage-fenced", false);
+        Arc::get_mut(&mut ports).unwrap().completion_storage_failure =
+            Some(ReviewCompletionStorageFailure::SourceObservation);
+        let ticket = client.submit(ports.input(), ports.clone()).unwrap();
+        assert!(
+            matches!(tokio::time::timeout(Duration::from_secs(10), ticket.wait()).await.unwrap(),
+            Err(error) if error == expected)
+        );
+        let exit = tokio::time::timeout(Duration::from_secs(10), owner.join())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(exit.failure, Some(expected));
+        assert_eq!(ports.finish_calls.load(Ordering::Acquire), 1);
+        assert_eq!(ports.reads.load(Ordering::Acquire), 1);
+        assert_eq!(ports.writes.load(Ordering::Acquire), 1);
+        assert_eq!(exit.tasks.len(), 1);
+        assert!(exit.tasks[0].reported_outcome.is_none());
+    }
+}
+
+#[tokio::test]
+async fn unclassified_finish_error_cannot_enter_review_storage_recovery_by_its_reason() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut owner = start(&review_storage_root()).await;
+    let client = owner.client();
+    let mut ports = FilePorts::new(directory.path(), "unclassified-review-storage", false);
+    Arc::get_mut(&mut ports)
+        .unwrap()
+        .unclassified_storage_failure = true;
+    let ticket = client.submit(ports.input(), ports.clone()).unwrap();
+    assert!(matches!(
+        tokio::time::timeout(Duration::from_secs(10), ticket.wait())
+            .await
+            .unwrap(),
+        Err(ServiceFailure::InvalidPortResult)
+    ));
+    let exit = tokio::time::timeout(Duration::from_secs(10), owner.join())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exit.failure, Some(ServiceFailure::InvalidPortResult));
+    assert_eq!(ports.finish_calls.load(Ordering::Acquire), 1);
+    assert_eq!(ports.reads.load(Ordering::Acquire), 1);
+    assert_eq!(ports.writes.load(Ordering::Acquire), 1);
+    assert_eq!(exit.tasks.len(), 1);
+    assert!(exit.tasks[0].reported_outcome.is_none());
 }
 
 #[tokio::test]

@@ -370,6 +370,8 @@ async fn observe_installation_inner(
         .map(revision_reference_value)
         .collect::<Vec<_>>();
     let identity=json!({"components":components,"association":binding.association().exact_bytes(),
+        "native_observer":evidence::checksum(include_str!("validator_inventory_review.rs")),
+        "native_original_io":native_original::owner_checksum(),
         "worker_checksum":hex::encode(worker.checksum()),"qualifier":evidence::checksum(include_str!("bootstrap_inventory_qualification.rs")),
         "completion":evidence::checksum(include_str!("bootstrap_inventory_completion.rs")),"primitives":evidence::checksum(include_str!("bootstrap_inventory_primitives.rs")),
         "io":evidence::checksum(include_str!("bootstrap_evidence_io.rs")),"contained_close":crate::bootstrap_validation::owner_checksum(),"executor":evidence::checksum(include_str!("global_monty_startup.rs")),"root_reference":revision_reference_value(root.reference())}).to_string();
@@ -452,6 +454,7 @@ async fn observe_installation_inner(
             "format":"installation-validator-owner-code/1",
             "consumer":evidence::checksum(include_str!("installation_inventory_observation.rs")),
             "native_observer":evidence::checksum(include_str!("validator_inventory_review.rs")),
+            "native_original_io":native_original::owner_checksum(),
             "receipt":evidence::checksum(include_str!("pg_review_admission_source.rs")),
             "coverage":evidence::checksum(include_str!("../../brassclaw_engine/src/memory/retained_validator.rs")),
             "subject_inputs":evidence::checksum(include_str!("../../brassclaw_engine/src/memory/retained_validator_subject.rs")),
@@ -551,6 +554,7 @@ async fn observe_installation_inner(
         })
         .await?;
         let context = Arc::new(Context {
+            native_io: Arc::new(crate::review_work_confirmation::ConfirmationIo::default()),
             pool: pool.clone(),
             storage: storage.clone(),
             kernel: kernel.clone(),
@@ -602,6 +606,7 @@ async fn retain_draft(
     io::retain_record(pool, storage, draft.reference().id, draft.bytes()).await
 }
 struct Context {
+    native_io: Arc<crate::review_work_confirmation::ConfirmationIo>,
     pool: Arc<PgPool>,
     storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
     kernel: Arc<dyn MontyKernelSnapshot>,
@@ -1182,6 +1187,8 @@ impl Context {
             Ok::<_, RebornBuildError>((preterminal_bytes, quiescence_bytes))
         }
         .await;
+        let observed =
+            close_original_reads(self.native_io.as_ref(), self.storage.as_ref(), observed).await;
         let close = match quiescence_proof.get() {
             Some(proof) => {
                 io::bounded(
@@ -1340,42 +1347,30 @@ impl InternalRecipeSource for InstallationSource {
             .observe(receipt, selected, execution)
             .map_err(invalid)?;
             let (step, _) = self.context.parser.require_program(&self.context.program)?;
-            let native = io::bounded_for(
+            let native = NativeInventoryObservation {
+                pool: &self.context.pool,
+                host: &self.host,
+                program: &self.context.program,
+                step,
+                worker: self.context.worker.checksum(),
+                limits: self.limits,
+                storage: self.context.storage.as_ref(),
+                io: self.context.native_io.as_ref(),
+            }
+            .verify(execution, &results[step])
+            .await
+            .map_err(NativeInventoryError::into_build_error)?;
+            let rows = native_original::read_journal_original(
+                &self.context.pool,
                 self.context.storage.as_ref(),
-                "installation_source_native_original",
-                self.context.operation,
-                NativeInventoryObservation {
-                    pool: &self.context.pool,
-                    host: &self.host,
-                    program: &self.context.program,
-                    step,
-                    worker: self.context.worker.checksum(),
-                    limits: self.limits,
-                }
-                .verify(execution, &results[step]),
+                self.context.native_io.as_ref(),
+                self.binding.run_id,
+                self.context.program.inputs().instruction().recipe().uuid,
+                step,
             )
-            .await?;
-            let journal = io::bounded_for(
-                self.context.storage.as_ref(),
-                "installation_source_journal",
-                self.context.operation,
-                async {
-                    let mut client = io::acquire(&self.context.pool).await?;
-                    let tx = client
-                        .build_transaction()
-                        .isolation_level(IsolationLevel::RepeatableRead)
-                        .read_only(true)
-                        .start()
-                        .await
-                        .map_err(invalid)?;
-                    let record =
-                        read_journal(&tx, self.binding.run_id, &self.context.program).await?;
-                    tx.commit().await.map_err(invalid)?;
-                    client.recycle_after_commit();
-                    Ok(record)
-                },
-            )
-            .await?;
+            .await
+            .map_err(NativeInventoryError::into_build_error)?;
+            let journal = journal_from_rows(&rows, &self.context.program, step)?;
             let steps = execution
                 .observations()
                 .iter()
@@ -1460,30 +1455,37 @@ async fn read_journal(
     program: &RetainedToolProgram,
 ) -> Result<NativeJournal, RebornBuildError> {
     let (step, _) = require_inventory_binding(program)?;
-    let rows=tx.query("SELECT invocation_id,selection_bytes,arguments_bytes,answer_bytes,phase,attempt_count,data_max_depth,data_max_nodes,data_max_bytes,selection_checksum,arguments_checksum,answer_checksum FROM brassclaw_monty_tool_invocations WHERE run_id=$1 AND recipe_id=$2 AND step_id=$3",&[&run,&program.inputs().instruction().recipe().uuid,&step]).await.map_err(invalid)?;
+    let rows = tx
+        .query(
+            native_original::JOURNAL_SQL,
+            &[&run, &program.inputs().instruction().recipe().uuid, &step],
+        )
+        .await
+        .map_err(invalid)?;
+    journal_from_rows(&rows, program, step)
+}
+
+fn journal_from_rows(
+    rows: &[tokio_postgres::Row],
+    program: &RetainedToolProgram,
+    step: &str,
+) -> Result<NativeJournal, RebornBuildError> {
     if rows.len() != 1 {
         return Err(invalid(
             "installation original native invocation missing/extra",
         ));
     }
-    let count: i64 = tx
-        .query_one(
-            "SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1",
-            &[&run],
-        )
-        .await
-        .map_err(invalid)?
-        .get(0);
     let row = &rows[0];
-    let selection: String = row.get(1);
-    let arguments: String = row.get(2);
-    let answer: Option<String> = row.get(3);
+    let count: i64 = row.get(12);
+    let selection: &str = row.get(1);
+    let arguments: &str = row.get(2);
+    let answer: Option<&str> = row.get(3);
     if count != 1
         || selection != PgMontyAdmission::invocation_selection(program, step).map_err(invalid)?
-        || evidence::checksum(&selection) != row.get::<_, String>(9)
-        || evidence::checksum(&arguments) != row.get::<_, String>(10)
-        || answer.as_ref().map(|v| evidence::checksum(v)) != row.get::<_, Option<String>>(11)
-        || row.get::<_, String>(4) != "answered"
+        || evidence::checksum(selection) != row.get::<_, &str>(9)
+        || evidence::checksum(arguments) != row.get::<_, &str>(10)
+        || answer.map(evidence::checksum).as_deref() != row.get::<_, Option<&str>>(11)
+        || row.get::<_, &str>(4) != "answered"
         || row.get::<_, i16>(5) != 1
     {
         return Err(invalid("installation native answer unresolved"));

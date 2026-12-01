@@ -11,6 +11,10 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::Transaction;
 use uuid::Uuid;
 
+#[path = "review_confirmation_io.rs"]
+mod io;
+pub(crate) use io::ConfirmationIo;
+
 fn invalid() -> AgentLoopDriverError {
     AgentLoopDriverError::Failed {
         reason_kind: "review_work_original_conflict".into(),
@@ -154,61 +158,104 @@ pub(crate) async fn read_with_source(
         Ok(None)
     }
 }
-/// One original metadata write, then one fresh coherent readback on failure.
-/// A waiter can retain an older RR snapshot while another confirmer commits.
-/// Its conflict is not a negative verdict or permission to rerun native work.
-/// The caller's acknowledged storage deadline bounds both transactions.
+/// One bounded original write, then one fresh bounded readback on failure.
+/// Both capture the same acknowledged policy; physical retirement is joined
+/// before readback. The existing owner retains custody if this caller is dropped.
 #[cfg(test)]
 pub(crate) async fn confirm_original(
     pool: &brassclaw_pg::PgPool,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
+    io: &ConfirmationIo,
     id: Uuid,
     context: &PrivateExecutionContext,
 ) -> Result<Option<Value>, AgentLoopDriverError> {
-    confirm_original_with_source(pool, id, context, None).await
+    confirm_original_with_source(pool, storage, io, id, context, None).await
 }
 pub(crate) async fn confirm_original_with_source(
     pool: &brassclaw_pg::PgPool,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
+    io: &ConfirmationIo,
     id: Uuid,
     context: &PrivateExecutionContext,
     source: Option<&crate::validator_inventory_review::QualifiedSourceReview>,
 ) -> Result<Option<Value>, AgentLoopDriverError> {
-    let write = async {
-        let mut client = crate::bootstrap_evidence::io::acquire(pool)
+    let policy = storage
+        .snapshot()
+        .and_then(|policy| policy.validate())
+        .map_err(|_| database_unavailable())?;
+    match exchange(pool, io, policy, id, context, source, true).await {
+        Ok(result) => Ok(result),
+        Err(ExchangeFailure::Operation(primary)) => {
+            // No repeat write/native work. A lost COMMIT response can only be
+            // resolved after this exchange's own physical acknowledgement, by
+            // authenticating this same original in a fresh snapshot. Another
+            // active review neither authorizes nor blocks that readback.
+            exchange(pool, io, policy, id, context, source, false)
+                .await
+                .map_err(ExchangeFailure::into_driver)?
+                .map(Some)
+                .ok_or(primary)
+        }
+        Err(ExchangeFailure::Unresolved(error)) => Err(error),
+    }
+}
+enum ExchangeFailure {
+    Operation(AgentLoopDriverError),
+    Unresolved(AgentLoopDriverError),
+}
+impl ExchangeFailure {
+    fn into_driver(self) -> AgentLoopDriverError {
+        match self {
+            Self::Operation(error) | Self::Unresolved(error) => error,
+        }
+    }
+}
+async fn exchange(
+    pool: &brassclaw_pg::PgPool,
+    io: &ConfirmationIo,
+    policy: brassclaw_resources::PgResourceStoreSettings,
+    id: Uuid,
+    context: &PrivateExecutionContext,
+    source: Option<&crate::validator_inventory_review::QualifiedSourceReview>,
+    write: bool,
+) -> Result<Option<Value>, ExchangeFailure> {
+    let scope = io
+        .register(pool, policy)
+        .map_err(ExchangeFailure::Unresolved)?;
+    let retirement = &scope.retirement;
+    let result = tokio::time::timeout(policy.timeout, async {
+        let mut client = retirement
+            .acquire()
+            .await
+            .map_err(|_| database_unavailable())?;
+        retirement
+            .capture_backend(&client)
             .await
             .map_err(|_| database_unavailable())?;
         let tx = client
             .build_transaction()
             .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .read_only(!write)
             .start()
             .await
             .map_err(database)?;
-        let result = confirm_with_source(&tx, id, context, source).await?;
+        let result = if write {
+            confirm_with_source(&tx, id, context, source).await?
+        } else {
+            read_with_source(&tx, id, context, source).await?
+        };
         tx.commit().await.map_err(database)?;
         client.recycle_after_commit();
         Ok(result)
-    }
-    .await;
-    match write {
-        Ok(result) => Ok(result),
-        Err(primary) => {
-            // The uncertain/failed transaction connection is already dropped.
-            // Fresh snapshot, no queue mutation, no repeat write or task replay.
-            let mut client = crate::bootstrap_evidence::io::acquire(pool)
-                .await
-                .map_err(|_| database_unavailable())?;
-            let tx = client
-                .build_transaction()
-                .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
-                .read_only(true)
-                .start()
-                .await
-                .map_err(database)?;
-            let original = read_with_source(&tx, id, context, source).await?;
-            tx.commit().await.map_err(database)?;
-            client.recycle_after_commit();
-            original.map(Some).ok_or(primary)
-        }
-    }
+    })
+    .await
+    .unwrap_or_else(|_| Err(database_unavailable()));
+    // Dropping a timed-out body publishes retirement synchronously. A fresh
+    // connection and PID/start acknowledgement establish actual server cleanup.
+    io.joined(retirement)
+        .await
+        .map_err(ExchangeFailure::Unresolved)?;
+    result.map_err(ExchangeFailure::Operation)
 }
 fn database_unavailable() -> AgentLoopDriverError {
     AgentLoopDriverError::Unavailable {

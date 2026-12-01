@@ -84,12 +84,14 @@ pub(super) async fn read_evidence(
     tx: &Transaction<'_>,
     id: Uuid,
 ) -> Result<Option<String>, RebornBuildError> {
-    read(
+    brassclaw_skills::review_evidence_store::read_legacy_in_transaction(
         tx,
-        "SELECT evidence_bytes,checksum FROM reborn_component_review_evidence WHERE evidence_id=$1",
         id,
+        brassclaw_skills::component_revision::REVISION_LIMITS.max_bytes,
     )
     .await
+    .map_err(invalid)
+    .map(|record| record.map(|(bytes, _)| bytes))
 }
 
 pub(super) async fn read_association(

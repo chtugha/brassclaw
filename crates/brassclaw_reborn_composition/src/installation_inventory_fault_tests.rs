@@ -1,5 +1,6 @@
-//! Task-scoped hooks around the real installation consumer. No replacement
-//! Tool/port result, audit deletion, alternate admission ID or schema is used.
+//! Explicit development qualification of the historical installation observer.
+//! Ordinary installation transfers shipped validation without this execution.
+//! Task-scoped hooks replace no Tool/port result, audit record, admission or schema.
 use super::*;
 use brassclaw_pg::test_support::{AckBoundary, AckCutRule, AckCutTransport};
 use brassclaw_skills::component_revision::{ComponentRevisionDraft, RetainedComponentSnapshot};
@@ -372,15 +373,33 @@ async fn run_case(fault: Fault, profile: store::InstallationProfile) {
         )
         .with_runtime_policy(crate::local_dev_runtime_policy().unwrap()),
     );
-    let result = PLAN
-        .scope(plan.clone(), Box::pin(crate::build_reborn_runtime(input)))
-        .await;
-    let context = plan
-        .context
-        .lock()
-        .unwrap()
-        .clone()
-        .expect("actual selected installation profile reached its original intent");
+    // The existing constructor transfers provisioning validation in ordinary
+    // startup. These fault cases deliberately exercise the original native
+    // qualification/journal path, only inside its test-owned development scope.
+    let result = crate::shipped_validation::qualify_package(
+        PLAN.scope(plan.clone(), Box::pin(crate::build_reborn_runtime(input))),
+    )
+    .await;
+    let context = plan.context.lock().unwrap().clone();
+    let Some(context) = context else {
+        // A failed prerequisite is distinct from the injected boundary. Drain a
+        // runtime that unexpectedly bypassed the observer before reporting it.
+        let failure = match result {
+            Ok(runtime) => {
+                runtime.shutdown().await.unwrap();
+                "runtime became ready without the selected native observer".to_owned()
+            }
+            Err(error) => error.to_string(),
+        };
+        drop(plan);
+        match Arc::try_unwrap(transport) {
+            Ok(transport) => transport.shutdown().await.unwrap(),
+            Err(_) => {
+                panic!("native observer prerequisite failed: {failure}; transport owner retained")
+            }
+        }
+        panic!("native observer prerequisite failed before {fault:?}/{profile:?}: {failure}");
+    };
     assert!(
         plan.baseline.get().is_some(),
         "real S prerequisites precede consumer baseline"
@@ -391,7 +410,7 @@ async fn run_case(fault: Fault, profile: store::InstallationProfile) {
         "complete consumer owner/status comparison must actually run"
     );
     let failure = result.as_ref().err().map(ToString::to_string);
-    let succeeds = matches!(
+    let completed_observations = matches!(
         fault,
         Fault::AdmissionBindingAck
             | Fault::CompletionAck
@@ -401,9 +420,17 @@ async fn run_case(fault: Fault, profile: store::InstallationProfile) {
     );
     assert_eq!(
         result.is_ok(),
-        succeeds,
-        "actual boot result for {fault:?}/{profile:?}"
+        completed_observations && fault != Fault::Negative,
+        "actual boot result for {fault:?}/{profile:?}: {failure:?}"
     );
+    if fault == Fault::Negative {
+        assert!(
+            matches!(&result, Err(crate::RebornRuntimeError::Build(
+                RebornBuildError::InvalidConfig { reason }))
+                if reason == "required installation source checks completed negative"),
+            "only the completed negative prerequisite may block this start: {failure:?}"
+        );
+    }
     if let Ok(runtime) = result {
         runtime.shutdown().await.unwrap();
     }
@@ -567,7 +594,7 @@ async fn run_case(fault: Fault, profile: store::InstallationProfile) {
         );
     }
 
-    if succeeds {
+    if completed_observations {
         assert!(pre.is_some());
         assert!(quiescence.is_some());
         assert!(completion.is_some());
@@ -580,6 +607,14 @@ async fn run_case(fault: Fault, profile: store::InstallationProfile) {
         assert_eq!(checks["semantic_approval"], false);
         assert_eq!(checks["catalogue_activation"], false);
         if fault == Fault::Negative {
+            assert_eq!(
+                tx.query_one("SELECT count(*) FROM brassclaw_monty_boot_catalogues", &[])
+                    .await
+                    .unwrap()
+                    .get::<_, i64>(0),
+                0,
+                "a completed negative checking prerequisite cannot publish the boot catalogue"
+            );
             assert_eq!(
                 plan.consumer_status.get(),
                 Some(&"source_completed_negative_not_ready")
@@ -620,7 +655,7 @@ async fn run_case(fault: Fault, profile: store::InstallationProfile) {
         );
     }
     let original = context.read_original().await;
-    if succeeds {
+    if completed_observations {
         assert_eq!(original.unwrap().unwrap().1, fault != Fault::Negative);
     } else if operation.is_some() {
         assert!(

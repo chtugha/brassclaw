@@ -5,10 +5,8 @@
 //! of `validation_queue.rs`) to access private `RebornRuntime` fields.
 use super::*;
 use crate::{
-    installed_monty_catalogue::ValidatorServiceBridge,
     q1_orchestrator::{Q1Outcome, run_q1_validation_retained},
     validation_queue::ValidationQueueStore,
-    validator_task_driver::ValidatorTaskDriver,
 };
 use brassclaw_engine::memory::retrieval_source::ComponentScope;
 use uuid::Uuid;
@@ -44,10 +42,9 @@ async fn run_q1_validation_retained_defers_when_no_revision_draft_seeded() {
     .await
     .unwrap();
     // Build bridge from the real test-path driver.
-    let bridge = ValidatorServiceBridge {
-        driver: std::sync::Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
-        pool: rig.pool.clone(),
-    };
+    let bridge = runtime
+        .installed_catalogue
+        .validator_bridge_for_test(&runtime.monty_test_controls.0);
     let scope = test_scope();
     let store = ValidationQueueStore::new(rig.pool.clone());
     let cid = Uuid::new_v4();
@@ -127,10 +124,9 @@ async fn run_q1_validation_retained_defers_when_no_submission() {
     .await
     .unwrap();
     // Build bridge from the real test-path driver.
-    let bridge = ValidatorServiceBridge {
-        driver: std::sync::Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
-        pool: rig.pool.clone(),
-    };
+    let bridge = runtime
+        .installed_catalogue
+        .validator_bridge_for_test(&runtime.monty_test_controls.0);
 
     // Seed validator drafts for class 22 so step 2 passes.
     crate::builtin_bootstrap::retain_validator_check_drafts(&rig.pool)
@@ -199,10 +195,9 @@ async fn run_q1_validation_retained_errors_not_defers_when_no_queue_row() {
     .await
     .unwrap();
     // Build bridge from the real test-path driver.
-    let bridge = ValidatorServiceBridge {
-        driver: std::sync::Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
-        pool: rig.pool.clone(),
-    };
+    let bridge = runtime
+        .installed_catalogue
+        .validator_bridge_for_test(&runtime.monty_test_controls.0);
 
     // Seed validator drafts so step 2 passes.
     crate::builtin_bootstrap::retain_validator_check_drafts(&rig.pool)

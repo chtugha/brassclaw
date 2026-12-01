@@ -6,7 +6,8 @@ use brassclaw_engine::memory::{
 use brassclaw_skills::revision_store::SnapshotReadLimits;
 use fixtures::{FixtureRuntimeInput, FixtureStep};
 
-const RULES: [(&str, &str); 3] = [
+// Independent fixed fixture expectations, never candidate-derived answers.
+const FIXTURE_RULES: [(&str, &str); 3] = [
     ("catalogue_structure", "check_review_catalogue_structure"),
     (
         "catalogue_workflow_references",
@@ -68,32 +69,29 @@ pub(crate) fn require_program(program: &RetainedToolProgram) -> Result<(), Rebor
             ));
         }
     }
+    let rules =
+        brassclaw_skills::validator_components::structural_validator_rules(23).map_err(invalid)?;
     let coverage = RetainedValidatorCoverage::from_inputs(program.inputs()).map_err(invalid)?;
     if coverage
         .rules()
         .keys()
         .map(String::as_str)
         .collect::<Vec<_>>()
-        != RULES.iter().map(|(rule, _)| *rule).collect::<Vec<_>>()
+        != rules.iter().map(|rule| rule.rule_id()).collect::<Vec<_>>()
     {
         return Err(invalid("complete mandatory Catalogue rules required"));
     }
     let components = program.inputs().components();
-    let expected_components = [
-        catalogue_checker_ids()[0],
-        catalogue_checker_ids()[1],
-        brassclaw_skills::validator_components::structural_validator_pc_id(23),
-    ];
     let recipe = instruction.snapshot().revisions()[&root_id()]
         .draft()
         .document();
     let invocations = &recipe["invocations"][&instruction.variant().variant_key];
-    for ((rule, export), id) in RULES.iter().zip(expected_components) {
-        let step = &coverage.rules()[*rule];
+    for rule in &rules {
+        let step = &coverage.rules()[rule.rule_id()];
         if components
             .get(step)
-            .is_none_or(|reference| reference.uuid != id)
-            || invocations[step] != *export
+            .is_none_or(|reference| reference.uuid != rule.component())
+            || invocations[step] != rule.export()
         {
             return Err(invalid("mandatory Catalogue rule/export differs"));
         }
@@ -234,9 +232,9 @@ pub(super) fn require_checkers(
 fn fixture_inputs() -> Result<Vec<(Value, Vec<Value>)>, RebornBuildError> {
     use cases::rule;
     let positive = vec![
-        rule(RULES[0].0, &[]),
-        rule(RULES[1].0, &[]),
-        rule(RULES[2].0, &[]),
+        rule(FIXTURE_RULES[0].0, &[]),
+        rule(FIXTURE_RULES[1].0, &[]),
+        rule(FIXTURE_RULES[2].0, &[]),
     ];
     let mut malformed = catalogue_cases::document();
     malformed["task_groups"] = json!([{"group_name":"duplicate"},{"group_name":"duplicate"}]);
@@ -268,7 +266,7 @@ fn fixture_inputs() -> Result<Vec<(Value, Vec<Value>)>, RebornBuildError> {
     let mut with_child = catalogue_cases::document();
     with_child["child_component_ids"] = json!([child.uuid()]);
     with_child["task_groups"] = json!([{"group_name":"original","recipe_ids":[child_name]}]);
-    Ok(vec![
+    let mut values = vec![
         (
             catalogue_cases::subject(catalogue_cases::document(), vec![], vec![]),
             positive.clone(),
@@ -280,28 +278,50 @@ fn fixture_inputs() -> Result<Vec<(Value, Vec<Value>)>, RebornBuildError> {
         (
             catalogue_cases::subject(malformed, vec![], vec![]),
             vec![
-                rule(RULES[0].0, &["catalogue.task_groups: duplicate group name"]),
                 rule(
-                    RULES[1].0,
+                    FIXTURE_RULES[0].0,
+                    &["catalogue.task_groups: duplicate group name"],
+                ),
+                rule(
+                    FIXTURE_RULES[1].0,
                     &["catalogue references: valid original catalogue structure required"],
                 ),
-                rule(RULES[2].0, &[]),
+                rule(FIXTURE_RULES[2].0, &[]),
             ],
         ),
         (
             catalogue_cases::subject(missing, vec![], vec![]),
             vec![
-                rule(RULES[0].0, &[]),
+                rule(FIXTURE_RULES[0].0, &[]),
                 rule(
-                    RULES[1].0,
+                    FIXTURE_RULES[1].0,
                     &[
                         "catalogue.task_groups: referenced Recipe name is missing from the original child inventory: missing",
                     ],
                 ),
-                rule(RULES[2].0, &[]),
+                rule(FIXTURE_RULES[2].0, &[]),
             ],
         ),
-    ])
+    ];
+    for (field, data) in catalogue_cases::actual_recipe_declarations(child.document())? {
+        let mut executable = catalogue_cases::document();
+        executable[field] = data;
+        values.push((
+            catalogue_cases::subject(executable, vec![], vec![]),
+            vec![
+                rule(
+                    FIXTURE_RULES[0].0,
+                    &["catalogue.document: executable component fields are not catalogue columns"],
+                ),
+                rule(
+                    FIXTURE_RULES[1].0,
+                    &["catalogue references: valid original catalogue structure required"],
+                ),
+                rule(FIXTURE_RULES[2].0, &[]),
+            ],
+        ));
+    }
+    Ok(values)
 }
 
 async fn presence_proof(
@@ -341,6 +361,42 @@ pub(super) struct CheckedWorkflow {
     pub(super) contexts: Vec<Arc<Context>>,
     prerequisites: Vec<RecordRef>,
 }
+
+/// A checked validator graph and its original qualification references. This
+/// does not observe a candidate, authorize a phase, establish full Q1 or grant
+/// approval. The phase owner must additionally authenticate its unchanged
+/// subject/queue, complete class contract and actual settled execution.
+pub(crate) struct QualifiedCatalogueCheckSet {
+    program: Arc<RetainedToolProgram>,
+    checker_proofs: Vec<brassclaw_skills::review_submission_store::selection::SourceProofReference>,
+    workflow_proofs:
+        Vec<brassclaw_skills::review_submission_store::selection::SourceProofReference>,
+    worker_checksum: [u8; 32],
+    transferred_workflow: bool,
+}
+impl QualifiedCatalogueCheckSet {
+    pub(crate) fn program(&self) -> Arc<RetainedToolProgram> {
+        self.program.clone()
+    }
+    pub(crate) fn checker_proofs(
+        &self,
+    ) -> &[brassclaw_skills::review_submission_store::selection::SourceProofReference] {
+        &self.checker_proofs
+    }
+    pub(crate) fn workflow_proofs(
+        &self,
+    ) -> &[brassclaw_skills::review_submission_store::selection::SourceProofReference] {
+        &self.workflow_proofs
+    }
+    pub(crate) fn worker_checksum(&self) -> [u8; 32] {
+        self.worker_checksum
+    }
+    /// Origin of the workflow proof only. Prerequisites keep their own origin;
+    /// a mixed graph is not relabelled as having executed on this instance.
+    pub(crate) fn transferred_workflow(&self) -> bool {
+        self.transferred_workflow
+    }
+}
 impl CheckedWorkflow {
     pub(super) async fn verify(
         &self,
@@ -349,18 +405,30 @@ impl CheckedWorkflow {
         checked: &CheckedCheckerExtension,
         functions: &[Value],
     ) -> Result<(), RebornBuildError> {
+        self.proof_references(tx, pure, checked, functions)
+            .await
+            .map(|_| ())
+    }
+
+    async fn proof_references(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+        checked: &CheckedCheckerExtension,
+        functions: &[Value],
+    ) -> Result<Vec<RecordRef>, RebornBuildError> {
         require_program(&self.program)?;
         require_checkers(&self.program, checked, pure)?;
         if let Some(deployment) = &self.deployment {
             deployment.require_program(&self.program)?;
-            io::bounded_for(
+            let proof = io::bounded_for(
                 self.storage.as_ref(),
                 "catalogue_workflow_transfer",
                 deployment.id(),
                 deployment.verify(tx),
             )
             .await?;
-            return Ok(());
+            return Ok(vec![serde_json::from_value(proof).map_err(invalid)?]);
         }
         let mut prerequisites = functions
             .iter()
@@ -375,6 +443,7 @@ impl CheckedWorkflow {
                 "complete original Catalogue workflow qualification required",
             ));
         }
+        let mut proofs = Vec::with_capacity(self.contexts.len());
         for (context, (subject, rules)) in self.contexts.iter().zip(fixtures) {
             let profile = context
                 .profile
@@ -403,15 +472,79 @@ impl CheckedWorkflow {
             }
             require_program(context.program(&suite.variant)?)?;
             require_checkers(context.program(&suite.variant)?, checked, pure)?;
-            io::bounded_for(
+            let proof = io::bounded_for(
                 self.storage.as_ref(),
                 "catalogue_workflow_original",
                 root_id(),
                 context.verify_final(tx),
             )
             .await?;
+            proofs.push(proof);
         }
-        Ok(())
+        Ok(proofs)
+    }
+
+    pub(super) async fn qualified_check_set(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+        checked: &CheckedCheckerExtension,
+        worker_image: &PackagedExecutableImage,
+        validator_bytes: &str,
+    ) -> Result<Option<QualifiedCatalogueCheckSet>, RebornBuildError> {
+        // Historical or unrelated preparations keep their original graph. This
+        // owner can authenticate only its own retained checking workflow; do
+        // not claim an older graph is invalid or replace it with today's one.
+        if self
+            .program
+            .inputs()
+            .instruction()
+            .retained_selection()
+            .map_err(invalid)?
+            .exact_bytes()
+            != validator_bytes
+        {
+            return Ok(None);
+        }
+        let worker_checksum = worker_image.checksum();
+        let worker = hex::encode(worker_checksum);
+        // Native originals are specific to their actual retained worker. The
+        // separately checked provisioning branch inherits canonical shipped
+        // validation and must never claim those tests ran on this instance.
+        for context in self
+            .contexts
+            .iter()
+            .chain(&checked.contexts)
+            .chain(&pure.contexts)
+            .chain(&pure.structural.contexts)
+        {
+            if context.claim.worker_checksum != worker {
+                return Err(invalid("Catalogue checker qualification worker differs"));
+            }
+        }
+        let functions = checked.proof_references(tx, pure).await?;
+        let workflows = self.proof_references(tx, pure, checked, &functions).await?;
+        let checker_proofs = functions
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invalid)?;
+        let workflow_proofs = workflows
+            .into_iter()
+            .map(|reference| {
+                brassclaw_skills::review_submission_store::selection::SourceProofReference {
+                    id: reference.id,
+                    checksum: reference.checksum,
+                }
+            })
+            .collect();
+        Ok(Some(QualifiedCatalogueCheckSet {
+            program: self.program.clone(),
+            checker_proofs,
+            workflow_proofs,
+            worker_checksum,
+            transferred_workflow: self.deployment.is_some(),
+        }))
     }
 }
 fn expected_results(
@@ -420,7 +553,7 @@ fn expected_results(
 ) -> Result<BTreeMap<String, Value>, RebornBuildError> {
     let coverage = RetainedValidatorCoverage::from_inputs(program.inputs()).map_err(invalid)?;
     let mut expected = BTreeMap::new();
-    for ((id, _), rule) in RULES.iter().zip(rules) {
+    for ((id, _), rule) in FIXTURE_RULES.iter().zip(rules) {
         expected.insert(coverage.rules()[*id].clone(), rule.clone());
     }
     let binding = program

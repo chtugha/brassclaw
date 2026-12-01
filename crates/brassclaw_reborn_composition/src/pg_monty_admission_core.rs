@@ -16,6 +16,10 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
 use tokio_postgres::Transaction;
 
+const SETTLE_OUTCOME_UPDATE: &str = "UPDATE brassclaw_monty_task_admissions
+                SET phase='settled', outcome=$3, settled_at=clock_timestamp()
+                WHERE run_id=$1 AND admission_key=$2 AND phase IN ('reserved','started')";
+
 #[path = "pg_monty_invocation.rs"]
 mod invocation;
 pub(crate) use invocation::PgMontyInvocation;
@@ -444,29 +448,46 @@ impl PgMontyAdmission {
         if matches!(&self.origin, AdmissionOrigin::Private(_)) {
             return Err(failed("private_settlement_requires_native_receipt"));
         }
-        let mut client = self
-            .pool
-            .get()
+        let mut client = crate::bootstrap_evidence::io::acquire(&self.pool)
             .await
             .map_err(|_| failed("monty_admission_database_failed"))?;
         let transaction = client
             .transaction()
             .await
             .map_err(|_| failed("monty_admission_database_failed"))?;
-        self.settle_in_transaction(&transaction, &outcome).await?;
+        // Chat settlement has no private Preparation to carry into a terminal.
+        let _ = self.settle_in_transaction(&transaction, &outcome).await?;
         transaction
             .commit()
             .await
-            .map_err(|_| failed("monty_admission_database_failed"))
+            .map_err(|_| failed("monty_admission_database_failed"))?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     async fn settle_in_transaction(
         &self,
         transaction: &Transaction<'_>,
         outcome: &Value,
-    ) -> Result<(), AgentLoopDriverError> {
+    ) -> Result<Option<crate::installed_monty_catalogue::PreparationCapture>, AgentLoopDriverError>
+    {
         let result_only = self.is_result_only();
-        validate_outcome(outcome, result_only, self.attempt.run_id)?;
+        let preparation = match &self.origin {
+            AdmissionOrigin::Chat(_) => {
+                validate_outcome(outcome, result_only, self.attempt.run_id)?;
+                None
+            }
+            AdmissionOrigin::Private(claimed) => {
+                let preparation = Self::preflight_private_result(
+                    transaction,
+                    claimed.request(),
+                    claimed.request_checksum(),
+                )
+                .await?;
+                preparation.validate(outcome, self.attempt.run_id)?;
+                preparation.terminal_policy().cloned()
+            }
+        };
         // Settlement records the original worker's acknowledged outcome; it
         // grants no dispatch or reply authority. Cancellation, lease expiry or
         // reclaim must not prevent preserving this original admission's audit
@@ -501,11 +522,16 @@ impl PgMontyAdmission {
                 && outcome.get("reason_kind").and_then(Value::as_str) == Some("task_cancelled"))
         {
             let changed = transaction
-                .execute(
-                    "UPDATE brassclaw_monty_task_admissions
-                SET phase='settled', outcome=$3, settled_at=clock_timestamp()
-                WHERE run_id=$1 AND admission_key=$2 AND phase IN ('reserved','started')",
-                    &[&self.attempt.run_id.as_uuid(), &&self.key[..], outcome],
+                .execute_typed(
+                    SETTLE_OUTCOME_UPDATE,
+                    &[
+                        (
+                            &self.attempt.run_id.as_uuid(),
+                            tokio_postgres::types::Type::UUID,
+                        ),
+                        (&&self.key[..], tokio_postgres::types::Type::BYTEA),
+                        (outcome, tokio_postgres::types::Type::JSONB),
+                    ],
                 )
                 .await
                 .map_err(|_| failed("monty_admission_database_failed"))?;
@@ -515,7 +541,7 @@ impl PgMontyAdmission {
         } else {
             return Err(failed("monty_admission_not_started"));
         }
-        Ok(())
+        Ok(preparation)
     }
 
     async fn verify_claim(
@@ -632,6 +658,62 @@ pub(super) fn validate_outcome(
     result_only: bool,
     run: brassclaw_turns::TurnRunId,
 ) -> Result<(), AgentLoopDriverError> {
+    if let Some(report) = value.get("execution") {
+        brassclaw_skills::value_contract::validate_data_bounds(
+            report,
+            brassclaw_skills::component_revision::REVISION_LIMITS,
+        )
+        .map_err(|_| failed("monty_admission_outcome_invalid"))?;
+    }
+    validate_outcome_shape(value, result_only, run)
+}
+
+/// Resource checks do not establish completion. Only an actual private original
+/// supplies this policy; native receipt/claim/terminal verification stays intact.
+pub(super) fn validate_private_outcome(
+    value: &Value,
+    run: brassclaw_turns::TurnRunId,
+    preparation: &crate::installed_monty_catalogue::PreparationCapture,
+) -> Result<(), AgentLoopDriverError> {
+    let invalid = || failed("monty_admission_outcome_invalid");
+    let bounds = preparation.limits().bounds;
+    let limits = brassclaw_skills::value_contract::ContractLimits {
+        max_depth: bounds.max_value_depth,
+        max_nodes: bounds.max_value_nodes,
+        max_bytes: bounds.max_value_bytes,
+    };
+    #[cfg(test)]
+    crate::pg_review_submission_io::projection_phase("private_outcome_data_bounds", None);
+    brassclaw_skills::value_contract::validate_data_bounds(value, limits).map_err(|_| invalid())?;
+    // Count the complete envelope, including both receipt occurrences and JSON
+    // escaping, before tokio-postgres allocates its binary JSONB parameter.
+    #[cfg(test)]
+    crate::pg_review_submission_io::projection_phase("private_outcome_encoded_bounds", None);
+    let length =
+        brassclaw_common::json::count_json_bytes(value, Some(preparation.policy().max_value_bytes))
+            .map_err(|_| invalid())?;
+    let payload = usize::try_from(length)
+        .map_err(|_| invalid())?
+        .checked_add(1)
+        .ok_or_else(invalid)?; // JSONB protocol version byte
+    let request = brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(
+        SETTLE_OUTCOME_UPDATE.len(),
+        &[16, 32, payload],
+    )
+    .ok_or_else(invalid)?;
+    if u64::try_from(request).map_err(|_| invalid())? > preparation.policy().max_ipc_frame_bytes {
+        return Err(invalid());
+    }
+    #[cfg(test)]
+    crate::pg_review_submission_io::projection_phase("private_outcome_shape", None);
+    validate_outcome_shape(value, true, run)
+}
+
+fn validate_outcome_shape(
+    value: &Value,
+    result_only: bool,
+    run: brassclaw_turns::TurnRunId,
+) -> Result<(), AgentLoopDriverError> {
     let invalid = || failed("monty_admission_outcome_invalid");
     let object = value.as_object().ok_or_else(invalid)?;
     let execution = object.get("execution");
@@ -640,21 +722,15 @@ pub(super) fn validate_outcome(
     if (internal && !result_only) || (result_only && value["status"] == "completed" && !internal) {
         return Err(invalid());
     }
-    if let Some(report) = execution {
-        brassclaw_skills::value_contract::validate_data_bounds(
-            report,
-            brassclaw_skills::component_revision::REVISION_LIMITS,
-        )
-        .map_err(|_| invalid())?;
-        if (!internal && report["format"] != "monty-task-execution/1")
+    if let Some(report) = execution
+        && ((!internal && report["format"] != "monty-task-execution/1")
             || report["semantic_approval"] != false
             || report["catalogue_activation"] != false
             || report["root_completed"] != (value["status"] == "completed")
             || !report["recipes"].is_array()
-            || (value["status"] == "completed" && report["all_selected_recipes_complete"] != true)
-        {
-            return Err(invalid());
-        }
+            || (value["status"] == "completed" && report["all_selected_recipes_complete"] != true))
+    {
+        return Err(invalid());
     }
     let fields = if execution.is_some() { 3 } else { 2 };
     match object.get("status").and_then(Value::as_str) {

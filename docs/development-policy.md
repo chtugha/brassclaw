@@ -159,38 +159,76 @@ affected evidence; unchanged execution logic does not require a blanket remigrat
 
 ## Shared source and central build ownership (2026-10-30)
 
-**Current global Screen contract — operator instruction, 2026-11-15:** use the
+**Current global Screen contract — operator update, 2026-11-28:** use the
 provided `screen-startscript.sh` / `screen-build-helper.sh` for builds/checks
 expected to exceed 60 seconds. On this host they live at `/Volumes/SSDE/brassclaw/`;
-`screen_chat_notify.py` handles direct Desktop IPC without Node or queue fallback.
+always invoke `/Volumes/SSDE/brassclaw/screen-startscript.sh` directly by its
+absolute path, without a leading `SCREENDIR=...` assignment or an explicit
+`bash`/`sh`/`env` wrapper. Pass literal argument values; build-only environment
+variables belong in `--env NAME=VALUE`. The starter selects its private socket
+directory and returns `screen_dir`; retain that exact directory for later Screen
+queries (where setting `SCREENDIR` is still required). The global command rule
+allows this exact absolute starter prefix and subsequent command arguments;
+source, scope, lock, resource and validation requirements still apply.
+Keep the starter invocation in its own simple shell command. Combining it with
+heredocs, assignments or other advanced shell syntax can cause approval matching
+to use the entire shell wrapper instead of the allowed executable prefix.
+Disk policy checks do not establish the policy already loaded by an active chat.
+On daemon 0.171.0-alpha.13.2, the 2026-11-28 investigation found that
+`config/batchWrite` with `reloadUserConfig: true` did not refresh manually edited
+execution rules in existing chats. A controlled daemon restart loaded the shared
+starter rule; a subsequent real Screen run succeeded without escalation or a new
+approval. Do not hide stale runtime rules behind repeated exact-command grants.
+Respect authorization and active work before a future restart; never replay
+other chats' inputs to restore them. See
+[the runtime policy validation](validation/2026-11-28-execpolicy-reload.md).
+`screen_chat_notify.py` and `screen_daemon_rpc.py` send one final notification
+through the shared app-server Unix WebSocket, without Node or a queue fallback.
+Desktop must already use the same daemon and have the target chat loaded.
+The notifier neither starts a server nor resumes a saved thread into another one.
+This supersedes the earlier owner/stream IPC and chat-heartbeat transport.
+On this host, after fully quitting Desktop, launch it through
+`/Users/ollama/.codex/start-shared-desktop.sh`. The app's explicit
+`CODEX_APP_SERVER_WS_URL` selects the existing daemon; the
+`CODEX_APP_SERVER_USE_LOCAL_DAEMON` flag alone is insufficient in app 26.1120.50957
+when app configuration overrides are present. These are app-launch environment
+settings, not `config.toml` keys. Socket access may require sandbox escalation.
 Verify the current chat ID before launch, give the session a unique name and keep
 its returned state directory and actual Screen socket directory. Startup success
 is not build success; after ambiguous startup inspect existing sessions/processes
 before retrying. Native target/locks/resource/sandbox rules still apply.
 
-Keep the normal heartbeat at 180 seconds. While an owned Screen session exists,
+Keep the normal **local** heartbeat at 180 seconds. No alive chat messages are
+sent. `status.json` refreshes about once per second and retains `alive_at` and
+`heartbeat_count`. While an owned Screen session exists,
 do not end the turn. Continue independent work; check `status.json` and available
 `notifications.jsonl` roughly every 60 seconds when safely possible, using
 `build.log`/`screen.log` for progress. Never interrupt, pause or restart a running
 process or blocking tool operation just to meet that interval; wait until the
-next safe opportunity. An accepted IPC receipt is not proof the chat received it;
+next safe opportunity. An accepted RPC receipt is not proof the chat received it;
 only an actual incoming message proves receipt. Local checks remain necessary.
 
 The five-minute log-silence investigation rule is **active again** under the
-operator's latest clarification. Measure from launch or the last locally
-`accepted: true` alive, not failed sends. Investigate known delivery errors or
+operator's clarification, applied to local supervision. Measure from launch or
+the last local `alive_at` update, not failed sends. Investigate known delivery errors or
 contradictory/stalled status at the next regular check. At completion evaluate
 command exit/signal/error and final notification acceptance separately, then
 confirm the session ended in the recorded socket directory. `state: completed`
 alone precedes the final send and does not prove session closure. Leave foreign
 sessions/processes intact. These monitoring rules do not pause implementation.
 
-The helper defers notification delivery while observed tool calls are active.
-It keeps one pending message, coalesces heartbeats and lets completion replace
-an unsent heartbeat; build supervision and signal forwarding stay independent.
+The helper defers its single final notification while observed tool calls are
+active. It reads the loaded target's current metadata and newest-turn metadata
+without hydrating its complete body, then pages the exact active turn's items.
+An idle conclusion requires all pages; unknown/conflicting lifecycle data or
+non-progressing cursors withhold delivery under the existing RPC deadline.
+`turn/steer` carries the exact observed `expectedTurnId`. An initially idle
+loaded chat receives `turn/start` without model or permission overrides. A rejected
+or ambiguous mutation is never replaced by another start or replayed. Build
+supervision and signal forwarding stay independent of delivery.
 The default quiet interval is 0.3 seconds and the final-notification wait is
 600 seconds from actual build completion, configurable through
-`--notify-quiet-seconds` and `--notify-final-wait-seconds`. The IPC operation
+`--notify-quiet-seconds` and `--notify-final-wait-seconds`. The daemon RPC operation
 timeout remains separately configurable. Unknown protocol/tool states withhold
 delivery; uncertain sends remain unknown and are not replayed. This does not
 make observation and sending atomic or guarantee delivery after app restart.

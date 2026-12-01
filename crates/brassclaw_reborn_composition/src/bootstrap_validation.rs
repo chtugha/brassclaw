@@ -53,6 +53,22 @@ pub(super) fn owner_checksum() -> String {
             "pg_monty_admission_core.rs",
             include_str!("pg_monty_admission_core.rs"),
         ),
+        (
+            "pg_monty_private_admission.rs",
+            include_str!("pg_monty_private_admission.rs"),
+        ),
+        (
+            "private_work_terminal.rs",
+            include_str!("private_work_terminal.rs"),
+        ),
+        (
+            "pg_private_delivery.rs",
+            include_str!("pg_private_delivery.rs"),
+        ),
+        (
+            "brassclaw_pg/wire_capacity.rs",
+            include_str!("../../brassclaw_pg/src/wire_capacity.rs"),
+        ),
     ] {
         digest.update((name.len() as u64).to_le_bytes());
         digest.update(name.as_bytes());

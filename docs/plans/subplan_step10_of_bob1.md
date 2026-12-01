@@ -1,11 +1,17 @@
 # B1-04/B1-07/B1-09 — original-bound observation persistence
 
-Status: step 1 accepted with seven real native cases and affected three-package
-all-target strict lint, 2026-11-30. See
+Status: scoped persistence/capacity repair accepted on 2026-12-01, including
+steps 1, 2a and 2b and the shared storage-boundary matrix. See
+[the connected acceptance and reader matrix](../validation/2026-12-01-original-observation-persistence.md).
+Step 1 was accepted with seven real native cases and affected three-package
+all-target strict lint on 2026-11-30. See
 [the scoped receipt](../validation/2026-11-30-workflow-record-custody.md).
-Step 2a's captured workflow storage/readback is accepted; step 2b's component-Q1
-storage/readers and the final shared boundary matrix remain open. This subplan and the
-parent Bob plans are not complete.
+The component observation producer, V220 storage, captured/historical readers,
+private settlement and automatic confirmation now pass their connected native
+cases through subplans 11–17. The workflow exact/one-byte-over case also passes
+on the retained r26 executable. This closes this bounded persistence repair;
+complete class-Q1, phase Work, behavioral/human-Q2 producers and the parent Bob
+plans remain open. Initial defect descriptions below are historical.
 This repairs the existing structural/Source observation writers. It creates no
 approval, full-Q1 check set, private phase, queue or execution service.
 
@@ -93,6 +99,50 @@ acceptance; neither one enables full Q1 or opens authored approval.
 5. Accept real above-old-limit originals, exact boundaries, escaped text,
    settings changes after capture, old/new restoration, malformed policy and
    conflicting/lost write acknowledgement. No native replay or authored approval.
+
+### 2b connected implementation order (current source inventory)
+
+**Required connected repair — 2026-11-30:** the real large Source observation
+exposes a fixed eight-MiB private native-settlement guard after persistence.
+Execute [subplan 11](subplan_step11_of_bob1.md) before accepting 2b. Keep the
+large native case and its failed receipt; the compatibility batch passed 22
+cases, but does not establish above-limit terminal completion.
+
+1. Both actual authored observation callers must pass their existing
+   `ValidatorInputCapture.preparation()` and acknowledged store source. The
+   structural callback has both already; `InventoryReviewSource` must retain
+   the actual qualified capture alongside its existing optional persistence
+   source. Contained nonpersisting installation fixtures do not acquire a
+   fictitious live policy. Eliminate the optional/unbounded deadline branch.
+2. Allocate the next free migration after V219. Add nullable canonical
+   Preparation bytes/hash to V102; leave old rows NULL/NULL, unchanged. Preserve
+   the twelve-field authored observation envelope and original submission/
+   selection/task identity. New captured capacity is only for actual authored
+   `q1` observations with `q1_qualification=false`, not behavior/Q2/approval.
+   Old records keep eight-MiB SQL semantics. No alteration of applied migrations.
+3. Pre-count the complete borrowed report/envelope before serializing; enforce
+   original whole-value and actual supported PG framing before allocation.
+   Compare a stored original's small header/carrier and exact byte lengths
+   before fetching bytes; bind that carrier to the actual retained Work capture.
+   A conflicting carrier or payload is an error, not permission to write/replay.
+4. Update `pg_validator_q1_verdict` to authenticate bounded carrier/lengths
+   against delivered original Preparation before full decode. Historical NULL
+   records remain bounded and keep their old decoding/settlement meaning.
+   Preserve same subject, selected validator, actual native task and delivery.
+5. Inventory every V102 reader with `rg --no-ignore`: association review,
+   installation subjects/parser completion, structural association records,
+   bootstrap evidence and shipped R1, Pure approval, original observation
+   readback and settlement verdict. Existing legacy/closed S consumers retain
+   their exact scopes and bounds and must reject unsupported captured authored
+   profiles before copying oversized records. Do not reinterpret them as S or
+   enlarge their approval scope. Reuse existing bounded R1 framing separately.
+6. Accept actual native observer-produced large diagnostics and real previous-
+   schema originals; no fabricated `ObservedSubjectValidatorChecks`. Include
+   workflow and component whole-record exact/one-byte-over cases with actual
+   acknowledged limits, escaped text and original readback after a settings
+   change. Cover real COMMIT-ACK loss/rollback and bounded locked metadata for
+   both production writers. Reuse unchanged broad regression receipts, rerun
+   affected native callers and strict lint once for the coherent source batch.
 
 ## 3. Record and continue
 

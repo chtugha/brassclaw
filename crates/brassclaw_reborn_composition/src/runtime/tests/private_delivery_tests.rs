@@ -37,10 +37,9 @@ async fn validator_bridge_releases_runtime_graph_and_rejects_calls_after_shutdow
     // production-shaped edge on the real catalogue and global driver.
     runtime
         .installed_catalogue
-        .bind_validator_service(
-            Arc::new(ValidatorTaskDriver::new(&runtime.monty_test_controls.0)),
-            rig.pool.clone(),
-        )
+        .bind_validator_service(Arc::new(ValidatorTaskDriver::new(
+            &runtime.monty_test_controls.0,
+        )))
         .unwrap();
     let bridge = runtime.installed_catalogue.validator_bridge().unwrap();
     bridge.driver.notify_originals().unwrap();
@@ -553,12 +552,9 @@ async fn review_confirmation_commit_ack_loss_reuses_original_delivery_with_one_c
             PERFORM nextval('h01_confirmation_reached'); RAISE EXCEPTION 'h01 actual confirmation fault'; END $$;
         CREATE TRIGGER h01_hold_confirmation BEFORE INSERT ON reborn_component_review_work_confirmations
         FOR EACH ROW EXECUTE FUNCTION h01_hold_confirmation();").await.unwrap();
-    let bridge = crate::installed_monty_catalogue::ValidatorServiceBridge {
-        driver: Arc::new(crate::validator_task_driver::ValidatorTaskDriver::new(
-            &runtime.monty_test_controls.0,
-        )),
-        pool: rig.pool.clone(),
-    };
+    let bridge = runtime
+        .installed_catalogue
+        .validator_bridge_for_test(&runtime.monty_test_controls.0);
     let result = crate::q1_orchestrator::run_q1_validation_retained(
         &rig.pool,
         &scope,
@@ -636,7 +632,13 @@ async fn review_confirmation_commit_ack_loss_reuses_original_delivery_with_one_c
     assert!(
         tokio::time::timeout(
             timeout(&runtime).await,
-            crate::review_work_confirmation::confirm_original(&rig.pool, id, &foreign)
+            crate::review_work_confirmation::confirm_original(
+                &rig.pool,
+                runtime.installed_catalogue.resource_store_settings.as_ref(),
+                runtime.installed_catalogue.confirmation_io.as_ref(),
+                id,
+                &foreign
+            )
         )
         .await
         .unwrap()
@@ -645,6 +647,7 @@ async fn review_confirmation_commit_ack_loss_reuses_original_delivery_with_one_c
     let before = counts(&rig.pool, id).await;
     assert_eq!(before[3], 1);
     rig.pool.get().await.unwrap().batch_execute("DROP TRIGGER h01_hold_confirmation ON reborn_component_review_work_confirmations; DROP FUNCTION h01_hold_confirmation();").await.unwrap();
+    assert_confirmation_deadline_and_cancellation(&runtime, &rig, id, request.context()).await;
     // The native delivery does not authorize applying observations to a changed
     // queued candidate. Exercise the real store CAS before the successful ACK.
     let description = rig
@@ -743,7 +746,13 @@ async fn review_confirmation_commit_ack_loss_reuses_original_delivery_with_one_c
     // coherent read-only transaction after the leader commits.
     let contender = tokio::time::timeout(
         timeout(&runtime).await,
-        crate::review_work_confirmation::confirm_original(&rig.pool, id, request.context()),
+        crate::review_work_confirmation::confirm_original(
+            &rig.pool,
+            runtime.installed_catalogue.resource_store_settings.as_ref(),
+            runtime.installed_catalogue.confirmation_io.as_ref(),
+            id,
+            request.context(),
+        ),
     );
     let release = async {
         tokio::time::timeout(timeout(&runtime).await,async {
@@ -827,6 +836,149 @@ async fn review_confirmation_commit_ack_loss_reuses_original_delivery_with_one_c
 // ---------------------------------------------------------------------------
 // B3-06: durable Q1-work reconciliation — three focused acceptance cases
 // ---------------------------------------------------------------------------
+
+// Exercise the real metadata owner with a genuinely delivered native original.
+// Sleeping SQL is a fault, never candidate execution or a substitute receipt.
+async fn assert_confirmation_deadline_and_cancellation(
+    runtime: &RebornRuntime,
+    rig: &crate::runtime::test_pg::PgRig,
+    id: Uuid,
+    context: &PrivateExecutionContext,
+) {
+    let catalogue = &runtime.installed_catalogue;
+    catalogue
+        .confirmation_io
+        .recover(catalogue.resource_store_settings.as_ref())
+        .await
+        .unwrap();
+    let settings = catalogue.resource_store_settings.snapshot().unwrap();
+    let sleep_seconds = settings.timeout.checked_mul(2).unwrap().as_secs_f64();
+    let fault = format!("CREATE SEQUENCE confirmation_sleep_reached;
+        CREATE FUNCTION confirmation_sleep() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            PERFORM nextval('confirmation_sleep_reached');
+            PERFORM pg_sleep({sleep_seconds}); RETURN NEW; END $$;
+        CREATE TRIGGER confirmation_sleep BEFORE INSERT ON reborn_component_review_work_confirmations
+        FOR EACH ROW EXECUTE FUNCTION confirmation_sleep();");
+    rig.pool
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(&fault)
+        .await
+        .unwrap();
+    let pool =
+        Arc::new(brassclaw_pg::pool::build_pool_with_max_size(rig.url.expose_secret(), 1).unwrap());
+    let before = counts(&rig.pool, id).await;
+    for abort_caller in [false, true] {
+        let identity = pool.get().await.unwrap().query_one(
+            "SELECT pg_backend_pid(),extract(epoch FROM backend_start)::text FROM pg_stat_activity WHERE pid=pg_backend_pid()", &[]).await.unwrap();
+        let pid: i32 = identity.get(0);
+        let started: String = identity.get(1);
+        let sequence_before: i64 = rig.pool.get().await.unwrap().query_one(
+            "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM confirmation_sleep_reached", &[]).await.unwrap().get(0);
+        let held = if abort_caller {
+            Some(pool.get().await.unwrap())
+        } else {
+            None
+        };
+        let io = catalogue.confirmation_io.clone();
+        let storage = catalogue.resource_store_settings.clone();
+        let original_context = context.clone();
+        let original_pool = pool.clone();
+        let job = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            crate::review_work_confirmation::confirm_original(
+                original_pool.as_ref(),
+                storage.as_ref(),
+                io.as_ref(),
+                id,
+                &original_context,
+            )
+            .await
+        }));
+        if abort_caller {
+            tokio::time::timeout(timeout(runtime).await, async {
+                while catalogue.confirmation_io.retained_exchanges() != 1 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("caller must register before waiting for its pool checkout");
+            assert!(
+                catalogue
+                    .confirmation_io
+                    .recover(catalogue.resource_store_settings.as_ref())
+                    .await
+                    .is_err(),
+                "a live caller waiting for checkout is not an acknowledged exchange"
+            );
+            catalogue
+                .confirmation_io
+                .recover_abandoned(catalogue.resource_store_settings.as_ref())
+                .await
+                .expect("a healthy independent caller does not block reconciliation");
+            assert_eq!(catalogue.confirmation_io.retained_exchanges(), 1);
+            drop(held);
+            tokio::time::timeout(timeout(runtime).await, async {
+                loop {
+                    let reached: i64 = rig.pool.get().await.unwrap().query_one(
+                        "SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM confirmation_sleep_reached", &[]).await.unwrap().get(0);
+                    if reached == sequence_before+1 { break; }
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("actual confirmation INSERT must reach its sleeping trigger");
+            job.abort_handle().abort();
+            assert!(job.await.unwrap_err().is_cancelled());
+            // Exactly the same retirement survives a dropped caller. Production
+            // shutdown closes this owner after joining the cancelled worker.
+            catalogue
+                .confirmation_io
+                .recover(catalogue.resource_store_settings.as_ref())
+                .await
+                .unwrap();
+        } else {
+            assert!(
+                tokio::time::timeout(timeout(runtime).await, job)
+                    .await
+                    .expect("confirmation must be bounded by acknowledged store policy")
+                    .unwrap()
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            counts(&rig.pool, id).await,
+            before,
+            "no confirmation or native replay after uncertain metadata"
+        );
+        let state = pool.get().await.unwrap().query_one(
+            "SELECT pg_backend_pid(),EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND extract(epoch FROM backend_start)::text=$2)", &[&pid,&started]).await.unwrap();
+        assert_ne!(
+            state.get::<_, i32>(0),
+            pid,
+            "pool-one readback obtains a new actual session"
+        );
+        assert!(
+            !state.get::<_, bool>(1),
+            "original backend retirement must be acknowledged"
+        );
+        let reached: i64 = rig
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one("SELECT last_value FROM confirmation_sleep_reached", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            reached,
+            sequence_before + 1,
+            "one original write, read-only recovery, no repeat INSERT"
+        );
+    }
+    rig.pool.get().await.unwrap().batch_execute(
+        "DROP TRIGGER confirmation_sleep ON reborn_component_review_work_confirmations; DROP FUNCTION confirmation_sleep(); DROP SEQUENCE confirmation_sleep_reached;").await.unwrap();
+    pool.close();
+}
 
 /// Case 1 — Deferral when selection is absent:
 /// The reconciler must defer (take no action) when

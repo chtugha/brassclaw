@@ -423,6 +423,21 @@ impl RootControl {
         Ok(())
     }
 
+    fn reject_finish(&self, context: Option<u32>) -> Result<(), VmError> {
+        let mut account = self
+            .account
+            .lock()
+            .map_err(|_| VmError::kind(VmFailure::ResourceLimit))?;
+        let task = context
+            .and_then(|context| account.tasks.get_mut(&context))
+            .filter(|task| task.phase == TaskPhase::Finishing)
+            .ok_or_else(|| VmError::kind(VmFailure::WrongBoundary))?;
+        // Only a failed finish may follow. Tool/ordinary port admission stays
+        // closed; cancellation, consumed budgets and the actual account remain.
+        task.phase = TaskPhase::Failing;
+        Ok(())
+    }
+
     fn slice_action(
         &self,
         account: &mut RootAccount,
@@ -1437,14 +1452,19 @@ impl GlobalVm {
         } else {
             None
         };
+        let mut withhold_answer = false;
         if let Some(reason) = interruption {
-            if self.withheld.len() >= self.bounds.max_pending_calls {
+            let interrupted = monty_types::MontyException::runtime_error(reason);
+            // An identical exception is delivered to this exact future, not
+            // withheld. Successful answers and different failures still retain
+            // their original custody when interruption replaces them.
+            withhold_answer = !matches!(&answer, HostAnswer::Raise(error) if error == &interrupted);
+            if withhold_answer && self.withheld.len() >= self.bounds.max_pending_calls {
                 let mut error = VmError::kind(VmFailure::ResourceLimit);
                 error.rejected_answer = Some(Box::new(answer));
                 return Err(self.fail(error));
             }
-            converted =
-                ExtFunctionResult::Error(monty_types::MontyException::runtime_error(reason));
+            converted = ExtFunctionResult::Error(interrupted);
         }
         if let Some(binding) = binding {
             let Some(context) = context else {
@@ -1491,6 +1511,14 @@ impl GlobalVm {
                 return Err(self.fail(error));
             }
         }
+        if finish_task
+            && interruption.is_none()
+            && matches!(&answer, HostAnswer::Raise(_))
+            && let Err(mut error) = self.control.reject_finish(context)
+        {
+            error.rejected_answer = Some(Box::new(answer));
+            return Err(self.fail(error));
+        }
         // Admission conversion is observed only after validation and binding.
         // Generic answers already belong to their exact active task context.
         if work_wait
@@ -1531,7 +1559,7 @@ impl GlobalVm {
             error.rejected_answer = Some(Box::new(answer));
             return Err(self.fail(error));
         }
-        if interruption.is_some() {
+        if withhold_answer {
             self.withheld.insert(key, answer);
             accepted
         } else {

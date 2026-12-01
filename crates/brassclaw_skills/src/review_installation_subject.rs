@@ -350,11 +350,13 @@ async fn read_envelope(
     limits: ContractLimits,
 ) -> Result<Option<(String, Envelope)>, Error> {
     super::require_snapshot(tx).await?;
-    let Some(row)=tx.query_opt("SELECT evidence_bytes,checksum FROM reborn_component_review_evidence WHERE evidence_id=$1",&[&id]).await.map_err(database)? else {return Ok(None)};
-    let bytes: String = row.get(0);
-    if checksum(&bytes) != row.get::<_, String>(1) {
-        return Err(Error::Invalid);
-    }
+    let Some((bytes, _)) =
+        crate::review_evidence_store::read_legacy_in_transaction(tx, id, limits.max_bytes)
+            .await
+            .map_err(evidence_read_error)?
+    else {
+        return Ok(None);
+    };
     let envelope: Envelope =
         serde_json::from_value(strict_json(&bytes, limits).map_err(|_| Error::Invalid)?)
             .map_err(|_| Error::Invalid)?;
@@ -442,11 +444,15 @@ async fn verify_parser_context(
     tx: &Transaction<'_>,
     context: &InstallationPackageContext,
 ) -> Result<(), Error> {
-    let parser=tx.query_opt("SELECT evidence_bytes,checksum FROM reborn_component_review_evidence WHERE evidence_id=$1",&[&context.parser_completion.id]).await.map_err(database)?.ok_or(Error::Invalid)?;
-    let parser_bytes: String = parser.get(0);
-    if checksum(&parser_bytes) != parser.get::<_, String>(1)
-        || checksum(&parser_bytes) != context.parser_completion.checksum
-    {
+    let (_, digest) = crate::review_evidence_store::read_legacy_in_transaction(
+        tx,
+        context.parser_completion.id,
+        crate::component_revision::REVISION_LIMITS.max_bytes,
+    )
+    .await
+    .map_err(evidence_read_error)?
+    .ok_or(Error::Invalid)?;
+    if digest != context.parser_completion.checksum {
         return Err(Error::Invalid);
     }
     Ok(())
@@ -524,4 +530,13 @@ pub async fn read_selection_in_transaction(
         profile: report.profile,
         parsing_limits: limits,
     }))
+}
+
+fn evidence_read_error(error: crate::review_evidence_store::EvidenceReadError) -> Error {
+    use crate::review_evidence_store::EvidenceReadError;
+    match error {
+        EvidenceReadError::Database(error) => database(error),
+        EvidenceReadError::Capacity => Error::Capacity,
+        EvidenceReadError::CapturedProfile | EvidenceReadError::Integrity => Error::Invalid,
+    }
 }

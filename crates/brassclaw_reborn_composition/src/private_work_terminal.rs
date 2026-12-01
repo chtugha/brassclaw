@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+pub(super) const INSERT_TERMINAL: &str = "INSERT INTO brassclaw_monty_private_terminals
+            (work_id,run_id,terminal_bytes,checksum,execution_report_bytes)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT(work_id) DO NOTHING";
+
 fn invalid() -> AgentLoopDriverError {
     AgentLoopDriverError::Failed {
         reason_kind: "private_terminal_original_invalid".into(),
@@ -260,6 +264,7 @@ impl Terminal {
         receipt: &TaskReceipt,
         report: &serde_json::Value,
         reconciliation_refs: Vec<InvocationRef>,
+        preparation: Option<&crate::installed_monty_catalogue::PreparationCapture>,
     ) -> Result<Self, AgentLoopDriverError> {
         if !receipt.withheld.is_empty() {
             return Err(invalid());
@@ -273,6 +278,15 @@ impl Terminal {
             },
             TaskOutcome::Completed { .. } => return Err(invalid()),
         };
+        // None is only the checked historical admission profile. Its caller
+        // retains the original report bound; never relabel it on upgrade.
+        if let Some(preparation) = preparation {
+            brassclaw_common::json::count_json_bytes(
+                report,
+                Some(preparation.policy().max_value_bytes),
+            )
+            .map_err(|_| invalid())?;
+        }
         let execution_report_bytes = serde_json::to_string(report).map_err(|_| invalid())?;
         let completion = Completion::NativeReceipt {
             root: Root {
@@ -288,15 +302,38 @@ impl Terminal {
                 .map(|account| Box::new(Accounting::from(account))),
             execution_report_checksum: checksum(&execution_report_bytes),
         };
-        Self::encode(
-            Wire {
-                format: Format::V1,
-                address,
-                completion,
-                reconciliation_refs,
-            },
-            Some(execution_report_bytes),
+        let wire = Wire {
+            format: Format::V1,
+            address,
+            completion,
+            reconciliation_refs,
+        };
+        let Some(preparation) = preparation else {
+            return Self::encode(wire, Some(execution_report_bytes));
+        };
+        let terminal_size = brassclaw_common::json::count_json_bytes(
+            &wire,
+            Some(preparation.policy().max_value_bytes),
         )
+        .map_err(|_| invalid())?;
+        let terminal_size = usize::try_from(terminal_size).map_err(|_| invalid())?;
+        let report_size = execution_report_bytes.len();
+        let request = brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(
+            INSERT_TERMINAL.len(),
+            &[16, 16, terminal_size, 32, report_size],
+        )
+        .ok_or_else(invalid)?;
+        if u64::try_from(request).map_err(|_| invalid())? > preparation.policy().max_ipc_frame_bytes
+        {
+            return Err(invalid());
+        }
+        brassclaw_pg::wire_capacity::binary_data_row_bytes(&[
+            Some(terminal_size),
+            Some(32),
+            Some(report_size),
+        ])
+        .ok_or_else(invalid)?;
+        Self::encode(wire, Some(execution_report_bytes))
     }
     pub(super) fn unsubmitted(
         address: Address,
