@@ -2806,6 +2806,18 @@ fn no_direct_fs_reads_outside_migration_path() {
             "manages the embedded Postgres instance — reads postgres config during initdb",
         ),
         (
+            "brassclaw_embedded_postgres/pgvector_cache.rs",
+            "build-output custody — authenticates native extension archives and their build receipts before embedding",
+        ),
+        (
+            "brassclaw_embedded_postgres/src/extract/package.rs",
+            "embedded Postgres installation owner — verifies native executable bytes and installation markers before the database can start",
+        ),
+        (
+            "brassclaw_embedded_postgres/src/download.rs",
+            "read-only native archive verification API — hashes caller-owned package files, never application state",
+        ),
+        (
             "brassclaw_reborn_cli/src/commands/traces/mod.rs",
             "CLI traces subcommand — reads trace files the user points at for import/export",
         ),

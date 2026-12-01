@@ -268,3 +268,8 @@ open. The older starting-fact descriptions below describe the pre-repair source.
     Implemented and accepted in local R78/R79: three actual verifier cases plus
     affected integration-feature compilation/strict lint pass. See
     [the scoped receipt](../validation/2026-12-01-postgresql-readonly-verification.md).
+
+19. Hosted CI exposed panic-based native-build error paths and the filesystem
+    scanner's missing exact package-owner entries. The connected repair and
+    accepted scope are in [subplan 23](subplan_step23_of_bob1.md). Reuse them;
+    do not introduce a second package-error or file-state persistence system.

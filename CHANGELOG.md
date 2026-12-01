@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fallible native package builds — 2026-12-01**: Propagate PostgreSQL/pgvector
+  build errors instead of panicking or hiding failed probes, traversal and cache
+  I/O. Preserve successful native-command diagnostics and require complete,
+  nonempty, safe extension members and the gzip trailer before publication.
+  Keep the existing filesystem-boundary checker aligned with three exact native
+  package owners. Local strict compilation, five real build-error cases, cache/
+  archive checks and two native boot/reuse cases pass; complementary Linux
+  compilation, strict lint and 41 actual cases pass. Full hosted gates remain open.
+
 - **Read-only archive verification — 2026-12-01**: Stream the public archive
   verifier instead of allocating the complete archive. Preserve mismatched
   caller files, report non-file/read failures and leave retirement to the cache

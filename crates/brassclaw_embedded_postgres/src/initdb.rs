@@ -169,9 +169,10 @@ pub(crate) async fn existing_cluster(
         .await
         .map_err(|error| refuse(format!("cannot read PG_VERSION: {error}")))?;
     let major = crate::checksums::PG_VERSION
-        .split('.')
-        .next()
-        .expect("compiled version has a major");
+        .split_once('.')
+        .map(|(major, _)| major)
+        .filter(|major| !major.is_empty() && major.bytes().all(|byte| byte.is_ascii_digit()))
+        .ok_or_else(|| refuse("bundled PostgreSQL version has no valid major".to_owned()))?;
     if version.trim() != major {
         return Err(refuse(format!(
             "data major {:?} differs from bundled major {major}",
