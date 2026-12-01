@@ -90,6 +90,7 @@ jobs:
           python3 scripts/test_sweepfix.py
           python3 tests/screen/test_deferred_notifications.py
           bash scripts/ci/test-classify-test-scope.sh
+          python3 .github/scripts/test-pr-labeler.py
 
   native-memory-gate:
     name: Native memory capacity (${{ matrix.os }})

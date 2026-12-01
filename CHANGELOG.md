@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **PR classification — 2026-12-01**: Create missing classification labels
+  through the existing taxonomy without changing operator metadata. Classify
+  complete file pagination, reject incomplete API inputs, preserve manual risk,
+  and expose failed label mutations. Pin the write-token workflow to its trusted
+  base SHA. Ten command-boundary regressions and actual missing-label provisioning
+  pass; protected-branch and runtime acceptance gates remain unchanged.
+
 - **Catalogue original consumers and presence — 2026-12-01**: Reuse the actual
   Settings queries in the original transaction and retain complete administrative
   observations with explicit historical scopes. Align Class-23 presence with its
