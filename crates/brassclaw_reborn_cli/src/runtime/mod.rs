@@ -409,13 +409,30 @@ fn print_reply(reply: &brassclaw_reborn_composition::AssistantReply) {
     }
 }
 
+/// Native console shutdown used by both CLI entry paths. Windows subprocess
+/// groups can receive CTRL_BREAK without terminating their parent console.
+pub(crate) async fn wait_for_shutdown_request() -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut console_break = tokio::signal::windows::ctrl_break()?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            event = console_break.recv() => event.ok_or_else(||
+                std::io::Error::other("Windows console shutdown listener closed")),
+        }
+    }
+    #[cfg(not(windows))]
+    tokio::signal::ctrl_c().await
+}
+
 fn install_ctrl_c_cancellation() -> CancellationToken {
     let cancellation = CancellationToken::new();
     let ctrl_c_cancellation = cancellation.clone();
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            ctrl_c_cancellation.cancel();
+        if let Err(error) = wait_for_shutdown_request().await {
+            tracing::error!(%error, "native shutdown listener failed; cancelling runtime");
         }
+        ctrl_c_cancellation.cancel();
     });
     cancellation
 }

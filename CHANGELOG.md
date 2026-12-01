@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Serve startup and E2E process custody — 2026-12-01**: Preserve the original
+  runtime authority, confirmed mounts and OAuth configuration when switching
+  `serve` to PostgreSQL; reject incomplete inputs before database startup.
+  Use the actual listener arguments and authenticated Monty status route in
+  shared E2E startup, retain complete output and require acknowledged shutdown.
+  Pytest selects an explicit prebuilt executable, records its digest and never
+  silently invokes Cargo. Affected strict lint, the preflight unit, six real
+  process cases and four Pytest selection/digest cases pass; actual macOS and
+  Linux product startup/shutdown pass. Historical v1 scenario migration, Windows
+  console qualification and the full hosted gates remain open.
+
+- **Standalone Monty locked resolution — 2026-12-01**: Synchronize the isolated
+  control harness lockfile with the existing embedded-PostgreSQL dependency
+  graph. Offline locked dependency resolution passes without changing dependency
+  versions; this is not a new native compilation or execution receipt.
+
 - **Fallible native package builds — 2026-12-01**: Propagate PostgreSQL/pgvector
   build errors instead of panicking or hiding failed probes, traversal and cache
   I/O. Preserve successful native-command diagnostics and require complete,

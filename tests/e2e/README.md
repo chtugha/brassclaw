@@ -12,7 +12,7 @@ Browser-level end-to-end tests for the BrassClaw web gateway using Python + Play
 
 ```bash
 cd tests/e2e
-pip install -e .
+python -m pip install .
 playwright install chromium
 ```
 
@@ -21,8 +21,15 @@ playwright install chromium
 The tests need the brassclaw binary built with libsql support:
 
 ```bash
-cargo build --no-default-features --features libsql
+cargo build --locked -p brassclaw -p brassclaw_monty_host --bins --features brassclaw/libsql
 ```
+
+Run the build separately through the applicable Screen/build-lock workflow.
+Select its actual executable explicitly with `--brassclaw-binary /absolute/path/to/brassclaw`
+or `BRASSCLAW_E2E_BINARY`. Pytest never invokes Cargo or guesses a target directory
+from file timestamps. It records the executable's SHA-256 and rejects changes
+during the test session; `--brassclaw-binary-sha256` can require a known build digest.
+The companion `monty_worker` must be available through the supported worker lookup.
 
 ## Run tests
 

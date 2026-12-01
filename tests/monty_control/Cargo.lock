@@ -581,11 +581,13 @@ dependencies = [
  "sha2 0.10.9",
  "tar",
  "target-triple",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-postgres",
  "tracing",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

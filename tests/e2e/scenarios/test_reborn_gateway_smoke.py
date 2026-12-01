@@ -9,14 +9,16 @@ assistant responses.
 
 import asyncio
 import os
-import signal
 import socket
 from pathlib import Path
 
 import pytest
 from playwright.async_api import expect
 
-from helpers import AUTH_TOKEN, SEL, api_get, api_post, wait_for_ready
+from gateway_process import (
+    GatewayTestDirectory, gateway_diagnostics, start_gateway, stop_gateway, wait_gateway_ready,
+)
+from helpers import AUTH_TOKEN, SEL, api_get, api_post
 
 def _find_free_port() -> int:
     """Ask the OS for an available loopback port.
@@ -29,13 +31,6 @@ def _find_free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _read_log(path: Path, limit: int = 8192) -> str:  # 8192 = 2 × 4 KiB pages
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")[-limit:]
-    except OSError:
-        return ""
-
-
 def _forward_coverage_env(env: dict[str, str]) -> None:
     for key, value in os.environ.items():
         if key.startswith(("CARGO_LLVM_COV", "LLVM_")) or key in {
@@ -45,28 +40,13 @@ def _forward_coverage_env(env: dict[str, str]) -> None:
             env[key] = value
 
 
-async def _stop_process(proc, *, sig=signal.SIGINT, timeout: float = 10) -> None:
-    """Signal a subprocess and wait for exit without re-reading stdio pipes."""
-    if proc.returncode is not None:
-        return
-
-    try:
-        proc.send_signal(sig)
-    except ProcessLookupError:
-        return
-
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await asyncio.wait_for(proc.wait(), timeout=5)
-
-
 @pytest.fixture(scope="module")
-async def reborn_gateway_server(brassclaw_binary, mock_llm_server, tmp_path_factory):
+async def reborn_gateway_server(brassclaw_binary, mock_llm_server):
     """Start an isolated gateway configured for the Reborn/V2 product shell."""
-    home_dir = tmp_path_factory.mktemp("brassclaw-reborn-gateway-home")
-    db_dir = tmp_path_factory.mktemp("brassclaw-reborn-gateway-db")
+    home_resources = GatewayTestDirectory(prefix="brassclaw-reborn-gateway-home-")
+    db_resources = GatewayTestDirectory(prefix="brassclaw-reborn-gateway-db-")
+    home_dir = Path(home_resources.name)
+    db_dir = Path(db_resources.name)
     base_dir = home_dir / ".brassclaw"
     base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -79,8 +59,6 @@ async def reborn_gateway_server(brassclaw_binary, mock_llm_server, tmp_path_fact
         gateway_port = _find_free_port()
         http_port = _find_free_port()
         last_gateway_port = gateway_port
-        stdout_path = home_dir / f"reborn-gateway-attempt-{attempt}.stdout.log"
-        stderr_path = home_dir / f"reborn-gateway-attempt-{attempt}.stderr.log"
 
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -116,24 +94,16 @@ async def reborn_gateway_server(brassclaw_binary, mock_llm_server, tmp_path_fact
         }
         _forward_coverage_env(env)
 
-        with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
-            proc = await asyncio.create_subprocess_exec(
-                brassclaw_binary,
-                "--no-onboard",
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=stdout_file,
-                stderr=stderr_file,
-                env=env,
-            )
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
         base_url = f"http://127.0.0.1:{gateway_port}"
 
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
+            await wait_gateway_ready(proc, f"{base_url}", timeout=60)
             break
         except TimeoutError:
             if proc.returncode is None:
-                await _stop_process(proc, timeout=2)
-            last_stderr = _read_log(stderr_path)
+                await stop_gateway(proc)
+            last_stderr = gateway_diagnostics(proc)
             proc = None
     else:
         pytest.fail(
@@ -146,9 +116,9 @@ async def reborn_gateway_server(brassclaw_binary, mock_llm_server, tmp_path_fact
         yield base_url
     finally:
         if proc is not None and proc.returncode is None:
-            await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await _stop_process(proc, sig=signal.SIGTERM, timeout=5)
+            await stop_gateway(proc)
+        home_resources.cleanup()
+        db_resources.cleanup()
 
 
 @pytest.fixture
