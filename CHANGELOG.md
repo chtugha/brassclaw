@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Validator admission cleanup — 2026-12-01**: Complete Step 6's caller-audited
+  removal of duplicate receipt/default-limit helpers and their dead-code
+  suppressions. The pinned Python encoder, original captured inputs and actual
+  fingerprint/evidence path remain connected. Six-package strict checks pass.
+
 - **Pinned build-archive retries — 2026-12-01**: Include nonstandard transfer
   failures such as HTTP 618 in the existing five-retry archive policy. Request
   cache revalidation and restrict redirects to HTTPS; retain pinned checksum
