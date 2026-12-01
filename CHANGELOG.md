@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Catalogue validator-target declarations — 2026-12-01**: Reject Recipe-only
+  `validates_class_code` declarations in Catalogue metadata, including empty
+  malformed values and the actual canonical validator target. Independent
+  function and consuming-workflow qualification, retained execution and normal
+  installation pass. This does not grant complete class Q1 or authored approval.
+
 - **Explicit test-only source boundaries — 2026-12-01**: Add file-level
   `cfg(test)` gates to ten already test-only Engine/Composition fixture modules.
   Production panic and filesystem checks now recognize their actual scope

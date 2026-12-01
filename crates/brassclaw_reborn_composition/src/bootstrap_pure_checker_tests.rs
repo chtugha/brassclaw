@@ -233,9 +233,9 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         inherited.len() + function_checker_ids().len()
     );
     // The metadata checker adds empty/actual declarations for each of the
-    // three stored/typed Recipe fields. Keep this expectation independent of
+    // four stored/typed Recipe fields. Keep this expectation independent of
     // the producer, including their exact case identities below.
-    let expected_cases = [20, 10, 3, 7, 2];
+    let expected_cases = [22, 10, 3, 7, 2];
     for ((context, id), expected_cases) in proof
         .checked
         .contexts
@@ -293,6 +293,8 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         "actual_recipe_input_layouts",
         "empty_recipe_validator_coverage",
         "actual_recipe_validator_coverage",
+        "empty_recipe_validates_class_code",
+        "actual_recipe_validates_class_code",
     ] {
         assert!(
             structure_cases.contains(required),
@@ -320,7 +322,7 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     );
     proof.checked.inherited[0] = original;
     proof.verify_in_transaction(&tx, &pure).await.unwrap();
-    let expected_passes = [true, true, false, false, false, false, false];
+    let expected_passes = [true, true, false, false, false, false, false, false];
     assert_eq!(proof.workflow.contexts.len(), expected_passes.len());
     for (context, expected_pass) in proof.workflow.contexts.iter().zip(expected_passes) {
         assert!(context.profile.as_ref().unwrap().is_workflow());

@@ -6,6 +6,21 @@ queue, reconciliation or acceptance steps. The accepted read-only prerequisite
 projection is recorded in [the scoped receipt](../validation/2026-12-01-passive-phase-prerequisites.md).
 No complete-Q1 qualification is inferred from that projection.
 
+Current implementation slice (scoped acceptance complete): the structure function now
+also refuses the actual V079 `validates_class_code` Recipe declaration. Its
+literal nonempty value comes from the canonical class-22 checking Recipe;
+independent function cases cover malformed-empty and actual values, and the
+consuming workflow covers the actual declaration. This is a checking-function
+successor, not complete-profile qualification or a phase-dispatch grant. Retained
+old definitions and their evidence keep their original interpretation.
+Six-package actual-feature strict lint, the local test build, the complementary
+Modal product build, independent native qualification, original/successor
+execution and ordinary transferred startup passed. The initial local artifact
+collection refusal was resolved without recompiling the remote job; see
+[the scoped receipt](../validation/2026-12-01-catalogue-validator-target-refusal.md).
+The complete profile, immutable binding and subsequent phase lifecycle below
+remain unimplemented by this field-specific repair.
+
 ## 1. Fix the actual scope before constructing an authority-bearing value
 
 The first supported subject is a queue-bound, single-root class-23
