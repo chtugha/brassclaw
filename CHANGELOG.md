@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Retained selection MSRV compatibility — 2026-12-01**: Express the existing
+  version-specific field allowlist as one positive union before rejection.
+  Rust 1.96 strict Clippy and all 14 selection-contract regressions pass;
+  historical formats, original bytes and approval-pin requirements are unchanged.
+
 - **Catalogue validator-target declarations — 2026-12-01**: Reject Recipe-only
   `validates_class_code` declarations in Catalogue metadata, including empty
   malformed values and the actual canonical validator target. Independent
