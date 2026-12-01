@@ -6,6 +6,23 @@ queue, reconciliation or acceptance steps. The accepted read-only prerequisite
 projection is recorded in [the scoped receipt](../validation/2026-12-01-passive-phase-prerequisites.md).
 No complete-Q1 qualification is inferred from that projection.
 
+Accepted prerequisite batch, 2026-12-01 (R104/R106/R107): the existing contained
+checker qualifier now consumes six production-original-backed, rollback-only
+Catalogue cases in a distinct checking-workflow scope. Actual deferred guards,
+complete row/queue/subject captures, changed-row/missing-queue probes and seven
+post-rollback absence counts precede retained observation and Monty execution.
+Each observation and native workflow restores its own original Capture1 frame;
+historical literal workflow claims keep their original scope/bytes. Installation
+continues to transfer canonical validation without running these cases. This
+batch is prerequisite checking qualification, not a complete class profile,
+positive phase binding or authored approval. The full actual-feature Modal
+test build, local strict all-target lint and real native qualification/restore
+test pass. See [the scoped receipt](../validation/2026-12-01-catalogue-native-original-checking.md).
+The remaining profile, consumer/base/edit coverage, positive binding and phase
+lifecycle below must be completed before changing those gates. B2's connected
+Capture/original-reader inventory must include this new consumer of the existing
+Capture1 framing owner; it introduces no parallel capture codec.
+
 Accepted transaction prerequisite, 2026-12-01: the committed authoring operation
 now reuses `create_and_submit_review_in_transaction`. Its real PG regression
 forces deferred guards, authenticates the complete original/current queue,

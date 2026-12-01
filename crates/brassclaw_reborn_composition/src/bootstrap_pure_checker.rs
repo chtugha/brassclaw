@@ -40,6 +40,7 @@ enum Scope {
     ShippedFunction,
     ShippedInstrument,
     CatalogueWorkflow,
+    CatalogueOriginalWorkflow,
 }
 impl Scope {
     fn name(self) -> &'static str {
@@ -50,29 +51,22 @@ impl Scope {
             Self::ShippedFunction => "installation-shipped-pure-r1-function",
             Self::ShippedInstrument => "installation-shipped-pure-r1-instrument",
             Self::CatalogueWorkflow => "installation-catalogue-checking-workflow-only",
+            Self::CatalogueOriginalWorkflow => {
+                "installation-catalogue-original-checking-workflow-only"
+            }
         }
     }
     fn format(self, stage: &str) -> String {
-        if matches!(self, Self::CatalogueWorkflow) {
-            return format!("catalogue-checking-workflow-{stage}/1");
-        }
-        if matches!(self, Self::ShippedFunction | Self::ShippedInstrument) {
-            let kind = if matches!(self, Self::ShippedFunction) {
-                "function"
-            } else {
-                "instrument"
-            };
-            return format!("shipped-pure-r1-{kind}-{stage}/1");
-        }
-        let kind = match self {
-            Self::Function => "function",
-            Self::Support => "support",
-            Self::Instrument => "fixture",
-            Self::ShippedFunction | Self::ShippedInstrument | Self::CatalogueWorkflow => {
-                unreachable!("handled above")
-            }
+        let prefix = match self {
+            Self::Function => "pure-checker-function",
+            Self::Support => "pure-checker-support",
+            Self::Instrument => "pure-checker-fixture",
+            Self::ShippedFunction => "shipped-pure-r1-function",
+            Self::ShippedInstrument => "shipped-pure-r1-instrument",
+            Self::CatalogueWorkflow => "catalogue-checking-workflow",
+            Self::CatalogueOriginalWorkflow => "catalogue-original-checking-workflow",
         };
-        format!("pure-checker-{kind}-{stage}/1")
+        format!("{prefix}-{stage}/1")
     }
 }
 
@@ -87,7 +81,16 @@ pub(super) struct Profile {
 }
 impl Profile {
     pub(super) fn is_workflow(&self) -> bool {
-        matches!(self.scope, Scope::CatalogueWorkflow)
+        matches!(
+            self.scope,
+            Scope::CatalogueWorkflow | Scope::CatalogueOriginalWorkflow
+        )
+    }
+    pub(super) fn uses_original_policy(&self) -> bool {
+        self.is_shipped() || matches!(self.scope, Scope::CatalogueOriginalWorkflow)
+    }
+    pub(super) fn scope_name(&self) -> &'static str {
+        self.scope.name()
     }
     fn interface(&self, document: &Value, dependencies: &BTreeSet<Uuid>) -> Value {
         if self.is_workflow() {
@@ -125,7 +128,9 @@ impl Profile {
         )
     }
     pub(super) fn record_domain(&self) -> &'static str {
-        if self.is_shipped() {
+        if matches!(self.scope, Scope::CatalogueOriginalWorkflow) {
+            "catalogue-original-checking-workflow"
+        } else if self.is_shipped() {
             "shipped-pure-r1"
         } else if self.is_workflow() {
             "catalogue-checking-workflow"
@@ -138,6 +143,10 @@ impl Profile {
         tx: &Transaction<'_>,
     ) -> Result<(), RebornBuildError> {
         for (original, bytes) in &self.native_inputs {
+            if matches!(self.scope, Scope::CatalogueOriginalWorkflow) {
+                catalogue_workflow::originals::verify_input(tx, original, bytes).await?;
+                continue;
+            }
             let stored = evidence::read_evidence(tx, original.id)
                 .await?
                 .ok_or_else(|| invalid("original native fixture facts missing"))?;

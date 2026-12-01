@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Original-backed Catalogue checking — 2026-12-01**: Extend the contained
+  checker qualification with six real production-original cases. Force deferred
+  guards, retain complete original subject/queue/row facts only after acknowledged
+  rollback, and prove no ordinary fixture requests or Work remain. Preserve
+  historical literal proofs and restore each new record's original policy.
+  The Modal test build, actual-feature strict lint and native checking/negative/
+  cold-restore integration case pass. This does not open full candidate Q1,
+  authored approval, phase dispatch or installed requalification.
+
 - **Serve startup and E2E process custody — 2026-12-01**: Preserve the original
   runtime authority, confirmed mounts and OAuth configuration when switching
   `serve` to PostgreSQL; reject incomplete inputs before database startup.

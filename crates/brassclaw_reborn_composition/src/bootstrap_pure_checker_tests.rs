@@ -324,7 +324,18 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     proof.verify_in_transaction(&tx, &pure).await.unwrap();
     let expected_passes = [true, true, false, false, false, false, false, false];
     assert_eq!(proof.workflow.contexts.len(), expected_passes.len());
-    for (context, expected_pass) in proof.workflow.contexts.iter().zip(expected_passes) {
+    let original_passes = [true, true, true, true, false, false];
+    assert_eq!(
+        proof.workflow.original_contexts.len(),
+        original_passes.len()
+    );
+    for (context, expected_pass) in proof
+        .workflow
+        .contexts
+        .iter()
+        .zip(expected_passes)
+        .chain(proof.workflow.original_contexts.iter().zip(original_passes))
+    {
         assert!(context.profile.as_ref().unwrap().is_workflow());
         assert_eq!(context.claim.root.class_code, 21);
         assert!(
@@ -395,6 +406,18 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
             .exact_bytes()
             .to_owned()
     };
+    let original_case = proof.workflow.original_contexts.pop().unwrap();
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "literal checking alone cannot replace native original coverage"
+    );
+    proof.workflow.original_contexts.push(original_case);
+    proof.workflow.original_contexts.swap(0, 1);
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "another native original cannot replace the expected fixture"
+    );
+    proof.workflow.original_contexts.swap(0, 1);
     let checked = proof
         .qualified_check_set(&tx, &pure, &catalogue.worker_image, &checking_bytes)
         .await
@@ -403,7 +426,10 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     assert!(!checked.transferred_workflow());
     assert_eq!(checked.worker_checksum(), catalogue.worker_image.checksum());
     assert_eq!(checked.checker_proofs().len(), verified.len());
-    assert_eq!(checked.workflow_proofs().len(), expected_passes.len());
+    assert_eq!(
+        checked.workflow_proofs().len(),
+        expected_passes.len() + original_passes.len()
+    );
     assert_eq!(
         checked
             .program()
@@ -474,6 +500,7 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         .chain(&pure.contexts)
         .chain(&proof.checked.contexts)
         .chain(&proof.workflow.contexts)
+        .chain(&proof.workflow.original_contexts)
         .chain(&function.checked.contexts)
     {
         for suite in &context.claim.suites {
@@ -585,12 +612,14 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         .contexts
         .iter()
         .chain(&proof.workflow.contexts)
+        .chain(&proof.workflow.original_contexts)
         .zip(
             replay
                 .checked
                 .contexts
                 .iter()
-                .chain(&replay.workflow.contexts),
+                .chain(&replay.workflow.contexts)
+                .chain(&replay.workflow.original_contexts),
         )
     {
         assert!(
