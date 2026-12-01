@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Explicit test-only source boundaries — 2026-12-01**: Add file-level
+  `cfg(test)` gates to ten already test-only Engine/Composition fixture modules.
+  Production panic and filesystem checks now recognize their actual scope
+  without filename exemptions or weaker scanners. All 33 architecture cases,
+  the panic-check regressions and formatting pass. The separate Chrono dependency
+  migration remains open; this repair does not claim green overall CI.
+
 - **Screen completion protocol**: Use the shared app-server daemon and one
   fenced final notification, with local heartbeat/status monitoring and no queue
   or uncertain-send replay. Read every active-turn item page before concluding

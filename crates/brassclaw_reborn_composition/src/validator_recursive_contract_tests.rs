@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Actual pure Monty rule compared with the existing native contract readers.
 //! This is grammar acceptance, not complete class Q1 or an approval writer.
 use std::{collections::BTreeMap, sync::Arc, time::Duration};

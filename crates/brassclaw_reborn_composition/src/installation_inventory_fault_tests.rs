@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Explicit development qualification of the historical installation observer.
 //! Ordinary installation transfers shipped validation without this execution.
 //! Task-scoped hooks replace no Tool/port result, audit record, admission or schema.

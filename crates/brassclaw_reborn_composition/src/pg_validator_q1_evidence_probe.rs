@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Test-only observation of the actual production writer's immutable original.
 //! No JSON/observation constructor, native replay or production API is exposed.
 use super::*;

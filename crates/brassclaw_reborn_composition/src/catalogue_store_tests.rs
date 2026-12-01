@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Real successor-owner tests. Raw listing fixtures confer no approval.
 use super::*;
 use crate::{

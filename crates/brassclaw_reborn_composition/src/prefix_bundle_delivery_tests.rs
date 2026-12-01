@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Actual ticket-authorized sweep; legacy row fixtures establish no approval.
 use super::*;
 use crate::pg_prefix_scope_ticket::PrefixScopeTicket;

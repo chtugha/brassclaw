@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Real PostgreSQL/worker acceptance, to be executed by the supervisor.
 use super::*;
 use secrecy::ExposeSecret;
