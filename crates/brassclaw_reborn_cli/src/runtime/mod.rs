@@ -92,7 +92,7 @@ pub(crate) fn execute(
                     && let Err(shutdown) = pg.shutdown().await
                 {
                     // Keep an unacknowledged cluster for explicit recovery;
-                    // returning its error must not trigger immediate Drop stop.
+                    // returning its error must not retry shutdown through Drop.
                     std::mem::forget(pg);
                     return Err(error.context(format!(
                         "embedded Postgres cleanup after runtime startup failure also failed; owned instance requires recovery: {shutdown}"

@@ -123,7 +123,36 @@ package before returning to subplan 20's next native qualification batch.
 
 ## 3. Make extraction and uptake safe for existing installations
 
-8. Trace `ManagedPostgres::start`, `prepare_bundled_postgres`, configuration,
+Connected cache slice (local Apple acceptance complete, 2026-12-01): keep
+`bin_cache_dir` as the exact caller-selected installation root. The default
+and the existing shared lease-test cache use `bundled_installation_dir` below
+their existing parent, keyed by version/target and both actual archive digests;
+`postgres/data` and old binary files remain unchanged. The existing extraction
+owner streams an expected index from embedded originals once, validates all
+files/modes/links plus the package marker on reuse, and stages privately on the
+same volume. Permanent per-root native locks serialize cooperating publishers.
+Linux/macOS native no-replace rename and Windows write-through/no-replace move
+must reject a competing directory. Synchronize before publication; preserve
+stale/corrupt/foreign roots rather than deleting operator files. Exercise real
+links, concurrent publication, corruption, missing provenance, normal startup,
+restart and native extension loading before accepting the slice. This does not
+yet establish a new-version live-server handover or Windows product support.
+The lock API is [stable since Rust 1.89](https://doc.rust-lang.org/std/fs/struct.File.html#method.lock),
+below the workspace MSRV. Windows uses the documented
+[MoveFileExW semantics](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw),
+not an assumed Unix replacement operation. No new resource cap, task workflow,
+database setting or approval service is introduced.
+
+The immutable-cache implementation, affected shared-cache consumer and strict
+all-target integration-feature checks pass locally. Thirteen actual filesystem
+cases and seventeen distinct PostgreSQL cases are covered, reusing unchanged
+passing cases and rerunning the corrected permission-restoration fixture. See
+[the exact acceptance receipt](../validation/2026-12-01-postgresql-immutable-installation.md).
+Items 8–10 and the current-package portion of 13 have this scoped acceptance;
+live-instance identity, new-version uptake and other-platform execution remain
+open. The older starting-fact descriptions below describe the pre-repair source.
+
+8. Trace `ManagedPostgres::start`, `resolve_pg_install_dir`, configuration,
    recovery and all direct `ensure_pg_extracted` callers before choosing paths.
    Keep the existing data directory and major-16 cluster. Select an immutable
    version/target/digest-specific binary installation for the ordinary default

@@ -4,6 +4,20 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-01 — immutable PG cache accepted locally, upgrade open
+
+Default native installations now select exact version/target/archive-digest
+roots. The existing extractor checks all bytes, permissions, links and provenance
+on reuse, stages privately under permanent per-root locks and publishes without
+replacement. Data directories and foreign/corrupt caches are preserved. The
+shared lease-test consumer uses the same identity and orderly cleanup custody.
+Thirteen filesystem and seventeen distinct native PostgreSQL cases plus affected
+strict integration-feature checks pass locally; see
+[the scoped receipt](validation/2026-12-01-postgresql-immutable-installation.md).
+Live-server identity and new-version handover remain open in
+[subplan 22](plans/subplan_step22_of_bob1.md); pins remain 16.4.0. No other-platform
+execution or complete Q1/Bob completion is claimed.
+
 ## 2026-12-01 — supporting native package custody accepted, upgrade open
 
 The existing embedded PG owner shares build/runtime pins, binds mandatory
@@ -12,7 +26,7 @@ rejects runtime executable substitution. Owned restarts check required files;
 Drop uses acknowledged orderly shutdown. Eight filesystem/config/checksum and
 nine actual PG/migration/vector/lifecycle cases plus strict affected lint pass.
 Independent 16.16 Linux archive acceptance passes on Ubuntu 24.04 and 26.04.
-The shipped version remains 16.4.0: immutable extraction, actual minor uptake,
+The shipped version remains 16.4.0: actual minor uptake,
 Apple 14 compatibility, Windows extension loading and full product CI remain
 open under [subplan 22](plans/subplan_step22_of_bob1.md). Historical fallback
 reports retain their original scope; runtime fallback has been deliberately

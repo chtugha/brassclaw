@@ -250,6 +250,10 @@ mod integration {
         // A real old cluster must not bypass the mandatory package check.
         // Restore this private control file before assertions/restart.
         let control = config.bin_cache_dir.join("share/extension/vector.control");
+        let control_permissions = tokio::fs::metadata(&control)
+            .await
+            .expect("bundled control metadata")
+            .permissions();
         let control_bytes = tokio::fs::read(&control).await.expect("bundled control");
         tokio::fs::remove_file(&control)
             .await
@@ -258,9 +262,12 @@ mod integration {
         tokio::fs::write(&control, control_bytes)
             .await
             .expect("restore bundled original");
+        tokio::fs::set_permissions(&control, control_permissions)
+            .await
+            .expect("restore original control mode");
         assert!(matches!(
             incomplete_start.err(),
-            Some(brassclaw_embedded_postgres::EmbeddedPostgresError::PgvectorMissing { .. })
+            Some(brassclaw_embedded_postgres::EmbeddedPostgresError::Installation { .. })
         ));
         assert!(!config.data_dir.join("postmaster.pid").exists());
 

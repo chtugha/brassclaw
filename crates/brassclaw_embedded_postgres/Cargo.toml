@@ -28,6 +28,10 @@ libc = "0.2"
 flate2 = "1"
 tar = "0.4"
 url = "2.5.9"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [build-dependencies]
 sha2 = "0.10"
@@ -38,4 +42,3 @@ tar = "0.4"
 [dev-dependencies]
 brassclaw_pg = { path = "../brassclaw_pg" }
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
-tempfile = "3"

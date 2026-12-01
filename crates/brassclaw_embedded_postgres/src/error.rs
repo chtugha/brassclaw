@@ -5,6 +5,9 @@ pub enum EmbeddedPostgresError {
     #[error("I/O error at {path}: {reason}")]
     Io { path: String, reason: String },
 
+    #[error("embedded PostgreSQL installation at {path}: {reason}")]
+    Installation { path: String, reason: String },
+
     #[error("checksum mismatch for {path}: expected {expected}, got {actual}")]
     ChecksumMismatch {
         path: String,

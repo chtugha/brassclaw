@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Immutable PostgreSQL installation cache — 2026-12-01**: Select the default
+  binary installation by version, target and both archive digests. Verify all
+  cached bytes, permissions and links; serialize publishers and publish a synced
+  private stage without replacement. Preserve corrupt or foreign roots and the
+  existing data directory. Connect the shared lease-test cache and preserve test
+  directories until orderly shutdown is acknowledged. Thirteen filesystem and
+  seventeen distinct PostgreSQL cases plus affected strict lint pass locally;
+  live-server identity and the new minor-version handover remain open.
+
 - **Embedded PostgreSQL build custody — 2026-12-01**: Share build/runtime archive
   pins; bind pgvector caches to their actual inputs and finished output; refuse
   failed Linux/macOS extension builds and unverified runtime substitutions.

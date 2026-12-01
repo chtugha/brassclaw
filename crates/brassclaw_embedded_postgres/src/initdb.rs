@@ -212,6 +212,10 @@ mod tests {
             .await
             .expect("actual complete bundled extension");
         let control = root.join("share/extension/vector.control");
+        let permissions = tokio::fs::metadata(&control)
+            .await
+            .expect("actual control metadata")
+            .permissions();
         let original = tokio::fs::read(&control)
             .await
             .expect("actual bundled control bytes");
@@ -236,8 +240,14 @@ mod tests {
         tokio::fs::write(&control, original)
             .await
             .expect("restore original bundled bytes");
+        tokio::fs::set_permissions(&control, permissions)
+            .await
+            .expect("restore original bundled mode");
         install_pgvector(&config, &bin)
             .await
             .expect("original file restored");
+        crate::extract::ensure_pg_extracted(&root)
+            .await
+            .expect("complete original installation restored");
     }
 }
