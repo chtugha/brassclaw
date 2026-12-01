@@ -36,6 +36,16 @@ and accepted in R93/R97/R99–R102. See
 [the exact receipt](../validation/2026-12-01-serve-startup-and-e2e-custody.md).
 This does not certify the old Python scenario assertions as current v3 coverage.
 
+Follow-up accepted, R110: isolate PostgreSQL ports per owned E2E home, retaining
+the original choice across restarts and rejecting invalid/conflicting explicit
+choices before spawn. Forget this process-local bookkeeping only after successful
+resource cleanup. Use the actual MCP listener's supported `--mcp-port 0` and
+reported endpoint; keep the listener running. Remove the browser fixture's
+unnecessary dependency on the general product fixture. Nine helper cases and two
+actual concurrent macOS products, with same-home restart while the other remains
+live, pass without rebuilding the accepted product/worker. R109's original MCP
+9090 collision remains recorded. See the receipt's isolation follow-up below.
+
 ## Diagnosed boundary (R85)
 
 The exact hosted binary fails on actual Ubuntu 26.04 after migrations to V222

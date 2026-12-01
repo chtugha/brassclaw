@@ -72,3 +72,35 @@ Windows native package support remains subplan 22 work. Existing Chrono/chrono-t
 maintenance findings and full hosted checks remain open, without ignores or
 suppression. Continue subplan 20's actual Catalogue originals/profile, then its
 phase binding/lifecycle through subplan 19 and subsequent B1/B2/B3 work.
+
+## Concurrent-instance follow-up — R109/R110
+
+The hosted gateway job `142970399554` at `29d4e1fb9` exposed a second product
+using the default embedded PostgreSQL port 5434. The generic browser fixture
+unnecessarily required the general product fixture even for a dedicated gateway.
+Remove that dependency and make the shared process helper select an available
+loopback PostgreSQL port per canonical fixture home. Preserve that selection on
+same-home restart; honor valid explicit ports and refuse conflicting changes.
+Cleanup forgets the process-local mapping only after actual resource removal.
+PostgreSQL cannot inherit the reservation socket, so a later bind race remains
+an explicit startup error, never an automatic restart or effect replay.
+
+R109's real double startup then exposed the additional MCP default-port 9090
+collision. Both PostgreSQL processes ended normally; complete original logs are
+retained at `target/validation/b1-e2e-pg-isolation-20261201-r109/`. The actual MCP
+listener already supports port zero and reports its bound endpoint. The helper
+now passes `--mcp-port 0`; it does not disable MCP or change product defaults.
+
+R110 (`target/validation/b1-e2e-pg-isolation-20261201-r110/`) runs nine real
+helper child/file cases and reuses the unchanged R93 product SHA above, with
+normal companion SHA-256
+`0c1d0dadb597669894d23a39864752bcb2041fc472ae2144a9dc2e7370685eb8`.
+Both native macOS products reach authenticated Monty status concurrently.
+Actual postmaster PID files show separate ports (52776/52779); authenticated
+MCP status shows both listeners running at separate ports (52867/52869).
+The first product restarts on its original PostgreSQL port while the second
+remains alive. All owned products exit 0; no PostgreSQL PID marker/process
+remains. Total run 32.758 seconds. Source/artifact hashes are checked before
+and after; no Cargo or native rebuild occurs. Final notification was received
+and the owned Screen ended. This proves test-instance isolation, not historical
+browser globals/routes, full model/Tool scenarios or Windows behavior.

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Parallel E2E instance isolation — 2026-12-01**: Assign an available embedded
+  PostgreSQL port per dedicated fixture home and retain it across restarts;
+  use the existing MCP listener's OS-assigned port instead of sharing 9090.
+  Browser creation no longer starts an unrelated product. Nine helper cases and
+  actual concurrent macOS product startup, same-home restart and orderly cleanup
+  pass using existing binaries, without recompilation. Full v3 scenario migration
+  and hosted integration remain separate gates.
+
 - **Original-backed Catalogue checking — 2026-12-01**: Extend the contained
   checker qualification with six real production-original cases. Force deferred
   guards, retain complete original subject/queue/row facts only after acknowledged

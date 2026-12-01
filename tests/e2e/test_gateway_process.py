@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import unittest
 
+import gateway_process
 from gateway_process import (
     GatewayTestDirectory, gateway_diagnostics, gateway_log_paths, start_gateway, stop_gateway, wait_gateway_ready,
 )
@@ -48,7 +49,7 @@ class GatewayProcessTests(unittest.IsolatedAsyncioTestCase):
             "import sys, os\nfrom pathlib import Path\n"
             "assert Path.cwd() == Path(os.environ['HOME'])\n"
             "assert (Path.cwd() / '.env').exists()\n"
-            "assert sys.argv[1:] == ['serve', '--host', '127.0.0.1', '--port', '12345']\n"
+            "assert sys.argv[1:] == ['serve', '--host', '127.0.0.1', '--port', '12345', '--mcp-port', '0']\n"
             "sys.stdout.write('x' * 262144)\n"
             "sys.stderr.write('original terminal failure witness\\n')\n"
         )
@@ -127,6 +128,55 @@ class GatewayProcessTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "explicit WebUI bearer token"):
             await start_gateway(str(self.root / "not-an-executable"), self.env, 12345)
         self.assertFalse((self.root / ".env").exists())
+
+    async def test_distinct_homes_and_same_home_restart_keep_isolated_pg_ports(self):
+        other = GatewayTestDirectory(prefix="brassclaw-gateway-other-case-")
+        program = self.root / "ports.py"
+        program.write_text(f"#!{sys.executable}\nimport os\nprint(os.environ['BRASSCLAW_EMBEDDED_PG_PORT'])\n")
+        program.chmod(0o755)
+        other_process = None
+        try:
+            self.process = await start_gateway(str(program), self.env, 12345)
+            other_process = await start_gateway(str(program), {**self.env, "HOME": other.name}, 12346)
+            await asyncio.gather(self.process.wait(), other_process.wait())
+            self.assertEqual((self.process.returncode, other_process.returncode), (0, 0))
+            first = int(gateway_log_paths(self.process)[0].read_text())
+            second = int(gateway_log_paths(other_process)[0].read_text())
+            self.assertNotEqual(first, second)
+            self.assertNotIn("BRASSCLAW_EMBEDDED_PG_PORT", self.env, "caller environment stays unchanged")
+            await stop_gateway(self.process)
+            self.process = await start_gateway(str(program), self.env, 12345)
+            await self.process.wait()
+            self.assertEqual(self.process.returncode, 0)
+            self.assertEqual(int(gateway_log_paths(self.process)[0].read_text()), first)
+            other.cleanup()
+            self.assertNotIn(Path(other.name), gateway_process._PG_PORTS)
+            self.assertEqual(gateway_process._PG_PORTS[self.root], first)
+        finally:
+            if other_process is not None:
+                await stop_gateway(other_process)
+            other.cleanup()
+
+    async def test_explicit_pg_port_is_preserved_and_cannot_change_on_restart(self):
+        self.env["BRASSCLAW_EMBEDDED_PG_PORT"] = "15432"
+        process = await self.launch("import os\nprint(os.environ['BRASSCLAW_EMBEDDED_PG_PORT'])\n")
+        await process.wait()
+        self.assertEqual(process.returncode, 0)
+        self.assertEqual(gateway_log_paths(process)[0].read_text().strip(), "15432")
+        self.env["BRASSCLAW_EMBEDDED_PG_PORT"] = "15433"
+        with self.assertRaisesRegex(ValueError, "Cannot change"):
+            await start_gateway(str(self.root / "child.py"), self.env, 12345)
+
+    async def test_invalid_pg_ports_fail_before_spawn_or_environment_files(self):
+        program = self.root / "child.py"
+        program.write_text(f"#!{sys.executable}\nraise AssertionError('must not spawn')\n")
+        program.chmod(0o755)
+        for port in ["", "0", "65536", "-1", "5434junk", " 5434", "５４３４"]:
+            with self.subTest(port=port):
+                with self.assertRaisesRegex(ValueError, "must be an integer"):
+                    await start_gateway(str(program), {**self.env, "BRASSCLAW_EMBEDDED_PG_PORT": port}, 12345)
+                self.assertFalse((self.root / ".env").exists())
+        self.assertNotIn(self.root, gateway_process._PG_PORTS)
 
 
 if __name__ == "__main__":

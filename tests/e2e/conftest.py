@@ -1045,7 +1045,7 @@ async def http_channel_server_without_secret(
 
 
 @pytest.fixture(scope="session")
-async def browser(brassclaw_server):
+async def browser():
     """Session-scoped Playwright browser instance.
 
     Reuses a single browser process across all tests. Individual tests
