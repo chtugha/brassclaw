@@ -60,18 +60,28 @@ Embedded PostgreSQL lifecycle management for brassclaw.
 
 ## Current package upgrade scope (2026-12-01)
 
-The compiled archives remain 16.4.0. The 16.16 GNU x86-64 candidate passed real
-isolated loader/SQL/restart acceptance on Ubuntu 24.04 and 26.04, not full Rust/
-product or minor-upgrade acceptance. Its Apple ARM package requires macOS 15;
-do not silently raise the existing 14.0 contract. Immutable cache publication
+GNU x86-64 now selects 16.16.0; build and runtime consume one exact target/version/
+digest owner. Other targets retain 16.4.0. Native Rust/pgvector/lease and genuine
+16.4-to-16.16 data/auth/configuration/extension handover pass on Linux, with the
+same integration executable also passing on Ubuntu 24.04 and 26.04. See
+[the GNU receipt](../../docs/validation/2026-12-01-postgresql-gnu-minor-upgrade.md).
+The audited Apple successor requires macOS 15; do not silently raise 14.0.
+Immutable cache publication
 has scoped local Apple acceptance, including the shared lease-test consumer;
 see [its receipt](../../docs/validation/2026-12-01-postgresql-immutable-installation.md).
 Live-instance identity and concurrent startup have local Apple acceptance in
 [the lifecycle receipt](../../docs/validation/2026-12-01-postgresql-live-instance.md).
-Actual old-data minor upgrade, supported-target loading and Windows'
+Other-target minor upgrade, full hosted product CI and Windows'
 missing extension-build path remain open in
 [subplan 22](../../docs/plans/subplan_step22_of_bob1.md). Exact acceptance is in
 [the scoped receipt](../../docs/validation/2026-12-01-postgresql-package-custody.md).
+
+Run the genuine historical GNU fixture explicitly with `upgrade-integration`.
+Its old archive is build-verified and embedded only for that test feature; it
+does not create a runtime downloader or selectable downgrade. Put native test
+clusters on a local PostgreSQL-capable POSIX filesystem, not object-backed Modal
+Volumes. Keep compiler caches/reports on the Volume. An unsupported atomic
+filesystem operation is a technical refusal, never permission to overwrite.
 
 ## JIT / MemoryDenyWriteExecute invariant
 

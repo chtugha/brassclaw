@@ -1,8 +1,10 @@
 # B1 supporting repair — portable embedded PostgreSQL package and minor upgrade
 
-Status: connected upgrade remains open; archive audit, shared pin owner,
-Linux/macOS extension-build custody and orderly fallback have scoped acceptance.
-See [the exact package receipt](../validation/2026-12-01-postgresql-package-custody.md).
+Status: GNU x86-64 minor upgrade has connected native acceptance, including
+Rust lifecycle, pgvector and genuine old-data handover on Debian 13 and Ubuntu
+24.04/26.04. Other-target successor packaging and full hosted product CI remain
+open. See [the GNU upgrade receipt](../validation/2026-12-01-postgresql-gnu-minor-upgrade.md)
+and the earlier [package receipt](../validation/2026-12-01-postgresql-package-custody.md).
 Required supporting repair discovered during
 actual B1 acceptance/CI. This is native package/lifecycle work in
 `brassclaw_embedded_postgres` and its existing callers, not another runtime,
@@ -12,8 +14,9 @@ package before returning to subplan 20's next native qualification batch.
 ## Accepted slice and remaining cutover (2026-12-01)
 
 - Item 5: build and runtime now share `archive_identity.rs`, preserving the
-  public checksum API. Shipped pins remain **16.4.0**; this is not an implicit
-  activation of the audited 16.16 candidate.
+  public checksum API. GNU x86-64 now selects **16.16.0** with its own exact
+  version/digest pair. Other targets remain on **16.4.0** until their applicable
+  successor is accepted; no silent increase of the Apple deployment floor.
 - Item 7, Linux/macOS build/consumer: pgvector output is bound to the exact PG
   archive, source pin, target, recipe, captured cross metadata, compiler/make
   identity and consumed build environment. Receipt plus output digest replaces
@@ -27,14 +30,23 @@ package before returning to subplan 20's next native qualification batch.
   nine real PG lifecycle/migration cases pass, including actual vector-distance
   execution, missing-extension refusal on a real stopped cluster, restoration
   without data loss and acknowledged orderly Drop fallback. Strict all-target
-  integration-feature Clippy and formatting pass. Neither partial/corrupt whole
-  installation handling nor new-version uptake is established by these cases.
+  integration-feature Clippy and formatting pass. Later local R68–R70 adds
+  immutable-cache and native identity/concurrent-start acceptance (17 filesystem
+  and 19 PG cases); R71/R73/R74 accepts the target-version seam with applicable
+  unchanged-case reuse. These Apple cases do not establish another minor uptake.
 - Items 1–3, candidate Linux GNU x86-64: actual archive and all 2,410 regular
   member hashes were checked against authenticated supplier metadata. The
   unchanged archive passed native loader/initdb/XML/crypto/start/stop/restart
   and retained-row/extension checks in parallel Ubuntu 24.04 and 26.04 Modal
   instances. `libxml2.so.2` and its non-system dependencies resolve inside the
-  package. This did not compile Rust, build pgvector or qualify full product CI.
+  package. R47 itself did not compile Rust or build pgvector. Later R72 compiles
+  the actual Rust owner and current extension with strict lint; R75 reuses those
+  binaries on a local POSIX filesystem and passes all remaining cases. Together
+  37 distinct checks pass, including genuine minor upgrade and the lease caller.
+  R77 runs the identical integration executable on both Ubuntu releases: ten
+  real cases per OS, including the upgrade. No duplicate compilation or global
+  compatibility package supplies these results. Full hosted product CI remains
+  separate; native PG acceptance is not a Monty/Recipe qualification claim.
 - The Apple ARM candidate's 3,513 regular files were checked too; actual Mach-O
   inspection finds **macOS 15.0**, while our existing toolchain contract is
   **14.0**. Do not copy its metadata into the active cross-build contract or
@@ -42,9 +54,10 @@ package before returning to subplan 20's next native qualification batch.
   successor package and complete native library closure compatible with 14.0
   through the existing packaging/toolchain owner, then qualify it. Never just
   edit Mach-O version fields or reuse old native artifacts under a new digest.
-- Before version uptake: finish immutable installation/extraction and existing
-  cluster/reuse ownership, the real 16.4-to-successor upgrade, changed extension
-  ABI and supported-target/hosted product acceptance below. Windows extension
+- Before other-target version uptake: the immutable installation/extraction,
+  cluster/reuse ownership and genuine GNU 16.4-to-16.16 upgrade now pass within
+  their receipts. Finish the other-target successor/extension ABI and hosted
+  product acceptance below. Windows extension
   compilation remains a real gap: its old empty build placeholder cannot
   establish support, and startup now explicitly rejects a missing extension.
   Implement and test its native build/loading path; do not turn the absence of
@@ -115,6 +128,12 @@ package before returning to subplan 20's next native qualification batch.
    verified cached archives and compile-time bundling. If package manifests are
    used as integrity inputs, independently pin their actual bytes too; a digest
    inside an unchecked manifest is not authentication.
+   Connected source now selects each version/digest together in
+   `archive_identity::for_target`. The GNU x86-64 16.16 pair has native
+   acceptance; other targets keep their exact prior releases rather than
+   acquiring an unqualified OS floor. Build.rs emits the selected release to
+   the runtime constant; extraction checks the same original pair. Do not mark
+   other targets upgraded merely because the GNU cutover succeeds.
 7. Tie pgvector's cached output to its actual PostgreSQL package, source and
    target/ABI. Old OUT_DIR files must not satisfy the new version solely because
    they are nonempty. Required supported extensions must build, bundle and load;
@@ -206,6 +225,18 @@ open. The older starting-fact descriptions below describe the pre-repair source.
     relevant owned-orphan/foreign-instance refusal cases. Any compatibility
     libraries used solely to run the historical fixture must be declared in its
     evidence; do not pretend they were in the old package.
+    The explicit `upgrade-integration` feature builds only the historical GNU
+    fixture required by its real integration test. Its version/target/digest
+    owner is `tests/support/upgrade_archive.rs`; build-time verification precedes
+    embedding it in the test. Ordinary startup/product builds contain no old
+    fixture and download nothing. The test starts actual 16.4, creates a row,
+    role password, operator configuration and real vector/crypto extension state,
+    refuses uptake while the original is live, stops that owner normally, then
+    invokes `ManagedPostgres::start` with the current installation and verifies
+    actual version, row, vector execution, auth/config and restart preservation.
+    Declare the successor's actual ABI-2 library closure as a child-process-only
+    compatibility aid for the deficient historical package, never a global
+    system install, renamed SONAME or claimed old-package dependency.
 15. Use complementary Modal Linux/native and local Apple work when beneficial.
     Verify Linux GNU loading/startup on the failing current Ubuntu environment
     as well as the release baseline. macOS/Windows/native-artifact claims need

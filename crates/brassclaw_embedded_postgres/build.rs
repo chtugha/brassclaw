@@ -1,6 +1,6 @@
 /// Build script for brassclaw_embedded_postgres.
 ///
-/// Downloads and verifies the PostgreSQL 16.4.0 binary archive for the current
+/// Downloads and verifies the reviewed PostgreSQL archive for the current
 /// compile target at build time, emitting `EMBEDDED_PG_ARCHIVE` so that
 /// `include_bytes!` bakes the bytes into the binary.
 ///
@@ -18,7 +18,9 @@ use std::process::Command;
 #[path = "archive_identity.rs"]
 mod archive_identity;
 mod pgvector_cache;
-use archive_identity::{PG_VERSION, PGVECTOR_VERSION, expected_pg_sha256};
+#[path = "tests/support/upgrade_archive.rs"]
+mod upgrade_archive;
+use archive_identity::{PGVECTOR_VERSION, expected_pg_sha256};
 const PG_BASE_URL: &str = "https://github.com/theseus-rs/postgresql-binaries/releases/download";
 const PGVECTOR_SHA256: &str = "867a2c328d4928a5a9d6f052cd3bc78c7d60228a9b914ad32aa3db88e9de27b0";
 
@@ -34,13 +36,34 @@ fn main() {
     println!("cargo:rerun-if-changed=pg_config-aarch64-apple-darwin.txt");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=src/checksums.rs");
+    println!("cargo:rerun-if-changed=tests/support/upgrade_archive.rs");
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
     let target = std::env::var("TARGET").expect("TARGET not set");
+    if std::env::var_os("CARGO_FEATURE_UPGRADE_INTEGRATION").is_some()
+        && target == upgrade_archive::TARGET
+    {
+        let historical = out_dir.join("upgrade-from-postgresql.tar.gz");
+        if !historical.exists()
+            || !verify_sha256(&historical, &target, |_| Some(upgrade_archive::SHA256))
+        {
+            let version = upgrade_archive::VERSION;
+            let url = format!("{PG_BASE_URL}/{version}/postgresql-{version}-{target}.tar.gz");
+            download_with_curl(&url, &historical);
+            assert!(
+                verify_sha256(&historical, &target, |_| Some(upgrade_archive::SHA256)),
+                "Historical upgrade fixture checksum differs"
+            );
+        }
+        println!(
+            "cargo:rustc-env=BRASSCLAW_PG_UPGRADE_ARCHIVE={}",
+            historical.display()
+        );
+    }
     let pg_archive = out_dir.join("postgresql.tar.gz");
 
     // ── Step 1: PostgreSQL archive ────────────────────────────────────────────
-    if expected_pg_sha256(&target).is_none() {
+    let Some(archive_identity) = archive_identity::for_target(&target) else {
         // Unsupported target: write empty placeholder so include_bytes! compiles.
         if !pg_archive.exists() {
             std::fs::write(&pg_archive, b"").expect("write placeholder");
@@ -58,13 +81,16 @@ fn main() {
             pgvector_archive.display()
         );
         eprintln!("build.rs: no pre-built archive for {target}; skipping");
+        println!("cargo:rustc-env=BRASSCLAW_EMBEDDED_PG_VERSION=unsupported");
         return;
-    }
+    };
+    let pg_version = archive_identity.version;
+    println!("cargo:rustc-env=BRASSCLAW_EMBEDDED_PG_VERSION={pg_version}");
 
     if !pg_archive.exists() || !verify_sha256(&pg_archive, &target, expected_pg_sha256) {
-        let archive_name = format!("postgresql-{PG_VERSION}-{target}.tar.gz");
-        let url = format!("{PG_BASE_URL}/{PG_VERSION}/{archive_name}");
-        eprintln!("build.rs: downloading PostgreSQL {PG_VERSION} for {target}");
+        let archive_name = format!("postgresql-{pg_version}-{target}.tar.gz");
+        let url = format!("{PG_BASE_URL}/{pg_version}/{archive_name}");
+        eprintln!("build.rs: downloading PostgreSQL {pg_version} for {target}");
         download_with_curl(&url, &pg_archive);
         assert!(
             verify_sha256(&pg_archive, &target, expected_pg_sha256),

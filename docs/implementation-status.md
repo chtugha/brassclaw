@@ -4,6 +4,22 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-01 — GNU PG minor upgrade accepted, other targets/product CI open
+
+GNU x86-64 now selects the audited PostgreSQL 16.16.0 archive through the same
+version/digest owner in build and runtime. Other targets keep their prior pins;
+the available Apple successor does not meet the macOS 14 contract. Native Linux
+compilation, strict affected lint and 37 distinct cases pass, including genuine
+16.4-created data/auth/operator configuration and vector/crypto extension state
+preserved through the actual Rust start/restart path. The identical integration
+binary additionally passes all ten cases on Ubuntu 24.04 and 26.04 without a
+second compilation. Apple version/identity/boot/reuse checks pass with unchanged
+evidence reuse. See [the exact receipt](validation/2026-12-01-postgresql-gnu-minor-upgrade.md).
+The explicit historical fixture is test-only; ordinary startup neither downloads
+nor requalifies components. Other-target successor packaging, Windows extension
+support and full hosted product CI remain open in subplan 22. Complete Q1/Bob
+remains open; these native cases grant no component approval.
+
 ## 2026-12-01 — native PG identity accepted locally, minor upgrade open
 
 The existing lifecycle owner serializes startup through readiness and cleanup,

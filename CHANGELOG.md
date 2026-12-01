@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **GNU PostgreSQL minor upgrade — 2026-12-01**: Select the reviewed 16.16.0
+  archive and its private library closure for GNU x86-64 through one build/runtime
+  version/digest pair. Preserve other targets' current deployment floors. Genuine
+  16.4 data, role password, operator settings and vector/crypto extension state
+  survive the existing Rust startup path. Linux native compilation, strict lint
+  and 37 distinct cases pass; the same executable passes ten upgrade/lifecycle
+  cases on each of Ubuntu 24.04 and 26.04 without recompilation. Apple target
+  identity/boot/reuse checks pass. Include original PG/pgvector notices. Other
+  target upgrades and full hosted product acceptance remain open.
+
 - **PostgreSQL live-instance identity — 2026-12-01**: Serialize data-directory
   startup through readiness; authenticate reused servers against their native
   executable, data, PID/start/port and actual SQL endpoint/version. Recheck the

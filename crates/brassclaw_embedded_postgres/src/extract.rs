@@ -47,6 +47,11 @@ fn embedded_package() -> Result<&'static package::Package, String> {
     static PACKAGE: OnceLock<Result<package::Package, String>> = OnceLock::new();
     PACKAGE
         .get_or_init(|| {
+            let original = crate::archive_identity::for_target(::target_triple::TARGET)
+                .ok_or_else(|| "No supported embedded archive identity".to_owned())?;
+            if original.version != PG_VERSION {
+                return Err("Build/runtime PostgreSQL release identity differs".to_owned());
+            }
             let expected = Checksums::for_platform(::target_triple::TARGET)
                 .ok_or_else(|| "No supported embedded archive".to_owned())?;
             let actual = hex::encode(archive_hashes().0);

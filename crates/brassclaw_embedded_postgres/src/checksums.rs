@@ -1,11 +1,11 @@
-//! SHA-256 checksums for the PostgreSQL 16 binary archives downloaded by
-//! `postgresql_embedded`. These are compiled into the binary so an attacker
+//! SHA-256 checksums for the PostgreSQL 16 archives selected by build.rs.
+//! These are compiled into the binary so an attacker
 //! who can set env vars (e.g. `POSTGRESQL_VERSION`) cannot swap in a different
 //! archive version.
 //!
 //! # Archive source
 //!
-//! `postgresql_embedded` 0.21 downloads from the **theseus-rs** GitHub releases:
+//! Build-time bundling uses the **theseus-rs** GitHub releases:
 //! `https://github.com/theseus-rs/postgresql-binaries/releases/download/{version}/postgresql-{version}-{target}.tar.gz`
 //!
 //! Platform keys are **Rust target triples** (`target_triple::TARGET`), matching
@@ -16,12 +16,14 @@
 //! When the pinned PostgreSQL version changes:
 //! 1. Download the `.sha256` sidecar for each target from the theseus-rs release:
 //!    `curl -sL https://github.com/theseus-rs/postgresql-binaries/releases/download/{ver}/postgresql-{ver}-{target}.tar.gz.sha256`
-//! 2. Update every entry below and the `PG_VERSION` constant in the same commit.
+//! 2. Update the version/digest pair in `archive_identity.rs` together, with
+//!    applicable native loader, extension and existing-data upgrade acceptance.
 //! 3. The PR description must include the download source URL and digest for each platform.
 
-/// Pinned PostgreSQL release used for embedded deployments.
-/// Matches the version string expected by `postgresql_embedded`.
-pub const PG_VERSION: &str = crate::archive_identity::PG_VERSION;
+/// Pinned PostgreSQL release embedded for this compilation target. Build/runtime
+/// use the same reviewed target/version/digest pair. This is not a runtime
+/// environment override and does not imply other targets use this release.
+pub const PG_VERSION: &str = env!("BRASSCLAW_EMBEDDED_PG_VERSION");
 
 /// Compiled-in checksums keyed by **Rust target triple** string.
 ///
@@ -34,8 +36,8 @@ pub const PG_VERSION: &str = crate::archive_identity::PG_VERSION;
 /// - `x86_64-apple-darwin`       (macOS Intel)
 /// - `x86_64-pc-windows-msvc`    (Windows amd64)
 ///
-/// All digests are SHA-256 of `postgresql-{PG_VERSION}-{target}.tar.gz`
-/// from `https://github.com/theseus-rs/postgresql-binaries/releases/download/{PG_VERSION}/`.
+/// Each digest belongs to that target's exact reviewed archive/version in
+/// `archive_identity.rs`; different targets can retain different minor releases.
 pub struct Checksums;
 
 impl Checksums {
@@ -80,6 +82,12 @@ mod tests {
         assert!(
             Checksums::for_platform(current).is_some(),
             "missing checksum for current build target: {current}"
+        );
+        assert_eq!(
+            crate::archive_identity::for_target(current)
+                .unwrap()
+                .version,
+            PG_VERSION
         );
     }
 

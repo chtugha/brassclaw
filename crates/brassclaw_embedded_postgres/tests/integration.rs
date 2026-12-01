@@ -28,6 +28,15 @@
 #[path = "support/postgres_directory.rs"]
 mod postgres_directory;
 
+#[cfg(all(
+    feature = "upgrade-integration",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[path = "support/minor_upgrade.rs"]
+mod minor_upgrade;
+
 #[cfg(feature = "integration")]
 mod integration {
     use std::time::Duration;
