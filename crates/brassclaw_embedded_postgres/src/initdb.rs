@@ -64,7 +64,8 @@ fn postgresql_conf_tuning(port: u16, listen_addresses: &str) -> String {
 }
 
 /// Run `initdb` and set up `postgresql.conf` + `pg_hba.conf`.
-/// Skips silently if the data directory already exists and is non-empty.
+/// Reuse existing data only after verifying its major-version marker. Unknown
+/// or incomplete nonempty directories are preserved and refused.
 pub async fn run_initdb(
     config: &EmbeddedPostgresConfig,
     pg_bin_dir: &Path,
@@ -74,22 +75,9 @@ pub async fn run_initdb(
     // the cluster already exists. Verify before creating or modifying data.
     install_pgvector(config, pg_bin_dir).await?;
 
-    // Skip if the cluster already exists.
-    if data_dir.exists() {
-        let mut entries =
-            tokio::fs::read_dir(data_dir)
-                .await
-                .map_err(|e| EmbeddedPostgresError::Io {
-                    path: data_dir.display().to_string(),
-                    reason: e.to_string(),
-                })?;
-        if entries.next_entry().await.ok().flatten().is_some() {
-            debug!(
-                data_dir = %data_dir.display(),
-                "initdb skipped: data directory already exists and is non-empty"
-            );
-            return Ok(());
-        }
+    if existing_cluster(config).await? {
+        debug!(data_dir = %data_dir.display(), "initdb skipped: existing compatible major-version cluster");
+        return Ok(());
     }
 
     tokio::fs::create_dir_all(data_dir)
@@ -99,7 +87,7 @@ pub async fn run_initdb(
             reason: e.to_string(),
         })?;
 
-    let initdb = pg_bin_dir.join("initdb");
+    let initdb = crate::pgctl::executable(pg_bin_dir, "initdb");
     let output = Command::new(&initdb)
         .args([
             "-D",
@@ -155,6 +143,44 @@ pub async fn run_initdb(
     Ok(())
 }
 
+/// Preserve foreign, incomplete and different-major data. A nonempty directory
+/// is not by itself proof of a cluster, and a minor upgrade is never initdb.
+pub(crate) async fn existing_cluster(
+    config: &EmbeddedPostgresConfig,
+) -> Result<bool, EmbeddedPostgresError> {
+    let refuse = |reason: String| EmbeddedPostgresError::DataDirectory {
+        path: config.data_dir.display().to_string(),
+        reason,
+    };
+    let mut entries = match tokio::fs::read_dir(&config.data_dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(refuse(error.to_string())),
+    };
+    if entries
+        .next_entry()
+        .await
+        .map_err(|error| refuse(error.to_string()))?
+        .is_none()
+    {
+        return Ok(false);
+    }
+    let version = tokio::fs::read_to_string(config.data_dir.join("PG_VERSION"))
+        .await
+        .map_err(|error| refuse(format!("cannot read PG_VERSION: {error}")))?;
+    let major = crate::checksums::PG_VERSION
+        .split('.')
+        .next()
+        .expect("compiled version has a major");
+    if version.trim() != major {
+        return Err(refuse(format!(
+            "data major {:?} differs from bundled major {major}",
+            version.trim()
+        )));
+    }
+    Ok(true)
+}
+
 /// Verify the mandatory extension in the exact bundled installation. Runtime
 /// startup does not fetch executable code or copy an unrelated system extension.
 /// Actual extension loading is checked by the real PostgreSQL integration test.
@@ -198,6 +224,27 @@ pub async fn install_pgvector(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn foreign_incomplete_and_other_major_data_remain_unchanged() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = EmbeddedPostgresConfig::from_reborn_home(directory.path());
+        assert!(!existing_cluster(&config).await.unwrap());
+        tokio::fs::create_dir_all(&config.data_dir).await.unwrap();
+        assert!(!existing_cluster(&config).await.unwrap());
+        let original = config.data_dir.join("operator-original");
+        tokio::fs::write(&original, b"preserve").await.unwrap();
+        assert!(existing_cluster(&config).await.is_err());
+        let marker = config.data_dir.join("PG_VERSION");
+        for value in ["15\n", "", "16.4\n", "invalid\n"] {
+            tokio::fs::write(&marker, value).await.unwrap();
+            assert!(existing_cluster(&config).await.is_err());
+            assert_eq!(tokio::fs::read_to_string(&marker).await.unwrap(), value);
+            assert_eq!(tokio::fs::read(&original).await.unwrap(), b"preserve");
+        }
+        tokio::fs::write(&marker, "16\n").await.unwrap();
+        assert!(existing_cluster(&config).await.unwrap());
+    }
 
     #[tokio::test]
     async fn missing_bundled_extension_is_rejected_without_runtime_substitution() {

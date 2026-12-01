@@ -148,7 +148,7 @@ all-target integration-feature checks pass locally. Thirteen actual filesystem
 cases and seventeen distinct PostgreSQL cases are covered, reusing unchanged
 passing cases and rerunning the corrected permission-restoration fixture. See
 [the exact acceptance receipt](../validation/2026-12-01-postgresql-immutable-installation.md).
-Items 8–10 and the current-package portion of 13 have this scoped acceptance;
+Items 8–9 and the current-package portion of 13 have this scoped acceptance;
 live-instance identity, new-version uptake and other-platform execution remain
 open. The older starting-fact descriptions below describe the pre-repair source.
 
@@ -172,6 +172,24 @@ open. The older starting-fact descriptions below describe the pre-repair source.
     Failure/unknown shutdown preserves resources and reports an error. Reuse an
     already compatible instance only when that is the supported explicit policy.
     Never force-stop, copy a live cluster or run two servers on the same data.
+    The connected implementation (local Apple acceptance R68–R70) uses a permanent per-data native
+    lifecycle lock, validates `PG_VERSION` before existing-data use and leaves
+    stale PID-file decisions to PostgreSQL itself. Bind live reuse to the native
+    executable path and canonical data directory, exact lock-file PID/start/port
+    fields, and a real SQL query returning that server's data directory, numeric
+    version and own lock-file contents. PostgreSQL's SQL start timestamp and
+    lock-file `MyStartTime` are assigned at different phases: do not compare
+    them using an invented tolerance. Drive the identity connection inline
+    within the existing health window, without a detached driver after cancel.
+    Retain the native instance and recheck it before any owned explicit/Drop
+    stop. A different selected binary root requires the original owner to drain
+    and stop; never acquire shutdown ownership merely because its PID is alive.
+    Seventeen filesystem and nineteen actual PostgreSQL cases pass with strict
+    affected lint, including two real endpoints, concurrent initial starts and
+    changed-identity stop refusal. See [the lifecycle receipt](../validation/2026-12-01-postgresql-live-instance.md).
+    The Linux/Windows native process APIs still require their applicable platform
+    checks; old-data minor upgrade and target-specific archive activation remain
+    distinct open steps. The suffix path is now connected in initdb/pg_ctl.
 12. Verify installed-version uptake and preserve authentication, operator
     configuration, extension state and data. A minor update does not justify
     rewriting historic component evidence, authored overrides or original task

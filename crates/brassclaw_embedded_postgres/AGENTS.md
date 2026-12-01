@@ -8,7 +8,8 @@ Embedded PostgreSQL lifecycle management for brassclaw.
   it in the product binary and extracts it into the runtime cache
 - Verifies SHA-256 checksums of downloaded archives against compiled-in values
 - Runs `initdb` on first start to create the data directory
-- Detects orphaned servers via `postmaster.pid` PID liveness check
+- Reuses live servers only after native executable/data/lock-file identity and
+  real SQL endpoint/version verification; PID liveness alone is insufficient
 - Manages `pg_ctl start / stop / status`
 - Bundles and installs the pgvector shared library for `CREATE EXTENSION vector`
 - Writes tuned `postgresql.conf` (`jit=off`, log rotation, conservative memory settings)
@@ -43,6 +44,16 @@ Embedded PostgreSQL lifecycle management for brassclaw.
 - Preserve initdb's local/loopback authentication rules. Changing listen
   addresses alone must never create a password-free network grant.
 - Default port 5434 avoids collision with a system Postgres on 5432.
+- Startup and shutdown share a permanent per-data lifecycle lock. Retain the
+  lock in the startup owner through readiness and cleanup, including cancellation,
+  so concurrent initdb/start calls cannot publish a partially bootstrapped owner.
+  Reuse grants no shutdown ownership. Before owned stops, recheck the original
+  native instance; refuse changed identities rather than signalling them.
+  A different binary installation requires the original owner to drain/stop.
+- Validate the existing `PG_VERSION` major before reuse; a nonempty directory
+  is not a valid cluster by itself. Never reinitialize foreign/incomplete or
+  different-major data. PostgreSQL handles its own stale PID lock files; this
+  wrapper does not unlink them based on an uncertain liveness probe.
 - Explicit shutdown remains primary. Drop uses acknowledged fast shutdown,
   never immediate stop or a kill. Preserve possibly live test directories on
   failure; do not remove resources without confirmed process exit.
@@ -55,7 +66,9 @@ product or minor-upgrade acceptance. Its Apple ARM package requires macOS 15;
 do not silently raise the existing 14.0 contract. Immutable cache publication
 has scoped local Apple acceptance, including the shared lease-test consumer;
 see [its receipt](../../docs/validation/2026-12-01-postgresql-immutable-installation.md).
-Live-instance identity, actual old-data upgrade, supported-target loading and Windows'
+Live-instance identity and concurrent startup have local Apple acceptance in
+[the lifecycle receipt](../../docs/validation/2026-12-01-postgresql-live-instance.md).
+Actual old-data minor upgrade, supported-target loading and Windows'
 missing extension-build path remain open in
 [subplan 22](../../docs/plans/subplan_step22_of_bob1.md). Exact acceptance is in
 [the scoped receipt](../../docs/validation/2026-12-01-postgresql-package-custody.md).

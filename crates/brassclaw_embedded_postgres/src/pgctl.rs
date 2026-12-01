@@ -5,6 +5,10 @@ use tracing::debug;
 
 use crate::error::EmbeddedPostgresError;
 
+pub(crate) fn executable(directory: &Path, name: &str) -> std::path::PathBuf {
+    directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
 /// Wrapper around `pg_ctl` for starting, stopping, and querying a PostgreSQL
 /// cluster managed by brassclaw.
 pub struct PgCtl {
@@ -17,7 +21,7 @@ impl PgCtl {
     /// Create a `PgCtl` wrapper for the given data directory and binary.
     pub fn new(pg_bin_dir: &Path, data_dir: &Path, port: u16) -> Self {
         Self {
-            pg_ctl_bin: pg_bin_dir.join("pg_ctl"),
+            pg_ctl_bin: executable(pg_bin_dir, "pg_ctl"),
             data_dir: data_dir.to_path_buf(),
             port,
         }

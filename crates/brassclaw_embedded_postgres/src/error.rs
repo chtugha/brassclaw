@@ -8,6 +8,16 @@ pub enum EmbeddedPostgresError {
     #[error("embedded PostgreSQL installation at {path}: {reason}")]
     Installation { path: String, reason: String },
 
+    #[error(
+        "existing PostgreSQL instance at {path} cannot be reused: {reason}; preserve it and drain/shut down its original owner before restarting"
+    )]
+    ExistingServer { path: String, reason: String },
+
+    #[error(
+        "PostgreSQL data directory at {path} is incompatible or incomplete: {reason}; existing data was not reinitialized"
+    )]
+    DataDirectory { path: String, reason: String },
+
     #[error("checksum mismatch for {path}: expected {expected}, got {actual}")]
     ChecksumMismatch {
         path: String,

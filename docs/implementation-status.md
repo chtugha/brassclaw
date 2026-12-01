@@ -4,6 +4,21 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-01 — native PG identity accepted locally, minor upgrade open
+
+The existing lifecycle owner serializes startup through readiness and cleanup,
+verifies native executable/data/PID/start/port plus the actual SQL endpoint and
+numeric version before reuse, and rechecks the retained identity before stops.
+Nonowners cannot stop a reused server. Unknown/incompatible data is preserved;
+PostgreSQL handles stale lock files. Seventeen filesystem and nineteen actual
+PostgreSQL cases and affected strict lint pass locally, including concurrent
+first starts and two real SQL endpoints. See
+[the scoped receipt](validation/2026-12-01-postgresql-live-instance.md).
+The preceding immutable-cache source additionally builds as a complete Modal
+Apple CLI/Monty/pgvector package; that build does not contain these later lifecycle
+changes or prove product startup. The archive minor upgrade and applicable other
+platform checks remain open under subplan 22; complete Q1/Bob remains open.
+
 ## 2026-12-01 — immutable PG cache accepted locally, upgrade open
 
 Default native installations now select exact version/target/archive-digest

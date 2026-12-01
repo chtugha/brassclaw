@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **PostgreSQL live-instance identity — 2026-12-01**: Serialize data-directory
+  startup through readiness; authenticate reused servers against their native
+  executable, data, PID/start/port and actual SQL endpoint/version. Recheck the
+  retained identity before orderly stops. Preserve incompatible or incomplete
+  data and leave stale lock-file decisions to PostgreSQL. Use native executable
+  suffixes. Seventeen filesystem and nineteen real PostgreSQL cases plus strict
+  affected lint pass locally. The preceding immutable-cache stand also builds
+  as a full CLI/Monty/pgvector package on Modal. Minor-version uptake remains open.
+
 - **Immutable PostgreSQL installation cache — 2026-12-01**: Select the default
   binary installation by version, target and both archive digests. Verify all
   cached bytes, permissions and links; serialize publishers and publish a synced

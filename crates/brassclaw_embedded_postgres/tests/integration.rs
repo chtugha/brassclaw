@@ -371,8 +371,8 @@ mod integration {
             .await
             .expect("write stale pid file");
 
-        // Second start: ManagedPostgres detects stale PID, removes the file,
-        // starts the server fresh.
+        // Second start: PostgreSQL's native lock protocol handles the dead PID.
+        // The wrapper does not unlink the lock file based on a liveness guess.
         let managed2 = ManagedPostgres::start(config.clone())
             .await
             .expect("start after stale pid must succeed");
@@ -456,6 +456,90 @@ mod integration {
 
         // Now shut down via the original owner.
         server_a.shutdown().await.expect("owner shutdown");
+    }
+
+    /// Two real PostgreSQL endpoints distinguish native identity checks from
+    /// SQL endpoint binding. Hostile private lock-file metadata is restored
+    /// before assertions; no fake server, process signal or version spoofing.
+    #[tokio::test]
+    async fn live_reuse_rejects_other_binary_port_data_and_sql_endpoint() {
+        let first = TempDir::new().unwrap();
+        let second = TempDir::new().unwrap();
+        let config_a = isolated_config(&first).await;
+        let config_b = isolated_config(&second).await;
+        let server_a = ManagedPostgres::start(config_a.clone()).await.unwrap();
+        let server_b = ManagedPostgres::start(config_b.clone()).await.unwrap();
+
+        let mut other_binary = config_a.clone();
+        other_binary.bin_cache_dir = first.path().join("another-exact-installation");
+        let error = ManagedPostgres::start(other_binary)
+            .await
+            .err()
+            .expect("another executable root is not the running original");
+        assert!(error.to_string().contains("running executable"), "{error}");
+
+        let mut wrong_port = config_a.clone();
+        wrong_port.port = config_b.port;
+        let error = ManagedPostgres::start(wrong_port.clone())
+            .await
+            .err()
+            .expect("live data cannot be started a second time on another port");
+        assert!(error.to_string().contains("another port"), "{error}");
+
+        let pid_path = config_a.data_dir.join("postmaster.pid");
+        let original = tokio::fs::read_to_string(&pid_path).await.unwrap();
+        let mut fields: Vec<_> = original.lines().map(str::to_owned).collect();
+        fields[3] = config_b.port.to_string();
+        let changed = format!("{}\n", fields.join("\n"));
+        tokio::fs::write(&pid_path, changed).await.unwrap();
+        let refused = ManagedPostgres::start(wrong_port).await;
+        tokio::fs::write(&pid_path, &original)
+            .await
+            .expect("restore real owner before assertions or shutdown");
+        let error = refused
+            .err()
+            .expect("real SQL endpoint B cannot be accepted for native instance A");
+        assert!(
+            error
+                .to_string()
+                .contains("SQL endpoint belongs to another"),
+            "{error}"
+        );
+
+        let foreign = TempDir::new().unwrap();
+        let mut occupied = isolated_config(&foreign).await;
+        occupied.port = config_a.port;
+        let error = ManagedPostgres::start(occupied)
+            .await
+            .err()
+            .expect("foreign occupied port");
+        assert!(matches!(
+            error,
+            brassclaw_embedded_postgres::EmbeddedPostgresError::PortInUse { .. }
+        ));
+
+        // Rejected aliases never acquire shutdown ownership or damage data.
+        for (config, owner) in [(&config_a, &server_a), (&config_b, &server_b)] {
+            let reused = ManagedPostgres::start(config.clone()).await.unwrap();
+            reused.shutdown().await.unwrap();
+            let (client, connection) =
+                tokio_postgres::connect(&owner.connection_url(), tokio_postgres::NoTls)
+                    .await
+                    .unwrap();
+            let driver = tokio::spawn(connection);
+            assert_eq!(
+                client
+                    .query_one("SELECT 1::int4", &[])
+                    .await
+                    .unwrap()
+                    .get::<_, i32>(0),
+                1
+            );
+            drop(client);
+            driver.await.unwrap().unwrap();
+        }
+        server_b.shutdown().await.unwrap();
+        server_a.shutdown().await.unwrap();
     }
 
     // ─── T6: hardened-unit — jit=off written to postgresql.conf ──────────
