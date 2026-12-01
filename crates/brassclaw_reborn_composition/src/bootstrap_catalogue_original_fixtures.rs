@@ -3,6 +3,9 @@
 //! observation is retained or its subject reaches the contained Monty checker.
 use super::*;
 use crate::pg_extension_catalogue_store::{NewPgExtensionCatalogue, PgExtensionCatalogueStore};
+use crate::pg_settings_listing::inner::{
+    PgSettingsListingService, SPEC_EXTENSION_CATALOGUES, SettingsListingError,
+};
 use crate::validation_queue::ValidationQueueStore;
 use brassclaw_engine::memory::retrieval_source::ComponentScope;
 use brassclaw_skills::review_submission_store::{
@@ -43,12 +46,25 @@ struct Observation {
     changed_row_is_current: bool,
     missing_queue_is_current: bool,
     rollback_counts: [i64; 7],
+    // Historical /1 carriers remain byte-reconstructible and retain their
+    // smaller scope. Only /2 records assert these actual consumer observations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    consumer: Option<ConsumerObservation>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConsumerObservation {
+    detail: Value,
+    list: Value,
+    foreign_detail_missing: bool,
+    foreign_list_empty: bool,
 }
 pub(in super::super) struct OriginalCase {
     pub(super) subject: Value,
     pub(super) expected: Vec<Value>,
     pub(super) native_input: (RecordRef, String),
     identity: Identity,
+    original_consumers: bool,
 }
 
 fn support() -> BTreeMap<String, String> {
@@ -58,6 +74,10 @@ fn support() -> BTreeMap<String, String> {
             include_str!("bootstrap_catalogue_original_fixtures.rs"),
         ),
         ("author", include_str!("pg_extension_catalogue_store.rs")),
+        (
+            "administrative-consumer",
+            include_str!("pg_settings_listing.rs"),
+        ),
         ("queue", include_str!("validation_review.rs")),
         (
             "subject",
@@ -158,18 +178,26 @@ fn row(
         agent_id: scope.agent_id.clone(),
         project_id: scope.project_id.clone(),
         name: format!("Rollback-only Catalogue fixture {key}"),
-        description: "Actual original metadata, not a component approval".into(),
+        description: if key == "empty" {
+            String::new()
+        } else {
+            "Actual original metadata, not a component approval".into()
+        },
         version: "1".into(),
         overview_doc: "Literal metadata; no candidate execution".into(),
         task_groups: groups,
         child_component_ids: children,
-        intent_index: Some(json!({"opaque audit": ["{{vars.x}}", "Ü\n'", 7]})),
-        prior_knowledge_content: Some("Exact original prior knowledge".into()),
-        override_prompt_creation: true,
-        consumer_tags: vec!["02:orchestrator".into(), "05:validator".into()],
+        intent_index: (key != "empty").then(|| json!({"opaque audit": ["{{vars.x}}", "Ü\n'", 7]})),
+        prior_knowledge_content: (key != "empty").then(|| "Exact original prior knowledge".into()),
+        override_prompt_creation: key != "empty",
+        consumer_tags: if key == "empty" {
+            vec![]
+        } else {
+            vec!["02:orchestrator".into(), "05:validator".into()]
+        },
         intent_examples: None,
         source: "authored".into(),
-        dependency_registry: Some(json!({"opaque": [false, null]})),
+        dependency_registry: (key != "empty").then(|| json!({"opaque": [false, null]})),
     })
 }
 fn document(row: &NewPgExtensionCatalogue) -> Value {
@@ -193,7 +221,10 @@ async fn observe(
     let component = Uuid::new_v5(&id, b"rollback-only component");
     let submission = Uuid::new_v5(&id, b"rollback-only submission");
     let scope = ComponentScope {
-        tenant_id: crate::bootstrap_validation::NAMESPACE.into(),
+        tenant_id: format!(
+            "{}:catalogue-fixture:{id}",
+            crate::bootstrap_validation::NAMESPACE
+        ),
         user_id: "qualification".into(),
         agent_id: "catalogue-checking".into(),
         project_id: id.to_string(),
@@ -266,6 +297,22 @@ async fn observe(
         }
         let complete_row = tx.query_one("SELECT to_jsonb(c) FROM reborn_extension_catalogues c WHERE id=$1",
             &[&component]).await.map_err(invalid)?.get(0);
+        let listing = PgSettingsListingService::new(base.pool.clone(), scope.tenant_id.clone());
+        let (class, detail) = listing.get_with_client(&*tx, SPEC_EXTENSION_CATALOGUES, component)
+            .await.map_err(invalid)?;
+        let list = listing.list_with_client(&*tx, SPEC_EXTENSION_CATALOGUES).await.map_err(invalid)?;
+        let foreign = PgSettingsListingService::new(base.pool.clone(), format!("{}-foreign", scope.tenant_id));
+        let foreign_detail_missing = match foreign.get_with_client(&*tx, SPEC_EXTENSION_CATALOGUES, component).await {
+            Err(SettingsListingError::NotFound(_)) => true,
+            Err(error) => return Err(invalid(error)),
+            Ok(_) => false,
+        };
+        let foreign_list_empty = foreign.list_with_client(&*tx, SPEC_EXTENSION_CATALOGUES)
+            .await.map_err(invalid)?.items.is_empty();
+        let consumer = ConsumerObservation { detail, list: serde_json::to_value(list).map_err(invalid)?,
+            foreign_detail_missing, foreign_list_empty };
+        if class != 23 { return Err(invalid("Catalogue administrative consumer class differs")); }
+        require_consumer(&consumer, &complete_row)?;
         tx.batch_execute("SAVEPOINT original_fixture_probe").await.map_err(invalid)?;
         tx.execute("UPDATE reborn_extension_catalogues SET overview_doc='changed after capture' WHERE id=$1",
             &[&component]).await.map_err(invalid)?;
@@ -300,13 +347,50 @@ async fn observe(
         tx.commit().await.map_err(invalid)?;
         client.recycle_after_commit();
         Ok(Observation {
-            format: "catalogue-rollback-original-observation/1".into(),
+            format: "catalogue-rollback-original-observation/2".into(),
             origin: "acknowledged-rollback-only-fixture".into(), identity: identity.into(),
             subject: subject.value().clone(), queue_id, binding_checksum: binding.checksum().into(),
             component_bytes: binding.component_bytes().into(), queue_bytes: binding.queue_bytes().into(),
             complete_row, changed_row_is_current, missing_queue_is_current, rollback_counts,
+            consumer: Some(consumer),
         })
     }).await
+}
+
+fn require_consumer(consumer: &ConsumerObservation, row: &Value) -> Result<(), RebornBuildError> {
+    // Independent exact projection expectations, derived from the authenticated
+    // original row rather than from the consumer under qualification.
+    let description = row["description"]
+        .as_str()
+        .ok_or_else(|| invalid("Catalogue original description must be text"))?;
+    let expected_list = json!({"items":[{"id":row["id"],"name":row["name"],
+        "class_code":23,"prompt_uid":row["prompt_uid"],"validation_status":"pending",
+        "tier":null,"consumer_tags":row["consumer_tags"],"description":(!description.is_empty()).then_some(description),
+        "version":row["version"]}]});
+    if consumer.detail != *row
+        || row["validation_status"] != "pending"
+        || consumer.list != expected_list
+        || !consumer.foreign_detail_missing
+        || !consumer.foreign_list_empty
+    {
+        return Err(invalid(
+            "Catalogue original administrative consumer observation differs",
+        ));
+    }
+    Ok(())
+}
+
+fn require_observation_scope(observation: &Observation) -> Result<bool, RebornBuildError> {
+    match (observation.format.as_str(), &observation.consumer) {
+        ("catalogue-rollback-original-observation/1", None) => Ok(false),
+        ("catalogue-rollback-original-observation/2", Some(consumer)) => {
+            require_consumer(consumer, &observation.complete_row)?;
+            Ok(true)
+        }
+        _ => Err(invalid(
+            "Catalogue original observation version/consumer differs",
+        )),
+    }
 }
 
 /// Authenticate the small original policy before retrieving the full carrier.
@@ -348,8 +432,8 @@ fn decode(
     )
     .map_err(invalid)?;
     let identity_checksum = evidence::checksum(&observation.identity);
-    if observation.format != "catalogue-rollback-original-observation/1"
-        || observation.origin != "acknowledged-rollback-only-fixture"
+    let original_consumers = require_observation_scope(&observation)?;
+    if observation.origin != "acknowledged-rollback-only-fixture"
         || identity.format != "catalogue-rollback-original-identity/1"
         || Uuid::new_v5(&root_id(), observation.identity.as_bytes()) != id
         || serde_json::to_string(&identity).map_err(invalid)? != observation.identity
@@ -384,15 +468,18 @@ fn decode(
         expected: expected(&identity.case)?,
         native_input: (reference(id, bytes), bytes.into()),
         identity,
+        original_consumers,
     })
 }
+
 pub(super) fn require_identity(
     original: &OriginalCase,
     key: &str,
     program: &RetainedToolProgram,
     worker: &str,
 ) -> Result<(), RebornBuildError> {
-    if original.identity.case != key
+    if !original.original_consumers
+        || original.identity.case != key
         || original.identity.worker_checksum != worker
         || original.identity.selected != selected(program)
         || original.identity.support != support()
@@ -474,4 +561,42 @@ pub(super) async fn prepare(
         cases.push(case);
     }
     Ok(cases)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn historical_observation_keeps_its_bytes_and_smaller_scope() {
+        // Codec data only, not a purported native observation or qualification.
+        let legacy = json!({"format":"catalogue-rollback-original-observation/1",
+            "origin":"acknowledged-rollback-only-fixture","identity":"original identity",
+            "subject":{},"queue_id":Uuid::from_u128(1),"binding_checksum":"original checksum",
+            "component_bytes":"original component","queue_bytes":"original queue",
+            "complete_row":{},"changed_row_is_current":false,"missing_queue_is_current":false,
+            "rollback_counts":[0,0,0,0,0,0,0]});
+        let original: Observation = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(!require_observation_scope(&original).unwrap());
+        assert_eq!(
+            serde_json::to_value(original).unwrap().to_string(),
+            legacy.to_string()
+        );
+
+        let mut missing = legacy.clone();
+        missing["format"] = json!("catalogue-rollback-original-observation/2");
+        let missing: Observation = serde_json::from_value(missing).unwrap();
+        assert!(
+            require_observation_scope(&missing).is_err(),
+            "a version tag cannot invent consumer proof"
+        );
+        let mut forged = legacy;
+        forged["consumer"] =
+            json!({"detail":{},"list":{},"foreign_detail_missing":true,"foreign_list_empty":true});
+        let forged: Observation = serde_json::from_value(forged).unwrap();
+        assert!(
+            require_observation_scope(&forged).is_err(),
+            "old scope cannot carry a broader assertion"
+        );
+    }
 }

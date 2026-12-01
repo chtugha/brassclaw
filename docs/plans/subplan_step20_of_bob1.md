@@ -6,6 +6,23 @@ queue, reconciliation or acceptance steps. The accepted read-only prerequisite
 projection is recorded in [the scoped receipt](../validation/2026-12-01-passive-phase-prerequisites.md).
 No complete-Q1 qualification is inferred from that projection.
 
+Accepted administrative-consumer follow-up: the real Settings query/decoder
+supports the same original transaction; native `/2` observations retain complete
+detail/list and foreign-tenant refusal. The Class-23 presence successor preserves
+the supported empty-description original while its separate mandatory structure
+rule rejects invalid description types. Eight R117 cases, three R122 presence
+cases, R126 compilation, R129 strict lint and R127 native qualification/restore
+pass. Historical `/1` meanings and failed receipts remain intact. See
+[the exact correction](subplan_step25_of_bob1.md) and
+[scoped acceptance](../validation/2026-12-01-catalogue-consumer-and-presence.md).
+
+The separate public-consumer follow-up remains outside this accepted checkpoint:
+reuse Engine's exact ordinary query in the original transaction, retain its
+actual pending-row exclusion under an explicit successor observation, and
+preserve `/1` and `/2` at their original smaller scopes. Its native acceptance
+is still pending. The profile, base/edit coverage, positive binding and phase
+lifecycle below remain open.
+
 Accepted prerequisite batch, 2026-12-01 (R104/R106/R107): the existing contained
 checker qualifier now consumes six production-original-backed, rollback-only
 Catalogue cases in a distinct checking-workflow scope. Actual deferred guards,

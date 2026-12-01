@@ -4,6 +4,24 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-01 — administrative originals and Class-23 correction accepted
+
+The real Settings consumer now reads its exact pending original in the owning
+transaction. Explicit `/2` observations retain full administrative detail/list
+and tenant refusal, preserving historical `/1` scope. The Class-23 presence
+successor permits the description value supported by V053, while the separate
+mandatory structure function retains its type/length checks. Actual consumer,
+presence, independent native checking/restoration, Modal build and strict lint
+acceptance are recorded in [the scoped receipt](validation/2026-12-01-catalogue-consumer-and-presence.md).
+
+The observed CI subagent test-ordering defect is separately repaired by explicit
+test-only direction initialization. Six fresh-process cases, all 106 subagent
+cases and strict lint pass; see [the exact scope](validation/2026-12-01-isolated-subagent-direction-tests.md).
+The public-delivery `/3` follow-up, complete class profile/phase/verdict,
+behavior/human Q2, authored approval, dependency migration and full hosted gates
+remain open. These ledger updates do not claim installed uptake of changed
+embedded prose or completion of any Bob plan.
+
 ## 2026-12-01 — GNU PG minor upgrade accepted, other targets/product CI open
 
 GNU x86-64 now selects the audited PostgreSQL 16.16.0 archive through the same

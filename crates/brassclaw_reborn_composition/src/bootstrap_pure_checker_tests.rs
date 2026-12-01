@@ -233,9 +233,10 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         inherited.len() + function_checker_ids().len()
     );
     // The metadata checker adds empty/actual declarations for each of the
-    // four stored/typed Recipe fields. Keep this expectation independent of
-    // the producer, including their exact case identities below.
-    let expected_cases = [22, 10, 3, 7, 2];
+    // four stored/typed Recipe fields, plus the stored description contract.
+    // Keep this expectation independent of the producer, including the exact
+    // case identities below.
+    let expected_cases = [25, 10, 3, 7, 2];
     for ((context, id), expected_cases) in proof
         .checked
         .contexts
@@ -287,6 +288,9 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         .map(|suite| suite.variant.as_str())
         .collect::<BTreeSet<_>>();
     for required in [
+        "stored_empty_description",
+        "description_null",
+        "description_boolean",
         "empty_recipe_steps",
         "actual_recipe_steps",
         "empty_recipe_input_layouts",
@@ -329,6 +333,19 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         proof.workflow.original_contexts.len(),
         original_passes.len()
     );
+    for context in &proof.workflow.original_contexts {
+        let inputs = &context.profile.as_ref().unwrap().native_inputs;
+        assert_eq!(inputs.len(), 1);
+        let envelope: Value = serde_json::from_str(&inputs[0].1).unwrap();
+        let report = &envelope["report"];
+        assert_eq!(
+            report["format"],
+            "catalogue-rollback-original-observation/2"
+        );
+        assert_eq!(report["consumer"]["detail"], report["complete_row"]);
+        assert_eq!(report["consumer"]["foreign_detail_missing"], true);
+        assert_eq!(report["consumer"]["foreign_list_empty"], true);
+    }
     for (context, expected_pass) in proof
         .workflow
         .contexts

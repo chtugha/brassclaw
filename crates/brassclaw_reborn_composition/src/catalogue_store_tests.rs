@@ -132,6 +132,46 @@ async fn catalogue_rollback_fixture_uses_real_original_guards_without_leaving_re
             .await
             .unwrap()
     );
+    // Both ordinary Settings and qualification use these actual queries. The
+    // uncommitted pending row is visible only in this owned snapshot; borrowing
+    // another pool connection here would observe no row and prove nothing.
+    let listing = PgSettingsListingService::new(rig.pool.clone(), scope.tenant_id.clone());
+    let (class, detail) = listing
+        .get_with_client(&*tx, SPEC_EXTENSION_CATALOGUES, candidate)
+        .await
+        .unwrap();
+    assert_eq!(class, 23);
+    assert_eq!(detail["validation_status"], "pending");
+    for (field, value) in draft.candidate_document().as_object().unwrap() {
+        assert_eq!(
+            &detail[field], value,
+            "original administrative field {field}"
+        );
+    }
+    let list = listing
+        .list_with_client(&*tx, SPEC_EXTENSION_CATALOGUES)
+        .await
+        .unwrap();
+    assert_eq!(list.items.len(), 1);
+    assert_eq!(list.items[0].id, candidate.to_string());
+    assert_eq!(list.items[0].consumer_tags, row().consumer_tags);
+    assert_eq!(list.items[0].validation_status, "pending");
+    let foreign =
+        PgSettingsListingService::new(rig.pool.clone(), format!("{}-foreign", scope.tenant_id));
+    assert!(matches!(
+        foreign
+            .get_with_client(&*tx, SPEC_EXTENSION_CATALOGUES, candidate)
+            .await,
+        Err(SettingsListingError::NotFound(_))
+    ));
+    assert!(
+        foreign
+            .list_with_client(&*tx, SPEC_EXTENSION_CATALOGUES)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
     let (same, created) = store
         .create_and_submit_review_in_transaction(&tx, row(), &draft, &queue_store)
         .await

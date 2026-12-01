@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Catalogue original consumers and presence — 2026-12-01**: Reuse the actual
+  Settings queries in the original transaction and retain complete administrative
+  observations with explicit historical scopes. Align Class-23 presence with its
+  supported empty description while retaining mandatory description type/length
+  checks. Eight consumer cases, three presence cases, the corrected Modal build,
+  actual-feature strict lint and native checking/restoration pass. Complete Q1,
+  phase dispatch and authored approval remain open.
+
+- **Independent subagent tests — 2026-12-01**: Initialize canonical direction
+  fixtures explicitly in each affected test setup. Production still loads its
+  integrity-checked database prompts. All six affected cases pass individually
+  in fresh processes, all 106 subagent cases pass together, and strict lint passes.
+
 - **Parallel E2E instance isolation — 2026-12-01**: Assign an available embedded
   PostgreSQL port per dedicated fixture home and retain it across restarts;
   use the existing MCP listener's OS-assigned port instead of sharing 9090.

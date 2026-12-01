@@ -710,10 +710,15 @@ pub fn structural_validator_recipe_drafts(
     // the serialised submission subject JSON) so that
     // RetainedValidatorCoverage::subject_task_inputs finds a step binding for
     // `subject_json` and satisfies its "consume its complete subject input" check.
+    let presence_scope = if class_code == 23 {
+        "Checks name and overview presence; the separate Catalogue structure rule owns the description's stored text contract."
+    } else {
+        "Checks name/description and the class-specific presence markers in its actual body."
+    };
     let pc_description = format!(
         "Shipped shallow structural-checking function for class {class_code} ({class_label}). \
          Receives subject_json as typed string data and inspects the candidate document. \
-         Checks name/description and the class-specific presence markers in its actual body. \
+         {presence_scope} \
          Pure logic with no host calls; returns {{rule_id: structural_presence, ok: bool, errors: list[string]}}. \
          Own-export qualification proves only this checking behavior, never complete candidate-class Q1, \
          semantic agreement, primitive registration, workflow validity or component activation."

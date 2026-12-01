@@ -12669,18 +12669,17 @@ pub(crate) const PC_VALIDATOR_CLASS_22_BODY: &str = r#"def check_structural_pres
     return {"rule_id": "structural_presence", "ok": len(_errors) == 0, "errors": _errors}
 "#;
 
-/// Class 23 — nonempty overview only, not schema/task-group/reference validity.
+/// Class 23 — nonempty name/overview, not schema/task-group/reference validity.
+/// V053 permits an empty description; the separate Catalogue structure rule
+/// owns its required text type and stored length contract.
 pub(crate) const PC_VALIDATOR_CLASS_23_BODY: &str = r#"def check_structural_presence(inputs):
     import json as _json
     _subj = _json.loads(inputs["subject_json"])
     _doc = _subj["candidate"]["revision"]["document"]
     _name = _doc.get("name", "")
-    _desc = _doc.get("description", "")
     _errors = []
     if not _name or not str(_name).strip():
         _errors.append("name is empty")
-    if not _desc or not str(_desc).strip():
-        _errors.append("description is empty")
     if not _doc.get("overview_doc") or not str(_doc["overview_doc"]).strip():
         _errors.append("overview_doc is absent or empty")
     return {"rule_id": "structural_presence", "ok": len(_errors) == 0, "errors": _errors}

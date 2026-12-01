@@ -50,6 +50,28 @@ fn structure_cases() -> Result<Vec<Case>, RebornBuildError> {
         structure_input(rich),
         rule(STRUCTURE, &[]),
     ));
+    let mut empty_description = document();
+    empty_description["description"] = json!("");
+    values.push(case(
+        "stored_empty_description",
+        structure_input(empty_description),
+        rule(STRUCTURE, &[]),
+    ));
+    for (name, value) in [
+        ("description_null", Value::Null),
+        ("description_boolean", json!(false)),
+    ] {
+        let mut candidate = document();
+        candidate["description"] = value;
+        values.push(case(
+            name,
+            structure_input(candidate),
+            rule(
+                STRUCTURE,
+                &["catalogue.description: stored text contract required"],
+            ),
+        ));
+    }
     for (index, (field, value, errors)) in [
         (
             "name",

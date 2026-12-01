@@ -238,6 +238,7 @@ mod tests {
 
     #[test]
     fn every_flavor_direction_resolves() {
+        crate::subagent::directions::init_test_directions();
         for flavor in BUILTIN_SUBAGENT_FLAVORS {
             assert!(!direction_prompt(flavor.direction).trim().is_empty());
         }
@@ -491,6 +492,7 @@ mod tests {
             brassclaw_loop_support::CapabilitySurfaceProfileFilter,
             Arc<HostSurfaceSpy>,
         ) {
+            crate::subagent::directions::init_test_directions();
             let goal_store = Arc::new(InMemoryBoundedSubagentGoalStore::new());
             let mut context = test_run_context("caller-level-attenuation");
             context.resolved_run_profile.profile_id =
