@@ -6,6 +6,16 @@ queue, reconciliation or acceptance steps. The accepted read-only prerequisite
 projection is recorded in [the scoped receipt](../validation/2026-12-01-passive-phase-prerequisites.md).
 No complete-Q1 qualification is inferred from that projection.
 
+Accepted transaction prerequisite, 2026-12-01: the committed authoring operation
+now reuses `create_and_submit_review_in_transaction`. Its real PG regression
+forces deferred guards, authenticates the complete original/current queue,
+detects changed current metadata and proves acknowledged rollback leaves no
+rows, requests or Work. Existing authoring/fault cases, six-package strict lint
+and the collected Modal/native harness pass; see
+[the scoped receipt](../validation/2026-12-01-catalogue-rollback-qualification-seam.md).
+This completes the extraction/rollback seam in item 4 only. Its connected native
+fixture retention/restoration, complete profile and phase/lifecycle remain open.
+
 Current implementation slice (scoped acceptance complete): the structure function now
 also refuses the actual V079 `validates_class_code` Recipe declaration. Its
 literal nonempty value comes from the canonical class-22 checking Recipe;
@@ -81,6 +91,20 @@ latest binding or a changed historical request.
    V053/V206, subject/revision, original-input, queue and retained-observer owners
    before choosing their versioned support contract. Do not guess file names or
    treat an arbitrary whole-source checksum as semantic compatibility evidence.
+   Reuse the production Catalogue author's transaction body for native DB
+   qualification fixtures. Extract it into one transaction-taking helper called
+   by the existing committed authoring operation and by the closed development
+   qualifier. Run fixtures under a dedicated rollback-only transaction, force
+   deferred integrity checks before reading their complete originals, capture
+   exact subject/queue/projection facts, then acknowledge rollback before native
+   checking. Retain the immutable **fixture observation** through the existing
+   evidence owner, explicitly identifying its rollback-only origin. Do not
+   commit qualification fixtures as ordinary user review requests: the live
+   reconciler would discover and execute those requests after startup. Do not
+   add a label-based reconciliation exemption. The original fixture data may be
+   used by the existing contained checking-workflow qualifier; its record is
+   neither a live queued submission nor candidate Q1/approval. Keep its new
+   qualification scope separate from historical literal checking fixtures.
 5. Development/release qualification is explicit and noncircular. Installation
    transfers the exact canonical profile through `shipped_validation` and the
    existing qualification/evidence owner. It runs no native qualification cases

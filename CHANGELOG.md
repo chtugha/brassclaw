@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Rollback-only Catalogue qualification support — 2026-12-01**: Reuse the
+  actual pending-author transaction without committing or scheduling fixture
+  requests. Three genuine PostgreSQL original/fault/rollback cases and affected
+  strict checks pass. The collected Apple Composition test package is qualified
+  and its independent Modal test mode is active; complete Q1 remains open.
+
 - **Exact regression-test detection — 2026-12-01**: CI and the commit hook now
   share the existing Rust test-scope parser and read exact PR/index source.
   Recognize edits in existing test-only files without accepting production code
