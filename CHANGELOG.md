@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Exact regression-test detection — 2026-12-01**: CI and the commit hook now
+  share the existing Rust test-scope parser and read exact PR/index source.
+  Recognize edits in existing test-only files without accepting production code
+  after a test block. Eighteen detector/hook regressions and eleven reused scope
+  regressions pass; enforcement and required checks remain enabled.
+
 - **Validator admission cleanup — 2026-12-01**: Complete Step 6's caller-audited
   removal of duplicate receipt/default-limit helpers and their dead-code
   suppressions. The pinned Python encoder, original captured inputs and actual

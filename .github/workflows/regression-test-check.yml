@@ -27,6 +27,11 @@ jobs:
         run: |
           git fetch origin -- "$BASE_REF"
 
+      - name: Check regression detection itself
+        run: |
+          python3 scripts/check_no_panics.py --self-test
+          python3 -m unittest discover -s tests/ci -p test_regression_test_changes.py -v
+
       - name: Check for regression tests
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
@@ -126,61 +131,9 @@ jobs:
 
           # --- 4. Look for test changes ---
 
-          # Fast path: new test attributes or test modules in added lines.
-          if git diff "${BASE_REF}...${HEAD_REF}" -U0 -- '*.rs' | grep -E '^\+.*(#\[test\]|#\[tokio::test\]|#\[cfg\(test\)\]|mod tests)' >/dev/null; then
-            echo "Test changes found in .rs files."
-            exit 0
-          fi
-
-          # Whole-function context: detect edits inside existing test functions.
-          # Uses -W (whole function) which works when git recognises function boundaries.
-          if git diff "${BASE_REF}...${HEAD_REF}" -W -- '*.rs' | awk '
-            /^@@/           { if (has_test && has_add) found=1; has_test=0; has_add=0 }
-            /^ .*#\[test\]/ || /^ .*#\[tokio::test\]/ || /^ .*#\[cfg\(test\)\]/ || /^ .*mod tests/ { has_test=1 }
-            /^\+.*#\[test\]/ || /^\+.*#\[tokio::test\]/ || /^\+.*#\[cfg\(test\)\]/ || /^\+.*mod tests/ { has_test=1 }
-            /^\+[^+]/       { has_add=1 }
-            END             { if (has_test && has_add) found=1; exit !found }
-          '; then
-            echo "Test changes found in existing test functions."
-            exit 0
-          fi
-
-          # Line-level check: detect changes inside #[cfg(test)] mod blocks.
-          # git -W relies on function boundary detection which misses Rust mod blocks,
-          # so this fallback checks whether changed line numbers fall within test modules.
-          # We specifically match #[cfg(test)] that is followed by `mod` (same or next
-          # line) to avoid false positives from standalone #[cfg(test)] items like
-          # individual statics or functions.
-          CHANGED_RS=$(echo "$CHANGED_FILES" | grep '\.rs$' || true)
-          if [ -n "$CHANGED_RS" ]; then
-            while IFS= read -r rs_file; do
-              [ -f "$rs_file" ] || continue
-
-              # Find the line where #[cfg(test)] precedes a `mod` declaration.
-              # Handles both `#[cfg(test)] mod tests` (same line) and the two-line form.
-              TEST_MOD_START=$(awk '
-                /^[[:space:]]*#\[cfg\(test\)\].*mod / { print NR; exit }
-                /^[[:space:]]*#\[cfg\(test\)\][[:space:]]*$/ { pending=NR; next }
-                pending && /^[[:space:]]*mod / { print pending; exit }
-                { pending=0 }
-              ' "$rs_file")
-              [ -n "$TEST_MOD_START" ] || continue
-
-              # Get changed line numbers in this file from the diff hunk headers.
-              # Each @@ line looks like: @@ -old,count +new,count @@
-              while IFS= read -r hunk_line; do
-                line_no=$(echo "$hunk_line" | sed -E 's/^@@ -[0-9,]+ \+([0-9]+).*/\1/')
-                [ -n "$line_no" ] || continue
-                if [ "$line_no" -ge "$TEST_MOD_START" ]; then
-                  echo "Test changes found: $rs_file has changes at line $line_no inside #[cfg(test)] mod block (starts at line $TEST_MOD_START)."
-                  exit 0
-                fi
-              done < <(git diff "${BASE_REF}...${HEAD_REF}" -U0 -- "$rs_file" | grep -E '^@@')
-            done <<< "$CHANGED_RS"
-          fi
-
-          if grep -qE '^tests/' <<< "$CHANGED_FILES"; then
-            echo "Test file changes found under tests/."
+          # Shared with the commit hook. Read exact PR source and real Rust
+          # cfg/test scopes, not Git's incomplete function-context heuristic.
+          if python3 scripts/check_regression_tests.py --base "$BASE_REF" --head "$HEAD_REF"; then
             exit 0
           fi
 
