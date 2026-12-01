@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Read-only archive verification — 2026-12-01**: Stream the public archive
+  verifier instead of allocating the complete archive. Preserve mismatched
+  caller files, report non-file/read failures and leave retirement to the cache
+  owner. Three actual file/archive cases, compilation and strict affected lint
+  pass; ordinary startup/upgrade evidence remains applicable.
+
 - **GNU PostgreSQL minor upgrade — 2026-12-01**: Select the reviewed 16.16.0
   archive and its private library closure for GNU x86-64 through one build/runtime
   version/digest pair. Preserve other targets' current deployment floors. Genuine

@@ -251,3 +251,20 @@ open. The older starting-fact descriptions below describe the pre-repair source.
     evidence, then commit/push through the protected branch workflow. This
     package closes neither complete class Q1 nor the Chrono maintenance gate.
     Continue the existing B1 owner after its supporting repairs are accepted.
+
+## 5. Bounded archive-verifier follow-up
+
+18. The public `download::verify_archive` compatibility helper has no current
+    caller in ordinary startup/build (verified at the GNU checkpoint), but it
+    remains a supported future-use verification API. It currently reads the
+    complete archive into memory and unlinks a mismatch while ignoring unlink
+    errors. Make verification read-only and stream bytes into SHA-256, with
+    visible read/type errors. Leave retirement/quarantine to the cache owner;
+    do not erase caller-selected files or turn a checksum error into success.
+    Keep the typed mismatch/API and the exact target digest. Check a real bundled
+    archive, preserved mismatched bytes and non-file input. This bounded repair
+    needs its targeted actual tests/strict lint; unchanged native lifecycle,
+    upgrade and Ubuntu execution evidence remains applicable by caller tracing.
+    Implemented and accepted in local R78/R79: three actual verifier cases plus
+    affected integration-feature compilation/strict lint pass. See
+    [the scoped receipt](../validation/2026-12-01-postgresql-readonly-verification.md).
