@@ -264,16 +264,22 @@ embedded-byte checks. That live run used the unchanged eight-core settings;
 it does not establish sixteen-core scaling or burst utilization. No separate
 verification-only paid build was run.
 
-## Qualification-only Apple library test preparation
+## Apple library test preparation and qualification
 
 Source support now prepares one bounded command shape through the existing
 controller/worker: `cargo test --locked --no-run --lib -p
-brassclaw_reborn_composition --target aarch64-apple-darwin`. This is compile and
+brassclaw_reborn_composition --features postgres,skills-db,test-support
+--target aarch64-apple-darwin`. This is compile and
 artifact transport with a connected local exact-case runner and separate test
-activation. No new compiler image was built or qualified by this source change.
-Ordinary test offloading remains **DEACTIVATED** until that actual qualification;
-an old product activation cannot enable it. The existing `--qualification` route
-still needs a necessary authorized job and newly prepared exact worker/image.
+activation. **Live qualification — 2026-12-01:** the existing exact worker/image
+`im-qm70mVr4NTtFZgxk748qWZ` is now ACTIVE for
+`apple-composition-lib-test-build/1`, based on actual job
+`1503fb1d-eb39-4206-bef5-d6d7e0876fcf`, verified collection and native execution.
+The independent UUID-routing transport case and three Catalogue PostgreSQL
+cases passed; this does not qualify every feature set or the complete product.
+See [the exact evidence](validation/2026-12-01-catalogue-rollback-qualification-seam.md).
+An old product activation cannot enable tests. The `--qualification` route
+continues to require an authorized job and the prepared exact worker/image.
 `accept-native` selects its test runner for complete test packages; `activate
 --test-mode` consumes their actual native acceptance. Product acceptance remains
 separate and cannot accept a test receipt.
@@ -290,6 +296,11 @@ actual nonoptional `brassclaw_pg/test-support` dependency are supported; other
 unresolved/implicit forms are rejected. An
 unexpected Cargo feature selection fails collection rather than exporting a
 possibly incompatible program. This is not qualification of every feature set.
+The current self dev-dependency enables `test-support` even when omitted from
+the command. Declare it explicitly as above: the local preflight now refuses
+missing self-dev features before upload or paid work. A self-dev default also
+requires explicit `default` when using `--no-default-features`. This check does
+not replace Cargo's resolver or weaken the immutable worker's artifact check.
 
 For product builds and this test mode, omitted message format and the supported JSON forms `json`,
 `json,json-diagnostic-short`, `json,json-diagnostic-rendered-ansi` and
@@ -371,12 +382,18 @@ values without writing them to acceptance output. `BRASSCLAW_TEST_SOURCE_ROOT`
 selects verified local runtime resources; compile-time includes stay embedded.
 Product CLI acceptance and test acceptance remain distinct.
 
+That exact-case runner terminates its process group on its explicit timeout.
+Use it only for cases whose reviewed lifecycle permits this. PostgreSQL cases
+covered by the no-forced-shutdown rule require a reviewed Screen runner that
+lets the private fixture close its pool and acknowledge orderly shutdown; the
+Catalogue acceptance linked above used that route without a process watchdog.
+
 The new worker needs a matching actual image and native acceptance before normal
 use. `activate --test-mode <job>` has its own image-/worker-bound record; old
-product receipts cannot activate tests. No image was prepared or activated merely
-by these source edits. The next actually needed beneficial Apple build supplies
-that practical acceptance; Linux test execution remains unconnected until a real
-compatible job needs it. See the current combined-building plan.
+product receipts cannot activate tests. The necessary 2026-12-01 test build and
+native cases supplied that practical acceptance on the existing image. Linux
+test execution remains unconnected until a real compatible job needs it. See the
+current combined-building plan.
 
 Identical collected bytes are reused and missing copies can be fetched again.
 A differing existing published artifact or symlink is a conflict, never an

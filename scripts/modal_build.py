@@ -199,6 +199,40 @@ def setup(args):
         print(json.dumps(result, indent=2))
 
 
+def require_explicit_test_subject(repository, command):
+    """Refuse self-dev features missing from the immutable worker's declaration.
+
+    This is a local check before source sync or paid work, not a second Cargo
+    resolver. The worker still verifies the actual Cargo artifact's features.
+    """
+    subject = test_subject(repository, command)
+    manifest_path = Path(subject["manifest_path"])
+    manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    selected = set(subject["features"])
+    required = set()
+    for alias, dependency in manifest.get("dev-dependencies", {}).items():
+        if not isinstance(dependency, dict) or "path" not in dependency:
+            continue
+        path = (manifest_path.parent / dependency["path"]).resolve(strict=True)
+        if path != manifest_path.parent:
+            continue
+        if dependency.get("package", alias) != subject["contract"]["package"]:
+            raise ValueError("Self dev-dependency package differs from the selected test subject")
+        features = dependency.get("features", [])
+        if (not isinstance(features, list)
+                or any(not isinstance(feature, str) or not feature for feature in features)
+                or type(dependency.get("default-features", True)) is not bool):
+            raise ValueError("Invalid self dev-dependency feature declaration")
+        required.update(features)
+        if dependency.get("default-features", True) and "default" in manifest.get("features", {}):
+            required.add("default")
+    missing = required - selected
+    if missing:
+        raise ValueError("The self dev-dependency enables undeclared test features; "
+                         "include them explicitly with --features=" + ",".join(sorted(missing)))
+    return subject
+
+
 def run(args):
     for key, value in modal_resources(args).items():
         setattr(args, key, value)
@@ -219,7 +253,7 @@ def run(args):
     mode = command_mode(command, target)
     if getattr(args, "tests", None) and mode != APPLE_TEST_MODE:
         raise ValueError("--native-test requires an Apple composition test build")
-    test_contract = test_subject(ROOT, command)["contract"] if mode == APPLE_TEST_MODE else None
+    test_contract = require_explicit_test_subject(ROOT, command)["contract"] if mode == APPLE_TEST_MODE else None
     # This worker is imported from /opt/brassclaw in the immutable image. Syncing
     # repository source cannot upgrade it. Old product image receipts retain
     # their product scope; they cannot authorize this new test protocol.
@@ -268,7 +302,7 @@ def run(args):
             if (prepared.get("worker_identity") != worker_identity()
                     or mode not in prepared.get("supported_modes", [])):
                 raise ValueError("Prepared worker changed before admission")
-            if test_subject(ROOT, command)["contract"] != test_contract:
+            if require_explicit_test_subject(ROOT, command)["contract"] != test_contract:
                 raise ValueError("Test subject changed before admission")
             request.update(original_command=original_command, mode=mode,
                            worker_identity=worker_identity(), test_subject=test_contract)

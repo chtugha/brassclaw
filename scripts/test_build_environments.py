@@ -977,8 +977,15 @@ class CollectionBoundaryTests(unittest.TestCase):
         self.assertFalse((self.directory / "brassclaw-reborn").exists())
 
     def test_original_product_activation_never_qualifies_new_test_mode(self):
-        with self.assertRaisesRegex(ValueError, "DEACTIVATED"):
-            modal_build.require_activation("apple", modal_build.APPLE_TEST_MODE)
+        image = {"image_id": "im-product", "worker_identity": modal_build.worker_identity(),
+                 "supported_modes": [modal_build.APPLE_BUILD_MODE, modal_build.APPLE_TEST_MODE]}
+        (self.directory / "image-apple.json").write_bytes(encoded(image))
+        (self.directory / "activation-apple.json").write_bytes(encoded({
+            "active": True, "image_id": image["image_id"], "mode": modal_build.APPLE_BUILD_MODE}))
+        # Inspect only this fixture. A real user's active test mode is unrelated.
+        with patch.object(modal_build, "records_root", return_value=self.directory):
+            with self.assertRaisesRegex(ValueError, "DEACTIVATED"):
+                modal_build.require_activation("apple", modal_build.APPLE_TEST_MODE)
 
     def test_volume_remote_error_does_not_reclassify_completed_job_as_terminal_failure(self):
         class TransportRemoteError(Exception):
@@ -1023,7 +1030,7 @@ class CollectionBoundaryTests(unittest.TestCase):
                 patch.dict(os.environ, {"CARGO_TARGET_DIR": str(self.directory / "isolated-target")}), \
                 patch.dict(sys.modules, {"modal": None}), patch.object(modal_build, "sync_source") as upload:
             with self.assertRaisesRegex(ValueError, "exact worker/image"):
-                modal_build.run(arguments(cargo=test_command()))
+                modal_build.run(arguments(cargo=[*test_command(), "--features=test-support"]))
             for flags in (["--doc"], ["--profile=release"], ["--", "filter"], ["--test=other"]):
                 with self.subTest(flags=flags), self.assertRaises(ValueError):
                     modal_build.run(arguments(cargo=[*test_command(), *flags]))
@@ -1040,6 +1047,61 @@ class DownloadDiskBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Insufficient artifact volume"):
                     modal_build.atomic_download(volume, "/artifact", destination, {"size": 1, "sha256": "a" * 64})
             self.assertEqual(list(destination.parent.iterdir()), [])
+
+
+class TestSubjectPreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.repository = Path(self.temporary.name).resolve()
+        self.package = self.repository / "crates/brassclaw_reborn_composition"
+        (self.package / "src").mkdir(parents=True)
+        (self.package / "src/lib.rs").write_text("// Input to a manifest parser test.\n")
+        self.manifest = self.package / "Cargo.toml"
+        self.manifest.write_text('''[package]
+name="brassclaw_reborn_composition"
+version="0.1.0"
+[features]
+default=["postgres"]
+postgres=[]
+test-support=[]
+[dev-dependencies]
+self_alias={package="brassclaw_reborn_composition",path=".",features=["test-support"]}
+''')
+        self.command = ["cargo", "test", "--locked", "-p", "brassclaw_reborn_composition",
+                        "--lib", "--no-run", "--target", "aarch64-apple-darwin"]
+
+    def test_self_dev_feature_must_be_declared_including_renamed_dependency(self):
+        with self.assertRaisesRegex(ValueError, "--features=test-support"):
+            modal_build.require_explicit_test_subject(self.repository, self.command)
+        subject = modal_build.require_explicit_test_subject(
+            self.repository, [*self.command, "--features=test-support"])
+        self.assertEqual(subject["features"], ["default", "postgres", "test-support"])
+
+    def test_self_dev_default_features_still_apply_to_no_default_features_request(self):
+        command = [*self.command, "--no-default-features", "--features=test-support"]
+        with self.assertRaisesRegex(ValueError, "--features=default"):
+            modal_build.require_explicit_test_subject(self.repository, command)
+        subject = modal_build.require_explicit_test_subject(self.repository, [*command, "--features=default"])
+        self.assertEqual(subject["features"], ["default", "postgres", "test-support"])
+        self.manifest.write_text(self.manifest.read_text().replace(
+            'path=".",features=', 'path=".",default-features=false,features='))
+        subject = modal_build.require_explicit_test_subject(self.repository, command)
+        self.assertEqual(subject["features"], ["test-support"])
+
+    def test_all_features_and_absent_self_dependency_do_not_invent_requirements(self):
+        subject = modal_build.require_explicit_test_subject(self.repository, [*self.command, "--all-features"])
+        self.assertEqual(subject["features"], ["default", "postgres", "test-support"])
+        self.manifest.write_text(self.manifest.read_text().split("[dev-dependencies]")[0])
+        subject = modal_build.require_explicit_test_subject(self.repository, self.command)
+        self.assertEqual(subject["features"], ["default", "postgres"])
+
+    def test_actual_composition_manifest_refuses_original_failed_declaration(self):
+        with self.assertRaisesRegex(ValueError, "--features=test-support"):
+            modal_build.require_explicit_test_subject(sync.ROOT, [*self.command, "--features=postgres,skills-db"])
+        subject = modal_build.require_explicit_test_subject(
+            sync.ROOT, [*self.command, "--features=postgres,skills-db,test-support"])
+        self.assertIn("test-support", subject["contract"]["features"])
 
 
 class NativeSelectionTests(unittest.TestCase):

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Modal test preflight — 2026-12-01**: Refuse undeclared self-dev features
+  locally before paid execution, including renamed dependencies and defaults.
+  Isolate the activation regression from the operator's actual settings.
+  All 72 controller checks pass; the qualified worker/image stays active.
+
 - **Rollback-only Catalogue qualification support — 2026-12-01**: Reuse the
   actual pending-author transaction without committing or scheduling fixture
   requests. Three genuine PostgreSQL original/fault/rollback cases and affected
