@@ -15,6 +15,10 @@ and the collected Modal/native harness pass; see
 [the scoped receipt](../validation/2026-12-01-catalogue-rollback-qualification-seam.md).
 This completes the extraction/rollback seam in item 4 only. Its connected native
 fixture retention/restoration, complete profile and phase/lifecycle remain open.
+The actual Linux loader failure discovered during CI is owned by
+[supporting subplan 22](subplan_step22_of_bob1.md); finish its portable native
+package/upgrade repair before the next new qualification batch. An older CI
+runner does not resolve that installed-runtime requirement.
 
 Current implementation slice (scoped acceptance complete): the structure function now
 also refuses the actual V079 `validates_class_code` Recipe declaration. Its

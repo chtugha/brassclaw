@@ -184,7 +184,15 @@ async fn original_custody_survives_actual_sanitizer_failure_without_second_dispa
         )
         .await
         .unwrap_err();
-    assert_eq!(error.stable_runtime_reason(), "response_leak_blocked");
+    // The public token intentionally hides internal response failure details.
+    assert_eq!(error.stable_runtime_reason(), "response_error");
+    // Still prove the actual sanitizer failed, rather than accepting any error.
+    assert!(matches!(
+        &error,
+        RuntimeHttpEgressError::Response { reason, .. } if reason == "response_leak_blocked"
+    ));
+    assert_eq!(error.request_bytes(), raw.usage.request_bytes);
+    assert_eq!(error.response_bytes(), raw.usage.response_bytes);
     assert_eq!(calls.lock().unwrap().len(), 1);
     let retained = original.lock().unwrap();
     let value: Value = serde_json::from_str(retained.as_ref().unwrap().expose_secret()).unwrap();

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **HTTP original-custody regression — 2026-12-01**: Check the public response
+  error token and the exact internal sanitizer failure separately, retaining
+  byte-accounting, original custody and one-dispatch assertions. All 47 actual
+  caller cases, affected strict lint and formatting pass. The native PostgreSQL
+  package upgrade remains a separate connected repair.
+
 - **Modal test preflight — 2026-12-01**: Refuse undeclared self-dev features
   locally before paid execution, including renamed dependencies and defaults.
   Isolate the activation regression from the operator's actual settings.

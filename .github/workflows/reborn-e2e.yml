@@ -49,7 +49,7 @@ jobs:
           save-if: ${{ github.event_name == 'workflow_call' }}
 
       - name: Build brassclaw
-        run: cargo build -p brassclaw -p brassclaw_monty_host --bins --features brassclaw/libsql
+        run: cargo build --locked -p brassclaw -p brassclaw_monty_host --bins --features brassclaw/libsql
 
       - name: Upload binary
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

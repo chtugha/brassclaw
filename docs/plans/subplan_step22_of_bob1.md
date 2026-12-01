@@ -1,0 +1,131 @@
+# B1 supporting repair — portable embedded PostgreSQL package and minor upgrade
+
+Status: implementation pending. Required supporting repair discovered during
+actual B1 acceptance/CI. This is native package/lifecycle work in
+`brassclaw_embedded_postgres` and its existing callers, not another runtime,
+workflow Tool, database service or approval path. Complete this connected
+package before returning to subplan 20's next native qualification batch.
+
+## Verified starting facts
+
+- E2E jobs 142727619431, 142727619498 and 142727619571 start on Ubuntu 26.04.1.
+  The existing PostgreSQL 16.4 executable cannot load `libxml2.so.2`, before
+  cluster initialization or Monty. The archive has no libxml files. Its verified
+  SHA-256 is `1059350056c24e6dd3974af7582199c2a4d06078ecb2beb9f4b26b6debea6d37`.
+  Actual ELF NEEDED/RUNPATH inspection is recorded in the private CI audit.
+- PostgreSQL recommends the current minor of the existing major. On 2026-12-01
+  its [version policy](https://www.postgresql.org/support/versioning/) lists
+  **16.16** for major 16. Do not introduce a major-version data migration.
+- The existing supplier actually publishes
+  [16.16.0](https://github.com/theseus-rs/postgresql-binaries/releases/tag/16.16.0),
+  source tag `REL_16_16`, source commit
+  `c0534eb02de050ac1035ad7b3ad7c3f02980f153`, packaging revision
+  `37a2683dfc8293d6a82df271a2edc8a0e78c57cf`. Its GNU x86-64 manifest lists
+  bundled `libxml2.so.2` and its companion runtime libraries, package versions
+  and hashes. Archive SHA-256:
+  `f668fbc685cdcb71d6a82f57035bed7d97b059e2d8a1d3adf317ec36c5e861d2`.
+  GitHub API digest and downloaded sidecar agree. Actual archive bytes and
+  platform loading still need verification; manifest claims are not acceptance.
+- Existing runtime extraction skips everything when `bin/initdb` exists.
+  The default binary root and data root share `$REBORN_HOME/postgres`; merely
+  changing the embedded archive would leave existing installations on old files.
+  Never replace files used by a running server or overwrite its data directory.
+- Existing consumers are `ManagedPostgres`, the native Composition test fixture,
+  CLI/runtime startup, the archive build and pgvector build/extraction owners.
+  Reuse them. Current release targets are Linux GNU x86-64 and both macOS
+  architectures; the checksum table also names GNU/musl ARM and Windows x86-64.
+  Listed pins do not establish native support for untested targets.
+
+## 1. Audit the actual successor before changing pins
+
+1. Retain the actual supplier release metadata; select assets by their exact
+   published names, not guessed URLs or a mutable `latest` release at runtime.
+   For each existing supported target compare the `.sha256` sidecar, GitHub
+   asset digest and manifest identity. Record all target/digest pairs for review.
+2. Download and hash at least the Linux GNU x86-64 and local macOS ARM archives
+   before implementation. Inspect actual ELF/Mach-O loader commands and archive
+   layout, symlinks, executable permissions and bundled library closure. Audit
+   the other declared platform manifests too. Never rename an incompatible
+   library SONAME or infer portability from a successful Rust build.
+3. Check actual deployment/GLIBC baselines, CPU instructions, relocatable search
+   paths and transitive libraries. For libraries loaded from the package, paths
+   must resolve within that exact package; use only legitimate system libraries
+   outside it. Check OpenSSL/runtime configuration and timezone/locale resources
+   where used. No process-global loader-environment mutation or provider-file
+   modification. A target that cannot meet its existing contract requires a
+   real packaging correction and native evidence before activation.
+4. Verify the successor `pg_config`, headers and `Makefile.global` used by
+   pgvector. Refresh the captured Apple cross-build metadata from the actual
+   successor rather than editing version strings in old metadata. Check the
+   existing source's minimum SDK/compiler flags and cross-target invocation.
+
+## 2. Connect one exact build/runtime identity
+
+5. Centralize the pure version/target/archive digest data used by build.rs and
+   runtime checksum verification in this crate's existing archive owner. Both
+   are real consumers of the same identity; do not keep diverging copies or
+   introduce a package registry/service. Preserve explicit unsupported-target
+   errors. New platform support requires its full loading path, not another pin.
+6. Update all current-target pins and mandatory source-integrity checks in one
+   reviewed change. Preserve HTTPS-only redirects, visible bounded retries,
+   verified cached archives and compile-time bundling. If package manifests are
+   used as integrity inputs, independently pin their actual bytes too; a digest
+   inside an unchecked manifest is not authentication.
+7. Tie pgvector's cached output to its actual PostgreSQL package, source and
+   target/ABI. Old OUT_DIR files must not satisfy the new version solely because
+   they are nonempty. Required supported extensions must build, bundle and load;
+   replace empty/best-effort native fallbacks with the real supported path.
+   Preserve existing future-use functionality rather than deleting it.
+
+## 3. Make extraction and uptake safe for existing installations
+
+8. Trace `ManagedPostgres::start`, `prepare_bundled_postgres`, configuration,
+   recovery and all direct `ensure_pg_extracted` callers before choosing paths.
+   Keep the existing data directory and major-16 cluster. Select an immutable
+   version/target/digest-specific binary installation for the ordinary default
+   path; never reinterpret an old marker or silently keep old `initdb` files.
+9. Preserve the supported explicit-cache-directory API, or migrate every real
+   caller together. Detect partial/stale/corrupt caches explicitly. Stage and
+   verify a complete installation privately and publish at an acknowledged
+   filesystem boundary. Reject traversal/unsafe links and conflicting concurrent
+   publications; no partial directory becomes ready. Do not delete unrelated
+   files or old binaries needed by a still-running instance.
+10. Apply platform-native executable suffixes/loading behavior in the existing
+    initdb/pg_ctl/recovery owners. Check actual Windows and Unix conventions;
+    no fabricated database variables or silent unsupported success.
+11. Handle a still-running owned old server in the existing lifecycle owner.
+    Authenticate its data/instance identity, distinguish it from foreign port
+    occupants, and use only acknowledged orderly shutdown for a needed upgrade.
+    Failure/unknown shutdown preserves resources and reports an error. Reuse an
+    already compatible instance only when that is the supported explicit policy.
+    Never force-stop, copy a live cluster or run two servers on the same data.
+12. Verify installed-version uptake and preserve authentication, operator
+    configuration, extension state and data. A minor update does not justify
+    rewriting historic component evidence, authored overrides or original task
+    pins. Installation transfers canonical validation without running Q1/Q2.
+
+## 4. Real acceptance and release integration
+
+13. Test safe extraction/corruption/concurrent-publication boundaries through
+    actual filesystem operations. Test the normal local package with real
+    initdb/start/query/pgvector/stop. Check remaining processes and preserve a
+    failed cluster; no fake network service or forced watchdog supplies proof.
+14. Exercise genuine 16.4-created data through the new minor version, preserving
+    a real row and extension state, and cover restart, partial cache and the
+    relevant owned-orphan/foreign-instance refusal cases. Any compatibility
+    libraries used solely to run the historical fixture must be declared in its
+    evidence; do not pretend they were in the old package.
+15. Use complementary Modal Linux/native and local Apple work when beneficial.
+    Verify Linux GNU loading/startup on the failing current Ubuntu environment
+    as well as the release baseline. macOS/Windows/native-artifact claims need
+    their applicable native evidence; platform-independent logic may reuse its
+    evidence. Keep one local Cargo and exact source/artifact identities.
+16. Keep E2E on the current runner once the actual bundled dependency path works.
+    Do not substitute an older runner or global library installation for the
+    portable-package repair. Run actionlint and the actual hosted product path.
+    Finish required supported-target build/loader checks before publishing pins.
+17. Update this plan, package docs, third-party notices, changelog and scoped
+    receipts. Compile the connected source once, inspect/reuse existing valid
+    evidence, then commit/push through the protected branch workflow. This
+    package closes neither complete class Q1 nor the Chrono maintenance gate.
+    Continue the existing B1 owner after its supporting repairs are accepted.
