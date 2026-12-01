@@ -16,7 +16,7 @@
 //! - [x] full boot cycle from scratch (embedded PG starts, query served, graceful shutdown)
 //! - [x] restart resumes state from Postgres
 //! - [x] `BRASSCLAW_PG_URL` override (no embedded PG spawned)
-//! - [x] SIGKILL → restart → orphaned-server detection and reuse
+//! - [x] stale-PID restart and reuse of a live instance (no SIGKILL claim)
 //! - [x] `brassclaw config get` against running `serve` does not stop embedded PG
 //!   (conditional-shutdown rule, §6.4 step 4) — modelled as: second `ManagedPostgres::start`
 //!   on the same running server detects the live postmaster and returns `owns_server=false`;
@@ -25,12 +25,16 @@
 //!   (`jit=off` in `postgresql.conf`); validates the JIT setting is written correctly.
 
 #[cfg(feature = "integration")]
+#[path = "support/postgres_directory.rs"]
+mod postgres_directory;
+
+#[cfg(feature = "integration")]
 mod integration {
     use std::time::Duration;
 
+    use super::postgres_directory::PostgresDirectory as TempDir;
     use brassclaw_embedded_postgres::{EmbeddedPostgresConfig, ManagedPostgres};
     use brassclaw_pg::{migrations::run_migrations, pool::build_pool};
-    use tempfile::TempDir;
     use tokio::net::TcpListener;
 
     /// Pick an unused loopback TCP port.  The listener is closed immediately
@@ -52,6 +56,32 @@ mod integration {
             database: "brassclaw".to_string(),
             superuser: "brassclaw".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn drop_fallback_uses_acknowledged_orderly_shutdown() {
+        let tmp = TempDir::new().expect("owned temporary cluster");
+        let config = isolated_config(&tmp).await;
+        let pid = config.data_dir.join("postmaster.pid");
+        let managed = ManagedPostgres::start(config.clone())
+            .await
+            .expect("start own server");
+        assert!(pid.exists());
+        drop(managed);
+        assert!(
+            !pid.exists(),
+            "fallback must wait for actual orderly shutdown"
+        );
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", config.port))
+                .await
+                .is_err()
+        );
+        let restarted = ManagedPostgres::start(config)
+            .await
+            .expect("restart stopped cluster");
+        restarted.shutdown().await.expect("acknowledged shutdown");
+        assert!(!pid.exists());
     }
 
     // ─── T1: full boot cycle from scratch ─────────────────────────────────
@@ -145,6 +175,17 @@ mod integration {
             .expect("SELECT 1 must succeed");
         let val: i32 = row.get(0);
         assert_eq!(val, 1, "query result must be 1");
+        // Execute the bundled native extension, not only CREATE EXTENSION's
+        // catalogue declarations. This catches an unloadable/incorrect ABI.
+        let vector_distance_is_one: bool = client
+            .query_one(
+                "SELECT ('[1,2,3]'::vector <-> '[1,2,4]'::vector) = 1::float8",
+                &[],
+            )
+            .await
+            .expect("bundled vector distance function must execute")
+            .get(0);
+        assert!(vector_distance_is_one);
 
         // Close the pool before shutdown.
         drop(client);
@@ -205,6 +246,23 @@ mod integration {
         managed.shutdown().await.expect("first shutdown");
 
         tokio::time::sleep(Duration::from_millis(200)).await;
+
+        // A real old cluster must not bypass the mandatory package check.
+        // Restore this private control file before assertions/restart.
+        let control = config.bin_cache_dir.join("share/extension/vector.control");
+        let control_bytes = tokio::fs::read(&control).await.expect("bundled control");
+        tokio::fs::remove_file(&control)
+            .await
+            .expect("remove private control copy");
+        let incomplete_start = ManagedPostgres::start(config.clone()).await;
+        tokio::fs::write(&control, control_bytes)
+            .await
+            .expect("restore bundled original");
+        assert!(matches!(
+            incomplete_start.err(),
+            Some(brassclaw_embedded_postgres::EmbeddedPostgresError::PgvectorMissing { .. })
+        ));
+        assert!(!config.data_dir.join("postmaster.pid").exists());
 
         // Second boot: the row must survive.
         let managed2 = ManagedPostgres::start(config.clone())
@@ -274,31 +332,12 @@ mod integration {
             .expect("external shutdown");
     }
 
-    // ─── T4: SIGKILL → restart → orphaned-server detection and reuse ─────
+    // ─── T4: stale PID recovery after acknowledged shutdown ─────────────
 
-    /// Simulate a SIGKILL of the process that owns the server by calling
-    /// `stop_immediate_blocking` (the `Drop` fallback) and then re-starting
-    /// with the same config.  The `postmaster.pid` file is left on disk;
-    /// `ManagedPostgres::start` must detect a live postmaster, reuse the
-    /// server (or start fresh if the PID is dead), and succeed.
-    ///
-    /// Phase 10 checklist item: "SIGKILL → restart → orphaned-server detection
-    /// and reuse".
-    ///
-    /// Because a real SIGKILL of this process would abort the test runner,
-    /// we test the orphan-reuse path structurally:
-    /// 1. Start a server, record its port.
-    /// 2. Leave the server running (do NOT call shutdown) but drop `managed`.
-    ///    The `Drop` impl calls `stop_immediate_blocking`, which is the SIGKILL
-    ///    stand-in for "process died mid-run".  But we still own the port
-    ///    from the *other* ManagedPostgres that the OS has alive because the
-    ///    pg_ctl subprocess lives on after Drop even with immediate stop.
-    ///
-    /// The cleaner variant: stop the server cleanly, then manually recreate
-    /// the `postmaster.pid` with a *dead PID* to exercise the stale-PID
-    /// cleanup path, then start again.
+    /// A cleanly stopped cluster with a stale PID file can start again. This
+    /// tests stale-file handling, not SIGKILL or crash-recovery qualification.
     #[tokio::test]
-    async fn sigkill_stale_pid_restart_cleans_up_and_starts_fresh() {
+    async fn stale_pid_restart_cleans_up_and_starts_fresh() {
         let tmp = TempDir::new().expect("tempdir");
         let config = isolated_config(&tmp).await;
         let connection_url = config.connection_url();

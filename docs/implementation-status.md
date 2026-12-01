@@ -4,6 +4,22 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-01 — supporting native package custody accepted, upgrade open
+
+The existing embedded PG owner shares build/runtime pins, binds mandatory
+Linux/macOS pgvector builds and cached outputs to their original inputs, and
+rejects runtime executable substitution. Owned restarts check required files;
+Drop uses acknowledged orderly shutdown. Eight filesystem/config/checksum and
+nine actual PG/migration/vector/lifecycle cases plus strict affected lint pass.
+Independent 16.16 Linux archive acceptance passes on Ubuntu 24.04 and 26.04.
+The shipped version remains 16.4.0: immutable extraction, actual minor uptake,
+Apple 14 compatibility, Windows extension loading and full product CI remain
+open under [subplan 22](plans/subplan_step22_of_bob1.md). Historical fallback
+reports retain their original scope; runtime fallback has been deliberately
+replaced by the mandatory pinned build, not silently deleted as dead code.
+See [the exact receipt](validation/2026-12-01-postgresql-package-custody.md).
+Complete Catalogue Q1, phase Work/verdict, behavior/Q2 and Bob completion remain open.
+
 ## 2026-11-30 — workflow original capacity accepted, component-Q1 still open
 
 The actual structural producer retains its acknowledged Preparation. V219 admits

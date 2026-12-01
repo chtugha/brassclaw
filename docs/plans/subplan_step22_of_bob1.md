@@ -1,10 +1,54 @@
 # B1 supporting repair — portable embedded PostgreSQL package and minor upgrade
 
-Status: implementation pending. Required supporting repair discovered during
+Status: connected upgrade remains open; archive audit, shared pin owner,
+Linux/macOS extension-build custody and orderly fallback have scoped acceptance.
+See [the exact package receipt](../validation/2026-12-01-postgresql-package-custody.md).
+Required supporting repair discovered during
 actual B1 acceptance/CI. This is native package/lifecycle work in
 `brassclaw_embedded_postgres` and its existing callers, not another runtime,
 workflow Tool, database service or approval path. Complete this connected
 package before returning to subplan 20's next native qualification batch.
+
+## Accepted slice and remaining cutover (2026-12-01)
+
+- Item 5: build and runtime now share `archive_identity.rs`, preserving the
+  public checksum API. Shipped pins remain **16.4.0**; this is not an implicit
+  activation of the audited 16.16 candidate.
+- Item 7, Linux/macOS build/consumer: pgvector output is bound to the exact PG
+  archive, source pin, target, recipe, captured cross metadata, compiler/make
+  identity and consumed build environment. Receipt plus output digest replaces
+  the old nonempty-file heuristic. Cache misses use fresh headers/C objects;
+  finished intermediates are removed. A failed build cannot embed an empty
+  extension. Native CPU-specific default flags are disabled. Startup verifies
+  required bundled files before initializing or resuming an owned cluster.
+  Unverified runtime URL/system/brew substitution is deliberately replaced by
+  this mandatory build path, not discarded as allegedly unused functionality.
+- Item 13, current Apple package: eight filesystem/config/checksum cases and
+  nine real PG lifecycle/migration cases pass, including actual vector-distance
+  execution, missing-extension refusal on a real stopped cluster, restoration
+  without data loss and acknowledged orderly Drop fallback. Strict all-target
+  integration-feature Clippy and formatting pass. Neither partial/corrupt whole
+  installation handling nor new-version uptake is established by these cases.
+- Items 1–3, candidate Linux GNU x86-64: actual archive and all 2,410 regular
+  member hashes were checked against authenticated supplier metadata. The
+  unchanged archive passed native loader/initdb/XML/crypto/start/stop/restart
+  and retained-row/extension checks in parallel Ubuntu 24.04 and 26.04 Modal
+  instances. `libxml2.so.2` and its non-system dependencies resolve inside the
+  package. This did not compile Rust, build pgvector or qualify full product CI.
+- The Apple ARM candidate's 3,513 regular files were checked too; actual Mach-O
+  inspection finds **macOS 15.0**, while our existing toolchain contract is
+  **14.0**. Do not copy its metadata into the active cross-build contract or
+  raise the supported floor silently. Obtain/build a verifiable major-16
+  successor package and complete native library closure compatible with 14.0
+  through the existing packaging/toolchain owner, then qualify it. Never just
+  edit Mach-O version fields or reuse old native artifacts under a new digest.
+- Before version uptake: finish immutable installation/extraction and existing
+  cluster/reuse ownership, the real 16.4-to-successor upgrade, changed extension
+  ABI and supported-target/hosted product acceptance below. Windows extension
+  compilation remains a real gap: its old empty build placeholder cannot
+  establish support, and startup now explicitly rejects a missing extension.
+  Implement and test its native build/loading path; do not turn the absence of
+  Windows CI into success or silently delete that planned capability.
 
 ## Verified starting facts
 

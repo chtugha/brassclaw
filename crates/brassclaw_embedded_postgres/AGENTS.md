@@ -26,8 +26,29 @@ Embedded PostgreSQL lifecycle management for brassclaw.
   Do not mutate process-wide environment from the async startup API.
 - Checksums in `checksums.rs` are compiled-in; every version bump requires a
   deliberate, reviewed commit updating those values.
-- `pg_hba.conf` is written to only allow loopback trust auth (`127.0.0.1/32`).
+- The canonical reviewed version/target pins live in `archive_identity.rs`,
+  shared by build.rs and the public runtime checksum facade. Linux/macOS
+  pgvector output needs an input-bound receipt and matching output digest;
+  build failures are fatal, not empty successful packages. Startup verifies
+  required bundled files before initializing/resuming an owned cluster. There
+  is no runtime URL/system/brew substitution of executable extension code.
+- Preserve initdb's local/loopback authentication rules. Changing listen
+  addresses alone must never create a password-free network grant.
 - Default port 5434 avoids collision with a system Postgres on 5432.
+- Explicit shutdown remains primary. Drop uses acknowledged fast shutdown,
+  never immediate stop or a kill. Preserve possibly live test directories on
+  failure; do not remove resources without confirmed process exit.
+
+## Current package upgrade scope (2026-12-01)
+
+The compiled archives remain 16.4.0. The 16.16 GNU x86-64 candidate passed real
+isolated loader/SQL/restart acceptance on Ubuntu 24.04 and 26.04, not full Rust/
+product or minor-upgrade acceptance. Its Apple ARM package requires macOS 15;
+do not silently raise the existing 14.0 contract. Immutable cache publication,
+actual old-data upgrade, applicable supported-target loading and Windows'
+missing extension-build path remain open in
+[subplan 22](../../docs/plans/subplan_step22_of_bob1.md). Exact acceptance is in
+[the scoped receipt](../../docs/validation/2026-12-01-postgresql-package-custody.md).
 
 ## JIT / MemoryDenyWriteExecute invariant
 

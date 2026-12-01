@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Embedded PostgreSQL build custody — 2026-12-01**: Share build/runtime archive
+  pins; bind pgvector caches to their actual inputs and finished output; refuse
+  failed Linux/macOS extension builds and unverified runtime substitutions.
+  Check required extension files on owned restarts, preserve data on failure,
+  and replace immediate Drop shutdown with acknowledged orderly shutdown.
+  Native cache/PG/vector/lifecycle checks and strict lint pass. The 16.16 Linux
+  candidate passes archive acceptance on Ubuntu 24.04/26.04; version uptake,
+  immutable installation, Apple 14 compatibility and Windows support remain open.
+
 - **HTTP original-custody regression — 2026-12-01**: Check the public response
   error token and the exact internal sanitizer failure separately, retaining
   byte-accounting, original custody and one-dispatch assertions. All 47 actual

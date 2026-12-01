@@ -15,38 +15,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // ── version constants ─────────────────────────────────────────────────────────
-const PG_VERSION: &str = "16.4.0";
+#[path = "archive_identity.rs"]
+mod archive_identity;
+mod pgvector_cache;
+use archive_identity::{PG_VERSION, PGVECTOR_VERSION, expected_pg_sha256};
 const PG_BASE_URL: &str = "https://github.com/theseus-rs/postgresql-binaries/releases/download";
-const PGVECTOR_VERSION: &str = "0.8.0";
-const PGVECTOR_URL: &str = "https://github.com/pgvector/pgvector/archive/refs/tags/v0.8.0.tar.gz";
-
-// ── per-platform checksums (must stay in sync with checksums.rs) ──────────────
-fn expected_pg_sha256(target: &str) -> Option<&'static str> {
-    match target {
-        "x86_64-unknown-linux-gnu" => {
-            Some("1059350056c24e6dd3974af7582199c2a4d06078ecb2beb9f4b26b6debea6d37")
-        }
-        "x86_64-unknown-linux-musl" => {
-            Some("7cc4ba47dd1ceb61876b59094ed7e09bf118e903ef23dbc8ff453f4a3d782f17")
-        }
-        "aarch64-unknown-linux-gnu" => {
-            Some("62736e25b44c92ca8621987df9a8940ccbad158ad30dcbda105b4587fa5db2b3")
-        }
-        "aarch64-unknown-linux-musl" => {
-            Some("9013ef13b7677693ecf69cf09d6e4e64789809b910c02517deb118e995cac2e1")
-        }
-        "aarch64-apple-darwin" => {
-            Some("0ec91e77eff381e43e3963f012aff3acb9de12ad3739a625e57cce9671b28b0f")
-        }
-        "x86_64-apple-darwin" => {
-            Some("3193b9747c610139990c9913ff5fd5ad73cd38cefcd5ffcdc46079fd1479406e")
-        }
-        "x86_64-pc-windows-msvc" => {
-            Some("e01be1f09d72f989f998845765786c779f78128eae0edb99380285838d34c447")
-        }
-        _ => None,
-    }
-}
+const PGVECTOR_SHA256: &str = "867a2c328d4928a5a9d6f052cd3bc78c7d60228a9b914ad32aa3db88e9de27b0";
 
 /// Returns true if this target needs pgvector compiled from source.
 fn needs_pgvector_compile(target: &str) -> bool {
@@ -55,6 +29,8 @@ fn needs_pgvector_compile(target: &str) -> bool {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=archive_identity.rs");
+    println!("cargo:rerun-if-changed=pgvector_cache.rs");
     println!("cargo:rerun-if-changed=pg_config-aarch64-apple-darwin.txt");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=src/checksums.rs");
@@ -109,28 +85,19 @@ fn main() {
     let pgvector_archive = out_dir.join("pgvector.tar.gz");
 
     if needs_pgvector_compile(&target) {
-        if !pgvector_archive.exists()
-            || pgvector_archive.metadata().map(|m| m.len()).unwrap_or(0) < 1024
-        {
-            if !try_build_pgvector(&out_dir, &pg_archive, &pgvector_archive, &target) {
-                assert!(
-                    !cross_apple_build(&target),
-                    "Required cross-compiled pgvector failed; refusing an empty extension"
-                );
-                // Build failed (e.g. missing SDK on macOS dev machine). Write
-                // an empty placeholder so `include_bytes!` compiles; pgvector
-                // will not be embedded and `install_pgvector` will emit a
-                // warning at runtime instead of failing hard.
-                eprintln!(
-                    "build.rs: pgvector build failed for {target}; \
-                     embedding empty placeholder (CREATE EXTENSION vector will \
-                     warn at runtime unless pgvector is available globally)"
-                );
-                if !pgvector_archive.exists() {
-                    std::fs::write(&pgvector_archive, b"")
-                        .expect("write empty pgvector placeholder");
-                }
-            }
+        let input = pgvector_build_identity(&target);
+        let receipt = out_dir.join("pgvector.receipt");
+        if !pgvector_cache::is_current(&pgvector_archive, &receipt, &input) {
+            let pending = out_dir.join("pgvector-pending.tar.gz");
+            assert!(
+                try_build_pgvector(&out_dir, &pg_archive, &pending, &target),
+                "Required pgvector build failed for {target}; refusing an empty extension"
+            );
+            validate_pgvector_archive(&pending, &target);
+            std::fs::rename(&pending, &pgvector_archive)
+                .expect("publish complete pgvector archive");
+            pgvector_cache::record(&pgvector_archive, &receipt, &input)
+                .expect("record pgvector output and its original build inputs");
         } else {
             eprintln!(
                 "build.rs: pgvector archive cached at {}",
@@ -138,8 +105,9 @@ fn main() {
             );
         }
     } else {
-        // Windows: write empty placeholder; pgvector is not needed on Windows
-        // because the V000 migration is not expected to run there in CI.
+        // Windows extension compilation is an explicit remaining package gap
+        // (subplan 22). Runtime now rejects the missing mandatory extension;
+        // neither metadata pins nor a successful Rust build establish support.
         if !pgvector_archive.exists() {
             std::fs::write(&pgvector_archive, b"").expect("write placeholder");
         }
@@ -153,11 +121,9 @@ fn main() {
 /// Download pgvector source, extract the PG headers from the PG archive, compile
 /// the pgvector extension, and pack the output files into `pgvector_archive`.
 ///
-/// Returns `true` on success, `false` if any step fails (e.g. missing SDK on
-/// a macOS dev machine where the pre-built PG binary encodes a stale sysroot).
-/// On failure the caller should write an empty placeholder so `include_bytes!`
-/// still compiles; `install_pgvector()` in `initdb.rs` handles the missing
-/// extension gracefully with a runtime warning.
+/// Returns `true` only after a complete build and packaging. Failure is fatal
+/// to the supported embedded build; runtime startup must not substitute an
+/// unrelated extension or download unverified executable code.
 ///
 /// The packed archive contains:
 ///   `lib/vector.so` (or `.dylib` on macOS)
@@ -172,7 +138,16 @@ fn try_build_pgvector(
     pgvector_archive: &Path,
     target: &str,
 ) -> bool {
+    // On a cache miss, rebuild from the verified sources. Even an unchanged
+    // input identity cannot authenticate intermediate C objects or a manually
+    // edited extracted source directory left by a previous interrupted build.
     let build_dir = out_dir.join("pgvector-build");
+    if build_dir.exists()
+        && let Err(error) = std::fs::remove_dir_all(&build_dir)
+    {
+        eprintln!("build.rs: cannot retire incomplete private pgvector build: {error}");
+        return false;
+    }
     if let Err(e) = std::fs::create_dir_all(&build_dir) {
         eprintln!("build.rs: pgvector: create build dir failed: {e}");
         return false;
@@ -207,30 +182,31 @@ fn try_build_pgvector(
     // with "no such file or directory: 'debug'". These leak via the base
     // CPPFLAGS/CFLAGS, which the PG_CFLAGS sanitiser below does NOT reach (it
     // only cleans the appended PG_CFLAGS). Strip them here so `make` succeeds.
-    sanitise_pg_makefiles(&pg_install);
+    if !sanitise_pg_makefiles(&pg_install) {
+        return false;
+    }
 
     // 2. Download pgvector source.
-    let pgvector_src_archive = build_dir.join("pgvector-src.tar.gz");
+    let pgvector_src_archive = out_dir.join(format!("pgvector-source-{PGVECTOR_SHA256}.tar.gz"));
     if !pgvector_src_archive.exists() {
         eprintln!("build.rs: downloading pgvector {PGVECTOR_VERSION} source");
-        download_with_curl(PGVECTOR_URL, &pgvector_src_archive);
+        let url = format!(
+            "https://github.com/pgvector/pgvector/archive/refs/tags/v{PGVECTOR_VERSION}.tar.gz"
+        );
+        download_with_curl(&url, &pgvector_src_archive);
     }
     assert!(
-        verify_sha256(&pgvector_src_archive, target, |_| Some(
-            "867a2c328d4928a5a9d6f052cd3bc78c7d60228a9b914ad32aa3db88e9de27b0"
-        )),
+        verify_sha256(&pgvector_src_archive, target, |_| Some(PGVECTOR_SHA256)),
         "SHA-256 mismatch for pgvector source"
     );
     // Extract.
     let pgvector_src = build_dir.join(format!("pgvector-{PGVECTOR_VERSION}"));
-    if !pgvector_src.exists()
-        && !run_or_warn(
-            Command::new("tar")
-                .args(["xzf", &pgvector_src_archive.display().to_string()])
-                .args(["-C", &build_dir.display().to_string()]),
-            "extract pgvector source",
-        )
-    {
+    if !run_or_warn(
+        Command::new("tar")
+            .args(["xzf", &pgvector_src_archive.display().to_string()])
+            .args(["-C", &build_dir.display().to_string()]),
+        "extract pgvector source",
+    ) {
         return false;
     }
 
@@ -272,8 +248,10 @@ fn try_build_pgvector(
     eprintln!("build.rs: using sanitised CFLAGS: {sanitised_cflags}");
 
     let make_args = cross_make_args(target);
+    let mut compile = Command::new("make");
+    set_pgvector_environment(&mut compile, target);
     if !run_or_warn(
-        Command::new("make")
+        compile
             .args([
                 &format!("PG_CONFIG={pg_config_str}"),
                 &format!("PG_CFLAGS={sanitised_cflags}"),
@@ -294,8 +272,10 @@ fn try_build_pgvector(
         return false;
     }
     let staging_str = staging.display().to_string();
+    let mut install = Command::new("make");
+    set_pgvector_environment(&mut install, target);
     if !run_or_warn(
-        Command::new("make")
+        install
             .args([
                 &format!("PG_CONFIG={pg_config_str}"),
                 &format!("DESTDIR={staging_str}"),
@@ -341,6 +321,10 @@ fn try_build_pgvector(
         pgvector_archive.display()
     );
     pack_pgvector_files(&files, &staging, pgvector_archive, target);
+    if let Err(error) = std::fs::remove_dir_all(&build_dir) {
+        eprintln!("build.rs: cannot clean finished private pgvector build: {error}");
+        return false;
+    }
     eprintln!("build.rs: pgvector built and packed successfully");
     true
 }
@@ -398,17 +382,154 @@ fn cross_pg_config(pg_install: &Path, target: &str) -> PathBuf {
 }
 
 fn cross_make_args(target: &str) -> Vec<String> {
+    // pgvector defaults to -march=native on some hosts. Embedded artifacts must
+    // work on the target baseline, not just the machine running this build.
+    // LLVM bitcode is optional for extensions; JIT stays disabled in runtime.
+    let mut args = vec![
+        "OPTFLAGS=".to_string(),
+        "with_llvm=no".to_string(),
+        format!("CC={}", shell_quote(&pgvector_compiler(target))),
+    ];
     if !cross_apple_build(target) {
-        return Vec::new();
+        return args;
     }
     let suffix = target.replace('-', "_");
-    let mut args = vec!["OPTFLAGS=".to_string()];
-    for name in ["CC", "CXX", "AR", "RANLIB"] {
+    for name in ["CXX", "AR", "RANLIB"] {
         let value = std::env::var(format!("{name}_{suffix}"))
             .unwrap_or_else(|_| panic!("Cross pgvector requires {name}_{suffix}"));
         args.push(format!("{name}={value}"));
     }
     args
+}
+
+fn set_pgvector_environment(command: &mut Command, target: &str) {
+    if target.contains("apple-darwin") {
+        command.env(
+            "MACOSX_DEPLOYMENT_TARGET",
+            std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "14.0".to_owned()),
+        );
+    }
+}
+
+fn pgvector_compiler(target: &str) -> String {
+    if cross_apple_build(target) {
+        std::env::var(format!("CC_{}", target.replace('-', "_")))
+            .expect("Cross pgvector requires its explicit target compiler")
+    } else {
+        std::env::var("CC").unwrap_or_else(|_| "cc".to_owned())
+    }
+}
+
+fn pgvector_build_identity(target: &str) -> String {
+    let mut parts = vec![
+        target.as_bytes().to_vec(),
+        expected_pg_sha256(target)
+            .expect("supported archive")
+            .as_bytes()
+            .to_vec(),
+        PGVECTOR_SHA256.as_bytes().to_vec(),
+        include_bytes!("build.rs").to_vec(),
+        include_bytes!("pgvector_cache.rs").to_vec(),
+        include_bytes!("pg_config-aarch64-apple-darwin.txt").to_vec(),
+    ];
+    let suffix = target.replace('-', "_");
+    let mut names: Vec<String> = [
+        "HOST",
+        "CC",
+        "CXX",
+        "AR",
+        "RANLIB",
+        "CFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+        "MAKEFLAGS",
+        "PATH",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "DEVELOPER_DIR",
+        "CPATH",
+        "C_INCLUDE_PATH",
+        "CPLUS_INCLUDE_PATH",
+        "LIBRARY_PATH",
+        "LD_LIBRARY_PATH",
+        "DYLD_LIBRARY_PATH",
+        "DYLD_FALLBACK_LIBRARY_PATH",
+        "PKG_CONFIG_PATH",
+        "SOURCE_DATE_EPOCH",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    names.extend(["CC", "CXX", "AR", "RANLIB"].map(|name| format!("{name}_{suffix}")));
+    for name in names {
+        println!("cargo:rerun-if-env-changed={name}");
+        parts.push(name.as_bytes().to_vec());
+        // Distinguish an absent variable from an explicitly empty one.
+        parts.push(match std::env::var(&name) {
+            Ok(value) => format!("set:{value}").into_bytes(),
+            Err(std::env::VarError::NotPresent) => b"unset".to_vec(),
+            Err(error) => panic!("Invalid pgvector build environment {name}: {error}"),
+        });
+    }
+    // Track the actual tool executable as a Cargo input, including a symlink's
+    // canonical destination. A compiler update must invalidate its C output.
+    for tool in [pgvector_compiler(target), "make".to_owned()] {
+        let executable = std::env::split_paths(&std::env::var_os("PATH").expect("build PATH"))
+            .map(|directory| directory.join(&tool))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("Required pgvector executable not found: {tool}"));
+        let canonical = std::fs::canonicalize(&executable).expect("resolve pgvector build tool");
+        println!("cargo:rerun-if-changed={}", executable.display());
+        println!("cargo:rerun-if-changed={}", canonical.display());
+        let output = Command::new(&executable)
+            .arg("--version")
+            .output()
+            .unwrap_or_else(|error| panic!("Cannot inspect pgvector tool {tool}: {error}"));
+        assert!(
+            output.status.success(),
+            "Cannot identify pgvector tool {tool}"
+        );
+        parts.push(canonical.to_string_lossy().as_bytes().to_vec());
+        parts.push(
+            pgvector_cache::file_digest(&canonical)
+                .expect("hash actual pgvector build tool")
+                .into_bytes(),
+        );
+        parts.push(output.stdout);
+        parts.push(output.stderr);
+    }
+    pgvector_cache::fingerprint(&parts.iter().map(Vec::as_slice).collect::<Vec<_>>())
+}
+
+fn validate_pgvector_archive(path: &Path, target: &str) {
+    let file = std::fs::File::open(path).expect("read completed pgvector archive");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let mut paths = std::collections::BTreeSet::new();
+    for entry in archive.entries().expect("read pgvector entries") {
+        let entry = entry.expect("read pgvector entry");
+        assert!(
+            entry.header().entry_type().is_file(),
+            "Non-file pgvector member"
+        );
+        assert!(entry.size() > 0, "Empty pgvector member");
+        let path = entry.path().expect("pgvector member path").into_owned();
+        assert!(paths.insert(path), "Duplicate pgvector member");
+    }
+    let library = if target.contains("apple-darwin") {
+        "lib/vector.dylib"
+    } else {
+        "lib/vector.so"
+    };
+    for required in [
+        library.to_owned(),
+        "share/extension/vector.control".to_owned(),
+        format!("share/extension/vector--{PGVECTOR_VERSION}.sql"),
+    ] {
+        assert!(
+            paths.contains(Path::new(&required)),
+            "Incomplete pgvector archive: missing {required}"
+        );
+    }
 }
 
 /// Sanitise the pre-built PostgreSQL `Makefile.global` so pgvector compiles

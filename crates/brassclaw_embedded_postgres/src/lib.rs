@@ -2,6 +2,8 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tracing::debug;
 
+#[path = "../archive_identity.rs"]
+mod archive_identity;
 pub mod checksums;
 pub mod config;
 pub mod download;
@@ -10,6 +12,10 @@ pub mod extract;
 pub mod health;
 pub mod initdb;
 pub mod pgctl;
+
+#[cfg(all(test, feature = "integration"))]
+#[path = "../tests/support/postgres_directory.rs"]
+mod postgres_directory;
 
 pub use config::{DEFAULT_EMBEDDED_PG_LISTEN_ADDRESSES, EmbeddedPostgresConfig};
 pub use error::EmbeddedPostgresError;
@@ -162,10 +168,9 @@ impl ManagedPostgres {
 
 impl Drop for ManagedPostgres {
     fn drop(&mut self) {
-        // Best-effort fallback: attempt an immediate stop. This MUST NOT be
-        // the primary shutdown path — immediate stop requires WAL recovery on
-        // restart. The composition root must drain work, close the pool and
-        // call `shutdown()` explicitly.
+        // Best-effort orderly fallback. The composition root must still drain
+        // work, close the pool and call `shutdown()` explicitly. Never escalate
+        // a missing shutdown acknowledgement to immediate stop or a kill.
         if !self.owns_server {
             return;
         }
@@ -181,10 +186,10 @@ impl Drop for ManagedPostgres {
         // the tracing subscriber state.
         eprintln!(
             "brassclaw-embedded-postgres: ManagedPostgres dropped without calling \
-             shutdown() — attempting immediate stop"
+             shutdown() — attempting orderly fast stop"
         );
         let ctl = pgctl::PgCtl::new(&self.pg_bin_dir, &self.config.data_dir, self.config.port);
-        ctl.stop_immediate_blocking();
+        ctl.stop_orderly_blocking();
     }
 }
 
@@ -306,7 +311,8 @@ mod tests {
     #[cfg(feature = "integration")]
     #[tokio::test]
     async fn failed_shutdown_retains_owner_and_can_be_retried() {
-        let directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
+        let directory = crate::postgres_directory::PostgresDirectory::new()
+            .expect("isolated PostgreSQL directory");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("test listener");

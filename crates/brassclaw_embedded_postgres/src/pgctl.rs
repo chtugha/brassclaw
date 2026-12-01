@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use tokio::process::Command;
-use tracing::{debug, warn};
+use tracing::debug;
 
 use crate::error::EmbeddedPostgresError;
 
@@ -82,16 +82,18 @@ impl PgCtl {
         Ok(())
     }
 
-    /// Stop the Postgres server using `pg_ctl stop -m immediate` (ungraceful).
-    /// Use only as a last resort from `Drop`.
-    pub fn stop_immediate_blocking(&self) {
+    /// Synchronous orderly fallback for `Drop`, using the same fast shutdown
+    /// mode as `stop`. PostgreSQL acknowledges process exit before success;
+    /// failure stays visible and never escalates to immediate stop or a kill.
+    pub fn stop_orderly_blocking(&self) {
         let result = std::process::Command::new(&self.pg_ctl_bin)
             .args([
                 "stop",
                 "-D",
                 &self.data_dir.display().to_string(),
                 "-m",
-                "immediate",
+                "fast",
+                "-w",
             ])
             .output();
         // This fallback can run while the CLI is unwinding a startup error.
@@ -103,13 +105,13 @@ impl PgCtl {
         }
         match result {
             Ok(output) if output.status.success() => {
-                debug!("embedded Postgres immediate stop succeeded")
+                debug!("embedded Postgres orderly fallback stop succeeded")
             }
-            Ok(output) => warn!(
-                "embedded Postgres immediate stop exited with {}",
+            Ok(output) => eprintln!(
+                "embedded Postgres orderly fallback stop exited with {}",
                 output.status
             ),
-            Err(e) => warn!("embedded Postgres immediate stop failed: {e}"),
+            Err(e) => eprintln!("embedded Postgres orderly fallback stop failed: {e}"),
         }
     }
 }
