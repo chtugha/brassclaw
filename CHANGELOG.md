@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Pinned build-archive retries — 2026-12-01**: Include nonstandard transfer
+  failures such as HTTP 618 in the existing five-retry archive policy. Request
+  cache revalidation and restrict redirects to HTTPS; retain pinned checksum
+  verification and exact file output. Real HTTPS recovery, partial-transfer,
+  permanent-error and downgrade cases plus the actual PostgreSQL archive passed.
+
 - **Retained selection MSRV compatibility — 2026-12-01**: Express the existing
   version-specific field allowlist as one positive union before rejection.
   Rust 1.96 strict Clippy and all 14 selection-contract regressions pass;

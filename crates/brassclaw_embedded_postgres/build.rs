@@ -740,16 +740,26 @@ fn pack_pgvector_files(files: &[PathBuf], _staging: &Path, dest: &Path, target: 
     gz.finish().expect("finish gzip");
 }
 
-/// Download `url` to `dest` using `curl`.
+/// Download a pinned public archive using `curl` (7.71 or later).
+///
+/// GitHub's release redirect can fail with HTTP 618, outside curl's default
+/// transient-status list. These GETs are idempotent and write through --output
+/// (which curl rewinds between attempts), so retry all transfer failures within
+/// the existing five-retry policy. Do not reuse this policy for effectful calls,
+/// uploads or output redirected to a pipe. Callers must still verify the pin.
 fn download_with_curl(url: &str, dest: &Path) {
     let status = Command::new("curl")
         .args([
             "--proto",
             "=https",
+            "--proto-redir",
+            "=https",
             "--tlsv1.2",
             "--retry",
             "5",
-            "--retry-connrefused",
+            "--retry-all-errors",
+            "--header",
+            "Cache-Control: no-cache",
             "--location",
             "--silent",
             "--show-error",

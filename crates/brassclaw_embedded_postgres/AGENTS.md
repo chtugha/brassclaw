@@ -16,6 +16,11 @@ Embedded PostgreSQL lifecycle management for brassclaw.
 
 ## Security notes
 
+- Building supported targets requires curl 7.71 or later. Public pinned archive
+  GETs use at most five retries, including nonstandard HTTP transfer errors,
+  and request cache revalidation. Initial and redirected URLs are HTTPS-only.
+  Archive bytes are written with curl's `--output` so retries discard partial
+  output; callers verify the compiled-in SHA-256 pin before using the archive.
 - Runtime startup uses the bundled archive; it does not invoke an environment
   configured downloader or consume `POSTGRESQL_VERSION` / `GITHUB_TOKEN`.
   Do not mutate process-wide environment from the async startup API.
