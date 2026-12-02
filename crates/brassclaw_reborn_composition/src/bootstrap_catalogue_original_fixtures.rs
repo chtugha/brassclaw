@@ -7,7 +7,7 @@ use crate::pg_settings_listing::inner::{
     PgSettingsListingService, SPEC_EXTENSION_CATALOGUES, SettingsListingError,
 };
 use crate::validation_queue::ValidationQueueStore;
-use brassclaw_engine::memory::retrieval_source::ComponentScope;
+use brassclaw_engine::memory::retrieval_source::{ComponentItem, ComponentScope, PostgresSource};
 use brassclaw_skills::review_submission_store::{
     PgReviewSubmissionStore, PreparedReviewContext, ReviewSubmissionDraft, queue,
 };
@@ -47,9 +47,12 @@ struct Observation {
     missing_queue_is_current: bool,
     rollback_counts: [i64; 7],
     // Historical /1 carriers remain byte-reconstructible and retain their
-    // smaller scope. Only /2 records assert these actual consumer observations.
+    // smaller scope. /2 adds administration; /3 additionally observes public
+    // delivery through the actual ordinary query inside the same transaction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     consumer: Option<ConsumerObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delivery: Option<DeliveryObservation>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,12 +62,25 @@ struct ConsumerObservation {
     foreign_detail_missing: bool,
     foreign_list_empty: bool,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveryObservation {
+    consumer_tag: String,
+    token_budget: Option<usize>,
+    items: Vec<ComponentItem>,
+}
+#[derive(Debug, PartialEq, Eq)]
+enum ConsumerScope {
+    Legacy,
+    Administration,
+    PublicExclusion,
+}
 pub(in super::super) struct OriginalCase {
     pub(super) subject: Value,
     pub(super) expected: Vec<Value>,
     pub(super) native_input: (RecordRef, String),
     identity: Identity,
-    original_consumers: bool,
+    consumer_scope: ConsumerScope,
 }
 
 fn support() -> BTreeMap<String, String> {
@@ -77,6 +93,10 @@ fn support() -> BTreeMap<String, String> {
         (
             "administrative-consumer",
             include_str!("pg_settings_listing.rs"),
+        ),
+        (
+            "public-consumer",
+            include_str!("../../brassclaw_engine/src/memory/retrieval_source.rs"),
         ),
         ("queue", include_str!("validation_review.rs")),
         (
@@ -190,10 +210,12 @@ fn row(
         intent_index: (key != "empty").then(|| json!({"opaque audit": ["{{vars.x}}", "Ü\n'", 7]})),
         prior_knowledge_content: (key != "empty").then(|| "Exact original prior knowledge".into()),
         override_prompt_creation: key != "empty",
-        consumer_tags: if key == "empty" {
-            vec![]
-        } else {
-            vec!["02:orchestrator".into(), "05:validator".into()]
+        consumer_tags: match key {
+            "empty" => vec![],
+            // This pending row has a public consumer tag without a private
+            // marker, so the real status filter must independently exclude it.
+            "legacy" => vec!["02:orchestrator".into()],
+            _ => vec!["02:orchestrator".into(), "05:validator".into()],
         },
         intent_examples: None,
         source: "authored".into(),
@@ -313,6 +335,13 @@ async fn observe(
             foreign_detail_missing, foreign_list_empty };
         if class != 23 { return Err(invalid("Catalogue administrative consumer class differs")); }
         require_consumer(&consumer, &complete_row)?;
+        let delivery = DeliveryObservation {
+            consumer_tag: "02:orchestrator".into(),
+            token_budget: None,
+            items: PostgresSource::fetch_for_consumer_with_client(
+                &*tx, &scope, None, "02:orchestrator").await.map_err(invalid)?,
+        };
+        require_delivery(&delivery)?;
         tx.batch_execute("SAVEPOINT original_fixture_probe").await.map_err(invalid)?;
         tx.execute("UPDATE reborn_extension_catalogues SET overview_doc='changed after capture' WHERE id=$1",
             &[&component]).await.map_err(invalid)?;
@@ -347,12 +376,13 @@ async fn observe(
         tx.commit().await.map_err(invalid)?;
         client.recycle_after_commit();
         Ok(Observation {
-            format: "catalogue-rollback-original-observation/2".into(),
+            format: "catalogue-rollback-original-observation/3".into(),
             origin: "acknowledged-rollback-only-fixture".into(), identity: identity.into(),
             subject: subject.value().clone(), queue_id, binding_checksum: binding.checksum().into(),
             component_bytes: binding.component_bytes().into(), queue_bytes: binding.queue_bytes().into(),
             complete_row, changed_row_is_current, missing_queue_is_current, rollback_counts,
             consumer: Some(consumer),
+            delivery: Some(delivery),
         })
     }).await
 }
@@ -380,12 +410,33 @@ fn require_consumer(consumer: &ConsumerObservation, row: &Value) -> Result<(), R
     Ok(())
 }
 
-fn require_observation_scope(observation: &Observation) -> Result<bool, RebornBuildError> {
-    match (observation.format.as_str(), &observation.consumer) {
-        ("catalogue-rollback-original-observation/1", None) => Ok(false),
-        ("catalogue-rollback-original-observation/2", Some(consumer)) => {
+fn require_delivery(delivery: &DeliveryObservation) -> Result<(), RebornBuildError> {
+    if delivery.consumer_tag != "02:orchestrator" || delivery.token_budget.is_some() {
+        return Err(invalid(
+            "Catalogue original public consumer/budget scope differs",
+        ));
+    }
+    if !delivery.items.is_empty() {
+        return Err(invalid("pending Catalogue reached public prompt delivery"));
+    }
+    Ok(())
+}
+
+fn require_observation_scope(observation: &Observation) -> Result<ConsumerScope, RebornBuildError> {
+    match (
+        observation.format.as_str(),
+        &observation.consumer,
+        &observation.delivery,
+    ) {
+        ("catalogue-rollback-original-observation/1", None, None) => Ok(ConsumerScope::Legacy),
+        ("catalogue-rollback-original-observation/2", Some(consumer), None) => {
             require_consumer(consumer, &observation.complete_row)?;
-            Ok(true)
+            Ok(ConsumerScope::Administration)
+        }
+        ("catalogue-rollback-original-observation/3", Some(consumer), Some(delivery)) => {
+            require_consumer(consumer, &observation.complete_row)?;
+            require_delivery(delivery)?;
+            Ok(ConsumerScope::PublicExclusion)
         }
         _ => Err(invalid(
             "Catalogue original observation version/consumer differs",
@@ -432,7 +483,7 @@ fn decode(
     )
     .map_err(invalid)?;
     let identity_checksum = evidence::checksum(&observation.identity);
-    let original_consumers = require_observation_scope(&observation)?;
+    let consumer_scope = require_observation_scope(&observation)?;
     if observation.origin != "acknowledged-rollback-only-fixture"
         || identity.format != "catalogue-rollback-original-identity/1"
         || Uuid::new_v5(&root_id(), observation.identity.as_bytes()) != id
@@ -468,7 +519,7 @@ fn decode(
         expected: expected(&identity.case)?,
         native_input: (reference(id, bytes), bytes.into()),
         identity,
-        original_consumers,
+        consumer_scope,
     })
 }
 
@@ -478,7 +529,7 @@ pub(super) fn require_identity(
     program: &RetainedToolProgram,
     worker: &str,
 ) -> Result<(), RebornBuildError> {
-    if !original.original_consumers
+    if original.consumer_scope != ConsumerScope::PublicExclusion
         || original.identity.case != key
         || original.identity.worker_checksum != worker
         || original.identity.selected != selected(program)
@@ -567,17 +618,24 @@ pub(super) async fn prepare(
 mod tests {
     use super::*;
 
-    #[test]
-    fn historical_observation_keeps_its_bytes_and_smaller_scope() {
+    fn codec_observation() -> Value {
         // Codec data only, not a purported native observation or qualification.
-        let legacy = json!({"format":"catalogue-rollback-original-observation/1",
+        json!({"format":"catalogue-rollback-original-observation/1",
             "origin":"acknowledged-rollback-only-fixture","identity":"original identity",
             "subject":{},"queue_id":Uuid::from_u128(1),"binding_checksum":"original checksum",
             "component_bytes":"original component","queue_bytes":"original queue",
             "complete_row":{},"changed_row_is_current":false,"missing_queue_is_current":false,
-            "rollback_counts":[0,0,0,0,0,0,0]});
+            "rollback_counts":[0,0,0,0,0,0,0]})
+    }
+
+    #[test]
+    fn historical_observation_keeps_its_bytes_and_smaller_scope() {
+        let legacy = codec_observation();
         let original: Observation = serde_json::from_value(legacy.clone()).unwrap();
-        assert!(!require_observation_scope(&original).unwrap());
+        assert_eq!(
+            require_observation_scope(&original).unwrap(),
+            ConsumerScope::Legacy
+        );
         assert_eq!(
             serde_json::to_value(original).unwrap().to_string(),
             legacy.to_string()
@@ -598,5 +656,58 @@ mod tests {
             require_observation_scope(&forged).is_err(),
             "old scope cannot carry a broader assertion"
         );
+    }
+
+    #[test]
+    fn administration_scope_is_preserved_and_public_exclusion_needs_its_own_original() {
+        let mut admin = codec_observation();
+        admin["format"] = json!("catalogue-rollback-original-observation/2");
+        let row = json!({"id":"codec-component","name":"codec data","description":"",
+            "prompt_uid":7,"consumer_tags":[],"version":"1","validation_status":"pending"});
+        admin["complete_row"] = row.clone();
+        admin["consumer"] = json!({"detail":row,"foreign_detail_missing":true,"foreign_list_empty":true,
+            "list":{"items":[{"id":"codec-component","name":"codec data","class_code":23,
+            "prompt_uid":7,"validation_status":"pending","tier":null,"consumer_tags":[],
+            "description":null,"version":"1"}]}});
+        let original: Observation = serde_json::from_value(admin.clone()).unwrap();
+        assert_eq!(
+            require_observation_scope(&original).unwrap(),
+            ConsumerScope::Administration
+        );
+        assert_eq!(serde_json::to_value(original).unwrap(), admin);
+
+        let delivery = json!({"consumer_tag":"02:orchestrator","token_budget":null,"items":[]});
+        let mut mixed = admin.clone();
+        mixed["delivery"] = delivery.clone();
+        assert!(require_observation_scope(&serde_json::from_value(mixed).unwrap()).is_err());
+        let mut current = admin;
+        current["format"] = json!("catalogue-rollback-original-observation/3");
+        assert!(
+            require_observation_scope(&serde_json::from_value(current.clone()).unwrap()).is_err()
+        );
+        current["delivery"] = delivery;
+        let original: Observation = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(
+            require_observation_scope(&original).unwrap(),
+            ConsumerScope::PublicExclusion
+        );
+
+        for (field, value) in [
+            ("token_budget", json!(0)),
+            ("consumer_tag", json!("05:validator")),
+            (
+                "items",
+                json!([{"id":Uuid::from_u128(1),"class_code":23,"prompt_uid":7,
+                "name":"unreviewed data","description":"","effective_content":"data",
+                "override_prompt_creation":false}]),
+            ),
+        ] {
+            let mut changed = current.clone();
+            changed["delivery"][field] = value;
+            assert!(
+                require_observation_scope(&serde_json::from_value(changed).unwrap()).is_err(),
+                "{field}"
+            );
+        }
     }
 }

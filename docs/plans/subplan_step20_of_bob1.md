@@ -16,12 +16,14 @@ pass. Historical `/1` meanings and failed receipts remain intact. See
 [the exact correction](subplan_step25_of_bob1.md) and
 [scoped acceptance](../validation/2026-12-01-catalogue-consumer-and-presence.md).
 
-The separate public-consumer follow-up remains outside this accepted checkpoint:
-reuse Engine's exact ordinary query in the original transaction, retain its
-actual pending-row exclusion under an explicit successor observation, and
-preserve `/1` and `/2` at their original smaller scopes. Its native acceptance
-is still pending. The profile, base/edit coverage, positive binding and phase
-lifecycle below remain open.
+Public-consumer follow-up accepted separately: Engine's exact ordinary query is
+reused in the original transaction; `/3` retains actual pending/private exclusion
+with disabled truncation, while `/1` and `/2` preserve their smaller scopes.
+R133 compilation/collection, R134 strict lint and all four R137 codec/native
+rollback/qualification/restoration cases pass. See [the scoped receipt](../validation/2026-12-02-catalogue-public-originals.md).
+The profile, base/edit coverage, positive binding and phase lifecycle below remain
+open. [Subplan 26](subplan_step26_of_bob1.md) refines the next original-base slice;
+its separately prepared successor is not accepted by the `/3` receipt.
 
 Accepted prerequisite batch, 2026-12-01 (R104/R106/R107): the existing contained
 checker qualifier now consumes six production-original-backed, rollback-only

@@ -390,8 +390,13 @@ retains type/length checks. Eight consumer cases, three presence cases, the
 corrected Modal build, actual-feature strict lint and native checking/restoration
 pass. See [subplan 25](docs/plans/subplan_step25_of_bob1.md) and
 [the scoped receipt](docs/validation/2026-12-01-catalogue-consumer-and-presence.md).
-Public-consumer qualification, base/edit coverage, complete profile/phase/verdict,
-behavior and human Q2 remain open in subplans 20 and 19; B1-04 stays open.
+Public-consumer exclusion is accepted separately by [the December 2 receipt](docs/validation/2026-12-02-catalogue-public-originals.md):
+actual ordinary query, explicit `/3`, preserved historical scopes, strict lint,
+Modal compilation/collection and four codec/native rollback/checking/restoration
+cases pass. Base/edit coverage, complete profile/phase/verdict, behavior and human
+Q2 remain open in subplans 20 and 19; [subplan 26](docs/plans/subplan_step26_of_bob1.md)
+refines the next original-base slice. Its prepared `/4` successor is not accepted
+by that receipt. B1-04 stays open.
 
 | Reviewed subject | Required coverage to implement/reuse before whole-subject Q1 |
 | --- | --- |

@@ -4,6 +4,18 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-02 — public-delivery original exclusion accepted
+
+Engine's actual ordinary query now supports the same owning original transaction.
+Explicit `/3` observations retain pending/private exclusion with disabled token
+truncation, preserving historical `/1` and `/2` scopes. Actual-feature strict lint,
+Modal compilation/collection and four codec/native PG/qualification/restoration
+cases pass; see [the exact receipt](validation/2026-12-02-catalogue-public-originals.md).
+The separately prepared comparison-base `/4` successor is not accepted here.
+Complete profile/phase/verdict, behavior/human Q2, authored approval, dependency
+migration and all Bob plans remain open. Later embedded-ledger edits establish
+no installed uptake.
+
 ## 2026-12-01 — administrative originals and Class-23 correction accepted
 
 The real Settings consumer now reads its exact pending original in the owning
@@ -17,7 +29,8 @@ acceptance are recorded in [the scoped receipt](validation/2026-12-01-catalogue-
 The observed CI subagent test-ordering defect is separately repaired by explicit
 test-only direction initialization. Six fresh-process cases, all 106 subagent
 cases and strict lint pass; see [the exact scope](validation/2026-12-01-isolated-subagent-direction-tests.md).
-The public-delivery `/3` follow-up, complete class profile/phase/verdict,
+The public-delivery `/3` follow-up is accepted by the December 2 entry above.
+Complete class profile/phase/verdict,
 behavior/human Q2, authored approval, dependency migration and full hosted gates
 remain open. These ledger updates do not claim installed uptake of changed
 embedded prose or completion of any Bob plan.

@@ -340,11 +340,14 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         let report = &envelope["report"];
         assert_eq!(
             report["format"],
-            "catalogue-rollback-original-observation/2"
+            "catalogue-rollback-original-observation/3"
         );
         assert_eq!(report["consumer"]["detail"], report["complete_row"]);
         assert_eq!(report["consumer"]["foreign_detail_missing"], true);
         assert_eq!(report["consumer"]["foreign_list_empty"], true);
+        assert_eq!(report["delivery"]["consumer_tag"], "02:orchestrator");
+        assert!(report["delivery"]["token_budget"].is_null());
+        assert_eq!(report["delivery"]["items"], json!([]));
     }
     for (context, expected_pass) in proof
         .workflow

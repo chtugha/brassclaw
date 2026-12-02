@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Catalogue public originals — 2026-12-02**: Reuse Engine's exact ordinary
+  retrieval query inside the original transaction and retain genuine pending/
+  private exclusion observations. Preserve historical administration scopes and
+  disabled token budgets. Actual-feature strict lint, the Modal test build and
+  all four codec/native rollback/qualification/restoration cases pass. Based edits,
+  complete Q1 and authored approval remain separate open work.
+
 - **PR classification — 2026-12-01**: Create missing classification labels
   through the existing taxonomy without changing operator metadata. Classify
   complete file pagination, reject incomplete API inputs, preserve manual risk,

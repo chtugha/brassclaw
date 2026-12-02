@@ -8,6 +8,7 @@ use crate::{
         PgSettingsListingService, SPEC_EXTENSION_CATALOGUES, SettingsListingError,
     },
 };
+use brassclaw_engine::memory::retrieval_source::PostgresSource;
 use brassclaw_skills::{
     component_revision::ComponentRevisionDraft,
     review_submission_store::{RetainedReviewSubmission, ReviewSubmissionDraft},
@@ -171,6 +172,13 @@ async fn catalogue_rollback_fixture_uses_real_original_guards_without_leaving_re
             .unwrap()
             .items
             .is_empty()
+    );
+    assert!(
+        PostgresSource::fetch_for_consumer_with_client(&*tx, &scope, None, "02:orchestrator")
+            .await
+            .unwrap()
+            .is_empty(),
+        "administrative visibility must not publish the pending original"
     );
     let (same, created) = store
         .create_and_submit_review_in_transaction(&tx, row(), &draft, &queue_store)
