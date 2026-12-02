@@ -12,13 +12,14 @@ use brassclaw_skills::review_submission_store::{
     PgReviewSubmissionStore, PreparedReviewContext, ReviewSubmissionDraft, queue,
 };
 
-pub(super) const KEYS: [&str; 6] = [
+pub(super) const KEYS: [&str; 7] = [
     "empty",
     "rich",
     "legacy",
     "retained-recipe",
     "duplicate-groups",
     "missing-recipe",
+    "based-content-edit",
 ];
 
 #[derive(Serialize, Deserialize)]
@@ -53,6 +54,18 @@ struct Observation {
     consumer: Option<ConsumerObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     delivery: Option<DeliveryObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    comparison: Option<BaseObservation>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BaseObservation {
+    submission_id: Uuid,
+    subject: Value,
+    binding_checksum: String,
+    component_bytes: String,
+    queue_bytes: String,
+    changed_proposal_is_current: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +87,7 @@ enum ConsumerScope {
     Legacy,
     Administration,
     PublicExclusion,
+    PublicExclusionWithBase,
 }
 pub(in super::super) struct OriginalCase {
     pub(super) subject: Value,
@@ -190,6 +204,7 @@ fn row(
             json!([{"group_name":"original","recipe_ids":["absent original Recipe"]}]),
             vec![],
         ),
+        "based-content-edit" => (json!([]), vec![]),
         _ => return Err(invalid("unknown native Catalogue fixture")),
     };
     Ok(NewPgExtensionCatalogue {
@@ -233,6 +248,51 @@ fn document(row: &NewPgExtensionCatalogue) -> Value {
         "replaces_id":null,"parent_version":null})
 }
 
+fn fixture_draft(
+    base: &SessionInput,
+    program: &RetainedToolProgram,
+    component: Uuid,
+    submission: Uuid,
+    row: &NewPgExtensionCatalogue,
+    comparison: Option<ComponentRevisionRef>,
+) -> Result<ReviewSubmissionDraft, RebornBuildError> {
+    let direct = row.child_component_ids.clone();
+    let dependencies = if direct.is_empty() {
+        vec![]
+    } else {
+        program
+            .inputs()
+            .instruction()
+            .snapshot()
+            .select_roots(&direct)
+            .map_err(invalid)?
+            .revisions()
+            .values()
+            .map(|revision| revision.reference())
+            .collect()
+    };
+    let candidate = ComponentRevisionDraft::from_json_with_preparation(
+        &json!({"format":"component-revision/1","uuid":component,"class_code":23,
+            "document":document(row),"dependencies":direct,"association":null})
+        .to_string(),
+        Some(base.preparation.original()),
+    )
+    .map_err(invalid)?;
+    ReviewSubmissionDraft::new_prepared(
+        submission,
+        "controlled native rollback-only fixture",
+        candidate,
+        comparison,
+        dependencies,
+        PreparedReviewContext {
+            expected_previous_version: comparison.map_or(0, |reference| reference.version),
+            partner: None,
+            preparation: base.preparation.original().clone(),
+        },
+    )
+    .map_err(invalid)
+}
+
 async fn observe(
     base: &SessionInput,
     program: &RetainedToolProgram,
@@ -251,42 +311,32 @@ async fn observe(
         agent_id: "catalogue-checking".into(),
         project_id: id.to_string(),
     };
-    let row = row(&scope, program, key)?;
-    let direct = row.child_component_ids.clone();
-    let dependencies = if direct.is_empty() {
-        vec![]
+    let initial = if key == "based-content-edit" {
+        let row = row(&scope, program, key)?;
+        let draft = fixture_draft(
+            base,
+            program,
+            component,
+            Uuid::new_v5(&id, b"rollback-only base submission"),
+            &row,
+            None,
+        )?;
+        Some((row, draft))
     } else {
-        program
-            .inputs()
-            .instruction()
-            .snapshot()
-            .select_roots(&direct)
-            .map_err(invalid)?
-            .revisions()
-            .values()
-            .map(|revision| revision.reference())
-            .collect()
+        None
     };
-    let candidate = ComponentRevisionDraft::from_json_with_preparation(
-        &json!({"format":"component-revision/1","uuid":component,"class_code":23,
-            "document":document(&row),"dependencies":direct,"association":null})
-        .to_string(),
-        Some(base.preparation.original()),
-    )
-    .map_err(invalid)?;
-    let draft = ReviewSubmissionDraft::new_prepared(
+    let mut row = row(&scope, program, key)?;
+    if initial.is_some() {
+        row.overview_doc = "Edited candidate; the original comparison row stays unchanged".into();
+    }
+    let draft = fixture_draft(
+        base,
+        program,
+        component,
         submission,
-        "controlled native rollback-only fixture",
-        candidate,
-        None,
-        dependencies,
-        PreparedReviewContext {
-            expected_previous_version: 0,
-            partner: None,
-            preparation: base.preparation.original().clone(),
-        },
-    )
-    .map_err(invalid)?;
+        &row,
+        initial.as_ref().map(|(_, draft)| draft.candidate()),
+    )?;
     let store = PgExtensionCatalogueStore::new(base.pool.clone());
     let queue_store = ValidationQueueStore::new(base.pool.clone());
     let limits = brassclaw_skills::review_submission_store::preparation_value_limits(
@@ -297,8 +347,43 @@ async fn observe(
         let mut client = io::acquire(&base.pool).await?;
         let tx = client.build_transaction().isolation_level(IsolationLevel::RepeatableRead)
             .start().await.map_err(invalid)?;
-        let (original, created) = store.create_and_submit_review_in_transaction(
-            &tx, row, &draft, &queue_store).await.map_err(invalid)?;
+        let (original, created, mut comparison) = if let Some((initial_row, initial_draft)) = initial {
+            let (original, created) = store.create_and_submit_review_in_transaction(
+                &tx, initial_row, &initial_draft, &queue_store).await.map_err(invalid)?;
+            if !created || original.candidate != initial_draft.candidate() {
+                return Err(invalid("rollback-only comparison original differs"));
+            }
+            let initial_subject = PgReviewSubmissionStore::read_validator_subject_in_transaction(
+                &tx, original.id, limits).await.map_err(invalid)?
+                .ok_or_else(|| invalid("rollback-only comparison subject missing"))?;
+            let initial_queue: Uuid = tx.query_one(
+                "SELECT id FROM reborn_validation_queue WHERE component_id=$1", &[&component])
+                .await.map_err(invalid)?.get(0);
+            let initial_binding = queue::read_in_transaction(&tx, initial_queue).await.map_err(invalid)?
+                .ok_or_else(|| invalid("rollback-only comparison binding missing"))?;
+            initial_binding.require_subject(&initial_subject).map_err(invalid)?;
+            let comparison = BaseObservation { submission_id: original.id,
+                subject: initial_subject.value().clone(), binding_checksum: initial_binding.checksum().into(),
+                component_bytes: initial_binding.component_bytes().into(),
+                queue_bytes: initial_binding.queue_bytes().into(), changed_proposal_is_current: false };
+            if tx.execute("DELETE FROM reborn_validation_queue WHERE id=$1", &[&initial_queue])
+                .await.map_err(invalid)? != 1 {
+                return Err(invalid("rollback-only comparison queue changed"));
+            }
+            queue_store.submit_in_transaction(&tx, &scope, component, 23,
+                Some(json!({"content":row.overview_doc}))).await.map_err(invalid)?;
+            let queue_id: Uuid = tx.query_one(
+                "SELECT id FROM reborn_validation_queue WHERE component_id=$1", &[&component])
+                .await.map_err(invalid)?.get(0);
+            let original = ValidationQueueStore::submit_original_in_transaction(
+                &tx, &draft, &[(scope.clone(), component, queue_id)], &[queue_id], "existing_queue")
+                .await.map_err(invalid)?;
+            (original, true, Some(comparison))
+        } else {
+            let (original, created) = store.create_and_submit_review_in_transaction(
+                &tx, row, &draft, &queue_store).await.map_err(invalid)?;
+            (original, created, None)
+        };
         if !created { return Err(invalid("rollback-only fixture already has a live original")); }
         tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await.map_err(invalid)?;
         let subject = PgReviewSubmissionStore::read_validator_subject_in_transaction(
@@ -348,6 +433,17 @@ async fn observe(
         let changed_row_is_current = ValidationQueueStore::original_queue_is_current(&tx, submission)
             .await.map_err(invalid)?;
         tx.batch_execute("ROLLBACK TO SAVEPOINT original_fixture_probe").await.map_err(invalid)?;
+        if let Some(comparison) = &mut comparison {
+            tx.execute("UPDATE reborn_validation_queue SET proposed_payload=$2 WHERE id=$1",
+                &[&queue_id, &json!({"content":"changed after original capture"})])
+                .await.map_err(invalid)?;
+            comparison.changed_proposal_is_current = ValidationQueueStore::original_queue_is_current(
+                &tx, submission).await.map_err(invalid)?;
+            if comparison.changed_proposal_is_current {
+                return Err(invalid("changed Catalogue proposal kept its original binding"));
+            }
+            tx.batch_execute("ROLLBACK TO SAVEPOINT original_fixture_probe").await.map_err(invalid)?;
+        }
         tx.execute("DELETE FROM reborn_validation_queue WHERE id=$1", &[&queue_id]).await.map_err(invalid)?;
         let missing_queue_is_current = ValidationQueueStore::original_queue_is_current(&tx, submission)
             .await.map_err(invalid)?;
@@ -362,28 +458,34 @@ async fn observe(
         tx.rollback().await.map_err(invalid)?;
         let tx = client.build_transaction().isolation_level(IsolationLevel::RepeatableRead)
             .read_only(true).start().await.map_err(invalid)?;
+        let submissions = comparison.as_ref().map_or_else(|| vec![submission],
+            |original| vec![submission, original.submission_id]);
         let counts = tx.query_one("SELECT
             (SELECT count(*) FROM reborn_extension_catalogues WHERE id=$1),
             (SELECT count(*) FROM reborn_validation_queue WHERE component_id=$1),
             (SELECT count(*) FROM reborn_component_revisions WHERE component_id=$1),
-            (SELECT count(*) FROM reborn_component_review_submissions WHERE submission_id=$2),
-            (SELECT count(*) FROM reborn_component_review_requests WHERE submission_id=$2),
-            (SELECT count(*) FROM reborn_component_review_queue_bindings WHERE submission_id=$2),
-            (SELECT count(*) FROM brassclaw_turns WHERE validator_submission_id=$2)",
-            &[&component, &submission]).await.map_err(invalid)?;
+            (SELECT count(*) FROM reborn_component_review_submissions WHERE submission_id=ANY($2)),
+            (SELECT count(*) FROM reborn_component_review_requests WHERE submission_id=ANY($2)),
+            (SELECT count(*) FROM reborn_component_review_queue_bindings WHERE submission_id=ANY($2)),
+            (SELECT count(*) FROM brassclaw_turns WHERE validator_submission_id=ANY($2))",
+            &[&component, &submissions]).await.map_err(invalid)?;
         let rollback_counts: [i64; 7] = std::array::from_fn(|index| counts.get(index));
         if rollback_counts != [0; 7] { return Err(invalid("Catalogue qualification left ordinary fixture resources")); }
         tx.commit().await.map_err(invalid)?;
         client.recycle_after_commit();
-        Ok(Observation {
-            format: "catalogue-rollback-original-observation/3".into(),
+        let observation = Observation {
+            format: if comparison.is_some() { "catalogue-rollback-original-observation/4" }
+                else { "catalogue-rollback-original-observation/3" }.into(),
             origin: "acknowledged-rollback-only-fixture".into(), identity: identity.into(),
             subject: subject.value().clone(), queue_id, binding_checksum: binding.checksum().into(),
             component_bytes: binding.component_bytes().into(), queue_bytes: binding.queue_bytes().into(),
             complete_row, changed_row_is_current, missing_queue_is_current, rollback_counts,
             consumer: Some(consumer),
             delivery: Some(delivery),
-        })
+            comparison,
+        };
+        require_observation_scope(&observation)?;
+        Ok(observation)
     }).await
 }
 
@@ -422,21 +524,75 @@ fn require_delivery(delivery: &DeliveryObservation) -> Result<(), RebornBuildErr
     Ok(())
 }
 
+fn require_comparison(
+    observation: &Observation,
+    comparison: &BaseObservation,
+) -> Result<(), RebornBuildError> {
+    let original = &comparison.subject["candidate"];
+    let candidate = &observation.subject["candidate"];
+    let id = Uuid::new_v5(&root_id(), observation.identity.as_bytes());
+    let original_version = original["reference"]["version"].as_u64();
+    if comparison.submission_id != Uuid::new_v5(&id, b"rollback-only base submission")
+        || comparison.subject["format"] != "component-validator-subject/1"
+        || comparison.subject["submission_id"] != json!(comparison.submission_id)
+        || comparison.subject.get("base_comparison") != Some(&Value::Null)
+        || original_version != Some(1)
+        || original_version.and_then(|version| version.checked_add(1))
+            != candidate["reference"]["version"].as_u64()
+        || original["reference"]["uuid"] != candidate["reference"]["uuid"]
+        || original["reference"]["class_code"] != 23
+        || candidate["reference"]["class_code"] != 23
+        || observation.subject["base_comparison"] != *original
+        || observation.component_bytes != comparison.component_bytes
+        || original["revision"]["document"]["overview_doc"]
+            .as_str()
+            .is_none()
+        || candidate["revision"]["document"]["overview_doc"]
+            .as_str()
+            .is_none()
+        || observation.complete_row["overview_doc"]
+            != original["revision"]["document"]["overview_doc"]
+        || candidate["revision"]["document"]["overview_doc"]
+            == original["revision"]["document"]["overview_doc"]
+        || comparison.binding_checksum.len() != 64
+        || hex::decode(&comparison.binding_checksum).is_err()
+        || comparison.queue_bytes.is_empty()
+        || comparison.changed_proposal_is_current
+    {
+        return Err(invalid("Catalogue original comparison observation differs"));
+    }
+    Ok(())
+}
+
 fn require_observation_scope(observation: &Observation) -> Result<ConsumerScope, RebornBuildError> {
     match (
         observation.format.as_str(),
         &observation.consumer,
         &observation.delivery,
+        &observation.comparison,
     ) {
-        ("catalogue-rollback-original-observation/1", None, None) => Ok(ConsumerScope::Legacy),
-        ("catalogue-rollback-original-observation/2", Some(consumer), None) => {
+        ("catalogue-rollback-original-observation/1", None, None, None) => {
+            Ok(ConsumerScope::Legacy)
+        }
+        ("catalogue-rollback-original-observation/2", Some(consumer), None, None) => {
             require_consumer(consumer, &observation.complete_row)?;
             Ok(ConsumerScope::Administration)
         }
-        ("catalogue-rollback-original-observation/3", Some(consumer), Some(delivery)) => {
+        ("catalogue-rollback-original-observation/3", Some(consumer), Some(delivery), None) => {
             require_consumer(consumer, &observation.complete_row)?;
             require_delivery(delivery)?;
             Ok(ConsumerScope::PublicExclusion)
+        }
+        (
+            "catalogue-rollback-original-observation/4",
+            Some(consumer),
+            Some(delivery),
+            Some(comparison),
+        ) => {
+            require_consumer(consumer, &observation.complete_row)?;
+            require_delivery(delivery)?;
+            require_comparison(observation, comparison)?;
+            Ok(ConsumerScope::PublicExclusionWithBase)
         }
         _ => Err(invalid(
             "Catalogue original observation version/consumer differs",
@@ -529,7 +685,12 @@ pub(super) fn require_identity(
     program: &RetainedToolProgram,
     worker: &str,
 ) -> Result<(), RebornBuildError> {
-    if original.consumer_scope != ConsumerScope::PublicExclusion
+    let scope = if key == "based-content-edit" {
+        ConsumerScope::PublicExclusionWithBase
+    } else {
+        ConsumerScope::PublicExclusion
+    };
+    if original.consumer_scope != scope
         || original.identity.case != key
         || original.identity.worker_checksum != worker
         || original.identity.selected != selected(program)
@@ -658,8 +819,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn administration_scope_is_preserved_and_public_exclusion_needs_its_own_original() {
+    fn codec_administration_observation() -> Value {
         let mut admin = codec_observation();
         admin["format"] = json!("catalogue-rollback-original-observation/2");
         let row = json!({"id":"codec-component","name":"codec data","description":"",
@@ -669,6 +829,12 @@ mod tests {
             "list":{"items":[{"id":"codec-component","name":"codec data","class_code":23,
             "prompt_uid":7,"validation_status":"pending","tier":null,"consumer_tags":[],
             "description":null,"version":"1"}]}});
+        admin
+    }
+
+    #[test]
+    fn administration_scope_is_preserved_and_public_exclusion_needs_its_own_original() {
+        let admin = codec_administration_observation();
         let original: Observation = serde_json::from_value(admin.clone()).unwrap();
         assert_eq!(
             require_observation_scope(&original).unwrap(),
@@ -709,5 +875,83 @@ mod tests {
                 "{field}"
             );
         }
+    }
+
+    #[test]
+    fn based_scope_requires_both_exact_originals_and_preserves_narrower_carriers() {
+        // Codec data only. It cannot issue a native record or qualification.
+        let mut current = codec_administration_observation();
+        current["format"] = json!("catalogue-rollback-original-observation/3");
+        current["delivery"] =
+            json!({"consumer_tag":"02:orchestrator","token_budget":null,"items":[]});
+        let old: Observation = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(
+            require_observation_scope(&old).unwrap(),
+            ConsumerScope::PublicExclusion
+        );
+        assert_eq!(serde_json::to_value(old).unwrap(), current);
+
+        let identity = Uuid::new_v5(&root_id(), current["identity"].as_str().unwrap().as_bytes());
+        let base_id = Uuid::new_v5(&identity, b"rollback-only base submission");
+        let original = json!({"reference":{"uuid":"codec-component","class_code":23,"version":1},
+            "revision":{"document":{"overview_doc":"original overview"}}});
+        let mut candidate = original.clone();
+        candidate["reference"]["version"] = json!(2);
+        candidate["revision"]["document"]["overview_doc"] = json!("edited overview");
+        current["format"] = json!("catalogue-rollback-original-observation/4");
+        current["subject"] = json!({"candidate":candidate,"base_comparison":original});
+        current["complete_row"]["overview_doc"] = json!("original overview");
+        current["consumer"]["detail"]["overview_doc"] = json!("original overview");
+        current["comparison"] = json!({"submission_id":base_id,
+            "subject":{"format":"component-validator-subject/1","submission_id":base_id,
+                "candidate":original,"base_comparison":null},
+            "binding_checksum":"ab".repeat(32),"component_bytes":current["component_bytes"],
+            "queue_bytes":"original queue","changed_proposal_is_current":false});
+        let parsed: Observation = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(
+            require_observation_scope(&parsed).unwrap(),
+            ConsumerScope::PublicExclusionWithBase
+        );
+        for pointer in [
+            "/comparison/subject/candidate/reference/version",
+            "/subject/base_comparison/revision/document/overview_doc",
+            "/subject/candidate/reference/uuid",
+            "/comparison/component_bytes",
+            "/comparison/binding_checksum",
+        ] {
+            let mut changed = current.clone();
+            *changed.pointer_mut(pointer).unwrap() = json!("changed");
+            assert!(
+                require_observation_scope(&serde_json::from_value(changed).unwrap()).is_err(),
+                "{pointer}"
+            );
+        }
+        let mut unchanged = current.clone();
+        unchanged["subject"]["candidate"]["revision"]["document"]["overview_doc"] =
+            json!("original overview");
+        assert!(require_observation_scope(&serde_json::from_value(unchanged).unwrap()).is_err());
+        let mut missing = current.clone();
+        missing["comparison"]["subject"]
+            .as_object_mut()
+            .unwrap()
+            .remove("base_comparison");
+        assert!(
+            require_observation_scope(&serde_json::from_value(missing).unwrap()).is_err(),
+            "missing is not an explicit null comparison"
+        );
+        let mut null_content = current.clone();
+        null_content["subject"]["candidate"]["revision"]["document"]["overview_doc"] = Value::Null;
+        assert!(require_observation_scope(&serde_json::from_value(null_content).unwrap()).is_err());
+        let mut wrong_base = current.clone();
+        wrong_base["comparison"]["submission_id"] = json!(Uuid::nil());
+        assert!(require_observation_scope(&serde_json::from_value(wrong_base).unwrap()).is_err());
+        let mut changed = current.clone();
+        changed["comparison"]["changed_proposal_is_current"] = json!(true);
+        assert!(require_observation_scope(&serde_json::from_value(changed).unwrap()).is_err());
+        let mut mixed = current.clone();
+        mixed["format"] = json!("catalogue-rollback-original-observation/3");
+        assert!(require_observation_scope(&serde_json::from_value(mixed).unwrap()).is_err());
+        current.as_object_mut().unwrap().remove("comparison");
+        assert!(require_observation_scope(&serde_json::from_value(current).unwrap()).is_err());
     }
 }

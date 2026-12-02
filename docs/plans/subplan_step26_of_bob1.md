@@ -1,10 +1,9 @@
 # B1 Catalogue original basis and edit coverage
 
-Status: connected source and targeted regression prepared; acceptance pending.
-The first strict run exposed a test-only private-field access. The corrected
-test reads the authenticated carrier without widening that boundary; strict
-lint passes. Final missing/null and typed-overview codec checks were added after
-that gate and require the connected successor's final lint/native acceptance.
+Status: scoped implementation and acceptance complete (R142/R143/R144/R145/R150).
+Historical carriers retain their original scope; actual based-original checking
+and restoration reuse transferred checker prerequisites. See
+[the exact receipt](../validation/2026-12-02-catalogue-based-originals.md).
 This refines the comparison-base row of subplan 20's condition matrix. It creates
 no approval writer, publication mechanism, additional queue or executable usage.
 Keep the admitted public-consumer inputs immutable and complete their acceptance

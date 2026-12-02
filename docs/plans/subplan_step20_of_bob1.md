@@ -21,9 +21,11 @@ reused in the original transaction; `/3` retains actual pending/private exclusio
 with disabled truncation, while `/1` and `/2` preserve their smaller scopes.
 R133 compilation/collection, R134 strict lint and all four R137 codec/native
 rollback/qualification/restoration cases pass. See [the scoped receipt](../validation/2026-12-02-catalogue-public-originals.md).
-The profile, base/edit coverage, positive binding and phase lifecycle below remain
-open. [Subplan 26](subplan_step26_of_bob1.md) refines the next original-base slice;
-its separately prepared successor is not accepted by the `/3` receipt.
+The supported content-edit comparison-base slice is accepted separately by
+[subplan 26](subplan_step26_of_bob1.md) and its
+[explicit `/4` receipt](../validation/2026-12-02-catalogue-based-originals.md).
+The complete profile, broader edits/publication, positive binding and phase
+lifecycle below remain open; the `/3` receipt retains its narrower scope.
 
 Accepted prerequisite batch, 2026-12-01 (R104/R106/R107): the existing contained
 checker qualifier now consumes six production-original-backed, rollback-only

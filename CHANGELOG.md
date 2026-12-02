@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Historical inbound and review fixtures — 2026-12-02**: Rebuild only the
+  dedicated historical test schema through V175 instead of deleting a middle
+  migration record. Exercise the real identity/ambiguity guards, corrected
+  upgrade and original replay. Retained review fixtures use the canonical
+  receipt encoder and preserve full-subject refusal and exact model bindings.
+  Four affected native cases and strict lint pass; production guards are unchanged.
+
+- **Catalogue comparison-base originals — 2026-12-02**: Retain both complete
+  originals for supported content edits in explicit `/4` observations. Preserve
+  older scopes, detect changed bases/proposals and restore actual native workflow
+  evidence without repeating unchanged checker qualification. Four scoped cases,
+  Modal compilation/collection and strict lint pass; full Q1 remains open.
+
 - **Catalogue public originals — 2026-12-02**: Reuse Engine's exact ordinary
   retrieval query inside the original transaction and retain genuine pending/
   private exclusion observations. Preserve historical administration scopes and

@@ -4,6 +4,21 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-02 — based originals and four CI fixture corrections accepted
+
+The supported content-edit comparison-base slice now retains both immutable
+originals through an explicit `/4` carrier and preserves old smaller scopes.
+Strict lint, Modal build/collection and all four scoped codec/native restoration
+cases pass; see [the exact receipt](validation/2026-12-02-catalogue-based-originals.md).
+Two genuine historical inbound upgrade cases and two retained review-preparation
+cases also pass after repairing their fixtures, without weakening product guards:
+[inbound receipt](validation/2026-12-02-ci-historical-inbound.md),
+[review receipt](validation/2026-12-02-ci-review-preparation.md).
+The next supporting CI correction is the original admission/cancellation
+connection custody in [subplan 28](plans/subplan_step28_of_bob1.md).
+Complete profile/phase/verdict, broader publication and all Bob/full-hosted gates
+remain open; these ledger edits alone claim no installed uptake.
+
 ## 2026-12-02 — public-delivery original exclusion accepted
 
 Engine's actual ordinary query now supports the same owning original transaction.
@@ -11,7 +26,8 @@ Explicit `/3` observations retain pending/private exclusion with disabled token
 truncation, preserving historical `/1` and `/2` scopes. Actual-feature strict lint,
 Modal compilation/collection and four codec/native PG/qualification/restoration
 cases pass; see [the exact receipt](validation/2026-12-02-catalogue-public-originals.md).
-The separately prepared comparison-base `/4` successor is not accepted here.
+The comparison-base `/4` successor is accepted separately by the entry above;
+this earlier `/3` receipt retains its original narrower scope.
 Complete profile/phase/verdict, behavior/human Q2, authored approval, dependency
 migration and all Bob plans remain open. Later embedded-ledger edits establish
 no installed uptake.

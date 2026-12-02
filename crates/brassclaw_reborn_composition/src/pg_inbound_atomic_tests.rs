@@ -233,16 +233,65 @@ async fn native_inbound_sequence_exhaustion_preserves_snapshot_and_unclaimed_eve
 }
 
 async fn restore_pre_receipt_schema(pool: &PgPool) {
-    pool.get()
+    // Both callers own an otherwise idle, dedicated temporary PG rig. Preserve
+    // actual adapter-produced rows, not a synthetic historical snapshot. A hole
+    // at V176 beneath today's history is correctly rejected by refinery and
+    // cannot exercise the historical backfill.
+    let mut client = pool.get().await.unwrap();
+    let columns_sql = "SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute
+        WHERE attrelid='public.brassclaw_session_threads'::regclass AND attnum>0 AND NOT attisdropped";
+    let columns: Vec<String> = client.query_one(columns_sql, &[]).await.unwrap().get(0);
+    let rows_sql = "SELECT to_jsonb(t) FROM brassclaw_session_threads t ORDER BY id";
+    let rows: Vec<Value> = client
+        .query(rows_sql, &[])
         .await
         .unwrap()
-        .batch_execute(
-            "DROP INDEX brassclaw_thread_inbound_receipts_idx; \
-         DROP TABLE brassclaw_inbound_message_receipts; \
-         DELETE FROM refinery_schema_history WHERE version=176",
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    client
+        .batch_execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+        .await
+        .unwrap();
+    brassclaw_pg::migrations::migrations::runner()
+        .set_target(refinery::Target::Version(175))
+        .run_async(&mut **client)
+        .await
+        .unwrap();
+    let restored_columns: Vec<String> = client.query_one(columns_sql, &[]).await.unwrap().get(0);
+    assert_eq!(
+        restored_columns, columns,
+        "the actual historical thread row schema must agree"
+    );
+    let history: i32 = client
+        .query_one("SELECT max(version) FROM refinery_schema_history", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        history, 175,
+        "the fixture is genuinely before the inbound migration"
+    );
+    let inserted = client
+        .execute(
+            "INSERT INTO brassclaw_session_threads
+        SELECT * FROM jsonb_populate_recordset(NULL::brassclaw_session_threads,$1)",
+            &[&serde_json::json!(rows)],
         )
         .await
         .unwrap();
+    assert_eq!(inserted, u64::try_from(rows.len()).unwrap());
+    let restored: Vec<Value> = client
+        .query(rows_sql, &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        restored, rows,
+        "all original identities, versions and metadata remain exact"
+    );
 }
 #[tokio::test]
 async fn native_inbound_upgrade_keeps_existing_receipt_and_rejects_corrupt_legacy_graph() {
@@ -272,10 +321,12 @@ async fn native_inbound_upgrade_keeps_existing_receipt_and_rejects_corrupt_legac
     client.execute("UPDATE brassclaw_session_threads SET metadata=jsonb_set(metadata,'{inbound_idempotency,0,thread_id}',to_jsonb('wrong-legacy-thread'::text)) WHERE tenant_id=$1 AND id=$2",
         &[&input.scope.tenant_id.as_str(),&input.thread_id.as_str()]).await.unwrap();
     let corrupt = thread_bytes(&rig.pool, &input).await;
+    let failure = brassclaw_pg::migrations::run_migrations(&rig.pool)
+        .await
+        .unwrap_err();
     assert!(
-        brassclaw_pg::migrations::run_migrations(&rig.pool)
-            .await
-            .is_err()
+        failure.to_string().contains("SQLSTATE 23514"),
+        "real identity guard required: {failure}"
     );
     assert_eq!(thread_bytes(&rig.pool, &input).await, corrupt);
     assert!(
@@ -354,10 +405,12 @@ async fn native_inbound_upgrade_rejects_ambiguous_legacy_event_without_a_winner(
     )
     .await;
     restore_pre_receipt_schema(&rig.pool).await;
+    let failure = brassclaw_pg::migrations::run_migrations(&rig.pool)
+        .await
+        .unwrap_err();
     assert!(
-        brassclaw_pg::migrations::run_migrations(&rig.pool)
-            .await
-            .is_err()
+        failure.to_string().contains("SQLSTATE 23505"),
+        "real ambiguity guard required: {failure}"
     );
     assert_eq!(thread_bytes(&rig.pool, &input).await, before);
     assert!(
