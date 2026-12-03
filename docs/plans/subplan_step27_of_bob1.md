@@ -102,6 +102,34 @@ instances: restart snapshot-policy refusal and 9000-template activation HTTP503.
 Next correct the obsolete chat-scope wait for a genuine private Prefix original,
 then diagnose the two actual catalogue failures without raising limits.
 
+That private-Prefix fixture correction is now implemented and scoped accepted:
+register the existing private completion waiter before submission, require the
+actual failed completion and settled Work bound to the exact definition checksum,
+inspect the real private job without invented chat fields, and require one
+answered native JSON authorization refusal. Existing failed admission/no-success
+receipt, invalidation, unrelated approved chat and revisioned policy restoration
+assertions stay in place. No production API or failure handling is changed.
+R391 exposed that the opaque PrivateOriginalRef intentionally has no Debug:
+replace assert_eq with the same exact equality and a fixed diagnostic, without
+adding private-data formatting. R392 was stopped during source preparation;
+R394 confirms the original App stopped with zero tasks/containers and no worker
+completion (compiler outcome unknown). Preserve those failed/unknown receipts.
+R395 strict and R396 build pass. R393 traverses the corrected private-Prefix
+assertions, then fails later in the existing postcommit discovery fault fixture:
+its SQL observer waits for the invocation walk although current qualification
+first blocks resolving the exact completed command/selection. Observe that
+actual first SQL read, retaining the real lock, postcommit row verification,
+connection fault, readable pending state and original reconciliation. No timeout
+or production qualification rule is changed. Preserve R393 (failed, clean own
+PostgreSQL); full native acceptance was pending at that checkpoint.
+
+R398 strict, R399 exact Modal build/verified collection and R400 complete actual
+native activation/publication case now pass, with clean own PostgreSQL. This
+closes the private-Prefix/SQL-observer fixture correction only; see
+[the receipt](../validation/2026-12-03-ci-catalogue-publication-fixtures.md).
+The preceding failures remain historical. Continue the R389 restart-policy
+failure, then the 9000-template activation cause; neither full CI nor B1 is closed.
+
 Source original preparation/sealing and exact retry now have scoped acceptance:
 [R335/R336/R340, six R338 native cases and simultaneous R344/R345 large cases](../validation/2026-12-03-source-original-preparation-seal.md).
 This completes the connected subplans 31/33/35/36/38/42/43 slice. Independent
