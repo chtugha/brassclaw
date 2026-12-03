@@ -4,6 +4,16 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-03 — explicit original-readback fixtures accepted
+
+Both private Structure/Pure callers now prepare actual native originals before
+their read-only audit and settings reduction. Complete unchanged-audit, pool-one
+restoration and no-extra-execution checks pass with the collected Modal build;
+strict lint passes. See [the scoped receipt](validation/2026-12-03-ci-structure-original-fixture.md).
+Ordinary installation still transfers shipped validation. The large queue
+authoring timeout and remaining CI/Bob gates stay open; no installed uptake is
+claimed by ledger edits.
+
 ## 2026-12-03 — installation-observer fault scope accepted
 
 The intended original is selected by profile, canonical subject and operation

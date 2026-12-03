@@ -33,6 +33,13 @@ scope is accepted through [subplan 29](subplan_step29_of_bob1.md) and its
 Continue the remaining recorded clusters, including explicit original-readback
 fixtures; neither supporting acceptance closes the full CI gate.
 
+The two private Structure/Pure original-readback fixtures are now accepted too:
+explicit native preparation precedes their unchanged audit and settings reduction.
+Both actual callers, Modal compilation/collection and strict lint pass; see
+[the exact receipt](../validation/2026-12-03-ci-structure-original-fixture.md).
+The independent expanded queue submission still reaches its authoring deadline
+before COMMIT; its correction remains open, without raised deadlines or quotas.
+
 The independent factory memory regression is also accepted through the full
 initialized runtime and acknowledged shutdown across three starts; see
 [the native receipt](../validation/2026-12-03-ci-memory-runtime.md). The unattached

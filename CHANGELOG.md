@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Native original-readback fixtures — 2026-12-03**: Prepare genuine development
+  originals before auditing settings-reduced restoration. Preserve complete
+  unchanged-audit and no-replay checks without adding installed qualification.
+  Both private Structure/Pure callers, Modal build and strict lint pass.
+
 - **Installation fault-test originals — 2026-12-03**: Scope injections to the
   exact intended subject/operation while retaining legitimate later checking
   workflows. Require acknowledged cancellation cleanup and bound immutable
