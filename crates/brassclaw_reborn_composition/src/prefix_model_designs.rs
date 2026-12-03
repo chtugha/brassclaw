@@ -90,9 +90,15 @@ impl PgPrefixModelDesigns {
             let original = &originals[&key].definition;
             let value = strict_json(&specification.specification_bytes, PROPOSAL_LIMITS)
                 .map_err(|_| Error::Unavailable)?;
-            let context = (specification.model == original.default_model)
-                .then_some(original.context_window_tokens)
-                .flatten();
+            let context = if value["format"] == "brassclaw-prefix-model-specification/1" {
+                // /1 recorded the default-model field only. Preserve that
+                // historical meaning even if a newer reader supports a map.
+                (specification.model == original.default_model)
+                    .then_some(original.context_window_tokens)
+                    .flatten()
+            } else {
+                original.configured_context_window(&specification.model)
+            };
             if value["provider_namespace"] != self.namespace
                 || value["protocol"] != json!(&original.protocol)
                 || value["context_evidence"] != "provider-configuration-only"
@@ -106,7 +112,7 @@ impl PgPrefixModelDesigns {
             ) {
                 // Earlier immutable snapshots did not record these facts.
                 // Preserve Unknown; never backfill from a later revision.
-                (None, None) => {}
+                (None, None) if value["format"] == "brassclaw-prefix-model-specification/1" => {}
                 (Some(limits), Some(owner))
                     if owner == "provider-definition-revision"
                         && *limits
@@ -211,12 +217,13 @@ impl PgPrefixModelDesigns {
             return Err(Error::Conflict);
         }
         let revision = i64::try_from(retained.revision).map_err(|_| bad())?;
-        let context = if model == retained.definition.default_model {
-            retained.definition.context_window_tokens
+        let format = if retained.definition.model_context_windows.is_empty() {
+            "brassclaw-prefix-model-specification/1"
         } else {
-            None
+            "brassclaw-prefix-model-specification/2"
         };
-        let bytes=json!({"format":"brassclaw-prefix-model-specification/1","provider_namespace":self.namespace,"provider_id":retained.definition.id,"provider_revision":revision,"model":model,"protocol":retained.definition.protocol,
+        let context = retained.definition.configured_context_window(model);
+        let bytes=json!({"format":format,"provider_namespace":self.namespace,"provider_id":retained.definition.id,"provider_revision":revision,"model":model,"protocol":retained.definition.protocol,
             "configured_context_window":context,"context_evidence":"provider-configuration-only",
             "model_token_limits":retained.definition.model_token_limits.0.get(model),
             "model_token_limits_owner":"provider-definition-revision",
@@ -492,8 +499,10 @@ fn specification(row: &tokio_postgres::Row) -> Result<PrefixModelSpecification, 
         return Err(Error::Unavailable);
     }
     let value: Value = serde_json::from_str(&bytes).map_err(|_| Error::Unavailable)?;
-    if value["format"] != "brassclaw-prefix-model-specification/1"
-        || value["qualification"] != "configured-model-contract-only"
+    if !matches!(
+        value["format"].as_str(),
+        Some("brassclaw-prefix-model-specification/1" | "brassclaw-prefix-model-specification/2")
+    ) || value["qualification"] != "configured-model-contract-only"
         || value["provider_id"] != row.get::<_, String>(1)
         || value["provider_revision"] != row.get::<_, i64>(2)
         || value["model"] != row.get::<_, String>(3)

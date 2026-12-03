@@ -51,6 +51,15 @@ initialized runtime and acknowledged shutdown across three starts; see
 [the native receipt](../validation/2026-12-03-ci-memory-runtime.md). The unattached
 source-slot refusal is preserved; no production provider fallback is introduced.
 
+The provider/bootstrap/embedding prerequisite cluster is accepted under
+[subplan32](subplan_step32_of_bob1.md) and its connected
+[exact-model context subplan46](subplan_step46_of_bob1.md): five-package strict,
+twelve JS, seven actual LLM unit/legacy and ten real PG/native caller cases pass.
+[The receipt](../validation/2026-12-03-exact-model-context.md) preserves the R361
+failures and exact old/new specification meanings. Continue the Pure policy /
+shipped readiness fixture correction next, then MCP corruption and the remaining
+catalogue/publication/transcript clusters; the full gate remains open.
+
 ## Ordered corrections
 
 Source original preparation/sealing and exact retry now have scoped acceptance:

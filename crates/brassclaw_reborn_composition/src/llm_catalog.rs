@@ -479,12 +479,38 @@ fn validate_catalog_provider(
     )?;
     provider
         .model_token_limits
-        .validate(&provider.default_model, provider.context_window_tokens)
+        .validate(
+            &provider.default_model,
+            provider.configured_context_window(&provider.default_model),
+        )
         .map_err(|_| RebornLlmCatalogError::CatalogFieldInvalid {
             provider: safe_catalog_display_value("providers.<id>", &provider.id),
             catalog_index,
             field: "model_token_limits",
         })?;
+    provider.model_context_windows.validate().map_err(|_| {
+        RebornLlmCatalogError::CatalogFieldInvalid {
+            provider: safe_catalog_display_value("providers.<id>", &provider.id),
+            catalog_index,
+            field: "model_context_windows",
+        }
+    })?;
+    for (model, limits) in &provider.model_token_limits.0 {
+        if provider
+            .configured_context_window(model)
+            .is_some_and(|context| {
+                limits
+                    .total_input_tokens()
+                    .is_none_or(|total| total > u64::from(context))
+            })
+        {
+            return Err(RebornLlmCatalogError::CatalogFieldInvalid {
+                provider: safe_catalog_display_value("providers.<id>", &provider.id),
+                catalog_index,
+                field: "model_token_limits",
+            });
+        }
+    }
     provider
         .embedding_models
         .validate_for_protocol(provider.protocol)
@@ -659,6 +685,7 @@ mod tests {
         ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: id.to_string(),
@@ -686,6 +713,7 @@ mod tests {
         ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: id.to_string(),
@@ -713,6 +741,7 @@ mod tests {
         ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: id.to_string(),
@@ -747,6 +776,7 @@ mod tests {
         ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: id.to_string(),
@@ -774,6 +804,7 @@ mod tests {
         ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: id.to_string(),

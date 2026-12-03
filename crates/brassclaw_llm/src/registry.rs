@@ -343,6 +343,9 @@ pub struct ProviderDefinition {
     /// Single mutable owner for model prefix/non-prefix input ceilings.
     #[serde(default)]
     pub model_token_limits: crate::ModelTokenLimitOverrides,
+    /// Explicit exact-model configured context; absent entries retain default-only legacy semantics.
+    #[serde(default, skip_serializing_if = "crate::ModelContextWindows::is_empty")]
+    pub model_context_windows: crate::ModelContextWindows,
     /// Unique identifier used in `LLM_BACKEND` (e.g., "groq", "tinfoil").
     pub id: String,
     /// Alternative names accepted in `LLM_BACKEND` (e.g., ["nvidia_nim", "nim"]).
@@ -392,12 +395,9 @@ pub struct ProviderDefinition {
     pub token_budget: Option<ProviderTokenBudget>,
     /// Context window size in tokens for the default model of this provider.
     ///
-    /// Used by `TurnContextBudget` to derive per-slice advisory limits.
-    /// For the model-role system (planned): per-model overrides will be stored
-    /// in a `model_overrides` map added in a later phase — this field covers
-    /// the "use provider default model" case.
-    ///
-    /// `None` → caller falls back to `DEFAULT_FALLBACK_CONTEXT_WINDOW` (16 000).
+    /// Legacy default-model context. An explicit `model_context_windows` entry
+    /// takes precedence for that exact model. Never borrow this value for a
+    /// different model or infer context from the input ceilings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window_tokens: Option<u32>,
     /// Provider-supplied cache_retention hint for this provider.
@@ -417,6 +417,15 @@ pub struct ProviderDefinition {
     pub model_discovery: crate::model_discovery::ModelDiscoveryPolicy,
     #[serde(default)]
     pub request_policy: crate::ProviderRequestPolicy,
+}
+
+impl ProviderDefinition {
+    /// Resolve only this model's explicit configured window, or the historical
+    /// default-model field when no exact override exists. Never infer capacity.
+    pub fn configured_context_window(&self, model: &str) -> Option<u32> {
+        self.model_context_windows
+            .resolve(model, &self.default_model, self.context_window_tokens)
+    }
 }
 
 /// Registry of known LLM providers.
@@ -620,6 +629,7 @@ mod tests {
         all.push(ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: "tinfoil".to_string(),
@@ -876,6 +886,7 @@ mod tests {
         let mut providers: Vec<ProviderDefinition> = vec![ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: "custom".to_string(),
@@ -908,6 +919,7 @@ mod tests {
         providers.push(ProviderDefinition {
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             id: "custom".to_string(),
@@ -958,6 +970,7 @@ mod tests {
             ProviderDefinition {
                 embedding_models: Default::default(),
                 model_token_limits: Default::default(),
+                model_context_windows: Default::default(),
                 model_discovery: Default::default(),
                 request_policy: Default::default(),
                 id: "provider_a".to_string(),
@@ -989,6 +1002,7 @@ mod tests {
             ProviderDefinition {
                 embedding_models: Default::default(),
                 model_token_limits: Default::default(),
+                model_context_windows: Default::default(),
                 model_discovery: Default::default(),
                 request_policy: Default::default(),
                 id: "provider_a".to_string(),
@@ -1032,6 +1046,7 @@ mod tests {
             ProviderDefinition {
                 embedding_models: Default::default(),
                 model_token_limits: Default::default(),
+                model_context_windows: Default::default(),
                 model_discovery: Default::default(),
                 request_policy: Default::default(),
                 id: "aaa".to_string(),
@@ -1059,6 +1074,7 @@ mod tests {
             ProviderDefinition {
                 embedding_models: Default::default(),
                 model_token_limits: Default::default(),
+                model_context_windows: Default::default(),
                 model_discovery: Default::default(),
                 request_policy: Default::default(),
                 id: "bbb".to_string(),
@@ -1086,6 +1102,7 @@ mod tests {
             ProviderDefinition {
                 embedding_models: Default::default(),
                 model_token_limits: Default::default(),
+                model_context_windows: Default::default(),
                 model_discovery: Default::default(),
                 request_policy: Default::default(),
                 id: "ccc".to_string(),
@@ -1114,6 +1131,7 @@ mod tests {
             ProviderDefinition {
                 embedding_models: Default::default(),
                 model_token_limits: Default::default(),
+                model_context_windows: Default::default(),
                 model_discovery: Default::default(),
                 request_policy: Default::default(),
                 id: "bbb".to_string(),
@@ -1513,6 +1531,15 @@ mod tests {
         let def: ProviderDefinition =
             serde_json::from_str(json).expect("full ProviderDefinition must deserialize");
         let serialized = serde_json::to_string(&def).expect("must serialize");
+        assert!(def.model_context_windows.is_empty());
+        assert!(
+            !serde_json::from_str::<serde_json::Value>(&serialized)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("model_context_windows"),
+            "legacy definition serialization must not acquire an empty map"
+        );
         let def2: ProviderDefinition =
             serde_json::from_str(&serialized).expect("round-trip deserialization");
         assert_eq!(def.id, def2.id);

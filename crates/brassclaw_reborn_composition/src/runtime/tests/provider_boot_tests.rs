@@ -1316,7 +1316,9 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         let definition = serde_json::from_value(serde_json::json!({"id":id,"aliases":[],"protocol":"open_ai_completions",
             "default_base_url":format!("http://{address}/{path}/v1"),"base_url_env":null,"base_url_required":true,"api_key_env":null,"api_key_required":false,
             "model_env":"UNUSED_NATIVE_LIVE_MODEL", "default_model":default_model,"description":"Native live selection fixture", "extra_headers_env":null,
-            "unsupported_params":[],"setup":null,"token_budget":null,"context_window_tokens":131072,"cache_retention":null})).unwrap();
+            "unsupported_params":[],"setup":null,"token_budget":null,"context_window_tokens":131072,"cache_retention":null,
+            "model_context_windows":{"selected-live-model":131072,"external-writer-model":131072},
+            "model_token_limits":{default_model:{"max_prefix_tokens":65536,"max_prompt_tokens":65536},"selected-live-model":{"max_prefix_tokens":65536,"max_prompt_tokens":65536},"external-writer-model":{"max_prefix_tokens":65536,"max_prompt_tokens":65536}}})).unwrap();
         repo.upsert(definition).await.unwrap();
     }
     crate::db_config::save_config_changes(
@@ -1492,6 +1494,22 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         "retained-native-setup-key"
     );
     drop(observer);
+    let mut qualifications = vec![
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "nearai",
+            "boot-model",
+        )
+        .await,
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "openai_codex",
+            "selected-live-model",
+        )
+        .await,
+    ];
     let conversation = runtime.new_conversation().await.unwrap();
     let first_runtime = runtime.clone();
     let first_conversation = conversation.clone();
@@ -1657,6 +1675,17 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         )
         .await
         .unwrap();
+    // Restoration creates a genuine new provider revision. Its old Prefix
+    // qualification is retained for old tasks, not reused for new captures.
+    qualifications.push(
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "openai_codex",
+            "selected-live-model",
+        )
+        .await,
+    );
     let third = runtime
         .send_user_message(
             &conversation,
@@ -1672,6 +1701,15 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
     )
     .await
     .unwrap();
+    qualifications.push(
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "openai_codex",
+            "external-writer-model",
+        )
+        .await,
+    );
     let fourth = runtime
         .send_user_message(
             &conversation,
@@ -1690,6 +1728,7 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         .shutdown()
         .await
         .unwrap();
+    drop(qualifications);
     shutdown.cancel();
     server.await.unwrap();
     assert_eq!(first.status, TurnStatus::Completed);

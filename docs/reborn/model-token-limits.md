@@ -13,6 +13,32 @@ existing PostgreSQL `brassclaw_llm_providers.definition` record. Inference and
 Prefix settings use the same editor/query and GET/POST
 `/api/webchat/v2/llm/providers`, with the provider's `expected_revision`.
 
+Configured physical context is separate: the same retained provider definition
+owns `model_context_windows[model]`, a map of exact model names to positive u32
+token windows. An explicit entry takes precedence over legacy
+`context_window_tokens`, which applies only to `default_model`. An absent entry
+for any other model remains unknown. These are configuration facts, never
+measured capacity or a model-quality qualification. Input ceilings must fit the
+configured window when known; complete measured input plus reserved output must
+also fit before dispatch. Neither sum of input ceilings nor a different model's
+window supplies missing context.
+
+The shared editor commits both maps with provider revision CAS. Omission
+preserves a map, an empty object removes explicit entries, and explicit null,
+duplicate model names or invalid values are rejected. Clearing a default-model
+override exposes its original legacy default metadata; clearing a non-default
+entry makes its context unknown. Ordinary tasks retain their selected original
+provider and Prefix contracts while current dispatch constraints still apply.
+
+Prefix model specification `/1` keeps its default-only historical meaning. A
+provider revision with explicit model context entries produces `/2` using the
+exact resolver above. Readers authenticate either against its own immutable
+provider revision. Old bytes are never rewritten, and a later setting cannot
+fill missing capacity or input ceilings in an original during new qualification.
+Both formats use the existing hashed specification store; its actual schema has
+no format-specific constraint requiring a migration. This connected change's
+native acceptance is tracked in [B1 subplan 46](../plans/subplan_step46_of_bob1.md).
+
 ## Original native output setting — implemented prerequisite, 2026-10-30
 
 The typed native prompt may supply optional positive u32 `max_output_tokens`.

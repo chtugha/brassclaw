@@ -150,7 +150,9 @@ pub(crate) async fn submit(
     agent: &str,
     request: SubmitComponentReviewRequest,
 ) -> Result<ComponentReviewSubmissionReceipt, RecipeStoreError> {
-    submit_inner(
+    // Keep the full submission state behind one allocation at its entry point,
+    // rather than nesting its layout into every product/trait caller's future.
+    Box::pin(submit_inner(
         pool,
         SubmissionIdentity {
             actor,
@@ -162,7 +164,7 @@ pub(crate) async fn submit(
         None,
         #[cfg(feature = "skills-db")]
         None,
-    )
+    ))
     .await
 }
 #[cfg(all(feature = "skills-db", test))]
@@ -192,7 +194,7 @@ pub(crate) async fn submit_with_catalogue_prepared(
             .snapshot()
             .map_err(storage_io)?,
     )?;
-    submit_inner(
+    Box::pin(submit_inner(
         pool,
         SubmissionIdentity {
             actor,
@@ -203,7 +205,7 @@ pub(crate) async fn submit_with_catalogue_prepared(
         io,
         preparation,
         Some(catalogue),
-    )
+    ))
     .await
 }
 struct SubmissionIdentity<'a> {

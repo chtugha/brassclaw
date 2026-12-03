@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Exact-model configured context — 2026-12-03**: Keep model context windows
+  in the existing immutable provider revisions, separate from input ceilings
+  and output reservations. The shared Inference/Prefix editor, captured model
+  originals and live dispatch guard use the same exact-model configuration.
+  Legacy default-only Prefix originals retain their meaning; new model-scoped
+  originals use a versioned contract and never borrow another model's context.
+
+- **Provider test prerequisites and model-free setup originals — 2026-12-03**:
+  Controlled native provider tests use the exact reviewed Prefix binding for
+  each provider revision/model, including checked replacement after restoration.
+  Model-free setup reads its original qualification, mutation and setup through
+  one bounded RepeatableRead snapshot with uncertain-connection custody;
+  captured-input encoding occurs after releasing the acknowledged transaction.
+  Review submission entries isolate their complete Future state from facade
+  callers without raising compiler recursion limits.
+
 - **Native test PostgreSQL startup custody — 2026-12-03**: Retry only the
   definite pre-start occupied-port refusal using a fresh ephemeral port.
   Preserve the isolated directory across unacknowledged startup/cancellation,
@@ -24,9 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and complete it through the existing reconciler without replacement work.
   Reuse transaction-bound checked subjects; retain full conflict, qualification,
   cancellation and uncertain-COMMIT checks while removing redundant large reads.
-  Strict lint, six native custody cases and two simultaneous large HTTP/original
-  cases pass for that snapshot. Later concurrent Source-seal and runtime-start
-  deadline findings remain open and retain their failed receipts.
+  Strict lint, five current native coordination/recovery cases and two
+  simultaneous large HTTP/original cases pass after the Source-seal correction.
+  The distinct runtime-start deadline finding remains open; earlier failed
+  receipts retain their original scope.
   Same-original capture construction now coordinates in the existing catalogue
   before taking a PG connection; durable SQL lock/CAS checks remain unchanged.
 

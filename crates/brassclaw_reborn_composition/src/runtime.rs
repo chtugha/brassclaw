@@ -2148,6 +2148,9 @@ pub async fn build_reborn_runtime(
                 })?;
                 match boot.selection {
                     Some(selected) => {
+                        let context = selected
+                            .definition
+                            .configured_context_window(&selected.config.active_model_name());
                         let mut llm = ResolvedRebornLlm::from_llm_config(selected.config)
                             .with_publication(selected.revision)
                             .with_dispatch_guard(selected.guard);
@@ -2156,7 +2159,7 @@ pub async fn build_reborn_runtime(
                         }
                         (
                             Some(llm),
-                            selected.definition.context_window_tokens,
+                            context,
                             selected.definition.cache_retention,
                             boot.failure,
                         )

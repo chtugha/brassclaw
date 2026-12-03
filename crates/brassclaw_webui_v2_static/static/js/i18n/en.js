@@ -2068,6 +2068,8 @@ registerPack("en", {
   "prefix.modelConfigStatus.observed-declarations": "Configuration declarations inspected",
   "prefix.modelConfigStatus.unsupported-or-invalid-config": "Configuration is invalid or unsupported for this inspection",
   "prefix.modelConfigStatus.inspection-capacity-exceeded": "Configuration exceeds the metadata inspection capacity; original remains retained",
+  "llm.modelContextWindow": "Configured context window (tokens)",
+  "llm.modelContextWindowHelp": "Exact model configuration, separate from input ceilings and output reservation; this is not measured model capacity. An explicit value overrides default-model metadata. Empty removes the override; other models stay unknown.",
   "llm.modelTokenLimits": "Model input ceilings",
   "llm.modelTokenLimitsHelp": "Shared with Inference and Prefix settings. One provider revision stores these per-model values. Prompt includes history, tools and input framing; output tokens and the physical context window are separate. Zero prefix tokens disables prefix capacity.",
   "llm.maxPrefixTokens": "Maximum prefix tokens",

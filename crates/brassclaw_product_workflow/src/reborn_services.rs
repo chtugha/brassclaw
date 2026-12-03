@@ -7459,15 +7459,14 @@ fn prefix_model_targets(snapshot: &LlmConfigSnapshot) -> Vec<PrefixModelTarget> 
             provider_revision: provider.revision,
             model: model.clone(),
             consumer: consumer.into(),
-            configured_context_window: (model == &provider.default_model)
-                .then_some(provider.context_window_tokens)
-                .flatten(),
+            configured_context_window: provider.configured_context_window(model),
         })
     })
     .collect();
     for provider in &snapshot.providers {
-        for model in
-            std::iter::once(&provider.default_model).chain(provider.model_token_limits.0.keys())
+        for model in std::iter::once(&provider.default_model)
+            .chain(provider.model_token_limits.0.keys())
+            .chain(provider.model_context_windows.0.keys())
         {
             if model.trim().is_empty()
                 || targets
@@ -7481,9 +7480,7 @@ fn prefix_model_targets(snapshot: &LlmConfigSnapshot) -> Vec<PrefixModelTarget> 
                 provider_revision: provider.revision,
                 model: model.clone(),
                 consumer: "configured".into(),
-                configured_context_window: (model == &provider.default_model)
-                    .then_some(provider.context_window_tokens)
-                    .flatten(),
+                configured_context_window: provider.configured_context_window(model),
             });
         }
     }

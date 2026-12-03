@@ -465,6 +465,9 @@ pub struct LlmProviderView {
     pub embedding_models: brassclaw_llm::EmbeddingModelContracts,
     #[serde(default)]
     pub model_token_limits: brassclaw_llm::ModelTokenLimitOverrides,
+    /// Explicit exact-model configured context, separate from input ceilings.
+    #[serde(default)]
+    pub model_context_windows: brassclaw_llm::ModelContextWindows,
     /// Exact definition revision for compare-and-replace edits.
     pub revision: u64,
     pub response_cache: brassclaw_llm::ResponseCachePolicy,
@@ -512,6 +515,13 @@ pub struct LlmProviderView {
     pub is_embedding: bool,
 }
 
+impl LlmProviderView {
+    pub fn configured_context_window(&self, model: &str) -> Option<u32> {
+        self.model_context_windows
+            .resolve(model, &self.default_model, self.context_window_tokens)
+    }
+}
+
 /// The active provider + model selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmActiveSelection {
@@ -536,6 +546,9 @@ pub struct UpsertLlmProviderRequest {
     /// Omitted preserves all model ceilings; an empty map explicitly clears them.
     #[serde(default, deserialize_with = "deserialize_model_token_limits_update")]
     pub model_token_limits: Option<brassclaw_llm::ModelTokenLimitOverrides>,
+    /// Omitted preserves entries; an empty map removes explicit overrides.
+    #[serde(default, deserialize_with = "deserialize_model_context_windows_update")]
+    pub model_context_windows: Option<brassclaw_llm::ModelContextWindows>,
     /// Required for replacing/reactivating a retained identity; omit only for a new ID.
     #[serde(default)]
     pub expected_revision: Option<u64>,
@@ -576,6 +589,12 @@ fn deserialize_request_policy_update<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Option<brassclaw_llm::ProviderRequestPolicy>, D::Error> {
     brassclaw_llm::ProviderRequestPolicy::deserialize(deserializer).map(Some)
 }
+fn deserialize_model_context_windows_update<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<brassclaw_llm::ModelContextWindows>, D::Error> {
+    brassclaw_llm::ModelContextWindows::deserialize(deserializer).map(Some)
+}
+
 fn deserialize_model_token_limits_update<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<brassclaw_llm::ModelTokenLimitOverrides>, D::Error> {

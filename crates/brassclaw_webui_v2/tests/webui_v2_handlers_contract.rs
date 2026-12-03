@@ -1451,6 +1451,7 @@ fn llm_snapshot(provider_id: &str) -> LlmConfigSnapshot {
             native_auth: None,
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             revision: 1,
