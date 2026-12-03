@@ -1038,6 +1038,146 @@ class CollectionBoundaryTests(unittest.TestCase):
 
 
 
+class StoppedReconciliationTests(unittest.TestCase):
+    """Controller custody only; synthetic provider replies never qualify Cargo."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve() / "modal-build"
+        self.job = "736e8ba8-ad53-4d53-9011-c1c9b67083fe"
+        self.directory = self.root / "jobs" / self.job
+        self.directory.mkdir(parents=True)
+        self.original = {"job_id": self.job, "image_id": "im-original", "volume": "original-volume",
+                         "environment": "brassclaw", "command": ["cargo", "build", "--locked"],
+                         "manifest_sha256": hashlib.sha256(b"{}").hexdigest()}
+        self.state = {"job_id": self.job, "environment": "brassclaw", "app_id": "ap-original",
+                      "function_call_id": "fc-original", "state": "unresolved"}
+        self.app = {"app_id": "ap-original", "state": "stopped", "tasks": "0", "stopped_at": "2026-12-03 16:27:55+01:00"}
+        self.files = {"request.json": encoded(self.original)}
+        for name, value in (("state.json", self.state), ("request.json", self.original), ("source.json", {})):
+            (self.directory / name).write_bytes(encoded(value))
+
+    def invoke(self, apps=None, containers=None, provider_error=None):
+        def execute(command, **kwargs):
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(kwargs["timeout"], modal_build.REMOTE_INSPECTION_TIMEOUT_SECS)
+            if provider_error is not None:
+                raise provider_error
+            if command[3:5] == ["app", "list"]:
+                self.assertEqual(command[5:], ["--env", "brassclaw", "--json", "--limit", "0"])
+                return SimpleNamespace(stdout=json.dumps([self.app] if apps is None else apps))
+            self.assertEqual(command[3:], ["container", "list", "--app-id", "ap-original", "--env", "brassclaw", "--json"])
+            return SimpleNamespace(stdout=json.dumps([] if containers is None else containers))
+        def read_file(path):
+            self.assertTrue(path.startswith(f"/cache/jobs/{self.job}/"))
+            name = path.rsplit("/", 1)[-1]
+            if name not in self.files:
+                raise FileNotFoundError(path)
+            if isinstance(self.files[name], Exception):
+                raise self.files[name]
+            return [self.files[name]]
+        def from_name(name, **kwargs):
+            self.assertEqual((name, kwargs), ("original-volume", {"environment_name": "brassclaw"}))
+            return SimpleNamespace(read_file=read_file)
+        sdk = SimpleNamespace(Volume=SimpleNamespace(from_name=from_name))
+        with patch.dict(sys.modules, {"modal": sdk}), patch.object(modal_build, "records_root", return_value=self.root), \
+                patch.object(modal_build, "modal_lock", return_value=nullcontext()) as lock, \
+                patch.object(modal_build.subprocess, "run", side_effect=execute), redirect_stdout(io.StringIO()):
+            modal_build.main(["reconcile-stopped", self.job])
+        lock.assert_called_once_with()
+
+    def assert_unresolved(self):
+        self.assertEqual(json.loads((self.directory / "state.json").read_bytes()), self.state)
+        self.assertFalse((self.directory / "provider-stopped.json").exists())
+
+    def test_confirmed_stop_settles_controller_without_inventing_compiler_result(self):
+        with patch.dict(os.environ, {"CARGO_TARGET_DIR": str(self.root.parent)}):
+            with self.assertRaisesRegex(RuntimeError, "Unsettled"):
+                sync.assert_remote_settled()
+        self.invoke()
+        result = json.loads((self.directory / "state.json").read_bytes())
+        self.assertEqual((result["state"], result["compilation_outcome"], result["terminal_disposition"]),
+                         ("failed", "unknown", "provider_stopped"))
+        self.assertNotIn("returncode", result)
+        self.assertNotIn("collection", result)
+        self.assertFalse((self.directory / "completed.json").exists())
+        self.assertEqual(json.loads((self.directory / "request.json").read_bytes()), self.original)
+        proof = json.loads((self.directory / "provider-stopped.json").read_bytes())
+        self.assertEqual((proof["provider"], proof["observation"]["containers"], proof["worker_completion"]), (self.app, [], "missing"))
+        with patch.dict(os.environ, {"CARGO_TARGET_DIR": str(self.root.parent)}):
+            sync.assert_remote_settled()
+        self.invoke()  # Read-only provider verification makes repetition safe.
+
+    def test_missing_ambiguous_live_or_nonzero_task_app_cannot_settle(self):
+        for apps in ([], [self.app, self.app], [{**self.app, "state": "deployed"}],
+                     [{**self.app, "tasks": "1"}], [{**self.app, "tasks": False}],
+                     [{**self.app, "stopped_at": None}], [{**self.app, "app_id": "ap-foreign"}]):
+            with self.subTest(apps=apps), self.assertRaises(ValueError):
+                self.invoke(apps=apps)
+            self.assert_unresolved()
+
+    def test_provider_and_volume_errors_never_settle(self):
+        for error in (TimeoutError("provider"), subprocess.CalledProcessError(1, ["modal"])):
+            with self.subTest(error=error), self.assertRaises(type(error)):
+                self.invoke(provider_error=error)
+            self.assert_unresolved()
+        for error in (OSError("volume transport"), SDKRemoteError("volume")):
+            self.files["completed.json"] = error
+            with self.subTest(error=error), self.assertRaises(type(error)):
+                self.invoke()
+            self.assert_unresolved()
+
+    def test_remaining_container_never_executes_or_settles(self):
+        with self.assertRaises(ValueError):
+            self.invoke(containers=[{"container_id": "ta-original", "app_id": "ap-original"}])
+        self.assert_unresolved()
+
+    def test_wrong_local_or_worker_identity_rejects_without_state_change(self):
+        for name, value in (("source.json", b'{"changed":true}'), ("request.json", encoded({**self.original, "job_id": "wrong"}))):
+            path = self.directory / name
+            prior = path.read_bytes()
+            path.write_bytes(value)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.invoke()
+            self.assert_unresolved()
+            path.write_bytes(prior)
+        self.files["request.json"] = encoded({**self.original, "image_id": "im-foreign"})
+        with self.assertRaises(ValueError):
+            self.invoke()
+        self.assert_unresolved()
+
+    def test_missing_or_malformed_worker_receipt_cannot_be_mistaken_for_missing_completion(self):
+        del self.files["request.json"]
+        with self.assertRaises(FileNotFoundError):
+            self.invoke()
+        self.assert_unresolved()
+        self.files["request.json"] = encoded(self.original)
+        self.files["completed.json"] = b"not JSON"
+        with self.assertRaises(ValueError):
+            self.invoke()
+        self.assert_unresolved()
+
+    def test_existing_completion_is_collected_by_the_original_verifier(self):
+        body = b"synthetic transport fixture, not a qualified executable"
+        result = {**self.original, "returncode": 0, "artifacts": {
+            "brassclaw-reborn": {"sha256": hashlib.sha256(body).hexdigest(), "size": len(body)}}}
+        self.files.update({"completed.json": encoded(result), "brassclaw-reborn": body,
+                           "image-provenance.json": b"{}", "cargo.log": b"fixture log"})
+        with patch.object(modal_build.shutil, "disk_usage", return_value=SimpleNamespace(total=100 * 1024**3, used=10 * 1024**3, free=90 * 1024**3)):
+            self.invoke()
+        state = json.loads((self.directory / "state.json").read_bytes())
+        self.assertEqual((state["state"], state["collection"], state["returncode"]), ("completed", "verified", 0))
+        self.assertEqual((self.directory / "brassclaw-reborn").read_bytes(), body)
+        self.assertFalse((self.directory / "provider-stopped.json").exists())
+
+    def test_missing_completion_cannot_downgrade_existing_success(self):
+        (self.directory / "completed.json").write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "contradicts"):
+            self.invoke()
+        self.assert_unresolved()
+
+
 class DownloadDiskBoundaryTests(unittest.TestCase):
     def test_low_space_rejects_before_download_or_publication(self):
         with tempfile.TemporaryDirectory() as temporary:

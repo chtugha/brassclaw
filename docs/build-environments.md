@@ -346,6 +346,19 @@ settled: a valid completion uses the same collector even if the function failed
 after persisting it. An absent receipt leaves the build unresolved; Volume
 transport failures leave collection unconfirmed. The terminal receipt records
 the SDK exception and can coexist with a reconciled successful worker result.
+For an original App deliberately stopped without a worker completion, the
+explicit `python scripts/modal_build.py reconcile-stopped <UUID>` action holds
+the existing Modal lock, verifies the original source-manifest hash and retained
+worker request, and requires the provider to report that exact App stopped with
+zero tasks and containers. Missing/conflicting identity, a running container or
+transport failure cannot release custody. A present completion uses the existing
+collector. Only a confirmed missing completion plus those termination checks
+settles the controller as `failed` / `terminal_disposition=provider_stopped` with
+`compilation_outcome=unknown`; it creates no compiler exit code, artifact or
+success. `provider-stopped.json` retains the observations. This action never
+starts/stops an App or retries Cargo; any corrected build is a separately
+authorized new request. An App with no retained worker request remains unresolved.
+Existing completion evidence cannot be downgraded by a missing remote file.
 Local state becomes
 `completed` / `collection=verified` only after all required transfers succeed.
 That state means verified byte collection; it does not certify native test

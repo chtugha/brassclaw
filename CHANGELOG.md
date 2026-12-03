@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Stopped Modal build reconciliation — 2026-12-03**: Add an explicit original-job
+  reconciliation action that verifies provider termination and retained request
+  identity before releasing build custody. Missing worker completion remains an
+  unknown compiler outcome; no result, artifact or retry is invented. Controller,
+  source-sync and worker tests pass, with genuine stopped-App verification.
+
 - **Provider and Secret CI fixtures — 2026-12-03**: Preserve exact failed reload
   targets, visible unresolved selections and genuine immutable-history trigger
   checks. Historical leases without a selected generation remain revocable and
