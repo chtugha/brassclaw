@@ -49,7 +49,7 @@ jobs:
           save-if: ${{ github.event_name == 'workflow_call' }}
 
       - name: Build brassclaw
-        run: cargo build -p brassclaw -p brassclaw_monty_host --bins --features brassclaw/libsql
+        run: cargo build --locked -p brassclaw -p brassclaw_monty_host --bins --features brassclaw/libsql
 
       - name: Upload binary
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -121,18 +121,20 @@ jobs:
       - name: Install E2E dependencies
         run: |
           cd tests/e2e
-          pip install -e .
+          python -m pip install .
           playwright install --with-deps chromium
 
       - name: Run Reborn gateway smoke
-        run: pytest tests/e2e/scenarios/test_reborn_gateway_smoke.py -v --timeout=120
+        run: pytest tests/e2e/scenarios/test_reborn_gateway_smoke.py --brassclaw-binary target/debug/brassclaw -v --timeout=120
 
       - name: Upload screenshots on failure
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: reborn-e2e-screenshots-gateway-smoke
-          path: tests/e2e/screenshots/
+          path: |
+            tests/e2e/screenshots/
+            tests/e2e/artifacts/
           if-no-files-found: ignore
 
   # Python E2E matrix for the kept (current Reborn) scenarios. The legacy
@@ -204,18 +206,20 @@ jobs:
       - name: Install E2E dependencies
         run: |
           cd tests/e2e
-          pip install -e .
+          python -m pip install .
           playwright install --with-deps chromium
 
       - name: Run Python E2E (${{ matrix.group }})
-        run: pytest ${{ matrix.files }} -v --timeout=120
+        run: pytest ${{ matrix.files }} --brassclaw-binary target/debug/brassclaw -v --timeout=120
 
       - name: Upload screenshots on failure
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: reborn-e2e-screenshots-${{ matrix.group }}
-          path: tests/e2e/screenshots/
+          path: |
+            tests/e2e/screenshots/
+            tests/e2e/artifacts/
           if-no-files-found: ignore
 
   reborn-e2e:

@@ -759,7 +759,10 @@ impl Context {
                 "qualified-own-function"
             }),
             scope: if workflow {
-                "installation-catalogue-checking-workflow-only"
+                self.profile
+                    .as_ref()
+                    .ok_or_else(|| invalid("checking workflow profile missing"))?
+                    .scope_name()
             } else if self.record_policy.is_some() {
                 "installation-shipped-pure-r1-only"
             } else {
@@ -1141,9 +1144,9 @@ async fn read_reservation(
     id: Uuid,
     subject: &str,
     components: &[Value],
-    shipped: bool,
+    framed: bool,
 ) -> Result<Option<(String, Option<shipped_policy::OriginalPolicy>)>, RebornBuildError> {
-    if !shipped {
+    if !framed {
         return Ok(io::read_record(&base.pool, base.storage.as_ref(), id)
             .await?
             .map(|bytes| (bytes, None)));
@@ -1361,7 +1364,7 @@ async fn qualify_specs_traced(
                 .instruction()
                 .retained_selection()
                 .map_err(invalid)?;
-            if profile.as_ref().is_some_and(|p| p.is_shipped()) {
+            if profile.as_ref().is_some_and(|p| p.uses_original_policy()) {
                 let s = selection.data_limits();
                 selection_parser_limits.insert(
                     suite.variant.clone(),
@@ -1378,6 +1381,7 @@ async fn qualify_specs_traced(
         }
         note("construct_fixture_claim");
         let shipped = profile.as_ref().is_some_and(|p| p.is_shipped());
+        let framed = profile.as_ref().is_some_and(|p| p.uses_original_policy());
         let workflow = profile.as_ref().is_some_and(|p| p.is_workflow());
         let claim = Claim {
             format: if workflow {
@@ -1430,7 +1434,7 @@ async fn qualify_specs_traced(
             // before parsing the full original or admitting execution below.
             Some(profile) => profile.claim_bytes(
                 &claim,
-                if profile.is_shipped() {
+                if profile.uses_original_policy() {
                     None
                 } else {
                     Some(REVISION_LIMITS)
@@ -1461,13 +1465,13 @@ async fn qualify_specs_traced(
             claim_id,
             &claim_checksum,
             &components,
-            shipped,
+            framed,
         )
         .await?
         {
             Some(original) => original,
             None => {
-                let policy = if shipped {
+                let policy = if framed {
                     Some(shipped_policy::OriginalPolicy::new(preparation.original())?)
                 } else {
                     None
@@ -1518,7 +1522,7 @@ async fn qualify_specs_traced(
                     claim_id,
                     &claim_checksum,
                     &components,
-                    shipped,
+                    framed,
                 )
                 .await?
                 .ok_or_else(|| invalid("checker reservation unresolved; no admission"))?

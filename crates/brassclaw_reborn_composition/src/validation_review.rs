@@ -171,6 +171,18 @@ impl ValidationQueueStore {
         scope: &ComponentScope,
         component_id: Uuid,
     ) -> Result<Q1Candidate, ValidationQueueError> {
+        Self::capture_candidate_with_document(tx, scope, component_id, None).await
+    }
+
+    // Authoring supplies the exact changed-root document so the existing SQL
+    // agreement owner can compare it against the locked projection without
+    // sending the complete captured row back to PostgreSQL a second time.
+    async fn capture_candidate_with_document(
+        tx: &tokio_postgres::Transaction<'_>,
+        scope: &ComponentScope,
+        component_id: Uuid,
+        document: Option<(i16, &Value)>,
+    ) -> Result<Q1Candidate, ValidationQueueError> {
         let sql = String::from(
             "SELECT state, component_class, proposed_payload, review_queue_bytes(q), id, original_binding_required
              FROM reborn_validation_queue q WHERE tenant_id=$1 AND user_id=$2
@@ -200,21 +212,74 @@ impl ValidationQueueStore {
         }
         let queue_bytes: String = row.get(3);
         let queue_id: Uuid = row.get(4);
-        let component_bytes = component_bytes(tx, scope, component_id, class_code).await?;
-        let mut reviewed: Value = serde_json::from_str(&component_bytes)
-            .map_err(|_| ValidationQueueError::InvalidPayload { component_id })?;
-        if matches!(class_code, 0 | 1..=3 | 13 | 21..=23) {
+        let (component_bytes, reviewed) = if matches!(class_code, 0 | 1..=3 | 13 | 21..=23) {
+            if document.is_some_and(|(class, _)| class != class_code) {
+                return Err(ValidationQueueError::ReviewChanged { component_id });
+            }
+            let table = resolve_component_table(i32::from(class_code)).ok_or(
+                ValidationQueueError::UnknownClass {
+                    class_code: i32::from(class_code),
+                },
+            )?;
             // The retained projection/overlay has one SQL owner, reused by the
             // capture precheck, immutable reader and independent insert trigger.
-            reviewed = tx
-                .query_one(
-                    "SELECT review_queue_proposed($1::smallint,$2::jsonb,$3::jsonb)",
-                    &[&class_code, &reviewed, &proposal],
+            // FOR UPDATE preserves the scoped component lock; the lateral
+            // OFFSET prevents duplicating the large overlay expression when
+            // both its bytes and its agreement result are selected. Values are
+            // typed parameters, and only the closed table dispatcher supplies SQL.
+            let sql = format!(
+                "SELECT captured.bytes,
+                        CASE WHEN $7::jsonb IS NULL THEN NULL ELSE proposed.document END,
+                        CASE WHEN $8::jsonb IS NULL THEN NULL
+                             ELSE review_queue_agrees($6,$8,proposed.document) END
+                 FROM (SELECT review_component_bytes(to_jsonb(c)) AS bytes
+                       FROM {table} c WHERE id=$1 AND tenant_id=$2 AND user_id=$3
+                       AND agent_id=$4 AND project_id=$5 AND class_code=$6 FOR UPDATE) captured
+                 CROSS JOIN LATERAL
+                   (SELECT review_queue_proposed($6,captured.bytes::jsonb,$7::jsonb) AS document OFFSET 0) proposed"
+            );
+            let expected = document.map(|(_, value)| value);
+            let captured = tx
+                .query_opt(
+                    &sql,
+                    &[
+                        &component_id,
+                        &scope.tenant_id,
+                        &scope.user_id,
+                        &scope.agent_id,
+                        &scope.project_id,
+                        &class_code,
+                        &proposal,
+                        &expected,
+                    ],
                 )
                 .await
                 .map_err(map_pg)?
-                .get(0);
+                .ok_or(ValidationQueueError::ComponentMissing { component_id })?;
+            if document.is_some() && captured.get::<_, Option<bool>>(2) != Some(true) {
+                return Err(ValidationQueueError::ReviewChanged { component_id });
+            }
+            let component_bytes: String = captured.get(0);
+            // With no proposal the complete original is also the reviewed row.
+            // Decode that one returned carrier locally instead of transferring
+            // an identical large JSON value again. Non-representable old JSONB
+            // is a typed refusal in either branch, never a row-decoding panic.
+            let reviewed = if proposal.is_none() {
+                serde_json::from_str(&component_bytes)
+                    .map_err(|_| ValidationQueueError::InvalidPayload { component_id })?
+            } else {
+                captured
+                    .try_get::<_, Value>(1)
+                    .map_err(|_| ValidationQueueError::InvalidPayload { component_id })?
+            };
+            (component_bytes, reviewed)
         } else {
+            if document.is_some() {
+                return Err(ValidationQueueError::ReviewChanged { component_id });
+            }
+            let component_bytes = component_bytes(tx, scope, component_id, class_code).await?;
+            let mut reviewed: Value = serde_json::from_str(&component_bytes)
+                .map_err(|_| ValidationQueueError::InvalidPayload { component_id })?;
             // Preserve the existing non-retained document/note lifecycle.
             let fields = reviewed
                 .as_object_mut()
@@ -231,7 +296,8 @@ impl ValidationQueueStore {
                     fields.insert(column.to_owned(), value.clone());
                 }
             }
-        }
+            (component_bytes, reviewed)
+        };
         let binding =
             brassclaw_skills::review_submission_store::queue::read_in_transaction(tx, queue_id)
                 .await
@@ -523,8 +589,19 @@ impl ValidationQueueStore {
                 .ok_or(ValidationQueueError::NotFound{component_id:*id})?;
         }
         let mut captures = Vec::new();
+        let documents = draft
+            .changed_root_documents()
+            .map_err(|error| map_original_store(error, component_id))?;
         for (scope, id, queue_id) in &targets {
-            let capture = Self::capture_candidate_in_transaction(tx, scope, *id).await?;
+            let (reference, document) = documents
+                .iter()
+                .find(|(r, _)| r.uuid == *id)
+                .ok_or(ValidationQueueError::InvalidPayload { component_id: *id })?;
+            let class = i16::try_from(reference.class_code)
+                .map_err(|_| ValidationQueueError::InvalidPayload { component_id: *id })?;
+            let capture =
+                Self::capture_candidate_with_document(tx, scope, *id, Some((class, document)))
+                    .await?;
             if !capture.original_binding_required {
                 return Err(ValidationQueueError::LegacyReviewCustodyUnresolved {
                     component_id: *id,
@@ -535,40 +612,9 @@ impl ValidationQueueStore {
             }
             captures.push(capture);
         }
-        // Validate the complete original projection before allocating revisions.
-        // SQL owns the one field/agreement contract; the insert trigger repeats
-        // it against independently loaded original bytes and locked actual rows.
-        if !captures.is_empty() {
-            let documents = draft
-                .changed_root_documents()
-                .map_err(|error| map_original_store(error, component_id))?;
-            for capture in &captures {
-                let (reference, document) = documents
-                    .iter()
-                    .find(|(r, _)| r.uuid == capture.component_id)
-                    .ok_or(ValidationQueueError::InvalidPayload {
-                        component_id: capture.component_id,
-                    })?;
-                let class = i16::try_from(reference.class_code).map_err(|_| {
-                    ValidationQueueError::InvalidPayload {
-                        component_id: capture.component_id,
-                    }
-                })?;
-                let agrees: Option<bool> = tx
-                    .query_one(
-                        "SELECT review_queue_agrees($1::smallint,$2::jsonb,$3::jsonb)",
-                        &[&class, document, &capture.reviewed],
-                    )
-                    .await
-                    .map_err(map_pg)?
-                    .get(0);
-                if agrees != Some(true) {
-                    return Err(ValidationQueueError::ReviewChanged {
-                        component_id: capture.component_id,
-                    });
-                }
-            }
-        }
+        // Every complete projection was checked in the locked capture before
+        // allocating revisions. The INSERT trigger independently repeats the
+        // same SQL agreement contract against retained subject and actual rows.
         let subject=brassclaw_skills::review_submission_store::PgReviewSubmissionStore::submit_in_transaction(tx,draft).await
             .map_err(|error|map_original_store(error,draft.candidate().uuid))?;
         tx.execute("INSERT INTO reborn_component_review_queue_requests(submission_id,queue_ids,request_kind) VALUES($1,$2,$3)",

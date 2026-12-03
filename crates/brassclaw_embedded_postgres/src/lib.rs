@@ -2,6 +2,8 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tracing::debug;
 
+#[path = "../archive_identity.rs"]
+mod archive_identity;
 pub mod checksums;
 pub mod config;
 pub mod download;
@@ -10,6 +12,10 @@ pub mod extract;
 pub mod health;
 pub mod initdb;
 pub mod pgctl;
+
+#[cfg(all(test, feature = "integration"))]
+#[path = "../tests/support/postgres_directory.rs"]
+mod postgres_directory;
 
 pub use config::{DEFAULT_EMBEDDED_PG_LISTEN_ADDRESSES, EmbeddedPostgresConfig};
 pub use error::EmbeddedPostgresError;
@@ -30,6 +36,11 @@ pub struct ManagedPostgres {
     /// True if this instance owns the running server (started it).
     /// False if a pre-existing server was detected and reused.
     owns_server: bool,
+    /// Exact native instance retained at admission, rechecked before stopping.
+    instance: health::Postmaster,
+    /// Held through initialization, including cancellation cleanup. Keeping it
+    /// in this owner lets Drop reuse it rather than deadlocking on its own lock.
+    startup_lock: Option<std::fs::File>,
     /// Mutex guarding the shutdown path so concurrent callers do not
     /// double-stop the server.
     shutdown_lock: Arc<Mutex<bool>>,
@@ -41,12 +52,10 @@ impl ManagedPostgres {
     /// # Steps
     ///
     /// 1. Extract the verified, bundled PostgreSQL binary if not cached.
-    /// 3. Check whether the port is already in use:
-    ///    - If yes, check `postmaster.pid` — if the PID is alive, reuse the
-    ///      running server (return with `owns_server = false`).
-    ///    - If yes and PID is dead (stale), abort: the port is in use by
-    ///      something else.
-    /// 4. Run `initdb` (skipped if data dir is non-empty).
+    /// 2. Serialize lifecycle changes for the selected data directory.
+    /// 3. Authenticate a live native/SQL instance before reuse; refuse foreign
+    ///    executables, data, ports and versions without signalling them.
+    /// 4. Run `initdb` only for empty data, retaining compatible major-16 data.
     /// 5. Start the server and wait for it to accept connections.
     pub async fn start(config: EmbeddedPostgresConfig) -> Result<Self, EmbeddedPostgresError> {
         // Resolve the bundled installation. No runtime downloader is invoked,
@@ -54,43 +63,21 @@ impl ManagedPostgres {
         // Never mutate process-wide environment inside this async API.
         let pg_install_dir = resolve_pg_install_dir(&config).await?;
         let pg_bin_dir = pg_install_dir.join("bin");
-
-        // Step 3: check for an existing server on the target port.
-        if health::is_port_in_use(config.port).await {
-            // Something is already on the port. Check if it's our server.
-            if let Some(_pid) = health::check_postmaster_pid(&config.data_dir).await {
-                debug!(
-                    port = config.port,
-                    "detected live embedded Postgres server; reusing"
-                );
-                return Ok(Self {
-                    config,
-                    pg_bin_dir,
-                    owns_server: false,
-                    shutdown_lock: Arc::new(Mutex::new(false)),
-                });
-            }
-            // Port in use but PID is dead or no postmaster.pid — abort.
-            return Err(EmbeddedPostgresError::PortInUse { port: config.port });
-        }
-
-        // Remove stale postmaster.pid if the PID is dead.
-        let pid_file = config.data_dir.join("postmaster.pid");
-        if pid_file.exists()
-            && health::check_postmaster_pid(&config.data_dir)
-                .await
-                .is_none()
-        {
-            debug!("removing stale postmaster.pid");
-            if let Err(e) = tokio::fs::remove_file(&pid_file).await {
-                // Log but do not abort — pg_ctl start will report a clear error
-                // if the stale file truly blocks startup.
-                debug!(
-                    path = %pid_file.display(),
-                    error = %e,
-                    "could not remove stale postmaster.pid; continuing"
-                );
-            }
+        let lifecycle = acquire_lifecycle(&config.data_dir).await?;
+        initdb::existing_cluster(&config).await?;
+        if let Some(instance) = health::reusable(&config, &pg_bin_dir).await? {
+            debug!(
+                port = config.port,
+                "verified existing embedded PostgreSQL instance; reusing without ownership"
+            );
+            return Ok(Self {
+                config,
+                pg_bin_dir,
+                owns_server: false,
+                instance,
+                startup_lock: None,
+                shutdown_lock: Arc::new(Mutex::new(false)),
+            });
         }
 
         // Step 4: run initdb if needed.
@@ -99,12 +86,16 @@ impl ManagedPostgres {
         // Step 5: start the server.
         let ctl = pgctl::PgCtl::new(&pg_bin_dir, &config.data_dir, config.port);
         ctl.start().await?;
-        // Retain ownership as soon as pg_ctl confirms the start. Later health
-        // or bootstrap failures must not leave an unowned background server.
-        let managed = Self {
+        let instance = health::retain_postmaster(&config, &pg_bin_dir).await?;
+        // Retain the acknowledged native instance before bootstrap. If native
+        // identity cannot be established, retain its files and report explicit
+        // recovery rather than signalling an unknown process.
+        let mut managed = Self {
             config,
             pg_bin_dir,
             owns_server: true,
+            instance,
+            startup_lock: Some(lifecycle),
             shutdown_lock: Arc::new(Mutex::new(false)),
         };
         let initialization = async {
@@ -113,18 +104,27 @@ impl ManagedPostgres {
             // an application database. Verify the idempotent bootstrap on
             // every owned start so that retry can finish that initialization.
             create_app_db(&managed.config).await?;
+            health::verify_sql(&managed.config, &managed.pg_bin_dir, &managed.instance).await?;
             Ok::<_, EmbeddedPostgresError>(())
         }
         .await;
         if let Err(source) = initialization {
-            return match managed.shutdown().await {
+            let shutdown = managed.shutdown().await;
+            drop(managed.startup_lock.take());
+            return match shutdown {
                 Ok(()) => Err(source),
-                Err(shutdown) => Err(EmbeddedPostgresError::StartupCleanup {
-                    source: Box::new(source),
-                    shutdown: Box::new(shutdown),
-                }),
+                Err(shutdown) => {
+                    // An unacknowledged cleanup is a recovery error, not
+                    // permission for Drop to silently attempt another stop.
+                    std::mem::forget(managed);
+                    Err(EmbeddedPostgresError::StartupCleanup {
+                        source: Box::new(source),
+                        shutdown: Box::new(shutdown),
+                    })
+                }
             };
         }
+        drop(managed.startup_lock.take());
         Ok(managed)
     }
 
@@ -151,6 +151,13 @@ impl ManagedPostgres {
             // Already shut down.
             return Ok(());
         }
+        let _lifecycle = if self.startup_lock.is_some() {
+            None
+        } else {
+            Some(acquire_lifecycle(&self.config.data_dir).await?)
+        };
+        self.instance
+            .verify_native(&self.config.data_dir, &self.pg_bin_dir)?;
         let ctl = pgctl::PgCtl::new(&self.pg_bin_dir, &self.config.data_dir, self.config.port);
         ctl.stop().await?;
         // Failed or cancelled shutdown must remain retryable and must retain
@@ -162,10 +169,9 @@ impl ManagedPostgres {
 
 impl Drop for ManagedPostgres {
     fn drop(&mut self) {
-        // Best-effort fallback: attempt an immediate stop. This MUST NOT be
-        // the primary shutdown path — immediate stop requires WAL recovery on
-        // restart. The composition root must drain work, close the pool and
-        // call `shutdown()` explicitly.
+        // Best-effort orderly fallback. The composition root must still drain
+        // work, close the pool and call `shutdown()` explicitly. Never escalate
+        // a missing shutdown acknowledgement to immediate stop or a kill.
         if !self.owns_server {
             return;
         }
@@ -176,15 +182,35 @@ impl Drop for ManagedPostgres {
             return;
         }
 
+        let lifecycle = if self.startup_lock.is_some() {
+            Ok(None)
+        } else {
+            lifecycle_lock(&self.config.data_dir).map(Some)
+        };
+        let verified = lifecycle
+            .as_ref()
+            .map_err(|error| error.to_string())
+            .and_then(|_| {
+                self.instance
+                    .verify_native(&self.config.data_dir, &self.pg_bin_dir)
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = verified {
+            eprintln!(
+                "embedded PostgreSQL Drop refused unverified stop; resources preserved: {error}"
+            );
+            return;
+        }
+
         // Use eprintln! — warn! in Drop can fire mid-operation and corrupts the
         // terminal UI (AGENTS.md §67).  eprintln! is always visible regardless of
         // the tracing subscriber state.
         eprintln!(
             "brassclaw-embedded-postgres: ManagedPostgres dropped without calling \
-             shutdown() — attempting immediate stop"
+             shutdown() — attempting orderly fast stop"
         );
         let ctl = pgctl::PgCtl::new(&self.pg_bin_dir, &self.config.data_dir, self.config.port);
-        ctl.stop_immediate_blocking();
+        ctl.stop_orderly_blocking();
     }
 }
 
@@ -197,9 +223,52 @@ impl Drop for ManagedPostgres {
 async fn resolve_pg_install_dir(
     config: &EmbeddedPostgresConfig,
 ) -> Result<std::path::PathBuf, EmbeddedPostgresError> {
-    // Extract from embedded bytes if initdb is not already present.
+    // Validate the complete immutable installation, not just initdb presence.
     extract::ensure_pg_extracted(&config.bin_cache_dir).await?;
     Ok(config.bin_cache_dir.clone())
+}
+
+fn lifecycle_lock(data: &std::path::Path) -> Result<std::fs::File, EmbeddedPostgresError> {
+    let acquire = || -> std::io::Result<std::fs::File> {
+        let absolute = match std::fs::canonicalize(data) {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::path::absolute(data)?
+            }
+            Err(error) => return Err(error),
+        };
+        let parent = absolute
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Data directory needs a parent"))?;
+        let name = absolute
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("Data directory needs a name"))?;
+        std::fs::create_dir_all(parent)?;
+        let mut lock_name = std::ffi::OsString::from(".");
+        lock_name.push(name);
+        lock_name.push(".lifecycle.lock");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(parent.join(lock_name))?;
+        file.lock()?; // Permanent inode, never unlink while another caller may wait.
+        Ok(file)
+    };
+    acquire().map_err(|error| EmbeddedPostgresError::Io {
+        path: data.display().to_string(),
+        reason: error.to_string(),
+    })
+}
+
+async fn acquire_lifecycle(data: &std::path::Path) -> Result<std::fs::File, EmbeddedPostgresError> {
+    let data = data.to_path_buf();
+    tokio::task::spawn_blocking(move || lifecycle_lock(&data))
+        .await
+        .map_err(|error| {
+            EmbeddedPostgresError::Spawn(format!("PostgreSQL lifecycle lock task: {error}"))
+        })?
 }
 
 /// Verify or finish application role/database initialization on an owned start.
@@ -305,8 +374,69 @@ mod tests {
 
     #[cfg(feature = "integration")]
     #[tokio::test]
+    async fn concurrent_initial_starts_publish_one_ready_owned_instance() {
+        let directory = crate::postgres_directory::PostgresDirectory::new().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let config = EmbeddedPostgresConfig {
+            port,
+            data_dir: directory.path().join("data"),
+            bin_cache_dir: directory.path().join("bin"),
+            database: "brassclaw".to_owned(),
+            superuser: "brassclaw".to_owned(),
+        };
+        let (first, second) = tokio::join!(
+            ManagedPostgres::start(config.clone()),
+            ManagedPostgres::start(config.clone())
+        );
+        let first = first.unwrap();
+        let second = second.unwrap();
+        assert_ne!(
+            first.owns_server, second.owns_server,
+            "exactly one start owns the server"
+        );
+        let (owner, attached) = if first.owns_server {
+            (&first, &second)
+        } else {
+            (&second, &first)
+        };
+        assert_eq!(owner.instance, attached.instance);
+        assert!(owner.startup_lock.is_none());
+        attached.shutdown().await.unwrap();
+        health::verify_sql(&config, &owner.pg_bin_dir, &owner.instance)
+            .await
+            .unwrap();
+
+        // A changed retained identity must never cause even the original
+        // owner to stop an unknown/replacement process. Restore before assert.
+        let pid = config.data_dir.join("postmaster.pid");
+        let original = tokio::fs::read_to_string(&pid).await.unwrap();
+        let mut fields: Vec<_> = original.lines().map(str::to_owned).collect();
+        fields[2] = (fields[2].parse::<i64>().unwrap() + 1).to_string();
+        tokio::fs::write(&pid, format!("{}\n", fields.join("\n")))
+            .await
+            .unwrap();
+        let refused = owner.shutdown().await;
+        tokio::fs::write(&pid, original)
+            .await
+            .expect("restore private original before assertions");
+        assert!(matches!(
+            refused,
+            Err(EmbeddedPostgresError::ExistingServer { .. })
+        ));
+        assert!(!*owner.shutdown_lock.lock().await);
+        health::verify_sql(&config, &owner.pg_bin_dir, &owner.instance)
+            .await
+            .unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[cfg(feature = "integration")]
+    #[tokio::test]
     async fn failed_shutdown_retains_owner_and_can_be_retried() {
-        let directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
+        let directory = crate::postgres_directory::PostgresDirectory::new()
+            .expect("isolated PostgreSQL directory");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("test listener");
@@ -321,7 +451,7 @@ mod tests {
         };
         let pid_path = config.data_dir.join("postmaster.pid");
         let postgres = ManagedPostgres::start(config).await.expect("test server");
-        let control = postgres.pg_bin_dir.join("pg_ctl");
+        let control = crate::pgctl::executable(&postgres.pg_bin_dir, "pg_ctl");
         let unavailable = control.with_extension("temporarily-unavailable");
         std::fs::rename(&control, &unavailable).expect("make test control binary unavailable");
         let failed = postgres.shutdown().await;
@@ -349,7 +479,10 @@ mod tests {
         let config = EmbeddedPostgresConfig::from_reborn_home(home);
         assert_eq!(config.port, 5434);
         assert_eq!(config.data_dir, home.join("postgres/data"));
-        assert_eq!(config.bin_cache_dir, home.join("postgres"));
+        assert_eq!(
+            config.bin_cache_dir,
+            crate::extract::bundled_installation_dir(&home.join("postgres/installations"))
+        );
         assert_eq!(config.database, "brassclaw");
         assert_eq!(
             config.connection_url(),

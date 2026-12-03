@@ -327,6 +327,7 @@ mod tests {
 
     #[tokio::test]
     async fn material_source_combines_static_direction_goal_and_allowlist() {
+        crate::subagent::directions::init_test_directions();
         let store = Arc::new(InMemoryBoundedSubagentGoalStore::new());
         let context = brassclaw_agent_loop::test_support::test_run_context("goal");
         store
@@ -356,6 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn gate_backed_material_source_uses_gate_flavor_and_goal_store() {
+        crate::subagent::directions::init_test_directions();
         let store = Arc::new(InMemoryBoundedSubagentGoalStore::new());
         let gate_store = Arc::new(BoundedSubagentGateResolutionStore::new());
         let context = brassclaw_agent_loop::test_support::test_run_context("gate-backed-goal");
@@ -391,6 +393,7 @@ mod tests {
 
     #[tokio::test]
     async fn gate_backed_material_source_falls_back_to_thread_metadata() {
+        crate::subagent::directions::init_test_directions();
         let store = Arc::new(InMemoryBoundedSubagentGoalStore::new());
         let gate_store = Arc::new(BoundedSubagentGateResolutionStore::new());
         let thread_service = Arc::new(InMemorySessionThreadService::default());

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Actual native source facts and previous-schema rows, never approval fixtures.
 use super::*;
 use brassclaw_skills::{

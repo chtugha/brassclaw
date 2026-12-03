@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Exercise the actual retained Recipe/input preparation boundary. These are
 //! schema regressions, not candidate execution or full-Q1 qualification.
 use std::sync::Arc;

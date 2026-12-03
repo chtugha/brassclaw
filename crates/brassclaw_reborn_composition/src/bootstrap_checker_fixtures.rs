@@ -73,7 +73,15 @@ pub(super) fn cases(class: i16) -> Vec<Case> {
                     doc.as_object_mut().unwrap().remove(field);
                 }
             }
-            values.push((doc, rule(&[error])));
+            // Class 23's shallow presence export does not own description
+            // typing/nonblank policy. Its separately mandatory Catalogue
+            // structure rule checks the actual V053 text contract instead.
+            let expected = if class == 23 && field == "description" {
+                rule(&[])
+            } else {
+                rule(&[error])
+            };
+            values.push((doc, expected));
         }
     }
     let (field, error) = match class {
@@ -178,7 +186,14 @@ pub(super) fn cases(class: i16) -> Vec<Case> {
     let mut many = valid.clone();
     many["name"] = json!("");
     many["description"] = json!("");
-    values.push((many, rule(&["name is empty", "description is empty"])));
+    values.push((
+        many,
+        rule(if class == 23 {
+            &["name is empty"]
+        } else {
+            &["name is empty", "description is empty"]
+        }),
+    ));
     values.push((valid, rule(&[]))); // Negative results must not leak into a later invocation.
     values
         .into_iter()

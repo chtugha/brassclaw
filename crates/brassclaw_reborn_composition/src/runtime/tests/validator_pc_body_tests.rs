@@ -306,6 +306,30 @@ async fn class_23_valid_candidate_passes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn class_23_empty_description_keeps_valid_overview_presence() {
+    // V053 permits this exact metadata. Description typing/length belongs to
+    // the separate mandatory catalogue_structure rule, not this shallow export.
+    assert_pass(
+        PC_VALIDATOR_CLASS_23_BODY,
+        make_subject_inputs(
+            "ext-filesystem",
+            "",
+            json!({"overview_doc":"Filesystem capability inventory."}),
+        ),
+    )
+    .await;
+    assert_fail(
+        PC_VALIDATOR_CLASS_23_BODY,
+        make_subject_inputs(
+            "",
+            "",
+            json!({"overview_doc":"Filesystem capability inventory."}),
+        ),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn class_23_missing_overview_doc_fails() {
     assert_fail(
         PC_VALIDATOR_CLASS_23_BODY,

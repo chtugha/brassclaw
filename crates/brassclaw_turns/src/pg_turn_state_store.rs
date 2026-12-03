@@ -247,7 +247,11 @@ impl PgTurnStateStore {
         // Snapshot rows use the thread_id as both `id` (PK) and `turn_id`.
         // `run_id` is NULL for snapshot rows; `status` uses the 'snapshot' sentinel.
         // The unique index on (tenant_id, turn_id) drives the ON CONFLICT CAS.
-        let mut client = self.pool.get().await.map_err(map_pg_pool)?;
+        // A cancelled or unacknowledged mutation cannot return an in-flight
+        // transaction to the pool. Only acknowledged idle boundaries recycle.
+        let mut client = brassclaw_pg::transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(map_pg_pool)?,
+        );
         let transaction = client.transaction().await.map_err(map_pg)?;
         let owner = transaction.query_opt(
             "SELECT snapshot_thread_id FROM brassclaw_turn_snapshot_threads WHERE tenant_id = $1 AND thread_id = $2",
@@ -276,6 +280,7 @@ impl PgTurnStateStore {
             .map_err(map_pg)?;
         if rows == 0 {
             transaction.rollback().await.map_err(map_pg)?;
+            client.recycle_after_commit();
             return Ok(false);
         }
         let threads: Vec<String> = snapshot
@@ -294,6 +299,7 @@ impl PgTurnStateStore {
         ).await.map_err(map_pg)?.get(0);
         if occupied {
             transaction.rollback().await.map_err(map_pg)?;
+            client.recycle_after_commit();
             return Err(TurnError::Unavailable {
                 reason: "child thread already owns an independent turn snapshot".to_owned(),
             });
@@ -310,6 +316,7 @@ impl PgTurnStateStore {
         ).await.map_err(map_pg)?.get(0);
         if conflict {
             transaction.rollback().await.map_err(map_pg)?;
+            client.recycle_after_commit();
             return Err(TurnError::Unavailable {
                 reason: "thread belongs to a different turn snapshot".to_owned(),
             });
@@ -318,11 +325,13 @@ impl PgTurnStateStore {
             for run in newly_admitted {
                 if let Err(error) = participant.bind_admitted_run(&transaction, run).await {
                     transaction.rollback().await.map_err(map_pg)?;
+                    client.recycle_after_commit();
                     return Err(error);
                 }
             }
         }
         transaction.commit().await.map_err(map_pg)?;
+        client.recycle_after_commit();
         Ok(true)
     }
 

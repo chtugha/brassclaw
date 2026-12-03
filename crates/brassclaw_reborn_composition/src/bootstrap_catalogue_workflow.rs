@@ -6,6 +6,9 @@ use brassclaw_engine::memory::{
 use brassclaw_skills::revision_store::SnapshotReadLimits;
 use fixtures::{FixtureRuntimeInput, FixtureStep};
 
+#[path = "bootstrap_catalogue_original_fixtures.rs"]
+pub(super) mod originals;
+
 // Independent fixed fixture expectations, never candidate-derived answers.
 const FIXTURE_RULES: [(&str, &str); 3] = [
     ("catalogue_structure", "check_review_catalogue_structure"),
@@ -359,6 +362,7 @@ pub(super) struct CheckedWorkflow {
     deployment: Option<crate::shipped_validation::Components>,
     program: Arc<RetainedToolProgram>,
     pub(super) contexts: Vec<Arc<Context>>,
+    pub(super) original_contexts: Vec<Arc<Context>>,
     prerequisites: Vec<RecordRef>,
 }
 
@@ -481,6 +485,57 @@ impl CheckedWorkflow {
             .await?;
             proofs.push(proof);
         }
+        // These are additional original-backed checking cases, not a
+        // reinterpretation of the historical literal workflow proofs above.
+        if self.original_contexts.len() != originals::KEYS.len() {
+            return Err(invalid("complete native Catalogue original cases required"));
+        }
+        for (context, key) in self.original_contexts.iter().zip(originals::KEYS) {
+            let profile = context
+                .profile
+                .as_ref()
+                .ok_or_else(|| invalid("native Catalogue checking profile missing"))?;
+            if !matches!(profile.scope, Scope::CatalogueOriginalWorkflow)
+                || profile.prerequisites != self.prerequisites
+                || profile.subject_id() != root_id()
+                || context.claim.root.uuid != root_id()
+                || context.claim.recipe
+                    != Reference::from(self.program.inputs().instruction().recipe())
+                || context.claim.suites.len() != 1
+                || profile.native_inputs.len() != 1
+            {
+                return Err(invalid("native Catalogue checking scope/coverage differs"));
+            }
+            let (reference, bytes) = &profile.native_inputs[0];
+            let original = originals::verify_input(tx, reference, bytes).await?;
+            originals::require_identity(
+                &original,
+                key,
+                &self.program,
+                &context.claim.worker_checksum,
+            )?;
+            let suite = &context.claim.suites[0];
+            if suite.task_input()? != json!({"subject_json":original.subject.to_string()})
+                || profile.expected
+                    != BTreeMap::from([(
+                        suite.variant.clone(),
+                        expected_results(&self.program, &original.expected)?,
+                    )])
+            {
+                return Err(invalid("native Catalogue original input/oracle differs"));
+            }
+            require_program(context.program(&suite.variant)?)?;
+            require_checkers(context.program(&suite.variant)?, checked, pure)?;
+            proofs.push(
+                io::bounded_for(
+                    self.storage.as_ref(),
+                    "catalogue_original_workflow",
+                    root_id(),
+                    context.verify_final(tx),
+                )
+                .await?,
+            );
+        }
         Ok(proofs)
     }
 
@@ -514,6 +569,7 @@ impl CheckedWorkflow {
         for context in self
             .contexts
             .iter()
+            .chain(&self.original_contexts)
             .chain(&checked.contexts)
             .chain(&pure.contexts)
             .chain(&pure.structural.contexts)
@@ -664,6 +720,7 @@ pub(super) async fn qualify(
             deployment: Some(deployment),
             program,
             contexts: vec![],
+            original_contexts: vec![],
             prerequisites: vec![],
         });
     }
@@ -750,11 +807,52 @@ pub(super) async fn qualify(
         // They are not synthetic extra variants or dependencies on each other.
         contexts.extend(qualify_specs(base.clone(), vec![spec]).await?);
     }
+    let mut original_contexts = Vec::new();
+    for original in originals::prepare(&base, &program).await? {
+        let expected = expected_results(&program, &original.expected)?;
+        let profile = Profile {
+            scope: Scope::CatalogueOriginalWorkflow,
+            subject: root_id(),
+            drafts: drafts.clone(),
+            expected: BTreeMap::from([(variant.clone(), expected)]),
+            prerequisites: prerequisites.clone(),
+            native_inputs: vec![original.native_input],
+        };
+        let suite = Suite {
+            runtime_input: Some(FixtureRuntimeInput {
+                contract: contract.clone(),
+                json: json!({"subject_json":original.subject.to_string()}).to_string(),
+            }),
+            variant: variant.clone(),
+            steps: steps.clone(),
+            expected_receipt: None,
+            python_stop: false,
+            expected_python_line: None,
+        };
+        original_contexts.extend(
+            qualify_specs(
+                base.clone(),
+                vec![Spec {
+                    candidate: recipe.clone(),
+                    recipe: recipe.clone(),
+                    suites: vec![suite],
+                    dependencies: drafts
+                        .values()
+                        .filter(|draft| draft.uuid() != root_id())
+                        .cloned()
+                        .collect(),
+                    profile: Some(Arc::new(profile)),
+                }],
+            )
+            .await?,
+        );
+    }
     Ok(CheckedWorkflow {
         storage: base.storage,
         deployment: None,
         program,
         contexts,
+        original_contexts,
         prerequisites,
     })
 }

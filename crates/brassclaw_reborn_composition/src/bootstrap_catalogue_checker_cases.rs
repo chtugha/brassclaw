@@ -50,6 +50,28 @@ fn structure_cases() -> Result<Vec<Case>, RebornBuildError> {
         structure_input(rich),
         rule(STRUCTURE, &[]),
     ));
+    let mut empty_description = document();
+    empty_description["description"] = json!("");
+    values.push(case(
+        "stored_empty_description",
+        structure_input(empty_description),
+        rule(STRUCTURE, &[]),
+    ));
+    for (name, value) in [
+        ("description_null", Value::Null),
+        ("description_boolean", json!(false)),
+    ] {
+        let mut candidate = document();
+        candidate["description"] = value;
+        values.push(case(
+            name,
+            structure_input(candidate),
+            rule(
+                STRUCTURE,
+                &["catalogue.description: stored text contract required"],
+            ),
+        ));
+    }
     for (index, (field, value, errors)) in [
         (
             "name",
@@ -126,7 +148,7 @@ fn structure_cases() -> Result<Vec<Case>, RebornBuildError> {
         structure_input(boundary),
         rule(STRUCTURE, &[]),
     ));
-    // V033's stored steps and the canonical typed Recipe declarations are not
+    // V033's steps, V079's validator target and canonical typed declarations are not
     // Catalogue columns, even when empty. Actual declarations remain data;
     // expected errors are independent of the function being qualified.
     let recipe = crate::builtin_bootstrap::validator_recipe_drafts_for_class(22)
@@ -160,7 +182,7 @@ fn structure_cases() -> Result<Vec<Case>, RebornBuildError> {
 /// or a checker oracle. Both function and consuming-workflow cases use it.
 pub(super) fn actual_recipe_declarations(
     document: &Value,
-) -> Result<[(&'static str, Value); 3], RebornBuildError> {
+) -> Result<[(&'static str, Value); 4], RebornBuildError> {
     let steps = document["step_descriptions"][0]["steps"]
         .as_array()
         .filter(|steps| !steps.is_empty())
@@ -173,10 +195,14 @@ pub(super) fn actual_recipe_declarations(
         .as_object()
         .filter(|coverage| !coverage.is_empty())
         .ok_or_else(|| invalid("actual canonical Recipe coverage fixture missing"))?;
+    let target = document["validates_class_code"]
+        .as_i64()
+        .ok_or_else(|| invalid("actual canonical Recipe validator target missing"))?;
     Ok([
         ("steps", Value::Array(steps.clone())),
         ("input_layouts", Value::Object(layouts.clone())),
         ("validator_coverage", Value::Object(coverage.clone())),
+        ("validates_class_code", json!(target)),
     ])
 }
 

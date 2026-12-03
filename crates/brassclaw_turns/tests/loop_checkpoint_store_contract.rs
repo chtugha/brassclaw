@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use brassclaw_filesystem::{LocalFilesystem, RootFilesystem, ScopedFilesystem};
+use brassclaw_filesystem::{InMemoryBackend, LocalFilesystem, RootFilesystem, ScopedFilesystem};
 use brassclaw_host_api::{
-    AgentId, HostPath, MountAlias, MountGrant, MountPermissions, MountView, ProjectId, TenantId,
-    ThreadId, VirtualPath,
+    AgentId, HostPath, MountAlias, MountGrant, MountPermissions, MountView, ProjectId,
+    ResourceScope, ScopedPath, TenantId, ThreadId, VirtualPath,
 };
 use brassclaw_turns::{
     CheckpointSchemaId, FilesystemTurnStateStore, GetLoopCheckpointRequest,
     InMemoryLoopCheckpointStore, InMemoryTurnStateStore, LoopCheckpointStateRef,
-    LoopCheckpointStore, PutLoopCheckpointRequest, RunProfileVersion, TurnId, TurnRunId, TurnScope,
-    run_profile::LoopCheckpointKind,
+    LoopCheckpointStore, PutLoopCheckpointRequest, RunProfileVersion, TurnError, TurnId, TurnRunId,
+    TurnScope, run_profile::LoopCheckpointKind,
 };
 
 fn test_scope(thread: &str) -> TurnScope {
@@ -129,15 +129,15 @@ async fn inmemory_turn_state_loop_checkpoint_roundtrip_and_snapshot() {
 /// Build a [`LocalFilesystem`] with `/engine` mounted to a tempdir; the
 /// `/turns` alias on the outer [`ScopedFilesystem`] resolves under
 /// `/engine/...`.
-fn engine_filesystem() -> LocalFilesystem {
-    let storage = tempfile::tempdir().unwrap().keep();
+fn engine_filesystem() -> (Arc<LocalFilesystem>, tempfile::TempDir) {
+    let storage = tempfile::tempdir().unwrap();
     let mut fs = LocalFilesystem::new();
     fs.mount_local(
         VirtualPath::new("/engine").unwrap(),
-        HostPath::from_path_buf(storage),
+        HostPath::from_path_buf(storage.path().to_path_buf()),
     )
     .unwrap();
-    fs
+    (Arc::new(fs), storage)
 }
 
 fn scoped_turns_fs<F>(backend: Arc<F>) -> Arc<ScopedFilesystem<F>>
@@ -155,7 +155,10 @@ where
 
 #[tokio::test]
 async fn filesystem_turn_state_loop_checkpoint_roundtrip_and_snapshot() {
-    let backend = Arc::new(engine_filesystem());
+    // This contract needs actual versioned writes; LocalFilesystem deliberately
+    // refuses version-CAS and is exercised separately below. This unit backend
+    // proves the generic store contract, not production PostgreSQL durability.
+    let backend = Arc::new(InMemoryBackend::new());
     let scoped = scoped_turns_fs(backend);
     let store = FilesystemTurnStateStore::new(Arc::clone(&scoped));
     assert_loop_checkpoint_store_roundtrip(&store).await;
@@ -177,4 +180,58 @@ async fn filesystem_turn_state_loop_checkpoint_roundtrip_and_snapshot() {
     let reopened = FilesystemTurnStateStore::new(scoped);
     let reopened_snapshot = reopened.persistence_snapshot().await.unwrap();
     assert_eq!(reopened_snapshot.loop_checkpoints.len(), 2);
+}
+
+#[tokio::test]
+async fn local_loop_checkpoint_update_refuses_unsupported_cas_and_preserves_original() {
+    let (backend, _storage) = engine_filesystem();
+    let scoped = scoped_turns_fs(backend);
+    let store = FilesystemTurnStateStore::new(scoped.clone());
+    let scope = test_scope("local-loop-original");
+    let turn = TurnId::new();
+    let run = TurnRunId::new();
+    let original = store
+        .put_loop_checkpoint(put_request(scope.clone(), turn, run))
+        .await
+        .unwrap();
+    let before = store.persistence_snapshot().await.unwrap();
+    let path = ScopedPath::new("/turns/state.json").unwrap();
+    let original_bytes = scoped
+        .get(&ResourceScope::system(), &path)
+        .await
+        .unwrap()
+        .unwrap()
+        .entry
+        .body;
+    assert!(matches!(
+        store
+            .put_loop_checkpoint(put_request(scope.clone(), turn, run))
+            .await,
+        Err(TurnError::Unavailable { .. })
+    ));
+    assert_eq!(store.persistence_snapshot().await.unwrap(), before);
+    assert_eq!(
+        scoped
+            .get(&ResourceScope::system(), &path)
+            .await
+            .unwrap()
+            .unwrap()
+            .entry
+            .body,
+        original_bytes
+    );
+    let reopened = FilesystemTurnStateStore::new(scoped);
+    assert_eq!(
+        reopened
+            .get_loop_checkpoint(GetLoopCheckpointRequest {
+                scope,
+                turn_id: turn,
+                run_id: run,
+                checkpoint_id: original.checkpoint_id,
+            })
+            .await
+            .unwrap(),
+        Some(original)
+    );
+    assert_eq!(reopened.persistence_snapshot().await.unwrap(), before);
 }

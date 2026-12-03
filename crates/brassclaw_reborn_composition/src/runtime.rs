@@ -6972,11 +6972,12 @@ mod tests {
         .await
         .expect("real heartbeat fences the lost owner");
         assert!(matches!(owner.check().await, Err(OwnershipError::Lost)));
+        let shutdown = runtime.shutdown().await;
         assert!(
-            matches!(runtime.shutdown().await,
+            matches!(&shutdown,
                 Err(super::RebornRuntimeError::InvalidArgument { reason })
-                if reason == "global Monty shutdown requires reconciliation"),
-            "ownership loss must remain a reported shutdown failure"
+                if reason == "global_monty_shutdown_failed"),
+            "ownership loss must remain a reported shutdown failure: {shutdown:?}"
         );
         let replacement = PgMontyOwner::acquire(&rig.pool).await.unwrap();
         replacement.check().await.unwrap();

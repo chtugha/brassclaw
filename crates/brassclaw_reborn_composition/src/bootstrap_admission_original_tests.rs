@@ -1,7 +1,7 @@
 //! Actual PostgreSQL/held wire acknowledgements, without starting a VM or
 //! re-running a fixture to recover its interrupted admission.
 use super::*;
-use brassclaw_pg::test_support::{AckCutRule, AckCutTransport};
+use brassclaw_pg::test_support::{AckCutRule, AckCutTransport, AckHoldEnd, AckHoldTicket};
 use brassclaw_product_workflow::MontyVmSettingsStore;
 use brassclaw_turns::TurnRunId;
 use secrecy::ExposeSecret;
@@ -161,6 +161,34 @@ async fn pending_binding_interruption(caller_cancel: bool) {
     wire.shutdown().await.unwrap();
 }
 
+async fn require_retired_session(pool: &PgPool, ticket: &mut AckHoldTicket, old_pid: i32) -> i32 {
+    let end = tokio::time::timeout(Duration::from_secs(30), ticket.wait_closed())
+        .await
+        .unwrap()
+        .unwrap();
+    // Dropping the unacknowledged client may close the stream gracefully or
+    // reset it. Neither is a released ACK, ticket abandonment or proxy shutdown.
+    assert!(
+        matches!(end, AckHoldEnd::PeerClosed | AckHoldEnd::IoFailure),
+        "the uncertain original session must close without releasing its ACK: {end:?}"
+    );
+    assert!(ticket.release().await.is_err());
+    let pid: i32 = tokio::time::timeout(Duration::from_secs(30), async {
+        pool.get()
+            .await
+            .unwrap()
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0)
+    })
+    .await
+    .unwrap();
+    assert_ne!(pid, old_pid, "pool-one recovery requires a new PG session");
+    println!("original session retirement: {end:?}; previous PID {old_pid}, recovery PID {pid}");
+    pid
+}
+
 async fn interrupted_original(phase: &'static str, caller_cancel: bool, hold_close: bool) {
     let rig = crate::runtime::test_pg::pg_rig().await;
     let _db = rig.lock_db().await;
@@ -247,17 +275,16 @@ async fn interrupted_original(phase: &'static str, caller_cancel: bool, hold_clo
         0
     };
     require_unexecuted(&rig.pool, run, admissions).await;
-    // The real same pool-one socket still has its ACK held. Observation must
-    // fail closed until that original response is made observable.
-    assert!(original.close(policy.as_ref()).await.is_err());
+    // The original COMMIT happened, but its caller received no ACK. Retire that
+    // socket and recover only the exact persisted original through a new one.
+    let recovery_pid = require_retired_session(&pool, &mut ticket, pid).await;
     assert!(original.admit(None).await.is_err());
     require_unexecuted(&rig.pool, run, admissions).await;
-    ticket.release().await.unwrap();
     let cancel_version = if hold_close {
-        let mut close_ticket = wire.arm_hold(1, pid).unwrap();
+        let mut close_ticket = wire.arm_hold(1, recovery_pid).unwrap();
         let mut close = Box::pin(original.close(policy.as_ref()));
         tokio::select! {
-            result = tokio::time::timeout(Duration::from_secs(30),close_ticket.wait_held()) => { assert_eq!(result.unwrap().unwrap().backend_pid,pid); },
+            result = tokio::time::timeout(Duration::from_secs(30),close_ticket.wait_held()) => { assert_eq!(result.unwrap().unwrap().backend_pid,recovery_pid); },
             _ = &mut close => panic!("the first exact cancellation must reach its real COMMIT hold"),
         }
         assert!(
@@ -278,7 +305,7 @@ async fn interrupted_original(phase: &'static str, caller_cancel: bool, hold_clo
             "SELECT version FROM brassclaw_turns WHERE tenant_id=$1 AND turn_id=$2 AND status='snapshot'",
             &[&NAMESPACE,&scope.thread_id.as_str()],
         ).await.unwrap().get(0);
-        close_ticket.release().await.unwrap();
+        require_retired_session(&pool, &mut close_ticket, recovery_pid).await;
         Some(version)
     } else {
         None

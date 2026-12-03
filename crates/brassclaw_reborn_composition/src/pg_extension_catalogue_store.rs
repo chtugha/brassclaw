@@ -280,47 +280,39 @@ impl PgExtensionCatalogueStore {
                     .into(),
             );
         }
-        let write = io.run("queue_authoring_transaction", async {
-        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
-            self.pool.get().await.map_err(map_pool)?,
-        );
-        let tx = client
-            .build_transaction()
-            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
-            .start()
+        let write = io
+            .run("queue_authoring_transaction", async {
+                let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+                    self.pool.get().await.map_err(map_pool)?,
+                );
+                let tx = client
+                    .build_transaction()
+                    .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                    .start()
+                    .await
+                    .map_err(map_pg)?;
+                let (subject, created) = self
+                    .create_and_submit_review_in_transaction(&tx, row, draft, queue_store)
+                    .await?;
+                if !created {
+                    tx.commit().await.map_err(map_pg)?;
+                    client.recycle_after_commit();
+                    return Ok(Some((subject, false)));
+                }
+                io.note("queue_author_commit", "started");
+                if tx.commit().await.is_err() {
+                    io.note("queue_author_commit", "commit_acknowledgement_lost");
+                    drop(client);
+                    Ok::<_, PgExtensionCatalogueStoreError>(None)
+                } else {
+                    client.recycle_after_commit();
+                    Ok(Some((subject, true)))
+                }
+            })
             .await
-            .map_err(map_pg)?;
-        ValidationQueueStore::lock_queue_key(&tx, &scope, id).await?;
-        if let Some(original) =
-            ValidationQueueStore::read_original_create(&tx, draft, &scope).await?
-        {
-            tx.commit().await.map_err(map_pg)?;
-            client.recycle_after_commit();
-            return Ok(Some((original, false)));
-        }
-        Self::insert_on(&*tx, row, false, id).await?;
-        queue_store
-            .submit_in_transaction(&tx, &scope, id, 23, None)
-            .await?;
-        let queue_id:Uuid=tx.query_one("SELECT id FROM reborn_validation_queue WHERE tenant_id=$1 AND user_id=$2 AND agent_id=$3 AND project_id=$4 AND component_id=$5",&[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&id]).await.map_err(map_pg)?.get(0);
-        let subject = ValidationQueueStore::submit_original_in_transaction(
-            &tx,
-            draft,
-            &[(scope.clone(), id, queue_id)],
-            &[queue_id],
-            "create_queue",
-        )
-        .await?;
-        io.note("queue_author_commit", "started");
-        if tx.commit().await.is_err() {
-            io.note("queue_author_commit", "commit_acknowledgement_lost");
-            drop(client);
-            Ok::<_, PgExtensionCatalogueStoreError>(None)
-        } else {
-            client.recycle_after_commit();
-            Ok(Some((subject, true)))
-        }
-        }).await.map_err(|_| PgExtensionCatalogueStoreError::Db { reason: "original queue authoring deadline; outcome unresolved".into() })??;
+            .map_err(|_| PgExtensionCatalogueStoreError::Db {
+                reason: "original queue authoring deadline; outcome unresolved".into(),
+            })??;
         let (subject, created) = match write {
             Some(original) => original,
             None => (
@@ -361,6 +353,62 @@ impl PgExtensionCatalogueStore {
             queue_store.fire_q1_kick_if_wired(&scope, id, 23);
         }
         Ok(subject)
+    }
+
+    /// The production pending-authoring transaction body. The caller owns its
+    /// transaction acknowledgement/custody and any post-commit wake. This never
+    /// commits or starts work. The closed development qualifier may observe the
+    /// same SQL guards in a rollback-only transaction without leaving ordinary
+    /// review requests for the live reconciler.
+    pub(crate) async fn create_and_submit_review_in_transaction(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        row: NewPgExtensionCatalogue,
+        draft: &brassclaw_skills::review_submission_store::ReviewSubmissionDraft,
+        queue_store: &ValidationQueueStore,
+    ) -> Result<
+        (
+            brassclaw_skills::review_submission_store::RetainedReviewSubmission,
+            bool,
+        ),
+        PgExtensionCatalogueStoreError,
+    > {
+        let id = draft.candidate().uuid;
+        if draft.candidate().class_code != 23 || draft.candidate().version != 1 {
+            return Err(
+                crate::validation_queue::ValidationQueueError::InvalidPayload { component_id: id }
+                    .into(),
+            );
+        }
+        let scope = ComponentScope {
+            tenant_id: row.tenant_id.clone(),
+            user_id: row.user_id.clone(),
+            agent_id: row.agent_id.clone(),
+            project_id: row.project_id.clone(),
+        };
+        ValidationQueueStore::lock_queue_key(tx, &scope, id).await?;
+        if let Some(original) =
+            ValidationQueueStore::read_original_create(tx, draft, &scope).await?
+        {
+            return Ok((original, false));
+        }
+        Self::insert_on(tx, row, false, id).await?;
+        queue_store
+            .submit_in_transaction(tx, &scope, id, 23, None)
+            .await?;
+        let queue_id: Uuid = tx.query_one(
+            "SELECT id FROM reborn_validation_queue WHERE tenant_id=$1 AND user_id=$2 AND agent_id=$3 AND project_id=$4 AND component_id=$5",
+            &[&scope.tenant_id, &scope.user_id, &scope.agent_id, &scope.project_id, &id],
+        ).await.map_err(map_pg)?.get(0);
+        let subject = ValidationQueueStore::submit_original_in_transaction(
+            tx,
+            draft,
+            &[(scope, id, queue_id)],
+            &[queue_id],
+            "create_queue",
+        )
+        .await?;
+        Ok((subject, true))
     }
 }
 

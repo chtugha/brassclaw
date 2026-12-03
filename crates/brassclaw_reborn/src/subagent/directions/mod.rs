@@ -71,24 +71,30 @@ pub fn init_directions(general: String, researcher: String, explorer: String, co
     let _ = DIRECTION_CODER.set(coder);
 }
 
+// Explicit test fixture; production still requires the integrity-checked DB boot.
+#[cfg(test)]
+pub(super) fn init_test_directions() {
+    // Test-local seed — no compiled-in fallback exists after this migration.
+    const GENERAL_SEED: &str = include_str!("general.md");
+    const RESEARCHER_SEED: &str = include_str!("researcher.md");
+    const EXPLORER_SEED: &str = include_str!("explorer.md");
+    const CODER_SEED: &str = include_str!("coder.md");
+
+    init_directions(
+        GENERAL_SEED.to_string(),
+        RESEARCHER_SEED.to_string(),
+        EXPLORER_SEED.to_string(),
+        CODER_SEED.to_string(),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn direction_prompts_are_non_empty() {
-        // Test-local seed — no compiled-in fallback exists after this migration.
-        const GENERAL_SEED: &str = include_str!("general.md");
-        const RESEARCHER_SEED: &str = include_str!("researcher.md");
-        const EXPLORER_SEED: &str = include_str!("explorer.md");
-        const CODER_SEED: &str = include_str!("coder.md");
-
-        init_directions(
-            GENERAL_SEED.to_string(),
-            RESEARCHER_SEED.to_string(),
-            EXPLORER_SEED.to_string(),
-            CODER_SEED.to_string(),
-        );
+        init_test_directions();
         assert!(!direction_prompt(DirectionId::General).trim().is_empty());
         assert!(!direction_prompt(DirectionId::Researcher).trim().is_empty());
         assert!(!direction_prompt(DirectionId::Explorer).trim().is_empty());

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Real PostgreSQL/worker acceptance, to be executed by the supervisor.
 use super::*;
 use secrecy::ExposeSecret;
@@ -106,6 +108,131 @@ fn pure_fixture_receipt_key_matches_variant_producer_and_manifest() {
         normalize_suite(1, &direct[1]).unwrap().steps[0].constants["step_id"],
         "fixture:1"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_catalogue_based_original_reuses_transferred_checker_prerequisites() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _database = rig.lock_db().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let home = tempfile::tempdir().unwrap();
+    let runtime = crate::build_reborn_runtime(crate::RebornRuntimeInput::from_services(
+        rig.build_input("catalogue-based-original-native", home.path())
+            .with_runtime_policy(crate::local_dev_runtime_policy().unwrap()),
+    ))
+    .await
+    .unwrap();
+    let catalogue = &runtime.installed_catalogue;
+    let base = SessionInput {
+        pool: rig.pool.clone(),
+        worker: catalogue.worker_image.clone(),
+        root: catalogue.root_definition.clone(),
+        executor: catalogue.startup_executor.clone(),
+        preparation: catalogue.capture_task_preparation().await.unwrap(),
+        storage: catalogue.resource_store_settings.clone(),
+        application_checksum: hex::encode(catalogue._image.checksum()),
+    };
+    let before = counts(&rig.pool).await;
+    let approvals_before: i64 = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one("SELECT count(*) FROM reborn_pure_component_approvals", &[])
+        .await
+        .unwrap()
+        .get(0);
+    // Reuse actual canonical provisioning proofs. This batch tests changed
+    // original/workflow support; it does not requalify unchanged pure functions.
+    let pure = &catalogue.checker_prerequisites;
+    let checked = &catalogue.catalogue_checkers.checked;
+    let proof = catalogue_workflow::qualify(base.clone(), checked, pure)
+        .await
+        .unwrap();
+    assert_eq!(proof.contexts.len(), 8);
+    assert_eq!(proof.original_contexts.len(), 7);
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    let functions = checked.proof_references(&tx, pure).await.unwrap();
+    proof.verify(&tx, pure, checked, &functions).await.unwrap();
+    let context = proof.original_contexts.last().unwrap();
+    let (reference, bytes) = &context.profile.as_ref().unwrap().native_inputs[0];
+    catalogue_workflow::originals::verify_input(&tx, reference, bytes)
+        .await
+        .unwrap();
+    let envelope: Value = serde_json::from_str(bytes).unwrap();
+    let subject = &envelope["report"]["subject"];
+    assert_eq!(subject["candidate"]["reference"]["version"], 2);
+    assert_eq!(subject["base_comparison"]["reference"]["version"], 1);
+    assert_ne!(
+        subject["candidate"]["revision"]["document"]["overview_doc"],
+        subject["base_comparison"]["revision"]["document"]["overview_doc"]
+    );
+    tx.commit().await.unwrap();
+    drop(client);
+    let after = counts(&rig.pool).await;
+    assert_eq!(
+        after.0 - before.0,
+        15,
+        "only the changed workflow case set executes"
+    );
+    assert_eq!((after.1, after.2, after.3), (before.1, before.2, before.3));
+    let approvals_after: i64 = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one("SELECT count(*) FROM reborn_pure_component_approvals", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        approvals_after, approvals_before,
+        "workflow observations grant no own approval"
+    );
+    let restored = catalogue_workflow::qualify(base, checked, pure)
+        .await
+        .unwrap();
+    {
+        let mut client = rig.pool.get().await.unwrap();
+        let tx = client
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await
+            .unwrap();
+        restored
+            .verify(&tx, pure, checked, &functions)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    for (original, restored) in proof
+        .contexts
+        .iter()
+        .chain(&proof.original_contexts)
+        .zip(restored.contexts.iter().chain(&restored.original_contexts))
+    {
+        assert!(
+            original.op() == restored.op(),
+            "restore must reuse the exact original"
+        );
+        assert!(original.claim.components == restored.claim.components);
+    }
+    assert_eq!(
+        counts(&rig.pool).await,
+        after,
+        "original restoration must not replay cases"
+    );
+    runtime.shutdown().await.unwrap();
 }
 
 async fn read_proof(
@@ -231,9 +358,10 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         inherited.len() + function_checker_ids().len()
     );
     // The metadata checker adds empty/actual declarations for each of the
-    // three stored/typed Recipe fields. Keep this expectation independent of
-    // the producer, including their exact case identities below.
-    let expected_cases = [20, 10, 3, 7, 2];
+    // four stored/typed Recipe fields, plus the stored description contract.
+    // Keep this expectation independent of the producer, including the exact
+    // case identities below.
+    let expected_cases = [25, 10, 3, 7, 2];
     for ((context, id), expected_cases) in proof
         .checked
         .contexts
@@ -285,12 +413,17 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         .map(|suite| suite.variant.as_str())
         .collect::<BTreeSet<_>>();
     for required in [
+        "stored_empty_description",
+        "description_null",
+        "description_boolean",
         "empty_recipe_steps",
         "actual_recipe_steps",
         "empty_recipe_input_layouts",
         "actual_recipe_input_layouts",
         "empty_recipe_validator_coverage",
         "actual_recipe_validator_coverage",
+        "empty_recipe_validates_class_code",
+        "actual_recipe_validates_class_code",
     ] {
         assert!(
             structure_cases.contains(required),
@@ -318,9 +451,67 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     );
     proof.checked.inherited[0] = original;
     proof.verify_in_transaction(&tx, &pure).await.unwrap();
-    let expected_passes = [true, true, false, false, false, false, false];
+    let expected_passes = [true, true, false, false, false, false, false, false];
     assert_eq!(proof.workflow.contexts.len(), expected_passes.len());
-    for (context, expected_pass) in proof.workflow.contexts.iter().zip(expected_passes) {
+    let original_passes = [true, true, true, true, false, false, true];
+    assert_eq!(
+        proof.workflow.original_contexts.len(),
+        original_passes.len()
+    );
+    let original_keys = [
+        "empty",
+        "rich",
+        "legacy",
+        "retained-recipe",
+        "duplicate-groups",
+        "missing-recipe",
+        "based-content-edit",
+    ];
+    for (context, expected_key) in proof.workflow.original_contexts.iter().zip(original_keys) {
+        let inputs = &context.profile.as_ref().unwrap().native_inputs;
+        assert_eq!(inputs.len(), 1);
+        let envelope: Value = serde_json::from_str(&inputs[0].1).unwrap();
+        let report = &envelope["report"];
+        let identity: Value = serde_json::from_str(report["identity"].as_str().unwrap()).unwrap();
+        assert_eq!(identity["case"], expected_key);
+        assert_eq!(
+            report["format"],
+            if expected_key == "based-content-edit" {
+                "catalogue-rollback-original-observation/4"
+            } else {
+                "catalogue-rollback-original-observation/3"
+            }
+        );
+        assert_eq!(report["consumer"]["detail"], report["complete_row"]);
+        assert_eq!(report["consumer"]["foreign_detail_missing"], true);
+        assert_eq!(report["consumer"]["foreign_list_empty"], true);
+        assert_eq!(report["delivery"]["consumer_tag"], "02:orchestrator");
+        assert!(report["delivery"]["token_budget"].is_null());
+        assert_eq!(report["delivery"]["items"], json!([]));
+        if expected_key == "based-content-edit" {
+            assert_eq!(report["subject"]["candidate"]["reference"]["version"], 2);
+            assert_eq!(
+                report["subject"]["base_comparison"]["reference"]["version"],
+                1
+            );
+            assert_eq!(
+                report["subject"]["base_comparison"],
+                report["comparison"]["subject"]["candidate"]
+            );
+            assert_eq!(
+                report["component_bytes"],
+                report["comparison"]["component_bytes"]
+            );
+            assert_eq!(report["comparison"]["changed_proposal_is_current"], false);
+        }
+    }
+    for (context, expected_pass) in proof
+        .workflow
+        .contexts
+        .iter()
+        .zip(expected_passes)
+        .chain(proof.workflow.original_contexts.iter().zip(original_passes))
+    {
         assert!(context.profile.as_ref().unwrap().is_workflow());
         assert_eq!(context.claim.root.class_code, 21);
         assert!(
@@ -391,6 +582,18 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
             .exact_bytes()
             .to_owned()
     };
+    let original_case = proof.workflow.original_contexts.pop().unwrap();
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "literal checking alone cannot replace native original coverage"
+    );
+    proof.workflow.original_contexts.push(original_case);
+    proof.workflow.original_contexts.swap(0, 1);
+    assert!(
+        proof.verify_in_transaction(&tx, &pure).await.is_err(),
+        "another native original cannot replace the expected fixture"
+    );
+    proof.workflow.original_contexts.swap(0, 1);
     let checked = proof
         .qualified_check_set(&tx, &pure, &catalogue.worker_image, &checking_bytes)
         .await
@@ -399,7 +602,10 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
     assert!(!checked.transferred_workflow());
     assert_eq!(checked.worker_checksum(), catalogue.worker_image.checksum());
     assert_eq!(checked.checker_proofs().len(), verified.len());
-    assert_eq!(checked.workflow_proofs().len(), expected_passes.len());
+    assert_eq!(
+        checked.workflow_proofs().len(),
+        expected_passes.len() + original_passes.len()
+    );
     assert_eq!(
         checked
             .program()
@@ -470,6 +676,7 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         .chain(&pure.contexts)
         .chain(&proof.checked.contexts)
         .chain(&proof.workflow.contexts)
+        .chain(&proof.workflow.original_contexts)
         .chain(&function.checked.contexts)
     {
         for suite in &context.claim.suites {
@@ -581,12 +788,14 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         .contexts
         .iter()
         .chain(&proof.workflow.contexts)
+        .chain(&proof.workflow.original_contexts)
         .zip(
             replay
                 .checked
                 .contexts
                 .iter()
-                .chain(&replay.workflow.contexts),
+                .chain(&replay.workflow.contexts)
+                .chain(&replay.workflow.original_contexts),
         )
     {
         assert!(

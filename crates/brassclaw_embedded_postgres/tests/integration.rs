@@ -16,7 +16,7 @@
 //! - [x] full boot cycle from scratch (embedded PG starts, query served, graceful shutdown)
 //! - [x] restart resumes state from Postgres
 //! - [x] `BRASSCLAW_PG_URL` override (no embedded PG spawned)
-//! - [x] SIGKILL → restart → orphaned-server detection and reuse
+//! - [x] stale-PID restart and reuse of a live instance (no SIGKILL claim)
 //! - [x] `brassclaw config get` against running `serve` does not stop embedded PG
 //!   (conditional-shutdown rule, §6.4 step 4) — modelled as: second `ManagedPostgres::start`
 //!   on the same running server detects the live postmaster and returns `owns_server=false`;
@@ -25,12 +25,25 @@
 //!   (`jit=off` in `postgresql.conf`); validates the JIT setting is written correctly.
 
 #[cfg(feature = "integration")]
+#[path = "support/postgres_directory.rs"]
+mod postgres_directory;
+
+#[cfg(all(
+    feature = "upgrade-integration",
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu"
+))]
+#[path = "support/minor_upgrade.rs"]
+mod minor_upgrade;
+
+#[cfg(feature = "integration")]
 mod integration {
     use std::time::Duration;
 
+    use super::postgres_directory::PostgresDirectory as TempDir;
     use brassclaw_embedded_postgres::{EmbeddedPostgresConfig, ManagedPostgres};
     use brassclaw_pg::{migrations::run_migrations, pool::build_pool};
-    use tempfile::TempDir;
     use tokio::net::TcpListener;
 
     /// Pick an unused loopback TCP port.  The listener is closed immediately
@@ -52,6 +65,32 @@ mod integration {
             database: "brassclaw".to_string(),
             superuser: "brassclaw".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn drop_fallback_uses_acknowledged_orderly_shutdown() {
+        let tmp = TempDir::new().expect("owned temporary cluster");
+        let config = isolated_config(&tmp).await;
+        let pid = config.data_dir.join("postmaster.pid");
+        let managed = ManagedPostgres::start(config.clone())
+            .await
+            .expect("start own server");
+        assert!(pid.exists());
+        drop(managed);
+        assert!(
+            !pid.exists(),
+            "fallback must wait for actual orderly shutdown"
+        );
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", config.port))
+                .await
+                .is_err()
+        );
+        let restarted = ManagedPostgres::start(config)
+            .await
+            .expect("restart stopped cluster");
+        restarted.shutdown().await.expect("acknowledged shutdown");
+        assert!(!pid.exists());
     }
 
     // ─── T1: full boot cycle from scratch ─────────────────────────────────
@@ -145,6 +184,17 @@ mod integration {
             .expect("SELECT 1 must succeed");
         let val: i32 = row.get(0);
         assert_eq!(val, 1, "query result must be 1");
+        // Execute the bundled native extension, not only CREATE EXTENSION's
+        // catalogue declarations. This catches an unloadable/incorrect ABI.
+        let vector_distance_is_one: bool = client
+            .query_one(
+                "SELECT ('[1,2,3]'::vector <-> '[1,2,4]'::vector) = 1::float8",
+                &[],
+            )
+            .await
+            .expect("bundled vector distance function must execute")
+            .get(0);
+        assert!(vector_distance_is_one);
 
         // Close the pool before shutdown.
         drop(client);
@@ -205,6 +255,30 @@ mod integration {
         managed.shutdown().await.expect("first shutdown");
 
         tokio::time::sleep(Duration::from_millis(200)).await;
+
+        // A real old cluster must not bypass the mandatory package check.
+        // Restore this private control file before assertions/restart.
+        let control = config.bin_cache_dir.join("share/extension/vector.control");
+        let control_permissions = tokio::fs::metadata(&control)
+            .await
+            .expect("bundled control metadata")
+            .permissions();
+        let control_bytes = tokio::fs::read(&control).await.expect("bundled control");
+        tokio::fs::remove_file(&control)
+            .await
+            .expect("remove private control copy");
+        let incomplete_start = ManagedPostgres::start(config.clone()).await;
+        tokio::fs::write(&control, control_bytes)
+            .await
+            .expect("restore bundled original");
+        tokio::fs::set_permissions(&control, control_permissions)
+            .await
+            .expect("restore original control mode");
+        assert!(matches!(
+            incomplete_start.err(),
+            Some(brassclaw_embedded_postgres::EmbeddedPostgresError::Installation { .. })
+        ));
+        assert!(!config.data_dir.join("postmaster.pid").exists());
 
         // Second boot: the row must survive.
         let managed2 = ManagedPostgres::start(config.clone())
@@ -274,31 +348,12 @@ mod integration {
             .expect("external shutdown");
     }
 
-    // ─── T4: SIGKILL → restart → orphaned-server detection and reuse ─────
+    // ─── T4: stale PID recovery after acknowledged shutdown ─────────────
 
-    /// Simulate a SIGKILL of the process that owns the server by calling
-    /// `stop_immediate_blocking` (the `Drop` fallback) and then re-starting
-    /// with the same config.  The `postmaster.pid` file is left on disk;
-    /// `ManagedPostgres::start` must detect a live postmaster, reuse the
-    /// server (or start fresh if the PID is dead), and succeed.
-    ///
-    /// Phase 10 checklist item: "SIGKILL → restart → orphaned-server detection
-    /// and reuse".
-    ///
-    /// Because a real SIGKILL of this process would abort the test runner,
-    /// we test the orphan-reuse path structurally:
-    /// 1. Start a server, record its port.
-    /// 2. Leave the server running (do NOT call shutdown) but drop `managed`.
-    ///    The `Drop` impl calls `stop_immediate_blocking`, which is the SIGKILL
-    ///    stand-in for "process died mid-run".  But we still own the port
-    ///    from the *other* ManagedPostgres that the OS has alive because the
-    ///    pg_ctl subprocess lives on after Drop even with immediate stop.
-    ///
-    /// The cleaner variant: stop the server cleanly, then manually recreate
-    /// the `postmaster.pid` with a *dead PID* to exercise the stale-PID
-    /// cleanup path, then start again.
+    /// A cleanly stopped cluster with a stale PID file can start again. This
+    /// tests stale-file handling, not SIGKILL or crash-recovery qualification.
     #[tokio::test]
-    async fn sigkill_stale_pid_restart_cleans_up_and_starts_fresh() {
+    async fn stale_pid_restart_cleans_up_and_starts_fresh() {
         let tmp = TempDir::new().expect("tempdir");
         let config = isolated_config(&tmp).await;
         let connection_url = config.connection_url();
@@ -325,8 +380,8 @@ mod integration {
             .await
             .expect("write stale pid file");
 
-        // Second start: ManagedPostgres detects stale PID, removes the file,
-        // starts the server fresh.
+        // Second start: PostgreSQL's native lock protocol handles the dead PID.
+        // The wrapper does not unlink the lock file based on a liveness guess.
         let managed2 = ManagedPostgres::start(config.clone())
             .await
             .expect("start after stale pid must succeed");
@@ -410,6 +465,90 @@ mod integration {
 
         // Now shut down via the original owner.
         server_a.shutdown().await.expect("owner shutdown");
+    }
+
+    /// Two real PostgreSQL endpoints distinguish native identity checks from
+    /// SQL endpoint binding. Hostile private lock-file metadata is restored
+    /// before assertions; no fake server, process signal or version spoofing.
+    #[tokio::test]
+    async fn live_reuse_rejects_other_binary_port_data_and_sql_endpoint() {
+        let first = TempDir::new().unwrap();
+        let second = TempDir::new().unwrap();
+        let config_a = isolated_config(&first).await;
+        let config_b = isolated_config(&second).await;
+        let server_a = ManagedPostgres::start(config_a.clone()).await.unwrap();
+        let server_b = ManagedPostgres::start(config_b.clone()).await.unwrap();
+
+        let mut other_binary = config_a.clone();
+        other_binary.bin_cache_dir = first.path().join("another-exact-installation");
+        let error = ManagedPostgres::start(other_binary)
+            .await
+            .err()
+            .expect("another executable root is not the running original");
+        assert!(error.to_string().contains("running executable"), "{error}");
+
+        let mut wrong_port = config_a.clone();
+        wrong_port.port = config_b.port;
+        let error = ManagedPostgres::start(wrong_port.clone())
+            .await
+            .err()
+            .expect("live data cannot be started a second time on another port");
+        assert!(error.to_string().contains("another port"), "{error}");
+
+        let pid_path = config_a.data_dir.join("postmaster.pid");
+        let original = tokio::fs::read_to_string(&pid_path).await.unwrap();
+        let mut fields: Vec<_> = original.lines().map(str::to_owned).collect();
+        fields[3] = config_b.port.to_string();
+        let changed = format!("{}\n", fields.join("\n"));
+        tokio::fs::write(&pid_path, changed).await.unwrap();
+        let refused = ManagedPostgres::start(wrong_port).await;
+        tokio::fs::write(&pid_path, &original)
+            .await
+            .expect("restore real owner before assertions or shutdown");
+        let error = refused
+            .err()
+            .expect("real SQL endpoint B cannot be accepted for native instance A");
+        assert!(
+            error
+                .to_string()
+                .contains("SQL endpoint belongs to another"),
+            "{error}"
+        );
+
+        let foreign = TempDir::new().unwrap();
+        let mut occupied = isolated_config(&foreign).await;
+        occupied.port = config_a.port;
+        let error = ManagedPostgres::start(occupied)
+            .await
+            .err()
+            .expect("foreign occupied port");
+        assert!(matches!(
+            error,
+            brassclaw_embedded_postgres::EmbeddedPostgresError::PortInUse { .. }
+        ));
+
+        // Rejected aliases never acquire shutdown ownership or damage data.
+        for (config, owner) in [(&config_a, &server_a), (&config_b, &server_b)] {
+            let reused = ManagedPostgres::start(config.clone()).await.unwrap();
+            reused.shutdown().await.unwrap();
+            let (client, connection) =
+                tokio_postgres::connect(&owner.connection_url(), tokio_postgres::NoTls)
+                    .await
+                    .unwrap();
+            let driver = tokio::spawn(connection);
+            assert_eq!(
+                client
+                    .query_one("SELECT 1::int4", &[])
+                    .await
+                    .unwrap()
+                    .get::<_, i32>(0),
+                1
+            );
+            drop(client);
+            driver.await.unwrap().unwrap();
+        }
+        server_b.shutdown().await.unwrap();
+        server_a.shutdown().await.unwrap();
     }
 
     // ─── T6: hardened-unit — jit=off written to postgresql.conf ──────────

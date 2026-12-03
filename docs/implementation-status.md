@@ -4,6 +4,181 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-03 — Provider/Secret custody fixtures accepted
+
+Four actual native CI fixtures now enforce the existing contracts: failed reloads
+retain the newly captured target and original mutation, invalid external selections
+remain visible/unresolved, history TRUNCATE reaches the immutable trigger, and an
+unversioned historical lease cannot consume latest credentials. Exact revocation
+and a separately selected new lease are required. Modal/local builds and affected
+strict lint pass; see [the scoped receipt](validation/2026-12-03-ci-provider-custody-fixtures.md).
+Production enforcement is unchanged. The separate captured-policy L01 HTTP 503 is
+still reproduced; full hosted gates, complete Q1/approval and all Bob plans remain
+open. Ledger edits alone establish no installed uptake.
+
+## 2026-12-03 — original queue capture accepted
+
+The existing authoring/capture owner removes redundant large-body exchanges and
+duplicate digest work while retaining full independent SQL integrity, original
+bytes, request membership, historical readers and unchanged deadlines. Invalid
+legacy JSONB is a typed refusal. Actual-feature strict lint, Modal build/verified
+collection and eight native queue cases pass, including the >64-MiB HTTP original,
+same-ID retry and genuine checksum/metadata attacks. The separate real ownership-
+loss fixture also passes with the current public shutdown error. See
+[the scoped receipt](validation/2026-12-03-ci-original-queue-capture.md) and
+[subplan 30](plans/subplan_step30_of_bob1.md). Full hosted gates, class Q1/approval
+and all Bob plans remain open; ledger edits alone establish no installed uptake.
+
+## 2026-12-03 — explicit original-readback fixtures accepted
+
+Both private Structure/Pure callers now prepare actual native originals before
+their read-only audit and settings reduction. Complete unchanged-audit, pool-one
+restoration and no-extra-execution checks pass with the collected Modal build;
+strict lint passes. See [the scoped receipt](validation/2026-12-03-ci-structure-original-fixture.md).
+Ordinary installation still transfers shipped validation. The large queue
+authoring timeout and remaining CI/Bob gates stay open; no installed uptake is
+claimed by ledger edits.
+
+## 2026-12-03 — installation-observer fault scope accepted
+
+The intended original is selected by profile, canonical subject and operation
+domain. Cancellation hooks retain that operation; reservation ACK loss requires
+acknowledged, exactly bound cancellation cleanup. All ten actual native cases,
+compilation and affected strict lint pass; see [the scoped receipt](validation/2026-12-03-installation-observer-faults.md)
+and [subplan 29](plans/subplan_step29_of_bob1.md). This closes the supporting fault
+matrix, not full CI, complete Q1 or any Bob plan. Explicit original-readback
+fixtures and the remaining CI clusters continue under subplan 27. Ledger edits
+alone establish no installed uptake.
+
+## 2026-12-03 — durable memory CI fixture accepted
+
+The native persistence/search/patch regression now uses the full runtime's real
+embedding attachment and acknowledged shutdown between three starts. Actual
+unconfigured-role resolution, durable data and unavailable-pool refusal pass,
+along with affected strict lint; see [the scoped receipt](validation/2026-12-03-ci-memory-runtime.md).
+The existing production attachment refusal is preserved. Installation-observer
+fault acceptance, other CI clusters and all Bob/full-hosted gates remain open.
+Ledger prose changes alone establish no installed uptake.
+
+## 2026-12-03 — admission transaction custody accepted
+
+The shared PostgreSQL snapshot mutation and admission start detach uncertain
+connections and preserve exact original/CAS recovery. Five actual native PG
+cases and strict affected lint pass. Native Linux compilation/lint and 390
+applicable libtest/integration cases pass, including the corrected versioned/
+actual-local checkpoint contracts; see [the exact receipt](validation/2026-12-03-admission-transaction-custody.md).
+Full hosted gates and all Bob plans remain open. Next supporting correction:
+[installation-observer fault scope](plans/subplan_step29_of_bob1.md). Ledger
+prose changes alone do not claim installed uptake.
+
+## 2026-12-02 — based originals and four CI fixture corrections accepted
+
+The supported content-edit comparison-base slice now retains both immutable
+originals through an explicit `/4` carrier and preserves old smaller scopes.
+Strict lint, Modal build/collection and all four scoped codec/native restoration
+cases pass; see [the exact receipt](validation/2026-12-02-catalogue-based-originals.md).
+Two genuine historical inbound upgrade cases and two retained review-preparation
+cases also pass after repairing their fixtures, without weakening product guards:
+[inbound receipt](validation/2026-12-02-ci-historical-inbound.md),
+[review receipt](validation/2026-12-02-ci-review-preparation.md).
+The next supporting CI correction is the original admission/cancellation
+connection custody in [subplan 28](plans/subplan_step28_of_bob1.md).
+Complete profile/phase/verdict, broader publication and all Bob/full-hosted gates
+remain open; these ledger edits alone claim no installed uptake.
+
+## 2026-12-02 — public-delivery original exclusion accepted
+
+Engine's actual ordinary query now supports the same owning original transaction.
+Explicit `/3` observations retain pending/private exclusion with disabled token
+truncation, preserving historical `/1` and `/2` scopes. Actual-feature strict lint,
+Modal compilation/collection and four codec/native PG/qualification/restoration
+cases pass; see [the exact receipt](validation/2026-12-02-catalogue-public-originals.md).
+The comparison-base `/4` successor is accepted separately by the entry above;
+this earlier `/3` receipt retains its original narrower scope.
+Complete profile/phase/verdict, behavior/human Q2, authored approval, dependency
+migration and all Bob plans remain open. Later embedded-ledger edits establish
+no installed uptake.
+
+## 2026-12-01 — administrative originals and Class-23 correction accepted
+
+The real Settings consumer now reads its exact pending original in the owning
+transaction. Explicit `/2` observations retain full administrative detail/list
+and tenant refusal, preserving historical `/1` scope. The Class-23 presence
+successor permits the description value supported by V053, while the separate
+mandatory structure function retains its type/length checks. Actual consumer,
+presence, independent native checking/restoration, Modal build and strict lint
+acceptance are recorded in [the scoped receipt](validation/2026-12-01-catalogue-consumer-and-presence.md).
+
+The observed CI subagent test-ordering defect is separately repaired by explicit
+test-only direction initialization. Six fresh-process cases, all 106 subagent
+cases and strict lint pass; see [the exact scope](validation/2026-12-01-isolated-subagent-direction-tests.md).
+The public-delivery `/3` follow-up is accepted by the December 2 entry above.
+Complete class profile/phase/verdict,
+behavior/human Q2, authored approval, dependency migration and full hosted gates
+remain open. These ledger updates do not claim installed uptake of changed
+embedded prose or completion of any Bob plan.
+
+## 2026-12-01 — GNU PG minor upgrade accepted, other targets/product CI open
+
+GNU x86-64 now selects the audited PostgreSQL 16.16.0 archive through the same
+version/digest owner in build and runtime. Other targets keep their prior pins;
+the available Apple successor does not meet the macOS 14 contract. Native Linux
+compilation, strict affected lint and 37 distinct cases pass, including genuine
+16.4-created data/auth/operator configuration and vector/crypto extension state
+preserved through the actual Rust start/restart path. The identical integration
+binary additionally passes all ten cases on Ubuntu 24.04 and 26.04 without a
+second compilation. Apple version/identity/boot/reuse checks pass with unchanged
+evidence reuse. See [the exact receipt](validation/2026-12-01-postgresql-gnu-minor-upgrade.md).
+The explicit historical fixture is test-only; ordinary startup neither downloads
+nor requalifies components. Other-target successor packaging, Windows extension
+support and full hosted product CI remain open in subplan 22. Complete Q1/Bob
+remains open; these native cases grant no component approval.
+
+## 2026-12-01 — native PG identity accepted locally, minor upgrade open
+
+The existing lifecycle owner serializes startup through readiness and cleanup,
+verifies native executable/data/PID/start/port plus the actual SQL endpoint and
+numeric version before reuse, and rechecks the retained identity before stops.
+Nonowners cannot stop a reused server. Unknown/incompatible data is preserved;
+PostgreSQL handles stale lock files. Seventeen filesystem and nineteen actual
+PostgreSQL cases and affected strict lint pass locally, including concurrent
+first starts and two real SQL endpoints. See
+[the scoped receipt](validation/2026-12-01-postgresql-live-instance.md).
+The preceding immutable-cache source additionally builds as a complete Modal
+Apple CLI/Monty/pgvector package; that build does not contain these later lifecycle
+changes or prove product startup. The archive minor upgrade and applicable other
+platform checks remain open under subplan 22; complete Q1/Bob remains open.
+
+## 2026-12-01 — immutable PG cache accepted locally, upgrade open
+
+Default native installations now select exact version/target/archive-digest
+roots. The existing extractor checks all bytes, permissions, links and provenance
+on reuse, stages privately under permanent per-root locks and publishes without
+replacement. Data directories and foreign/corrupt caches are preserved. The
+shared lease-test consumer uses the same identity and orderly cleanup custody.
+Thirteen filesystem and seventeen distinct native PostgreSQL cases plus affected
+strict integration-feature checks pass locally; see
+[the scoped receipt](validation/2026-12-01-postgresql-immutable-installation.md).
+Live-server identity and new-version handover remain open in
+[subplan 22](plans/subplan_step22_of_bob1.md); pins remain 16.4.0. No other-platform
+execution or complete Q1/Bob completion is claimed.
+
+## 2026-12-01 — supporting native package custody accepted, upgrade open
+
+The existing embedded PG owner shares build/runtime pins, binds mandatory
+Linux/macOS pgvector builds and cached outputs to their original inputs, and
+rejects runtime executable substitution. Owned restarts check required files;
+Drop uses acknowledged orderly shutdown. Eight filesystem/config/checksum and
+nine actual PG/migration/vector/lifecycle cases plus strict affected lint pass.
+Independent 16.16 Linux archive acceptance passes on Ubuntu 24.04 and 26.04.
+The shipped version remains 16.4.0: actual minor uptake,
+Apple 14 compatibility, Windows extension loading and full product CI remain
+open under [subplan 22](plans/subplan_step22_of_bob1.md). Historical fallback
+reports retain their original scope; runtime fallback has been deliberately
+replaced by the mandatory pinned build, not silently deleted as dead code.
+See [the exact receipt](validation/2026-12-01-postgresql-package-custody.md).
+Complete Catalogue Q1, phase Work/verdict, behavior/Q2 and Bob completion remain open.
+
 ## 2026-11-30 — workflow original capacity accepted, component-Q1 still open
 
 The actual structural producer retains its acknowledged Preparation. V219 admits

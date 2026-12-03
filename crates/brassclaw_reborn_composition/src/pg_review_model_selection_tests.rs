@@ -24,7 +24,25 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::IsolationLevel;
 use uuid::Uuid;
 
+pub(super) fn receipt() -> ComponentRevisionDraft {
+    use brassclaw_skills::validator_components::{
+        structural_validator_pc_id, structural_validator_receipt_id,
+        structural_validator_recipe_drafts,
+    };
+    let presence = structural_presence_draft(structural_validator_pc_id(22)).unwrap();
+    structural_validator_recipe_drafts(
+        22,
+        "PythonCode",
+        presence.document()["content"].as_str().unwrap(),
+    )
+    .unwrap()
+    .into_iter()
+    .find(|draft| draft.uuid() == structural_validator_receipt_id(22))
+    .expect("actual canonical single-rule receipt encoder")
+}
+
 pub(super) fn recipe(root: Uuid, rule: Uuid, collection: Uuid, aggregation: Uuid) -> Value {
+    let receipt = brassclaw_skills::validator_components::structural_validator_receipt_id(22);
     let layout = json!({"format":"recipe-input-layout/1",
     "task_inputs":{"subject_json":{"type":"string","required":true,"checks":[]}},
     "steps":{
@@ -33,17 +51,21 @@ pub(super) fn recipe(root: Uuid, rule: Uuid, collection: Uuid, aggregation: Uuid
             "content":{"kind":"task_input","reference":"{{vars.subject_json}}"}},
         "0:2":{"structural_presence":{"kind":"result","step_id":"0:1","path":[]}},
         "0:3":{"required_rule_ids":{"kind":"constant","value":["structural_presence"]},
-            "checks":{"kind":"result","step_id":"0:2","path":[]}}
+            "checks":{"kind":"result","step_id":"0:2","path":[]}},
+        "0:4":{"rule_result":{"kind":"result","step_id":"0:1","path":[]},
+            "collect_result":{"kind":"result","step_id":"0:2","path":[]},
+            "aggregate":{"kind":"result","step_id":"0:3","path":[]}}
     }});
     let invocations = json!({"0:1":"check_structural_presence",
-        "0:2":"collect_validator_checks","0:3":"aggregate_validator_checks"});
+        "0:2":"collect_validator_checks","0:3":"aggregate_validator_checks",
+        "0:4":"encode_structural_receipt"});
     json!({"format":"component-revision/1","uuid":root,"class_code":21,
         "document":{"name":"private preparation fixture",
             "description":"Unapproved partial presence workflow; no execution or Q1 claimed",
             "validates_class_code":22,"consumer_tags":["05:validator"],
             "validator_coverage":{"format":"validator-coverage/1",
                 "rules":[{"rule_id":"structural_presence","step_id":"0:1"}],
-                "aggregate_step":"0:3"},
+                "aggregate_step":"0:3","receipt_step":"0:4"},
             "variants":[
                 {"variant_key":"selected","step_link":"0:1-0:E","intent_examples":[],"variable_patterns":[]},
                 {"variant_key":"other","step_link":"0:1-0:E","intent_examples":[],"variable_patterns":[]}
@@ -55,11 +77,13 @@ pub(super) fn recipe(root: Uuid, rule: Uuid, collection: Uuid, aggregation: Uuid
                     {"stepnumber":2,"knowledge":"orchestrator","goal":"Collect the real rule result",
                         "content":"","type":"component","include":[collection]},
                     {"stepnumber":3,"knowledge":"orchestrator","goal":"Aggregate declared coverage only",
-                        "content":"","type":"component","include":[aggregation]}
+                        "content":"","type":"component","include":[aggregation]},
+                    {"stepnumber":4,"knowledge":"orchestrator","goal":"Encode the original rule results",
+                        "content":"","type":"component","include":[receipt]}
                 ]}],
             "input_layouts":{"selected":layout,"other":layout},
             "invocations":{"selected":invocations,"other":invocations}},
-        "dependencies":[rule,collection,aggregation],"association":null})
+        "dependencies":[rule,collection,aggregation,receipt],"association":null})
 }
 
 /// Rewrite the nested selection AND its checksum so a rejection exercises the
@@ -90,6 +114,7 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         structural_presence_draft(rule).unwrap(),
         collect_draft(collection, &["structural_presence".into()]).unwrap(),
         aggregate_draft(aggregation).unwrap(),
+        receipt(),
     ];
     let mut references = Vec::new();
     for draft in &helpers {

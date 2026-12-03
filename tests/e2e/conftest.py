@@ -1,22 +1,27 @@
 """pytest fixtures for E2E tests.
 
-Session-scoped: build binary, start mock LLM, start brassclaw, launch browser.
+Session-scoped: select prebuilt binary, start mock LLM, start brassclaw, launch browser.
 Function-scoped: fresh browser context and page per test.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import signal
 import socket
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+
+from gateway_process import (
+    GatewayTestDirectory, gateway_diagnostics, is_gateway_process, start_gateway,
+    stop_gateway, wait_gateway_ready,
+)
 
 from helpers import (
     AUTH_TOKEN,
@@ -46,82 +51,22 @@ except Exception:
     pass
 
 # Temp directory for the libSQL database file (cleaned up automatically)
-_DB_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-")
+_DB_TMPDIR = GatewayTestDirectory(prefix="brassclaw-e2e-")
 
 # Temp HOME so pairing/allowFrom state never touches the developer's real ~/.brassclaw
-_HOME_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-home-")
+_HOME_TMPDIR = GatewayTestDirectory(prefix="brassclaw-e2e-home-")
 
 # Temp directories for WASM extensions. These start empty and are populated by
 # the install pipeline during tests; fixtures do not pre-populate dev build
 # artifacts into them.
-_WASM_TOOLS_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-wasm-tools-")
-_WASM_CHANNELS_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-wasm-channels-")
+_WASM_TOOLS_TMPDIR = GatewayTestDirectory(prefix="brassclaw-e2e-wasm-tools-")
+_WASM_CHANNELS_TMPDIR = GatewayTestDirectory(prefix="brassclaw-e2e-wasm-channels-")
 
 
-def _latest_mtime(path: Path) -> float:
-    """Return the newest mtime under a file or directory."""
-    if not path.exists():
-        return 0.0
-    if path.is_file():
-        return path.stat().st_mtime
-
-    latest = path.stat().st_mtime
-    for root, dirnames, filenames in os.walk(path):
-        dirnames[:] = [dirname for dirname in dirnames if dirname != "target"]
-        for name in filenames:
-            child = Path(root) / name
-            try:
-                latest = max(latest, child.stat().st_mtime)
-            except FileNotFoundError:
-                continue
-    return latest
-
-
-def _cargo_target_dir() -> Path:
-    """Resolve the actual cargo target directory.
-
-    Checks (in order):
-    1. CARGO_TARGET_DIR env var
-    2. build.target-dir in ~/.cargo/config.toml
-    3. Falls back to {ROOT}/target
-    """
-    env_target = os.environ.get("CARGO_TARGET_DIR")
-    if env_target:
-        return Path(env_target)
-
-    # Check ~/.cargo/config.toml for build.target-dir
-    cargo_config = Path.home() / ".cargo" / "config.toml"
-    if cargo_config.exists():
-        try:
-            for line in cargo_config.read_text().splitlines():
-                line = line.strip()
-                if line.startswith("target-dir"):
-                    # Parse: target-dir = "/path/to/dir"
-                    _, _, value = line.partition("=")
-                    value = value.strip().strip('"').strip("'")
-                    if value:
-                        return Path(value)
-        except Exception:
-            pass
-
-    return ROOT / "target"
-
-
-def _binary_needs_rebuild(binary: Path) -> bool:
-    """Rebuild when the binary is missing or older than embedded sources."""
-    if not binary.exists():
-        return True
-
-    binary_mtime = binary.stat().st_mtime
-    inputs = [
-        ROOT / "Cargo.toml",
-        ROOT / "Cargo.lock",
-        ROOT / "build.rs",
-        ROOT / "src",
-        ROOT / "channels-src",
-        ROOT / "crates",
-    ]
-    return any(_latest_mtime(path) > binary_mtime for path in inputs)
+def pytest_addoption(parser):
+    group = parser.getgroup("brassclaw")
+    group.addoption("--brassclaw-binary", help="Explicit prebuilt product executable; Pytest never runs Cargo")
+    group.addoption("--brassclaw-binary-sha256", help="Optional expected SHA-256 of the selected executable")
 
 
 def _find_free_port() -> int:
@@ -148,7 +93,10 @@ def _reserve_loopback_sockets(count: int) -> list[socket.socket]:
 async def _stop_process(
     proc: asyncio.subprocess.Process, *, sig: int | None = None, timeout: float
 ) -> None:
-    """Signal a subprocess and wait briefly without masking exit races."""
+    """Keep mock cleanup separate from acknowledged native product shutdown."""
+    if is_gateway_process(proc):
+        await stop_gateway(proc)
+        return
     async def _drain_pipes() -> None:
         try:
             await asyncio.wait_for(proc.communicate(), timeout=1)
@@ -265,28 +213,15 @@ class ManagedBrassclawServer:
         if self.proc and self.proc.returncode is None:
             return
 
-        self.proc = await asyncio.create_subprocess_exec(
-            self.binary,
-            "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=self.env,
-        )
+        self.proc = await start_gateway(self.binary, self.env, self.gateway_port)
         try:
-            await wait_for_ready(f"{self.base_url}/api/health", timeout=60)
+            await wait_gateway_ready(self.proc, f"{self.base_url}", timeout=60)
         except TimeoutError:
             proc = self.proc
             if proc and proc.returncode is None:
                 await _stop_process(proc, timeout=2)
             returncode = proc.returncode if proc else None
-            stderr_bytes = b""
-            if proc and proc.stderr:
-                try:
-                    stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-                except asyncio.TimeoutError:
-                    pass
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
             pytest.fail(
                 f"{self.label} failed to start on port {self.gateway_port} "
                 f"(returncode={returncode}).\nstderr:\n{stderr_text}"
@@ -312,23 +247,31 @@ class ManagedBrassclawServer:
 
 
 @pytest.fixture(scope="session")
-def brassclaw_binary():
-    """Ensure brassclaw binary is built. Returns the binary path."""
-    target_dir = _cargo_target_dir()
-    binary = target_dir / "debug" / "brassclaw"
-    if _binary_needs_rebuild(binary):
-        print("Building brassclaw (this may take a while)...")
-        subprocess.run(
-            ["cargo", "build", "--no-default-features", "--features", "libsql"],
-            cwd=ROOT,
-            check=True,
-            timeout=600,
-        )
-    assert binary.exists(), (
-        f"Binary not found at {binary}. "
-        f"Cargo target dir resolved to: {target_dir}"
-    )
-    return str(binary)
+def brassclaw_binary(request):
+    """Select and identify the existing build; compilation has a separate owner."""
+    selected = request.config.getoption("--brassclaw-binary") or os.environ.get("BRASSCLAW_E2E_BINARY")
+    if not selected:
+        pytest.fail("Select a prebuilt executable with --brassclaw-binary or BRASSCLAW_E2E_BINARY; build it separately under the applicable build policy")
+    try:
+        binary = Path(selected).expanduser().resolve(strict=True)
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            pytest.fail(f"Selected product is not an executable file: {binary}")
+        with binary.open("rb") as stream:
+            original_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError as error:
+        pytest.fail(f"Cannot inspect selected product {selected}: {error}")
+    expected = request.config.getoption("--brassclaw-binary-sha256")
+    if expected is not None and expected.lower() != original_digest:
+        pytest.fail(f"Selected product SHA-256 differs: expected {expected}, found {original_digest}")
+    print(f"Prebuilt product: {binary}; SHA-256 {original_digest}")
+    yield str(binary)
+    try:
+        with binary.open("rb") as stream:
+            final_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError as error:
+        pytest.fail(f"Selected product unavailable after tests: {error}")
+    if final_digest != original_digest:
+        pytest.fail(f"Selected product changed during tests: {binary}; before {original_digest}, after {final_digest}")
 
 
 @pytest.fixture(scope="session")
@@ -512,38 +455,26 @@ async def brassclaw_server(
     env["SECRETS_MASTER_KEY"] = (
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     )
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
-    startup_kill_attempted = False
+    proc = await start_gateway(brassclaw_binary, env, gateway_port)
+    startup_stop_attempted = False
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        await wait_gateway_ready(proc, f"{base_url}", timeout=60)
         yield base_url
     except TimeoutError:
         # Dump stderr so CI logs show why the server failed to start
         if proc.returncode is None:
-            startup_kill_attempted = True
+            startup_stop_attempted = True
             await _stop_process(proc, timeout=2)
         returncode = proc.returncode
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-        stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+        stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
         pytest.fail(
             f"brassclaw server failed to start on port {gateway_port} "
             f"(returncode={returncode}).\nstderr:\n{stderr_text}"
         )
     finally:
         if proc.returncode is None:
-            if startup_kill_attempted:
+            if startup_stop_attempted:
                 await _stop_process(proc, timeout=2)
             else:
                 # Use SIGINT (not SIGTERM) so tokio's ctrl_c handler triggers a
@@ -562,8 +493,8 @@ async def hosted_oauth_refresh_server(
 ):
     """Start a hosted-mode brassclaw instance for OAuth refresh regression tests."""
     reserved = _reserve_loopback_sockets(2)
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-hosted-oauth-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-hosted-oauth-home-")
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-hosted-oauth-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-hosted-oauth-home-")
 
     try:
         gateway_port = reserved[0].getsockname()[1]
@@ -614,17 +545,11 @@ async def hosted_oauth_refresh_server(
         }
         _forward_coverage_env(env)
 
-        proc = await asyncio.create_subprocess_exec(
-            brassclaw_binary, "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        startup_kill_attempted = False
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
+        startup_stop_attempted = False
         base_url = f"http://127.0.0.1:{gateway_port}"
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
+            await wait_gateway_ready(proc, f"{base_url}", timeout=60)
             yield {
                 "base_url": base_url,
                 "db_path": db_path,
@@ -632,23 +557,17 @@ async def hosted_oauth_refresh_server(
             }
         except TimeoutError:
             if proc.returncode is None:
-                startup_kill_attempted = True
+                startup_stop_attempted = True
                 await _stop_process(proc, timeout=2)
             returncode = proc.returncode
-            stderr_bytes = b""
-            if proc.stderr:
-                try:
-                    stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-                except asyncio.TimeoutError:
-                    pass
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
             pytest.fail(
                 f"hosted oauth refresh server failed to start on port {gateway_port} "
                 f"(returncode={returncode}).\nstderr:\n{stderr_text}"
             )
         finally:
             if proc.returncode is None:
-                if startup_kill_attempted:
+                if startup_stop_attempted:
                     await _stop_process(proc, timeout=2)
                 else:
                     await _stop_process(proc, sig=signal.SIGINT, timeout=10)
@@ -670,8 +589,8 @@ async def loop_limited_server(
 ):
     """Start an isolated brassclaw instance with a low tool-iteration limit."""
     reserved = _reserve_loopback_sockets(2)
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-loop-limit-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-loop-limit-home-")
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-loop-limit-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-loop-limit-home-")
 
     try:
         gateway_port = reserved[0].getsockname()[1]
@@ -718,37 +637,25 @@ async def loop_limited_server(
         }
         _forward_coverage_env(env)
 
-        proc = await asyncio.create_subprocess_exec(
-            brassclaw_binary, "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        startup_kill_attempted = False
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
+        startup_stop_attempted = False
         base_url = f"http://127.0.0.1:{gateway_port}"
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
+            await wait_gateway_ready(proc, f"{base_url}", timeout=60)
             yield base_url
         except TimeoutError:
             if proc.returncode is None:
-                startup_kill_attempted = True
+                startup_stop_attempted = True
                 await _stop_process(proc, timeout=2)
             returncode = proc.returncode
-            stderr_bytes = b""
-            if proc.stderr:
-                try:
-                    stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-                except asyncio.TimeoutError:
-                    pass
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
             pytest.fail(
                 f"loop-limited brassclaw server failed to start on port {gateway_port} "
                 f"(returncode={returncode}).\nstderr:\n{stderr_text}"
             )
         finally:
             if proc.returncode is None:
-                if startup_kill_attempted:
+                if startup_stop_attempted:
                     await _stop_process(proc, timeout=2)
                 else:
                     await _stop_process(proc, sig=signal.SIGINT, timeout=10)
@@ -770,8 +677,8 @@ async def length_preserving_server(
 ):
     """Start an isolated brassclaw instance using the NearAI provider path."""
     reserved = _reserve_loopback_sockets(2)
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-length-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-length-home-")
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-length-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-length-home-")
 
     try:
         gateway_port = reserved[0].getsockname()[1]
@@ -817,37 +724,25 @@ async def length_preserving_server(
         }
         _forward_coverage_env(env)
 
-        proc = await asyncio.create_subprocess_exec(
-            brassclaw_binary, "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        startup_kill_attempted = False
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
+        startup_stop_attempted = False
         base_url = f"http://127.0.0.1:{gateway_port}"
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
+            await wait_gateway_ready(proc, f"{base_url}", timeout=60)
             yield base_url
         except TimeoutError:
             if proc.returncode is None:
-                startup_kill_attempted = True
+                startup_stop_attempted = True
                 await _stop_process(proc, timeout=2)
             returncode = proc.returncode
-            stderr_bytes = b""
-            if proc.stderr:
-                try:
-                    stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-                except asyncio.TimeoutError:
-                    pass
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
             pytest.fail(
                 f"length-preserving brassclaw server failed to start on port {gateway_port} "
                 f"(returncode={returncode}).\nstderr:\n{stderr_text}"
             )
         finally:
             if proc.returncode is None:
-                if startup_kill_attempted:
+                if startup_stop_attempted:
                     await _stop_process(proc, timeout=2)
                 else:
                     await _stop_process(proc, sig=signal.SIGINT, timeout=10)
@@ -868,10 +763,10 @@ async def extension_cleanup_server(
 ):
     """Start an isolated brassclaw instance for uninstall secret cleanup E2E tests."""
     reserved = _reserve_loopback_sockets(2)
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-cleanup-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-cleanup-home-")
-    tools_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-cleanup-tools-")
-    channels_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-cleanup-channels-")
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-cleanup-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-cleanup-home-")
+    tools_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-cleanup-tools-")
+    channels_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-cleanup-channels-")
 
     try:
         gateway_port = reserved[0].getsockname()[1]
@@ -923,17 +818,11 @@ async def extension_cleanup_server(
         }
         _forward_coverage_env(env)
 
-        proc = await asyncio.create_subprocess_exec(
-            brassclaw_binary, "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        startup_kill_attempted = False
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
+        startup_stop_attempted = False
         base_url = f"http://127.0.0.1:{gateway_port}"
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
+            await wait_gateway_ready(proc, f"{base_url}", timeout=60)
             yield {
                 "base_url": base_url,
                 "db_path": db_path,
@@ -942,23 +831,17 @@ async def extension_cleanup_server(
             }
         except TimeoutError:
             if proc.returncode is None:
-                startup_kill_attempted = True
+                startup_stop_attempted = True
                 await _stop_process(proc, timeout=2)
             returncode = proc.returncode
-            stderr_bytes = b""
-            if proc.stderr:
-                try:
-                    stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-                except asyncio.TimeoutError:
-                    pass
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
             pytest.fail(
                 f"extension cleanup server failed to start on port {gateway_port} "
                 f"(returncode={returncode}).\nstderr:\n{stderr_text}"
             )
         finally:
             if proc.returncode is None:
-                if startup_kill_attempted:
+                if startup_stop_attempted:
                     await _stop_process(proc, timeout=2)
                 else:
                     await _stop_process(proc, sig=signal.SIGINT, timeout=10)
@@ -982,8 +865,8 @@ async def managed_gateway_server(
 ):
     """Start an isolated, restartable gateway instance for SSE/connectivity tests."""
     reserved = _reserve_loopback_sockets(2)
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-managed-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-managed-home-")
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-managed-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-managed-home-")
     server = None
 
     try:
@@ -1027,8 +910,8 @@ async def limited_gateway_server(
 ):
     """Start an isolated gateway with a low SSE/WebSocket connection cap."""
     reserved = _reserve_loopback_sockets(2)
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-limited-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-limited-home-")
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-limited-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-limited-home-")
     server = None
 
     try:
@@ -1080,7 +963,7 @@ async def http_channel_server_without_secret(
     wasm_tools_dir,
 ):
     """Start the HTTP webhook channel without a configured secret."""
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-webhook-no-secret-home-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-webhook-no-secret-home-")
     home_dir = home_tmpdir.name
     base_dir = os.path.join(home_dir, ".brassclaw")
     os.makedirs(base_dir, exist_ok=True)
@@ -1127,33 +1010,21 @@ async def http_channel_server_without_secret(
         "BRASSCLAW_OAUTH_EXCHANGE_URL": mock_llm_server,
     }
     _forward_coverage_env(env)
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
-    startup_kill_attempted = False
+    proc = await start_gateway(brassclaw_binary, env, gateway_port)
+    startup_stop_attempted = False
     gateway_url = f"http://127.0.0.1:{gateway_port}"
     http_base_url = f"http://127.0.0.1:{http_port}"
     try:
-        await wait_for_ready(f"{gateway_url}/api/health", timeout=60)
+        await wait_gateway_ready(proc, f"{gateway_url}", timeout=60)
         await wait_for_ready(f"{http_base_url}/health", timeout=30)
         yield http_base_url
     except TimeoutError:
         # Dump stderr so CI logs show why the server failed to start
         if proc.returncode is None:
-            startup_kill_attempted = True
+            startup_stop_attempted = True
             await _stop_process(proc, timeout=2)
         returncode = proc.returncode
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-        stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+        stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
         pytest.fail(
             f"brassclaw server without webhook secret failed to start on ports "
             f"gateway={gateway_port}, http={http_port} "
@@ -1161,7 +1032,7 @@ async def http_channel_server_without_secret(
         )
     finally:
         if proc.returncode is None:
-            if startup_kill_attempted:
+            if startup_stop_attempted:
                 await _stop_process(proc, timeout=2)
             else:
                 # Use SIGINT (not SIGTERM) so tokio's ctrl_c handler triggers a
@@ -1174,7 +1045,7 @@ async def http_channel_server_without_secret(
 
 
 @pytest.fixture(scope="session")
-async def browser(brassclaw_server):
+async def browser():
     """Session-scoped Playwright browser instance.
 
     Reuses a single browser process across all tests. Individual tests
@@ -1277,9 +1148,9 @@ async def slack_e2e_server(
     """BrassClaw instance wired to the fake Slack API for E2E Slack tests."""
     reserved = _reserve_loopback_sockets(2)
     try:
-        db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-slack-db-")
-        home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-slack-home-")
-        channels_tmpdir = tempfile.TemporaryDirectory(
+        db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-slack-db-")
+        home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-slack-home-")
+        channels_tmpdir = GatewayTestDirectory(
             prefix="brassclaw-e2e-slack-channels-"
         )
         gateway_port = reserved[0].getsockname()[1]
@@ -1313,19 +1184,12 @@ async def slack_e2e_server(
             },
         )
 
-        proc = await asyncio.create_subprocess_exec(
-            brassclaw_binary,
-            "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        startup_kill_attempted = False
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
+        startup_stop_attempted = False
         base_url = f"http://127.0.0.1:{gateway_port}"
         http_url = f"http://127.0.0.1:{http_port}"
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
+            await wait_gateway_ready(proc, f"{base_url}", timeout=60)
             yield {
                 "base_url": base_url,
                 "http_url": http_url,
@@ -1334,18 +1198,10 @@ async def slack_e2e_server(
             }
         except TimeoutError:
             if proc.returncode is None:
-                startup_kill_attempted = True
+                startup_stop_attempted = True
                 await _stop_process(proc, timeout=2)
             returncode = proc.returncode
-            stderr_bytes = b""
-            if proc.stderr:
-                try:
-                    stderr_bytes = await asyncio.wait_for(
-                        proc.stderr.read(8192), timeout=2
-                    )
-                except asyncio.TimeoutError:
-                    pass
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
             pytest.fail(
                 f"slack_e2e_server failed to start on gateway port {gateway_port} "
                 f"and webhook port {http_port} (returncode={returncode}).\n"
@@ -1353,7 +1209,7 @@ async def slack_e2e_server(
             )
         finally:
             if proc.returncode is None:
-                if startup_kill_attempted:
+                if startup_stop_attempted:
                     await _stop_process(proc, timeout=2)
                 else:
                     await _stop_process(proc, sig=signal.SIGINT, timeout=10)
@@ -1409,9 +1265,9 @@ async def _telegram_e2e_server_impl(
     - ``fake_tg_url``: fake Telegram API URL (for control endpoints)
     """
     reserved = _reserve_loopback_sockets(2)
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-tg-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-tg-home-")
-    channels_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-e2e-tg-channels-")
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-tg-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-tg-home-")
+    channels_tmpdir = GatewayTestDirectory(prefix="brassclaw-e2e-tg-channels-")
 
     try:
         gateway_port = reserved[0].getsockname()[1]
@@ -1466,18 +1322,12 @@ async def _telegram_e2e_server_impl(
         }
         _forward_coverage_env(env)
 
-        proc = await asyncio.create_subprocess_exec(
-            brassclaw_binary, "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-        startup_kill_attempted = False
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
+        startup_stop_attempted = False
         base_url = f"http://127.0.0.1:{gateway_port}"
         http_url = f"http://127.0.0.1:{http_port}"
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
+            await wait_gateway_ready(proc, f"{base_url}", timeout=60)
             yield {
                 "base_url": base_url,
                 "http_url": http_url,
@@ -1486,25 +1336,17 @@ async def _telegram_e2e_server_impl(
             }
         except TimeoutError:
             if proc.returncode is None:
-                startup_kill_attempted = True
+                startup_stop_attempted = True
                 await _stop_process(proc, timeout=2)
             returncode = proc.returncode
-            stderr_bytes = b""
-            if proc.stderr:
-                try:
-                    stderr_bytes = await asyncio.wait_for(
-                        proc.stderr.read(8192), timeout=2
-                    )
-                except asyncio.TimeoutError:
-                    pass
-            stderr_text = stderr_bytes.decode("utf-8", errors="replace")
+            stderr_text = gateway_diagnostics(proc) if proc else "No product process was started"
             pytest.fail(
                 f"telegram e2e server failed to start on port {gateway_port} "
                 f"(returncode={returncode}).\nstderr:\n{stderr_text}"
             )
         finally:
             if proc.returncode is None:
-                if startup_kill_attempted:
+                if startup_stop_attempted:
                     await _stop_process(proc, timeout=2)
                 else:
                     await _stop_process(proc, sig=signal.SIGINT, timeout=10)

@@ -542,8 +542,12 @@ async fn original_queue_escaped_source_near_revision_limit_roundtrips_without_se
         .unwrap()
         .remove("create_queue_project");
     input["queue_ids"] = json!([queue_id]);
-    let (status, receipt) = super::tests::send(&app, "POST", URI, Some(&input), true).await;
-    assert!(status.is_success(), "{status}: {receipt}");
+    let ((status, receipt), io) =
+        observe_submission_io(super::tests::send(&app, "POST", URI, Some(&input), true)).await;
+    assert!(
+        status.is_success(),
+        "{status}: {receipt}; original I/O: {io}"
+    );
     let seal_bytes:i32=rig.pool.get().await.unwrap().query_one("SELECT octet_length(binding_bytes) FROM reborn_component_review_queue_bindings WHERE queue_id=$1",&[&queue_id]).await.unwrap().get(0);
     assert!(
         seal_bytes > 64 * 1024 * 1024,
@@ -942,6 +946,90 @@ async fn original_queue_tool_skill_and_binding_capture_rejects_missing_and_misma
             );
             tx.rollback().await.unwrap();
         }
+        if class == 0 {
+            // PostgreSQL JSONB can preserve numeric values outside serde_json's
+            // supported representation. An old/native row must produce a typed
+            // refusal, never panic at the database-row decoding boundary.
+            for proposal in [None, Some(json!({"description":"Legacy numeric capture"}))] {
+                let mut client = rig.pool.get().await.unwrap();
+                let tx = client
+                    .build_transaction()
+                    .isolation_level(IsolationLevel::RepeatableRead)
+                    .start()
+                    .await
+                    .unwrap();
+                tx.execute(
+                    "UPDATE reborn_tools SET param_schema='{\"legacy_number\":1e400}'::jsonb WHERE id=$1",
+                    &[&root],
+                )
+                .await
+                .unwrap();
+                tx.execute(
+                    "UPDATE reborn_validation_queue SET proposed_payload=$2 WHERE id=$1",
+                    &[&queue_id, &proposal],
+                )
+                .await
+                .unwrap();
+                let result =
+                    ValidationQueueStore::capture_candidate_in_transaction(&tx, &sc, root).await;
+                assert!(
+                    matches!(result, Err(ValidationQueueError::InvalidPayload { component_id }) if component_id == root)
+                );
+                tx.rollback().await.unwrap();
+            }
+            // Valid bytes cannot construct a retained binding with a missing,
+            // differently sized or unrelated original request. Check before
+            // COMMIT: deferred completeness alone must not supply this guard.
+            for request_ids in [
+                None,
+                Some(vec![queue_id, Uuid::new_v4()]),
+                Some(vec![Uuid::new_v4()]),
+            ] {
+                let mut client = rig.pool.get().await.unwrap();
+                let tx = client
+                    .build_transaction()
+                    .isolation_level(IsolationLevel::RepeatableRead)
+                    .start()
+                    .await
+                    .unwrap();
+                let queue_bytes: String = tx.query_one(
+                    "SELECT review_queue_bytes(q) FROM reborn_validation_queue q WHERE id=$1 FOR UPDATE",
+                    &[&queue_id],
+                ).await.unwrap().get(0);
+                let component_bytes: String = tx.query_one(
+                    &format!("SELECT review_component_bytes(to_jsonb(c)) FROM {table} c WHERE id=$1 FOR UPDATE"),
+                    &[&root],
+                ).await.unwrap().get(0);
+                let actual = make(document.clone());
+                let subject = PgReviewSubmissionStore::submit_in_transaction(&tx, &actual)
+                    .await
+                    .unwrap();
+                if let Some(ids) = request_ids {
+                    tx.execute("INSERT INTO reborn_component_review_queue_requests(submission_id,queue_ids,request_kind) VALUES($1,$2,'existing_queue')",
+                        &[&subject.id, &ids]).await.unwrap();
+                }
+                let result = queue::retain_in_transaction(
+                    &tx,
+                    &subject,
+                    queue_id,
+                    root,
+                    component_bytes.clone(),
+                    queue_bytes,
+                    component_bytes,
+                )
+                .await;
+                assert!(matches!(result, Err(brassclaw_skills::review_submission_store::SubmissionStoreError::Invalid)),
+                    "fresh original must reject incomplete request membership before COMMIT");
+                assert_eq!(tx.query_one("SELECT count(*) FROM reborn_component_review_queue_bindings WHERE queue_id=$1",
+                    &[&queue_id]).await.unwrap().get::<_, i64>(0), 1,
+                    "the actual INSERT must succeed before the Rust membership refusal");
+                tx.rollback().await.unwrap();
+                drop(client);
+                assert_eq!(rig.pool.get().await.unwrap().query_one(
+                    "SELECT count(*) FROM reborn_component_review_queue_bindings WHERE queue_id=$1", &[&queue_id]
+                ).await.unwrap().get::<_, i64>(0), 0);
+            }
+        }
         // Independently challenge the DB trigger: a legitimate immutable
         // subject and correctly checksummed seal still cannot certify different
         // actual authored metadata, even when bypassing the caller precheck.
@@ -1014,6 +1102,48 @@ async fn original_queue_tool_skill_and_binding_capture_rejects_missing_and_misma
         drop(client);
         let captured = store.capture_q1_candidate(&sc, root).await.unwrap();
         assert_eq!(captured.original().unwrap().submission_id(), subject.id);
+        if class == 0 {
+            // Challenge the independent stored-byte checksum constraint with
+            // an otherwise genuine binding, before its duplicate-key check.
+            // Acknowledging the stored checksum relies on this real SQL guard,
+            // not a second redundant digest in INSERT RETURNING.
+            let client = rig.pool.get().await.unwrap();
+            let error = client.execute(
+                "INSERT INTO reborn_component_review_queue_bindings(queue_id,submission_id,component_id,binding_bytes,checksum)
+                 SELECT queue_id,submission_id,component_id,binding_bytes,
+                   left(checksum,63)||CASE right(checksum,1) WHEN '0' THEN '1' ELSE '0' END
+                 FROM reborn_component_review_queue_bindings WHERE queue_id=$1",
+                &[&queue_id],
+            ).await.unwrap_err();
+            let database = error
+                .as_db_error()
+                .expect("actual checksum constraint error");
+            assert_eq!(
+                database.code(),
+                &tokio_postgres::error::SqlState::CHECK_VIOLATION
+            );
+            let constraint = database.constraint().expect("named checksum constraint");
+            let expression: String = client.query_one(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='reborn_component_review_queue_bindings'::regclass AND conname=$1",
+                &[&constraint],
+            ).await.unwrap().get(0);
+            assert!(
+                expression.contains("sha256")
+                    && expression.contains("binding_bytes")
+                    && expression.contains("checksum"),
+                "wrong constraint rejected the binding: {expression}"
+            );
+            assert_eq!(
+                store
+                    .capture_q1_candidate(&sc, root)
+                    .await
+                    .unwrap()
+                    .original()
+                    .unwrap()
+                    .checksum(),
+                captured.original().unwrap().checksum()
+            );
+        }
     }
 }
 

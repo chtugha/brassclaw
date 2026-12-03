@@ -103,8 +103,6 @@ pub(crate) struct InventoryExecutor {
 mod installation;
 pub(crate) use installation::CheckedSourceWorkflow;
 #[cfg(test)]
-pub(crate) use installation::assert_original_installation_readback;
-#[cfg(test)]
 pub(crate) use installation::assert_original_pure_workflow_readback;
 pub(crate) use installation::qualify_function_workflows;
 #[cfg(test)]
@@ -115,6 +113,10 @@ pub(crate) use installation::tests::before_close as installation_test_before_clo
 pub(crate) use installation::tests::before_reservation as installation_test_before_reservation;
 #[cfg(test)]
 pub(crate) use installation::tests::before_turn_close as installation_test_before_turn_close;
+#[cfg(test)]
+pub(crate) use installation::{
+    assert_original_installation_readback, prepare_original_installation_fixture,
+};
 pub(crate) use installation::{observe_installation, qualify_pure_workflow};
 
 #[path = "qualified_pure_source_review.rs"]

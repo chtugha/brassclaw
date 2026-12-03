@@ -216,18 +216,29 @@ OWNER_SCOPE_ID = "e2e-owner-scope"
 HTTP_WEBHOOK_SECRET = "e2e-http-webhook-secret"
 
 
-async def wait_for_ready(url: str, *, timeout: float = 60, interval: float = 0.5):
+async def wait_for_ready(url: str, *, timeout: float = 60, interval: float = 0.5,
+                         headers: dict[str, str] | None = None, require_json: bool = False):
     """Poll a URL until it returns 200 or timeout."""
     deadline = time.monotonic() + timeout
     async with httpx.AsyncClient() as client:
         while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
-                resp = await client.get(url, timeout=5)
+                resp = await client.get(url, timeout=min(5, remaining), headers=headers)
                 if resp.status_code == 200:
+                    if require_json:
+                        if not resp.headers.get("content-type", "").lower().startswith("application/json"):
+                            raise RuntimeError(f"Readiness route {url} returned non-JSON content; refusing an HTML/static fallback")
+                        try:
+                            resp.json()
+                        except ValueError as error:
+                            raise RuntimeError(f"Readiness route {url} returned invalid JSON") from error
                     return
             except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException):
                 pass
-            await asyncio.sleep(interval)
+            await asyncio.sleep(min(interval, max(0, deadline - time.monotonic())))
     raise TimeoutError(f"Service at {url} not ready after {timeout}s")
 
 

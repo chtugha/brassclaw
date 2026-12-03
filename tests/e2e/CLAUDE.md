@@ -30,7 +30,7 @@ python -m venv .venv
 source .venv/bin/activate   # or .venv\Scripts\activate on Windows
 
 # Install dependencies
-pip install -e .
+python -m pip install .
 
 # Install browser binaries (one-time)
 playwright install chromium
@@ -44,7 +44,10 @@ Dependencies: `pytest`, `pytest-asyncio`, `pytest-playwright`, `pytest-timeout`,
 # Activate venv first
 source .venv/bin/activate
 
-# Run all scenarios (conftest.py builds the binary and starts all servers automatically)
+# Select the separately built product (replace with its actual path)
+export BRASSCLAW_E2E_BINARY=/absolute/path/to/brassclaw
+
+# Run all scenarios (conftest.py starts the servers; it never runs Cargo)
 pytest scenarios/
 
 # Run a specific scenario
@@ -54,7 +57,7 @@ pytest scenarios/test_sse_reconnect.py
 # Run with verbose output
 pytest scenarios/ -v
 
-# Run with a specific timeout (default is 120s per test, set in pyproject.toml)
+# Run with a specific timeout (project default is 360s; CI explicitly uses 120s)
 pytest scenarios/ --timeout=60
 
 # Run with a headed browser (useful for debugging)
@@ -93,9 +96,9 @@ All fixtures are defined in `tests/e2e/conftest.py`. Running `pytest scenarios/`
 
 | Fixture | What it does |
 |---------|-------------|
-| `brassclaw_binary` | Checks `target/debug/brassclaw`; if absent, runs `cargo build --no-default-features --features libsql` (timeout 600s). |
+| `brassclaw_binary` | Requires `--brassclaw-binary` or `BRASSCLAW_E2E_BINARY`, records its SHA-256 and rejects changes during tests. Optional `--brassclaw-binary-sha256` binds a known digest. Never compiles. |
 | `mock_llm_server` | Starts `mock_llm.py --port 0`, reads the assigned port from stdout, waits for `/v1/models` to return 200. Yields the base URL. |
-| `brassclaw_server` | Starts the brassclaw binary with a minimal env (see below), waits for `/api/health` (timeout 60s). Yields the base URL. On teardown sends **SIGINT** (not SIGTERM) so the tokio ctrl_c handler triggers a graceful shutdown and LLVM coverage data is flushed. |
+| `brassclaw_server` | Starts the selected binary with explicit `serve --host --port` and a dedicated HOME; waits for authenticated JSON from `/api/settings/monty-vm/status` (60s). Yields the base URL. Uses acknowledged SIGINT (Windows: CTRL_BREAK in its own process group); preserves resources if shutdown is unconfirmed. Complete output is retained under `artifacts/gateway-processes/`. |
 | `hosted_oauth_refresh_server` | Starts a second brassclaw instance with a dedicated libSQL DB and `GOOGLE_OAUTH_CLIENT_ID=hosted-google-client-id`, while still pointing `BRASSCLAW_OAUTH_EXCHANGE_URL` at `mock_llm.py`. Yields a dict with `base_url`, `db_path`, `gateway_user_id`, and `mock_llm_url` for the hosted refresh regression scenario. |
 | `extension_cleanup_server` | Starts an isolated brassclaw instance with its own temp DB/home/WASM dirs, `SECRETS_MASTER_KEY`, and hosted-style OAuth env so uninstall-cleanup scenarios can inspect the `secrets` table without interfering with the shared E2E server state. |
 | `managed_gateway_server` | Function-scoped restartable gateway instance for SSE/connectivity scenarios; preserves port/DB/home across explicit stop/start calls so tests can simulate server restarts. |
@@ -162,7 +165,7 @@ CANNED_RESPONSES = [
 
 ## Configuration
 
-`conftest.py` handles all server startup automatically — you do not need to start brassclaw manually before running `pytest`. The conftest builds the binary (libsql feature), starts the mock LLM, and starts brassclaw with a fresh temp database on every `pytest` invocation.
+`conftest.py` starts the mock LLM and selected prebuilt product in dedicated temporary resources. Build the product and Monty companion separately under the build policy; see README.md. Pytest never rebuilds an absent/stale executable. CI selects the downloaded artifact explicitly. These fixtures do not establish that historical v1 endpoint scenarios have been migrated to current v3 routes.
 
 If you need to test against a manually started brassclaw, you can skip conftest by running pytest with `--co` (collect-only) to understand what would run, or by calling the httpx/REST helpers directly without the `page` fixture.
 
@@ -182,7 +185,7 @@ from helpers import AUTH_TOKEN
 async def test_my_endpoint(brassclaw_server):
     headers = {"Authorization": f"Bearer {AUTH_TOKEN}"}
     async with httpx.AsyncClient() as client:
-        r = await client.get(f"{brassclaw_server}/api/health", headers=headers)
+        r = await client.get(f"{brassclaw_server}/api/settings/monty-vm/status", headers=headers)
         assert r.status_code == 200
 ```
 
@@ -205,7 +208,7 @@ async def test_my_ui_feature(page):
 - **`test_skills.py` makes real network calls to ClawHub.** Tests skip (not fail) if the registry is unreachable via `pytest.skip()`.
 - **`test_html_injection.py` injects state via `page.evaluate(...)`, and most of `test_tool_approval.py` does too.** The waiting-approval regression in `test_tool_approval.py` intentionally uses a real tool approval flow so it can verify backend thread-state handling.
 - **Browser is Chromium only.** `conftest.py` uses `p.chromium.launch()`; there is no Firefox or WebKit variant.
-- **Default timeout is 120 seconds** (pyproject.toml). Individual `wait_for` calls inside tests use shorter timeouts (5–20s) for faster failure messages.
+- **Project default timeout is 360 seconds** (pyproject.toml); CI passes 120 explicitly. Individual `wait_for` calls inside tests use shorter timeouts (5–20s) for faster failure messages.
 - **The libsql database is a temp directory** created fresh per `pytest` invocation; tests do not share state across runs.
 
 ## CI Integration

@@ -1503,22 +1503,31 @@ fn journal_from_rows(
     })
 }
 
-/// Acceptance source for the real boot consumer, including its historical
-/// path. No alternate observer or manufactured successful execution is used.
+/// Explicit native fixture creation after ordinary startup has transferred
+/// shipped validation. Call before measuring read-only restoration or reducing
+/// settings; product startup must never run these qualification cases.
 #[cfg(test)]
-pub(crate) async fn assert_original_installation_readback(
+pub(crate) async fn prepare_original_installation_fixture(
     catalogue: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
     pool: Arc<PgPool>,
     executor: Arc<crate::global_monty_startup::ControlledExecutorConfiguration>,
     preparation: brassclaw_monty_host::utility::UtilityLimits,
 ) {
-    async fn counts(pool: &PgPool) -> (i64, i64, i64, i64) {
-        let client = pool.get().await.unwrap();
-        let row=client.query_one("SELECT (SELECT count(*) FROM reborn_component_review_submissions),(SELECT count(*) FROM reborn_component_review_requests),(SELECT count(*) FROM brassclaw_monty_tool_invocations),(SELECT count(*) FROM brassclaw_monty_task_admissions)",&[]).await.unwrap();
-        (row.get(0), row.get(1), row.get(2), row.get(3))
-    }
-    let before = counts(&pool).await;
-    let grants_before = tests::Audit::read(&pool).await.unwrap();
+    let original = original_installation_fixture(catalogue, pool, executor, preparation).await;
+    assert!(
+        matches!(original, InstallationSourceObservations::ObservedPositive(ref profiles)
+        if profiles.len() == 2),
+        "explicit native original fixture must cover both profiles"
+    );
+}
+
+#[cfg(test)]
+async fn original_installation_fixture(
+    catalogue: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
+    pool: Arc<PgPool>,
+    executor: Arc<crate::global_monty_startup::ControlledExecutorConfiguration>,
+    preparation: brassclaw_monty_host::utility::UtilityLimits,
+) -> InstallationSourceObservations {
     let RetainedProgram::Tools(reply) = catalogue.reply.program() else {
         panic!("actual reply context")
     };
@@ -1538,7 +1547,7 @@ pub(crate) async fn assert_original_installation_readback(
                 .unwrap(),
         )
         .unwrap();
-    let original = observe_installation(
+    observe_installation(
         pool.clone(),
         catalogue.kernel.clone(),
         InventoryExecutor {
@@ -1552,7 +1561,27 @@ pub(crate) async fn assert_original_installation_readback(
         catalogue.resource_store_settings.clone(),
     )
     .await
-    .unwrap();
+    .unwrap()
+}
+
+/// Acceptance source for the real boot consumer, including its historical
+/// path. No alternate observer or manufactured successful execution is used.
+#[cfg(test)]
+pub(crate) async fn assert_original_installation_readback(
+    catalogue: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
+    pool: Arc<PgPool>,
+    executor: Arc<crate::global_monty_startup::ControlledExecutorConfiguration>,
+    preparation: brassclaw_monty_host::utility::UtilityLimits,
+) {
+    async fn counts(pool: &PgPool) -> (i64, i64, i64, i64) {
+        let client = pool.get().await.unwrap();
+        let row=client.query_one("SELECT (SELECT count(*) FROM reborn_component_review_submissions),(SELECT count(*) FROM reborn_component_review_requests),(SELECT count(*) FROM brassclaw_monty_tool_invocations),(SELECT count(*) FROM brassclaw_monty_task_admissions)",&[]).await.unwrap();
+        (row.get(0), row.get(1), row.get(2), row.get(3))
+    }
+    let before = counts(&pool).await;
+    let grants_before = tests::Audit::read(&pool).await.unwrap();
+    let original =
+        original_installation_fixture(catalogue, pool.clone(), executor, preparation).await;
     let profiles = match &original {
         InstallationSourceObservations::ObservedPositive(p) => p,
         InstallationSourceObservations::Shipped { .. } => {

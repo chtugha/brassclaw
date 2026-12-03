@@ -23,7 +23,7 @@ use tokio_util::task::AbortOnDropHandle;
 use crate::context::RebornCliContext;
 use crate::runtime::{RuntimeInputOptions, resolve_google_oauth_config_from_env};
 
-const DEFAULT_SERVE_HOST: &str = "127.0.0.1";
+const DEFAULT_SERVE_HOST: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 const DEFAULT_SERVE_PORT: u16 = 3000;
 const DEFAULT_ENV_TOKEN_VAR: &str = "BRASSCLAW_REBORN_WEBUI_TOKEN";
 const DEFAULT_ENV_USER_ID_VAR: &str = "BRASSCLAW_REBORN_WEBUI_USER_ID";
@@ -170,8 +170,7 @@ impl ServeCommand {
             IpAddr::from_str(raw)
                 .map_err(|err| anyhow!("[webui].listen_host `{raw}` invalid: {err}"))?
         } else {
-            IpAddr::from_str(DEFAULT_SERVE_HOST)
-                .expect("DEFAULT_SERVE_HOST is a crate-local literal that parses as IpAddr") // safety: crate-local const known to be valid
+            DEFAULT_SERVE_HOST
         };
         // `port = 0` would tell the OS to pick a free port — useful
         // when invoked from a test harness with `--port 0`, but in a
@@ -476,14 +475,15 @@ impl ServeCommand {
 
             let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    // Use debug! — info! in a background task corrupts the terminal UI (AGENTS.md §67).
-                    tracing::debug!(
-                        target = "brassclaw::reborn::cli::serve",
-                        "ctrl-c received; signalling WebChat v2 graceful shutdown",
-                    );
-                    let _ = shutdown_tx.send(());
+                if let Err(error) = crate::runtime::wait_for_shutdown_request().await {
+                    tracing::error!(%error, "native shutdown listener failed; stopping WebChat v2");
                 }
+                // Use debug! — info! in a background task corrupts the terminal UI (AGENTS.md §67).
+                tracing::debug!(
+                    target = "brassclaw::reborn::cli::serve",
+                    "signalling WebChat v2 graceful shutdown",
+                );
+                let _ = shutdown_tx.send(());
             });
 
             let serve_result = serve_webui_v2(RebornWebuiServeOptions {
@@ -659,14 +659,15 @@ fn canonical_host_name(host: &str) -> &str {
 ///
 /// # Startup sequence
 ///
-/// 1. If `BRASSCLAW_PG_URL` is set, use it directly — no embedded server
+/// 1. Require the original services and resolved runtime policy, then if
+///    `BRASSCLAW_PG_URL` is set, use it directly — no embedded server
 ///    is started (`managed_pg` is `None`).
 /// 2. Otherwise start (or reuse an orphaned) `ManagedPostgres` via
 ///    `EmbeddedPostgresConfig::from_reborn_home`.
 /// 3. Build a `deadpool_postgres::Pool` via `brassclaw_pg::pool::build_pool`.
 /// 4. Run the schema migrations (`brassclaw_pg::migrations::run_migrations`).
-/// 5. Replace the local-dev `RebornBuildInput` inside `runtime_input` with a
-///    Postgres-backed production one (`RebornBuildInput::postgres`).
+/// 5. Change only the original local-dev input's storage through
+///    `into_postgres_with_reborn_home`, preserving authority, mounts and OAuth.
 ///
 /// # Shutdown ordering
 ///
@@ -677,7 +678,7 @@ fn canonical_host_name(host: &str) -> &str {
 /// Only then is it safe to call `pg_ctl stop` (§2.2, §5.5).
 #[cfg(feature = "postgres")]
 async fn start_postgres_and_upgrade_input(
-    input: RebornRuntimeInput,
+    mut input: RebornRuntimeInput,
     boot_config: &brassclaw_reborn_config::RebornBootConfig,
     tenant_id: &TenantId,
 ) -> anyhow::Result<(
@@ -690,6 +691,16 @@ async fn start_postgres_and_upgrade_input(
     // SecretMaterial is secrecy::SecretString — use directly to avoid
     // depending on brassclaw_secrets as a direct CLI dep.
     use secrecy::SecretString as SecretMaterial;
+
+    // Storage selection cannot recreate the already resolved authority,
+    // confirmed mounts, OAuth configuration or technical requirements.
+    // Reject incomplete inputs before starting/migrating an owned database.
+    let services = input.services.take().ok_or_else(|| {
+        anyhow!("WebChat v2 serve requires its original runtime services before PostgreSQL startup")
+    })?;
+    services.runtime_policy().ok_or_else(|| {
+        anyhow!("WebChat v2 serve requires its resolved runtime policy before PostgreSQL startup")
+    })?;
 
     // If the operator supplied an external PG URL, use it directly.
     let (pg_url, managed_pg) = if let Ok(url) = std::env::var("BRASSCLAW_PG_URL") {
@@ -710,41 +721,19 @@ async fn start_postgres_and_upgrade_input(
         .await
         .map_err(|e| anyhow!("Postgres schema migrations failed: {e}"))?;
 
-    // Carry the owner_id from the existing local-dev input so the runtime's
-    // actor identity is preserved.
-    let owner_id = input
-        .services
-        .as_ref()
-        .map(|s| s.owner_id().to_string())
-        .unwrap_or_else(|| "reborn-cli".to_string());
-
-    // Carry over whatever runtime profile was already resolved for the
-    // local-dev input (e.g. `local_safe`, `local_yolo`, `full`) rather than
-    // hardcoding `local_dev` here. Re-deriving a fresh `local_dev` policy on
-    // the Postgres upgrade path would silently downgrade the operator's
-    // explicit profile selection the moment `serve` switches storage
-    // backends — the storage backend and the runtime authority profile are
-    // orthogonal and must not be conflated.
+    // Reuse the same preserving transition as REPL startup. Reconstructing a
+    // new input here lost the confirmed host home and Notion DCR setup, while
+    // retaining a policy that still required them.
     let reborn_home = boot_config.home().path().to_path_buf();
-    let runtime_policy = match input.services.as_ref().and_then(|s| s.runtime_policy()) {
-        Some(policy) => policy.clone(),
-        None => brassclaw_reborn_composition::local_dev_runtime_policy()
-            .map_err(|e| anyhow!("failed to resolve local-dev runtime policy: {e}"))?,
-    };
-    let pg_input = RebornBuildInput::postgres_with_reborn_home(
-        owner_id,
-        pool,
-        SecretMaterial::from(pg_url),
-        reborn_home,
-    )
-    .with_runtime_policy(runtime_policy)
-    .with_tenant_id(tenant_id.as_str());
+    let pg_input = services
+        .into_postgres_with_reborn_home(pool, SecretMaterial::from(pg_url), reborn_home)
+        .context("failed to preserve serve runtime configuration during PostgreSQL transition")?
+        .with_tenant_id(tenant_id.as_str());
 
     // Replace the local-dev build input with the Postgres-backed one while
     // preserving every other runtime-level setting on `input`.
-    let mut upgraded = input;
-    upgraded.services = Some(pg_input);
-    Ok((upgraded, managed_pg))
+    input.services = Some(pg_input);
+    Ok((input, managed_pg))
 }
 
 /// Wire the local trigger-fire access checker into `runtime_input`.
@@ -873,6 +862,46 @@ fn print_serve_banner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn postgres_serve_rejects_missing_original_input_before_database_startup() {
+        for missing_services in [true, false] {
+            let directory = tempfile::tempdir().expect("test directory");
+            let home = directory.path().join("reborn");
+            let config = brassclaw_reborn_config::RebornBootConfig::resolve_from_env_parts(
+                Some(home.clone().into_os_string()),
+                None,
+                None,
+            )
+            .expect("isolated boot config");
+            // This input deliberately has no resolved policy. The other case
+            // removes its services entirely; both must fail before any PG URL
+            // lookup, database connection, initdb or migrations.
+            let mut input = RebornRuntimeInput::from_services(RebornBuildInput::local_dev(
+                "serve-preflight-owner",
+                directory.path().join("storage"),
+            ));
+            if missing_services {
+                input.services = None;
+            }
+            let tenant = TenantId::new("serve-preflight-tenant").expect("tenant");
+            let error = start_postgres_and_upgrade_input(input, &config, &tenant)
+                .await
+                .err()
+                .expect("incomplete original must be rejected");
+            let required = if missing_services {
+                "original runtime services"
+            } else {
+                "resolved runtime policy"
+            };
+            assert!(error.to_string().contains(required), "{error:#}");
+            assert!(
+                !home.exists(),
+                "invalid input must not create PostgreSQL resources"
+            );
+        }
+    }
 
     #[test]
     fn webui_default_agent_falls_back_to_runtime_identity() {

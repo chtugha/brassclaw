@@ -1,272 +1,167 @@
-/// Compile-time-embedded PostgreSQL archive extraction.
-///
-/// The `build.rs` downloads the platform-specific Postgres tarball at compile
-/// time and emits `EMBEDDED_PG_ARCHIVE` pointing at the file.  `include_bytes!`
-/// bakes those bytes directly into the binary, eliminating any runtime network
-/// access for Postgres binaries.
-///
-/// `ensure_pg_extracted` is the replacement for `postgresql_embedded`'s
-/// `PostgreSQL::setup()` download step.  It checks whether the bin cache dir
-/// already contains a valid `initdb` binary; if not it extracts from the
-/// embedded bytes.
-use std::path::Path;
+//! Verified immutable extraction of the compile-time embedded native package.
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use flate2::read::GzDecoder;
-use tracing::debug;
+use sha2::{Digest, Sha256};
 
+use crate::checksums::{Checksums, PG_VERSION};
 use crate::error::EmbeddedPostgresError;
 
-/// The Postgres binary archive, embedded at compile time by `build.rs`.
-static EMBEDDED_PG_ARCHIVE: &[u8] = include_bytes!(env!("EMBEDDED_PG_ARCHIVE"));
+mod package;
 
-/// The pgvector extension files archive, embedded at compile time by `build.rs`.
-/// Contains `lib/vector.so` (or `.dylib`), `share/extension/vector.control`,
-/// and `share/extension/vector--*.sql`. Empty on unsupported targets.
+static EMBEDDED_PG_ARCHIVE: &[u8] = include_bytes!(env!("EMBEDDED_PG_ARCHIVE"));
 static EMBEDDED_PGVECTOR_ARCHIVE: &[u8] = include_bytes!(env!("EMBEDDED_PGVECTOR_ARCHIVE"));
 
-/// Ensure the PostgreSQL binaries are extracted into `bin_cache_dir`.
-///
-/// If `initdb` already exists in `bin_cache_dir/bin/initdb` (or the
-/// Windows equivalent) this is a no-op — the cache is valid.
-///
-/// Otherwise the embedded tarball is extracted into `bin_cache_dir`.
-/// The tarball layout from theseus-rs is:
-///   `postgresql-{version}-{target}/bin/initdb`
-///   `postgresql-{version}-{target}/lib/libpq.so.5`
-///   …
-/// We strip the top-level directory so files land directly in `bin_cache_dir`:
-///   `bin_cache_dir/bin/initdb`
-///   `bin_cache_dir/lib/libpq.so.5`
-///   …
-pub async fn ensure_pg_extracted(bin_cache_dir: &Path) -> Result<(), EmbeddedPostgresError> {
-    let initdb_path = if cfg!(windows) {
-        bin_cache_dir.join("bin").join("initdb.exe")
-    } else {
-        bin_cache_dir.join("bin").join("initdb")
-    };
+fn archive_hashes() -> &'static ([u8; 32], [u8; 32]) {
+    static HASHES: OnceLock<([u8; 32], [u8; 32])> = OnceLock::new();
+    HASHES.get_or_init(|| {
+        (
+            Sha256::digest(EMBEDDED_PG_ARCHIVE).into(),
+            Sha256::digest(EMBEDDED_PGVECTOR_ARCHIVE).into(),
+        )
+    })
+}
 
-    if initdb_path.exists() {
-        debug!(
-            path = %initdb_path.display(),
-            "PostgreSQL binaries already present; skipping extraction"
-        );
-        return Ok(());
-    }
+fn installation_identity() -> &'static str {
+    static IDENTITY: OnceLock<String> = OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        let (pg, vector) = archive_hashes();
+        let mut hash = Sha256::new();
+        hash.update(pg);
+        hash.update(vector);
+        format!(
+            "{PG_VERSION}-{}-{}",
+            ::target_triple::TARGET,
+            hex::encode(hash.finalize())
+        )
+    })
+}
 
-    if EMBEDDED_PG_ARCHIVE.is_empty() {
+/// The exact native installation below a chosen cache parent. Data directories
+/// remain independent; old installed binaries are not overwritten or removed.
+pub fn bundled_installation_dir(parent: &Path) -> PathBuf {
+    parent.join(installation_identity())
+}
+
+fn embedded_package() -> Result<&'static package::Package, String> {
+    static PACKAGE: OnceLock<Result<package::Package, String>> = OnceLock::new();
+    PACKAGE
+        .get_or_init(|| {
+            let original = crate::archive_identity::for_target(::target_triple::TARGET)
+                .ok_or_else(|| "No supported embedded archive identity".to_owned())?;
+            if original.version != PG_VERSION {
+                return Err("Build/runtime PostgreSQL release identity differs".to_owned());
+            }
+            let expected = Checksums::for_platform(::target_triple::TARGET)
+                .ok_or_else(|| "No supported embedded archive".to_owned())?;
+            let actual = hex::encode(archive_hashes().0);
+            if actual != expected {
+                return Err(format!(
+                    "Embedded PostgreSQL checksum mismatch: expected {expected}, got {actual}"
+                ));
+            }
+            let top = format!("postgresql-{PG_VERSION}-{}", ::target_triple::TARGET);
+            package::Package::new(
+                EMBEDDED_PG_ARCHIVE,
+                EMBEDDED_PGVECTOR_ARCHIVE,
+                Path::new(&top),
+                format!(
+                    "brassclaw-postgres-installation/1\n{}\n",
+                    installation_identity()
+                ),
+            )
+            .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// Install into the exact caller-selected root, or verify every existing file,
+/// link and package marker. Stale, partial, corrupt and foreign roots fail
+/// without overwriting them. A successful return never relies on initdb alone.
+pub async fn ensure_pg_extracted(root: &Path) -> Result<(), EmbeddedPostgresError> {
+    if EMBEDDED_PG_ARCHIVE.is_empty() || Checksums::for_platform(::target_triple::TARGET).is_none()
+    {
         return Err(EmbeddedPostgresError::UnsupportedPlatform(
-            ::target_triple::TARGET.to_string(),
+            ::target_triple::TARGET.to_owned(),
         ));
     }
-
-    debug!(
-        dest = %bin_cache_dir.display(),
-        archive_bytes = EMBEDDED_PG_ARCHIVE.len(),
-        "extracting embedded PostgreSQL archive"
-    );
-
-    tokio::fs::create_dir_all(bin_cache_dir)
-        .await
-        .map_err(|e| EmbeddedPostgresError::Io {
-            path: bin_cache_dir.display().to_string(),
-            reason: e.to_string(),
-        })?;
-
-    // Extraction is CPU-bound; run on the blocking thread pool so we don't
-    // stall the async executor.
-    let dest = bin_cache_dir.to_path_buf();
+    let destination = root.to_path_buf();
+    let display = root.display().to_string();
     tokio::task::spawn_blocking(move || {
-        extract_tarball(EMBEDDED_PG_ARCHIVE, &dest)?;
-        // Install pgvector files if the archive is non-empty (Linux/macOS).
-        if !EMBEDDED_PGVECTOR_ARCHIVE.is_empty() {
-            // pgvector archive has NO top-level directory to strip — files are
-            // directly `lib/vector.so`, `share/extension/vector.control`, etc.
-            extract_flat_tarball(EMBEDDED_PGVECTOR_ARCHIVE, &dest)?;
-            debug!(
-                dest = %dest.display(),
-                "pgvector extension files extracted"
-            );
-        }
-        Ok(())
+        let package = embedded_package().map_err(std::io::Error::other)?;
+        package.install(&destination, EMBEDDED_PG_ARCHIVE, EMBEDDED_PGVECTOR_ARCHIVE)
     })
     .await
-    .map_err(|e| EmbeddedPostgresError::InitDb(format!("extraction task panicked: {e}")))?
+    .map_err(|error| EmbeddedPostgresError::Installation {
+        path: display.clone(),
+        reason: format!("Installation task failed: {error}"),
+    })?
+    .map_err(|error| EmbeddedPostgresError::Installation {
+        path: display,
+        reason: error.to_string(),
+    })
 }
 
-/// Extract a gzip-compressed tar archive from `bytes` into `dest`.
-///
-/// The theseus-rs tarballs have a single top-level directory component
-/// (`postgresql-{version}-{target}/`).  We strip it so the contents land
-/// directly in `dest`:
-///   archive: `postgresql-.../bin/initdb`  → dest: `dest/bin/initdb`
-///   archive: `postgresql-.../lib/libpq.so.5`  → dest: `dest/lib/libpq.so.5`
-///
-/// Symlinks (common for shared-library versioned names on Linux) are created
-/// as real filesystem symlinks so the dynamic linker resolves them correctly.
-fn extract_tarball(bytes: &[u8], dest: &Path) -> Result<(), EmbeddedPostgresError> {
-    let gz = GzDecoder::new(bytes);
-    let mut archive = tar::Archive::new(gz);
-    // Preserve symlinks — required for libpq.so.5 → libpq.so etc.
-    archive.set_preserve_permissions(true);
-    archive.set_unpack_xattrs(false);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    for entry in archive
-        .entries()
-        .map_err(|e| EmbeddedPostgresError::InitDb(e.to_string()))?
-    {
-        let mut entry = entry.map_err(|e| EmbeddedPostgresError::InitDb(e.to_string()))?;
-        let entry_path = entry
-            .path()
-            .map_err(|e| EmbeddedPostgresError::InitDb(e.to_string()))?
-            .into_owned();
-
-        // Strip the single top-level directory (`postgresql-{ver}-{target}/`).
-        let mut components = entry_path.components();
-        components.next(); // discard top-level dir
-        let relative: std::path::PathBuf = components.collect();
-        if relative.as_os_str().is_empty() {
-            continue; // skip the top-level dir entry itself
+    #[tokio::test]
+    async fn concurrent_callers_publish_one_complete_actual_package() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("installation");
+        let mut tasks = Vec::new();
+        for _ in 0..3 {
+            let root = root.clone();
+            tasks.push(tokio::spawn(
+                async move { ensure_pg_extracted(&root).await },
+            ));
         }
-
-        let out_path = dest.join(&relative);
-        let entry_type = entry.header().entry_type();
-
-        if entry_type.is_dir() {
-            std::fs::create_dir_all(&out_path).map_err(|e| EmbeddedPostgresError::Io {
-                path: out_path.display().to_string(),
-                reason: e.to_string(),
-            })?;
-            continue;
+        for task in tasks {
+            task.await.unwrap().unwrap();
         }
-
-        // Ensure parent directory exists.
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| EmbeddedPostgresError::Io {
-                path: parent.display().to_string(),
-                reason: e.to_string(),
-            })?;
-        }
-
-        // Handle symlinks — critical for versioned .so files on Linux.
-        // Without this, libpq.so.5 would be extracted as a file containing
-        // only the symlink target text, causing "file too short" errors.
-        if entry_type.is_symlink() || entry_type == tar::EntryType::Link {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::symlink;
-                // link_name() gives the symlink target.
-                if let Some(link_target) = entry.link_name().ok().flatten().map(|p| p.into_owned())
-                {
-                    // Remove stale entry if it already exists.
-                    let _ = std::fs::remove_file(&out_path);
-                    symlink(&link_target, &out_path).map_err(|e| EmbeddedPostgresError::Io {
-                        path: out_path.display().to_string(),
-                        reason: format!(
-                            "symlink {} -> {}: {e}",
-                            out_path.display(),
-                            link_target.display()
-                        ),
-                    })?;
-                    continue;
-                }
-                // Fall through to regular file extraction if link_name is absent.
-            }
-            #[cfg(not(unix))]
-            {
-                // On Windows symlinks require elevated privileges; skip them.
-                // The PG Windows distribution uses hard links or DLL copies.
-                continue;
-            }
-        }
-
-        // Hard links: treat as regular file copy (simpler, always correct).
-        // The tar::unpack path handles hard links natively but we replicate it
-        // here to stay in control of error reporting.
-
-        // Regular file.
-        #[cfg(unix)]
-        let mode = entry.header().mode().ok();
-
-        let mut out_file =
-            std::fs::File::create(&out_path).map_err(|e| EmbeddedPostgresError::Io {
-                path: out_path.display().to_string(),
-                reason: e.to_string(),
-            })?;
-        std::io::copy(&mut entry, &mut out_file).map_err(|e| EmbeddedPostgresError::Io {
-            path: out_path.display().to_string(),
-            reason: e.to_string(),
-        })?;
-
-        // Preserve executable bit on Unix (required for initdb, pg_ctl, etc.)
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::PermissionsExt;
-            let perms = std::fs::Permissions::from_mode(mode);
-            let _ = std::fs::set_permissions(&out_path, perms);
-        }
+        assert!(
+            root.join(format!("bin/initdb{}", std::env::consts::EXE_SUFFIX))
+                .is_file()
+        );
+        ensure_pg_extracted(&root).await.unwrap();
+        assert_eq!(
+            std::fs::read_dir(directory.path()).unwrap().count(),
+            2,
+            "only the complete root and permanent installation lock remain"
+        );
     }
 
-    debug!(dest = %dest.display(), "PostgreSQL archive extracted successfully");
-    Ok(())
-}
-
-/// Extract a flat tar.gz (no top-level directory to strip) into `dest`.
-///
-/// Used for the pgvector archive whose entries are directly `lib/vector.so`,
-/// `share/extension/vector.control`, etc.  No path component stripping.
-///
-/// `pub(crate)` so `initdb::procure_pgvector_from_url` can reuse it to extract
-/// a `BRASSCLAW_PGVECTOR_URL`-downloaded prebuilt tarball of the same layout.
-pub(crate) fn extract_flat_tarball(bytes: &[u8], dest: &Path) -> Result<(), EmbeddedPostgresError> {
-    let gz = GzDecoder::new(bytes);
-    let mut archive = tar::Archive::new(gz);
-
-    for entry in archive
-        .entries()
-        .map_err(|e| EmbeddedPostgresError::InitDb(e.to_string()))?
-    {
-        let mut entry = entry.map_err(|e| EmbeddedPostgresError::InitDb(e.to_string()))?;
-        let entry_path = entry
-            .path()
-            .map_err(|e| EmbeddedPostgresError::InitDb(e.to_string()))?
-            .into_owned();
-
-        let out_path = dest.join(&entry_path);
-
-        if entry.header().entry_type().is_dir() {
-            std::fs::create_dir_all(&out_path).map_err(|e| EmbeddedPostgresError::Io {
-                path: out_path.display().to_string(),
-                reason: e.to_string(),
-            })?;
-            continue;
-        }
-
-        if let Some(parent) = out_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| EmbeddedPostgresError::Io {
-                path: parent.display().to_string(),
-                reason: e.to_string(),
-            })?;
-        }
-
-        #[cfg(unix)]
-        let mode = entry.header().mode().ok();
-
-        let mut out_file =
-            std::fs::File::create(&out_path).map_err(|e| EmbeddedPostgresError::Io {
-                path: out_path.display().to_string(),
-                reason: e.to_string(),
-            })?;
-        std::io::copy(&mut entry, &mut out_file).map_err(|e| EmbeddedPostgresError::Io {
-            path: out_path.display().to_string(),
-            reason: e.to_string(),
-        })?;
-
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::PermissionsExt;
-            let perms = std::fs::Permissions::from_mode(mode);
-            let _ = std::fs::set_permissions(&out_path, perms);
-        }
+    #[tokio::test]
+    async fn corrupt_unmarked_and_foreign_roots_are_not_overwritten() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("installation");
+        ensure_pg_extracted(&root).await.unwrap();
+        let program = root.join(format!("bin/initdb{}", std::env::consts::EXE_SUFFIX));
+        let original = std::fs::read(&program).unwrap();
+        std::fs::write(&program, b"corrupt private cached copy").unwrap();
+        assert!(ensure_pg_extracted(&root).await.is_err());
+        assert_eq!(
+            std::fs::read(&program).unwrap(),
+            b"corrupt private cached copy"
+        );
+        std::fs::write(&program, original).unwrap();
+        ensure_pg_extracted(&root).await.unwrap();
+        let marker = root.join(".brassclaw-postgres-installation");
+        std::fs::remove_file(&marker).unwrap();
+        assert!(ensure_pg_extracted(&root).await.is_err());
+        assert!(
+            !marker.exists(),
+            "unmarked caches cannot acquire invented provenance"
+        );
+        let foreign = directory.path().join("foreign");
+        std::fs::create_dir(&foreign).unwrap();
+        std::fs::write(foreign.join("operator-data"), b"preserve").unwrap();
+        assert!(ensure_pg_extracted(&foreign).await.is_err());
+        assert_eq!(
+            std::fs::read(foreign.join("operator-data")).unwrap(),
+            b"preserve"
+        );
     }
-    Ok(())
 }

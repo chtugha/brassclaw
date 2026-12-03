@@ -515,12 +515,12 @@ fn parse_value(
         _ => return Err(SelectionContractError::Invalid),
     };
     for key in obj.keys() {
-        if !BASE_FIELDS.contains(&key.as_str())
-            && !matches!(
+        if !(BASE_FIELDS.contains(&key.as_str())
+            || matches!(
                 key.as_str(),
                 "format" | "association_approvals" | "model_input_binding"
             )
-            && !(v3 && key == "functional_approvals")
+            || (v3 && key == "functional_approvals"))
         {
             return Err(SelectionContractError::Invalid);
         }

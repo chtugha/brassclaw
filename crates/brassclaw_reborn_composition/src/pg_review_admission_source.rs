@@ -71,7 +71,6 @@ use brassclaw_engine::{
 use brassclaw_monty_host::service::PortFailure;
 use brassclaw_pg::PgPool;
 use brassclaw_skills::{
-    component_revision::REVISION_LIMITS,
     review_submission_store::{RetainedValidatorSubject, selection::RetainedValidatorSelection},
     value_contract::ContractLimits,
 };
@@ -112,7 +111,6 @@ pub(crate) const VALIDATOR_REVIEW_PREFIX: &str = "validator-review:";
 ///
 /// The admitted `TaskInput::user_input` must equal this value for the task to
 /// be routed through `ReviewAdmissionSource`.
-#[allow(dead_code)] // used by routing tests
 pub(crate) fn validator_review_reference(submission_id: Uuid) -> String {
     format!("{VALIDATOR_REVIEW_PREFIX}{submission_id}")
 }
@@ -513,67 +511,6 @@ pub(crate) fn subject_validator_task_inputs(
         .map(|v| v.into())
 }
 
-/// Check that the given `receipt` string can be decoded and that its step
-/// results can be matched against the `execution` observations. This is the
-/// same verification path as `verify_receipt` but returns the parsed results
-/// map for callers that need it (e.g. test helpers).
-///
-/// Does NOT write any evidence row; that is done by `verify_receipt`.
-#[allow(dead_code)] // used by routing tests
-pub(crate) fn parse_validator_receipt(
-    receipt: &str,
-    limits: ContractLimits,
-) -> Result<BTreeMap<String, Value>, &'static str> {
-    let receipt_value: Value =
-        serde_json::from_str(receipt).map_err(|_| "validator receipt parse failed")?;
-    if receipt_value["format"] != "validator-structural-receipt/1" {
-        return Err("validator receipt format invalid");
-    }
-    let results_value = receipt_value
-        .get("results")
-        .and_then(Value::as_object)
-        .ok_or("validator receipt results missing")?;
-    let results: BTreeMap<String, Value> = results_value
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    // Validate the total size of the parsed results against limits.
-    let as_value = Value::Object(
-        results
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-    );
-    brassclaw_skills::value_contract::validate_data_bounds(&as_value, limits)
-        .map_err(|_| "validator receipt results exceed data limits")?;
-    Ok(results)
-}
-
-/// Format a canonical validator receipt string for the Python orchestrator.
-///
-/// The structural validator orchestrator posts the receipt by calling
-/// `host.post_internal_receipt(make_validator_receipt(results))`.
-/// Each step_id maps to the Value that `host.run_program(step_id)` returned.
-#[allow(dead_code)] // used by routing tests
-pub(crate) fn make_validator_receipt(results: &BTreeMap<String, Value>) -> String {
-    serde_json::json!({
-        "format": "validator-structural-receipt/1",
-        "results": results,
-    })
-    .to_string()
-}
-
-/// Build the subject input that is passed into the validator's `subject_json`
-/// input field for pure structural checks. Uses REVISION_LIMITS by default.
-#[allow(dead_code)] // used by routing tests
-pub(crate) fn subject_inputs_with_default_limits(
-    coverage: &RetainedValidatorCoverage,
-    subject: &RetainedValidatorSubject,
-    inspected: &InspectedRetainedProgram,
-) -> Result<brassclaw_host_api::JsonValue, &'static str> {
-    subject_validator_task_inputs(coverage, subject, inspected, REVISION_LIMITS)
-}
-
 #[cfg(test)]
 mod routing_tests {
     use super::{VALIDATOR_REVIEW_PREFIX, validator_review_reference};
@@ -627,22 +564,5 @@ mod routing_tests {
                 input
             );
         }
-    }
-
-    /// The receipt format string matches what parse_validator_receipt expects.
-    #[test]
-    fn make_and_parse_receipt_round_trip() {
-        use super::{make_validator_receipt, parse_validator_receipt};
-        use brassclaw_skills::component_revision::REVISION_LIMITS;
-        use std::collections::BTreeMap;
-
-        let mut results = BTreeMap::new();
-        results.insert("step_1".to_string(), serde_json::json!({"ok": true}));
-        results.insert("step_2".to_string(), serde_json::json!(42));
-
-        let receipt_str = make_validator_receipt(&results);
-        let parsed = parse_validator_receipt(&receipt_str, REVISION_LIMITS)
-            .expect("valid receipt must parse cleanly");
-        assert_eq!(parsed, results, "round-trip must produce identical map");
     }
 }

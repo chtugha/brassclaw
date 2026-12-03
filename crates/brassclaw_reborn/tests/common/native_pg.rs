@@ -80,7 +80,7 @@ impl Drop for NativePostgres {
         // runtime exits. A separate thread avoids nested block_on and keeps
         // pg_ctl completion supervised rather than spawning detached cleanup.
         // Borrow the owner: moving it into the cleanup thread would run its
-        // immediate-stop Drop fallback on a failed stop or a thread panic.
+        // Drop shutdown retry after a failed stop or a thread panic.
         // A scoped Builder also reports thread-start failure while ownership
         // remains here, instead of unwinding through the cluster directory.
         let result = std::thread::scope(|scope| {
@@ -101,7 +101,7 @@ impl Drop for NativePostgres {
                 // A failed orderly stop is not permission to force-stop or to
                 // delete live cluster files. Retain the directory for explicit
                 // recovery and deliberately retain this small Rust owner too:
-                // dropping it would send an immediate shutdown behind us.
+                // dropping it would retry shutdown without our explicit recovery.
                 self.directory.disable_cleanup(true);
                 std::mem::forget(server);
                 let reason = format!(
