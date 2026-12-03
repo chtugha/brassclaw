@@ -245,11 +245,12 @@ impl PgMontyAdmission {
         // and durable effect record. It identifies this dispatch, not a grant.
         let id = dispatch_identity.as_uuid();
         let key: [u8; 32] = Sha256::digest(Uuid::new_v4().as_bytes()).into();
-        let mut client = self
-            .pool
-            .get()
-            .await
-            .map_err(|_| failed("monty_invocation_database_failed"))?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool
+                .get()
+                .await
+                .map_err(|_| failed("monty_invocation_database_failed"))?,
+        );
         let tx = client
             .transaction()
             .await
@@ -276,6 +277,7 @@ impl PgMontyAdmission {
         tx.commit()
             .await
             .map_err(|_| failed("monty_invocation_database_failed"))?;
+        client.recycle_after_commit();
         Ok(PgMontyInvocation {
             admission: self.clone(),
             id,
@@ -337,6 +339,10 @@ impl PgMontyInvocation {
         brassclaw_host_api::InvocationId::from_uuid(self.id)
     }
 
+    pub(crate) fn data_limits(&self) -> ContractLimits {
+        self.data_limits
+    }
+
     /// Persist the actual host answer before child resume/output validation.
     /// Return/domain/terminal distinctions survive; an error does not prove
     /// that an external effect did not occur. Missing/oversized/failed answer
@@ -360,12 +366,13 @@ impl PgMontyInvocation {
         }
         let answer = encoded_answer(answer, self.data_limits)?;
         let id = self.invocation_id().as_uuid();
-        let mut client = self
-            .admission
-            .pool
-            .get()
-            .await
-            .map_err(|_| failed("monty_invocation_database_failed"))?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.admission
+                .pool
+                .get()
+                .await
+                .map_err(|_| failed("monty_invocation_database_failed"))?,
+        );
         let tx = client
             .transaction()
             .await
@@ -396,7 +403,9 @@ impl PgMontyInvocation {
         }
         tx.commit()
             .await
-            .map_err(|_| failed("monty_invocation_database_failed"))
+            .map_err(|_| failed("monty_invocation_database_failed"))?;
+        client.recycle_after_commit();
+        Ok(())
     }
 }
 

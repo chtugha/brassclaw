@@ -53,13 +53,62 @@ source-slot refusal is preserved; no production provider fallback is introduced.
 
 ## Ordered corrections
 
+Source original preparation/sealing and exact retry now have scoped acceptance:
+[R335/R336/R340, six R338 native cases and simultaneous R344/R345 large cases](../validation/2026-12-03-source-original-preparation-seal.md).
+This completes the connected subplans 31/33/35/36/38/42/43 slice. Independent
+native failure custody is accepted under subplans 37/39 and its retained
+receipt. R342 exposes a separate runtime-construction observation-I/O deadline
+under three native groups, before Source begins; retain that failed result and
+diagnose its actual startup stage. Also repair the actual temporary-PG port
+race and unknown-start directory custody, then continue subplan 32 and the other
+recorded clusters. No full-suite or complete-Q1 claim follows.
+
+Correction to that checkpoint: R349 subsequently reproduces Source-seal timeout
+after acknowledged authoring. Source stability is reopened in subplan 45;
+R351 observes actual duplicate preparation for the same Work. The native port
+race/directory-custody repair is independently accepted by R346/R347/R348 under
+[subplan 44](subplan_step44_of_bob1.md). Preserve all failed receipts, including
+R342; no full CI claim or merge gate is closed by the narrower successes.
+
+Subplan 45 follow-up: same-original coordination before capture now passes
+R354 strict, R355 compilation/collection, all five actual R356 gate/race/cancel/
+restart/ACK cases and simultaneous R357/R358 large cases with clean own PG.
+This closes that specific Source correction. The actual original-readback,
+qualification, queue, SQL lock/CAS and unknown-ACK checks remain. R342's separate
+startup deadline, subplan 32 and other full-suite clusters are still open.
+
 Provider/history/settings/reload and historical Secret lease fixtures have scoped
 acceptance through four actual native cases, Modal/local compilation and strict
 lint. Exact target binding and legacy-generation refusal are preserved; see
 [the receipt](../validation/2026-12-03-ci-provider-custody-fixtures.md).
 The independent L01 captured-policy case still returns HTTP 503 at R208, with
-confirmed cleanup. Diagnose its actual I/O stage next; do not extend a deadline,
-weaken the captured-policy/original checks or claim full CI completion.
+confirmed cleanup. R209 identifies the actual private-definition INSERT; R210
+proves repeated large-input digest evaluation inside the 32-element JSON array.
+[Subplan 31](subplan_step31_of_bob1.md) owns the additive V223 optimization and
+its still-pending native acceptance. Do not extend a deadline, weaken the
+captured-policy/original checks or claim full CI completion.
+
+Independent R214: the existing desired-without-ACK/streamed HTTP case passes
+against the exact R201/R202 executable/source without a change, with actual
+transport and clean owned PostgreSQL resources. This is scoped current evidence,
+not an explanation or erasure of the earlier hosted failure.
+
+R217 reproduces the three model-selection/bootstrap/task-embedding failures on
+the same accepted artifact. All three owned instances cleanly stop. R218/R219
+read-only probes narrow the first case to a settled original legacy-chat
+admission: intent_outcome=no_match, model_exchange_count=1,
+capability_dispatch_count=0, accounting.failure=null, and
+reason_kind=task_execution_failed; the turn records driver_failed. The local
+provider endpoint is never reached. Audit the actual model preparation and
+qualified Prefix prerequisites next; these counters alone do not prove which
+guard rejected it. Preserve those guards and do not supply fake qualification,
+fallback clients or a larger endpoint wait.
+R220 then verifies the first fixture's actual retained provider-binding/2 has
+prefix_bindings=[] and its tenant has zero active Prefix bindings. The required
+TaskPrefixSource/original_prefix lookup cannot resolve an entry. Connect genuine
+native fixture prerequisites under [subplan 32](subplan_step32_of_bob1.md), after
+subplan 31. Its model-free bootstrap failure still needs its own original-job
+diagnosis; do not assume the same cause.
 
 1. Repair the two V176 inbound-upgrade fixtures first. Their old helper drops
    only the receipt table/index and deletes a middle history entry while later

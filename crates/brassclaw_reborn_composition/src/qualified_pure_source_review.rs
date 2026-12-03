@@ -30,6 +30,11 @@ use brassclaw_turns::{
 use tokio_postgres::{IsolationLevel, Transaction};
 use uuid::Uuid;
 
+#[path = "qualified_source_work.rs"]
+mod work;
+#[cfg(test)]
+pub(crate) use work::SourcePreparationPause;
+
 pub(crate) struct QualifiedSourceReview {
     workflow: CheckedSourceWorkflow,
     checkers: Arc<CheckedPureCheckerClosure>,
@@ -345,18 +350,11 @@ impl InstalledMontyCatalogue {
         if existing {
             return Ok(None);
         }
-        let preparation = match draft.preparation() {
-            Some(original) => {
-                PreparationCapture::from_original(original.clone()).map_err(invalid)?
-            }
-            None => io
-                .run(
-                    "capture_source_preparation",
-                    self.capture_task_preparation(),
-                )
-                .await
-                .map_err(|_| invalid("Source preparation capture deadline"))??,
-        };
+        let preparation =
+            PreparationCapture::from_original(draft.preparation().cloned().ok_or_else(|| {
+                invalid("fresh Source submission requires retained original preparation")
+            })?)
+            .map_err(invalid)?;
         io.note("source_native_artifact", "started");
         let worker = match tokio::time::timeout(
             preparation.limits().process.response_timeout,
@@ -430,36 +428,19 @@ impl InstalledMontyCatalogue {
         tx: &Transaction<'_>,
         id: Uuid,
     ) -> Result<(), RebornBuildError> {
-        self.verify_source_submission_checked(tx, id, None).await
-    }
-    async fn verify_source_submission_checked(
-        &self,
-        tx: &Transaction<'_>,
-        id: Uuid,
-        checked: Option<&CheckedSourceQualification<'_, '_>>,
-    ) -> Result<(), RebornBuildError> {
+        if self.read_pending_source_work(tx, id).await?.is_some() {
+            return Ok(());
+        }
         let Some(selected) = selection::read_preparation_in_transaction(tx, id, REVISION_LIMITS)
             .await
             .map_err(invalid)?
         else {
-            return if checked.is_some() {
-                Err(invalid("checked Source preparation disappeared"))
-            } else {
-                Ok(())
-            };
+            return Ok(());
         };
         if selected.source_qualification().is_none() {
-            return if checked.is_some() {
-                Err(invalid("checked Source qualification disappeared"))
-            } else {
-                Ok(())
-            };
+            return Ok(());
         }
-        if let Some(checked) = checked {
-            checked.require(tx, &self.source_review, &selected)?;
-        } else {
-            self.require_source_selection(tx, &selected).await?;
-        }
+        self.require_source_selection(tx, &selected).await?;
         let subject =
             PgReviewSubmissionStore::read_validator_subject_in_transaction(tx, id, REVISION_LIMITS)
                 .await
@@ -549,11 +530,6 @@ impl SourceReviewPreparation {
     ) -> Result<(), RebornBuildError> {
         self.catalogue.verify_source_submission(tx, id).await
     }
-    pub(crate) fn notify(&self) {
-        if let Some(wake) = self.catalogue.private_work_wake.get() {
-            wake.wake();
-        }
-    }
     /// Joins the existing submission transaction after its immutable subject
     /// and queue binding have been sealed and re-read. No native I/O occurs.
     pub(crate) async fn retain(
@@ -561,12 +537,42 @@ impl SourceReviewPreparation {
         tx: &Transaction<'_>,
         id: Uuid,
     ) -> Result<(), RebornBuildError> {
-        let subject = Arc::new(
-            PgReviewSubmissionStore::read_validator_subject_in_transaction(tx, id, REVISION_LIMITS)
-                .await
-                .map_err(invalid)?
-                .ok_or_else(|| invalid("Source original subject missing"))?,
-        );
+        self.retain_inner(tx, id, None).await
+    }
+
+    pub(crate) async fn retain_checked(
+        &self,
+        tx: &Transaction<'_>,
+        checked: &brassclaw_skills::review_submission_store::CheckedReviewSubmission<'_, '_>,
+    ) -> Result<(), RebornBuildError> {
+        checked.require_transaction(tx).map_err(invalid)?;
+        self.retain_inner(tx, checked.subject().id, Some(checked))
+            .await
+    }
+
+    async fn retain_inner(
+        &self,
+        tx: &Transaction<'_>,
+        id: Uuid,
+        checked_subject: Option<
+            &brassclaw_skills::review_submission_store::CheckedReviewSubmission<'_, '_>,
+        >,
+    ) -> Result<(), RebornBuildError> {
+        let restored;
+        let subject = match checked_subject {
+            Some(checked) => {
+                checked.require_transaction(tx).map_err(invalid)?;
+                checked
+            }
+            None => {
+                restored = PgReviewSubmissionStore::read_checked_in_transaction(tx, id)
+                    .await
+                    .map_err(invalid)?
+                    .ok_or_else(|| invalid("Source original subject missing"))?;
+                &restored
+            }
+        };
+        let original = subject.subject();
         if tx.query_opt("SELECT submission_id FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'", &[&id]).await.map_err(invalid)?.is_some() {
             // A concurrent identical submission may already have sealed Ready.
             // Reuse its original preparation; never replace it with this capture.
@@ -577,62 +583,45 @@ impl SourceReviewPreparation {
             .source_review
             .check_in_transaction(
                 tx,
-                i16::try_from(subject.candidate().class_code).map_err(invalid)?,
-                subject.is_function_review(),
+                i16::try_from(original.candidate.class_code).map_err(invalid)?,
+                original.function_partner.is_some(),
             )
             .await?;
-        let coverage = RetainedValidatorCoverage::from_inputs(self.inspected.program().inputs())
-            .map_err(invalid)?;
-        let value = RetainedValidatorCoverage::qualified_source_selection_bytes(
-            &subject,
+        let value = RetainedValidatorCoverage::qualified_source_selection_for_checked_subject(
+            subject,
             &self.inspected,
             &checked.pins,
             REVISION_LIMITS,
         )
         .map_err(invalid)?;
-        selection::retain_in_transaction(tx, &value, REVISION_LIMITS)
-            .await
-            .map_err(invalid)?;
         let selected = Arc::new(
-            selection::read_preparation_in_transaction(tx, id, REVISION_LIMITS)
-                .await
-                .map_err(invalid)?
-                .ok_or_else(|| invalid("Source selection missing"))?,
-        );
-        // retain_in_transaction compared the complete encoded outer bytes;
-        // the qualification above already authenticated their original proof
-        // under this same RR view. The final Ready reread below checks custody.
-        let prepared = PreparedValidatorReview::capture_qualified(
-            subject.clone(),
-            selected,
-            self.inspected.clone(),
-            coverage,
-            self.preparation.clone(),
-            self.catalogue.worker_image.checksum(),
-        )?;
-        let mut context = self.catalogue.source_work_context()?;
-        let actor: String = tx
-            .query_one(
-                "SELECT actor FROM reborn_component_review_submissions WHERE submission_id=$1",
-                &[&id],
+            selection::retain_preparation_for_checked_subject_in_transaction(
+                tx,
+                subject,
+                &value,
+                REVISION_LIMITS,
             )
             .await
-            .map_err(invalid)?
-            .get(0);
+            .map_err(invalid)?,
+        );
+        // The returned graph was verified against this subject and the actual
+        // stored bytes. Keep it in this RR transaction; it grants no approval.
+        let mut context = self.catalogue.source_work_context()?;
         context.actor = Some(brassclaw_turns::TurnActor::new(
-            brassclaw_host_api::UserId::new(actor).map_err(invalid)?,
+            brassclaw_host_api::UserId::new(original.actor.clone()).map_err(invalid)?,
         ));
-        let capture = prepared.input_capture();
         let request = PrivateWorkRequest::V1 {
             work_id: id,
             run_id: TurnRunId::from_uuid(id),
             original: PrivateOriginalRef::ValidatorStructural {
                 submission_id: id,
-                subject_checksum: decode_checksum(subject.subject_checksum())?,
+                subject_checksum: decode_checksum(&original.checksum)?,
             },
             context: context.clone(),
-            original_preparation_checksum: Some(decode_checksum(capture.preparation().checksum())?),
-            original_workflow_checksum: Some(decode_checksum(capture.validator_checksum())?),
+            original_preparation_checksum: Some(decode_checksum(self.preparation.checksum())?),
+            original_workflow_checksum: Some(crate::private_work_definition::checksum(
+                selected.validator_bytes(),
+            )),
         };
         let store = PgTurnStateStore::new(self.catalogue.pool.clone(), context.tenant_id.as_str());
         let request_checksum = store
@@ -652,30 +641,22 @@ impl SourceReviewPreparation {
         if state.status != PrivateWorkStatus::AwaitingPreparation {
             return Err(invalid("Source original Work already sealed"));
         }
-        let root = PgComponentRevisionStore::read_revision_in_transaction(
-            tx,
-            self.catalogue.root_reference,
-        )
-        .await
-        .map_err(invalid)?;
-        let definition = PrivateWorkDefinition::capture(DefinitionCapture {
-            request: &request,
-            request_checksum,
-            preparation: self.preparation.clone(),
-            worker_checksum: self.catalogue.worker_image.checksum(),
-            root: &root,
-            workflow_checksum: decode_checksum(capture.validator_checksum())?,
-            input_checksum: decode_checksum(capture.input_checksum())?,
-            domain: DomainCapture::ValidatorStructural {
-                capture_bytes: capture.bytes().to_owned(),
-                capture_checksum: decode_checksum(capture.checksum())?,
-            },
-        })?;
+        // This transaction retains only the original subject/selection and small
+        // Work. The existing preparation owner builds the complete large capture
+        // after COMMIT; AwaitingPreparation cannot be claimed or executed.
+        checked.require(tx, &self.catalogue.source_review, &selected)?;
+        use brassclaw_turns::pg_turn_state_store::PgPrivateOriginalVerifier;
         self.catalogue
-            .retain_private_definition(tx, &definition, &store, &state)
-            .await?;
-        self.catalogue
-            .verify_source_submission_checked(tx, id, Some(&checked))
+            .verify_original(tx, &request)
             .await
+            .map_err(invalid)?;
+        if state.request != request
+            || state.request_checksum != request_checksum
+            || state.cancellation_revision != 0
+            || state.terminal_checksum.is_some()
+        {
+            return Err(invalid("fresh Source pending original differs"));
+        }
+        Ok(())
     }
 }

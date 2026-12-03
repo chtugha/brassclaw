@@ -24,7 +24,7 @@ use brassclaw_host_api::{
 };
 use brassclaw_host_runtime::{
     NativeExecutableImage, PackagedExecutableImage, RetainedFirstPartyCapability,
-    RuntimeCapabilityOutcome, RuntimeCapabilityRequest,
+    RuntimeCapabilityRequest,
 };
 use brassclaw_loop_support::SystemBundleSource;
 use brassclaw_monty_host::{
@@ -182,9 +182,14 @@ pub(crate) struct InstalledMontyCatalogue {
     pub(crate) active:
         tokio::sync::RwLock<Arc<crate::authored_monty_catalogue::CatalogueGeneration>>,
     pub(crate) activation: tokio::sync::Mutex<()>,
+    pub(crate) source_preparation_gates:
+        std::sync::Mutex<BTreeMap<Uuid, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     #[cfg(test)]
     pub(crate) capture_gate:
         tokio::sync::Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    #[cfg(test)]
+    pub(crate) source_preparation_pause:
+        tokio::sync::Mutex<Option<Arc<crate::validator_inventory_review::SourcePreparationPause>>>,
     captured_prefixes: std::sync::Mutex<BTreeMap<String, std::sync::Weak<TaskCatalogue>>>,
     tool_credential_sources:
         std::sync::OnceLock<Arc<crate::task_tool_credentials::ToolCredentialSourceOwner>>,
@@ -1341,6 +1346,9 @@ impl InstalledMontyCatalogue {
             child_tasks: child_tasks::ChildTasks::default(),
             #[cfg(test)]
             capture_gate: tokio::sync::Mutex::new(None),
+            #[cfg(test)]
+            source_preparation_pause: tokio::sync::Mutex::new(None),
+            source_preparation_gates: std::sync::Mutex::new(BTreeMap::new()),
             worker: worker.to_owned(),
             worker_image,
             active: tokio::sync::RwLock::new(active),
@@ -2468,7 +2476,7 @@ impl RetainedToolPort for SelectedTools {
         // neither reconciliation operation dispatches or resumes execution.
         let answers = self
             .answers
-            .reconcile(self.model_responses.as_deref())
+            .reconcile(self.model_responses.as_deref(), &self.host)
             .await;
         case.and(answers)
     }
@@ -2578,30 +2586,28 @@ impl RetainedToolPort for SelectedTools {
                 )
                 .await
             {
-                Ok(RuntimeCapabilityOutcome::Completed(completed)) => PortAnswer::Return {
-                    value: completed.output.into(),
-                },
-                Ok(RuntimeCapabilityOutcome::AuthRequired(gate)) => PortAnswer::TerminalError {
-                    reason_kind: match gate.boundary {
-                        brassclaw_host_api::AuthDispatchBoundary::BeforeDispatch => {
-                            "retained_tool_auth_required"
-                        }
-                        _ => "retained_tool_auth_outcome_unresolved",
-                    }
-                    .into(),
-                },
-                Ok(RuntimeCapabilityOutcome::Failed(failed)) => PortAnswer::TerminalError {
-                    reason_kind: format!("retained_tool_{}", failed.kind.as_str()),
-                },
+                Ok(outcome) => native_answers::answer(outcome),
                 Err(host_error) => {
                     if binding.capability_id() == brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID
                         && let Some(case) = &self.pure_case
                     {
                         case.operation.dispatch_host_failure(host_error).await;
                     }
+                    // A fenced call may already have a real kernel outcome.
+                    // Transfer that exact original to this invocation's journal,
+                    // never replace it with the generic cancellation response.
+                    // The cancelled Recipe still receives no successful answer.
+                    match received.acknowledge_withheld(&self.host).await {
+                        Ok(true) => return error(),
+                        Ok(false) => {}
+                        Err(_) => {
+                            return PortAnswer::TerminalError {
+                                reason_kind: "tool_answer_persistence_failed".into(),
+                            };
+                        }
+                    }
                     error()
                 }
-                _ => error(),
             },
         };
         let answer = match received.receive(answer) {

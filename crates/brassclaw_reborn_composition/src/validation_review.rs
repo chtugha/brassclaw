@@ -517,22 +517,39 @@ impl ValidationQueueStore {
         brassclaw_skills::review_submission_store::RetainedReviewSubmission,
         ValidationQueueError,
     > {
+        Self::submit_checked_original_in_transaction(tx, draft, targets, queue_ids, request_kind)
+            .await
+            .map(|checked| checked.into_subject())
+    }
+
+    /// Preserve the queue capture checks while handing the actual owner's
+    /// checked subject to Source inside this exact authoring transaction.
+    pub(crate) async fn submit_checked_original_in_transaction<'checked, 'connection>(
+        tx: &'checked tokio_postgres::Transaction<'connection>,
+        draft: &brassclaw_skills::review_submission_store::ReviewSubmissionDraft,
+        targets: &[(ComponentScope, Uuid, Uuid)],
+        queue_ids: &[Uuid],
+        request_kind: &str,
+    ) -> Result<
+        brassclaw_skills::review_submission_store::CheckedReviewSubmission<'checked, 'connection>,
+        ValidationQueueError,
+    > {
         let component_id = draft.candidate().uuid;
         let mut original_ids = queue_ids.to_vec();
         original_ids.sort();
         if original_ids.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(ValidationQueueError::InvalidPayload { component_id });
         }
-        if brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_in_transaction(
+        if let Some(subject) = brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_checked_in_transaction(
             tx,
             draft.submission_id(),
         )
         .await
         .map_err(|error| map_original_store(error, component_id))?
-        .is_some()
         {
-            // Verify identical subject bytes before returning any original ACK.
-            let subject=brassclaw_skills::review_submission_store::PgReviewSubmissionStore::submit_in_transaction(tx,draft).await
+            // Reuse the full original read, including its captured preparation,
+            // before checking queue bindings or returning any original ACK.
+            subject.require_proposal(draft)
                 .map_err(|error| map_original_store(error, component_id))?;
             let old=tx.query_opt("SELECT queue_ids,request_kind FROM reborn_component_review_queue_requests WHERE submission_id=$1",&[&draft.submission_id()]).await.map_err(map_pg)?;
             match old {
@@ -548,8 +565,8 @@ impl ValidationQueueStore {
                             .await
                             .map_err(|error| map_original_store(error, component_id))?
                             .ok_or(ValidationQueueError::ReviewChanged { component_id })?;
-                        if binding.submission_id() != subject.id
-                            || binding.subject_checksum() != subject.checksum
+                        if binding.submission_id() != subject.subject().id
+                            || binding.subject_checksum() != subject.subject().checksum
                         {
                             return Err(ValidationQueueError::ReviewChanged { component_id });
                         }
@@ -589,9 +606,15 @@ impl ValidationQueueStore {
                 .ok_or(ValidationQueueError::NotFound{component_id:*id})?;
         }
         let mut captures = Vec::new();
-        let documents = draft
-            .changed_root_documents()
-            .map_err(|error| map_original_store(error, component_id))?;
+        // Standalone originals have no queue projection to compare. Do not
+        // expand their complete changed documents inside the write deadline.
+        let documents = if targets.is_empty() {
+            Vec::new()
+        } else {
+            draft
+                .changed_root_documents()
+                .map_err(|error| map_original_store(error, component_id))?
+        };
         for (scope, id, queue_id) in &targets {
             let (reference, document) = documents
                 .iter()
@@ -615,14 +638,14 @@ impl ValidationQueueStore {
         // Every complete projection was checked in the locked capture before
         // allocating revisions. The INSERT trigger independently repeats the
         // same SQL agreement contract against retained subject and actual rows.
-        let subject=brassclaw_skills::review_submission_store::PgReviewSubmissionStore::submit_in_transaction(tx,draft).await
+        let subject=brassclaw_skills::review_submission_store::PgReviewSubmissionStore::submit_checked_in_transaction(tx,draft).await
             .map_err(|error|map_original_store(error,draft.candidate().uuid))?;
         tx.execute("INSERT INTO reborn_component_review_queue_requests(submission_id,queue_ids,request_kind) VALUES($1,$2,$3)",
-            &[&subject.id,&original_ids,&request_kind]).await.map_err(map_pg)?;
+            &[&subject.subject().id,&original_ids,&request_kind]).await.map_err(map_pg)?;
         for capture in captures {
             brassclaw_skills::review_submission_store::queue::retain_in_transaction(
                 tx,
-                &subject,
+                subject.subject(),
                 capture.queue_id,
                 capture.component_id,
                 capture.component_bytes,

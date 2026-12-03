@@ -2,18 +2,45 @@
 
 use std::sync::Arc;
 
-use brassclaw_embedded_postgres::{EmbeddedPostgresConfig, ManagedPostgres};
+use brassclaw_embedded_postgres::{EmbeddedPostgresConfig, EmbeddedPostgresError, ManagedPostgres};
 use brassclaw_pg::PgPool;
 use brassclaw_secrets::SecretMaterial;
 use secrecy::ExposeSecret;
 
 static NATIVE_INSTANCES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
+// A cancelled pg_ctl future does not prove that no server was started. Keep
+// its files until the acknowledged server has a supervised cleanup owner.
+struct PendingNativeDirectory(Option<tempfile::TempDir>);
+impl PendingNativeDirectory {
+    fn new() -> Self {
+        let mut directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
+        directory.disable_cleanup(true);
+        Self(Some(directory))
+    }
+    fn path(&self) -> &std::path::Path {
+        self.0.as_ref().expect("pending native directory").path()
+    }
+    fn transfer(mut self) -> tempfile::TempDir {
+        self.0.take().expect("pending native directory transfer")
+    }
+}
+impl Drop for PendingNativeDirectory {
+    fn drop(&mut self) {
+        if let Some(directory) = &self.0 {
+            eprintln!(
+                "native PostgreSQL startup unacknowledged; resources retained at {}",
+                directory.path().display()
+            );
+        }
+    }
+}
+
 pub(crate) struct NativePostgres {
     pub(crate) pool: Arc<PgPool>,
     pub(crate) url: SecretMaterial,
     server: Option<ManagedPostgres>,
-    // Last field: the cluster must stop before its directory is deleted.
+    // The explicit Drop owner stops the cluster before removing this directory.
     pub(super) directory: tempfile::TempDir,
     _permit: tokio::sync::SemaphorePermit<'static>,
 }
@@ -24,37 +51,69 @@ impl NativePostgres {
     }
 
     pub(crate) async fn start_schema(version: Option<u32>) -> Self {
+        Self::start_schema_with_initial_port(version, None).await
+    }
+
+    // The single production fixture flow also accepts a genuinely occupied
+    // first port for its regression. Every retry goes through ManagedPostgres.
+    pub(crate) async fn start_schema_with_initial_port(
+        version: Option<u32>,
+        mut initial_port: Option<u16>,
+    ) -> Self {
         let permit = NATIVE_INSTANCES
             .acquire()
             .await
             .expect("native test capacity");
-        let directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("reserve native PostgreSQL test port");
-        let port = listener.local_addr().expect("test port").port();
-        drop(listener);
-        let config = EmbeddedPostgresConfig {
-            port,
-            data_dir: directory.path().join("data"),
-            bin_cache_dir: directory.path().join("bin"),
-            database: "brassclaw_test".to_owned(),
-            superuser: "brassclaw".to_owned(),
-        };
-        let url = config.connection_url();
-        let server = ManagedPostgres::start(config)
-            .await
-            .expect("start native PostgreSQL test server");
+        let directory = PendingNativeDirectory::new();
+        let mut acknowledged = None;
+        for _ in 0..8 {
+            let port = match initial_port.take() {
+                Some(port) => port,
+                None => {
+                    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                        .await
+                        .expect("reserve native PostgreSQL test port");
+                    listener.local_addr().expect("test port").port()
+                }
+            };
+            let config = EmbeddedPostgresConfig {
+                port,
+                data_dir: directory.path().join("data"),
+                bin_cache_dir: directory.path().join("bin"),
+                database: "brassclaw_test".to_owned(),
+                superuser: "brassclaw".to_owned(),
+            };
+            let url = config.connection_url();
+            match ManagedPostgres::start(config).await {
+                Ok(server) => {
+                    acknowledged = Some((server, url));
+                    break;
+                }
+                // This typed refusal precedes initdb/pg_ctl for our fresh
+                // cluster. It says nothing about another port's server; never
+                // connect to or stop that process. Other errors are not retries.
+                Err(EmbeddedPostgresError::PortInUse { port: occupied }) if occupied == port => {}
+                Err(error) => panic!(
+                    "start native PostgreSQL test server at {}: {error}",
+                    directory.path().display()
+                ),
+            }
+        }
+        let (server, url) =
+            acknowledged.expect("native PostgreSQL ephemeral port attempts exhausted");
         let pool = Arc::new(brassclaw_pg::pool::build_pool(&url).expect("test pool"));
         // Construct the cleanup owner before migrations: failed initialization
         // also closes the pool and stops the private server.
-        let rig = Self {
+        let mut rig = Self {
             pool,
             url: SecretMaterial::from(url),
             server: Some(server),
-            directory,
+            directory: directory.transfer(),
             _permit: permit,
         };
+        // No await separates acknowledgement, cleanup-owner construction and
+        // this transfer. Later errors and cancellation use the normal Drop path.
+        rig.directory.disable_cleanup(false);
         if let Some(version) = version {
             let mut client = rig.pool.get().await.expect("previous-schema connection");
             brassclaw_pg::migrations::migrations::runner()

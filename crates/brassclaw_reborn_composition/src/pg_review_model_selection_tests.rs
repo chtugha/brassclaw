@@ -150,7 +150,7 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         ),
     ];
     let mut previous_version = 0;
-    let mut originals = BTreeMap::new();
+    let mut originals: BTreeMap<Uuid, (String, String)> = BTreeMap::new();
     let worker = brassclaw_monty_host::process::installed_worker().unwrap();
     for (declaration, expected) in cases {
         let mut document = recipe(root, rule, collection, aggregation);
@@ -197,17 +197,16 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
 
         let submission = Uuid::new_v4();
         // Real immutable source subject; no candidate or validator is activated.
+        let draft = ReviewSubmissionDraft::new(
+            submission,
+            "native-review-preparation",
+            structural_presence_draft(Uuid::new_v4()).unwrap(),
+            None,
+            vec![],
+        )
+        .unwrap();
         PgReviewSubmissionStore::new(database.pool.clone())
-            .submit(
-                &ReviewSubmissionDraft::new(
-                    submission,
-                    "native-review-preparation",
-                    structural_presence_draft(Uuid::new_v4()).unwrap(),
-                    None,
-                    vec![],
-                )
-                .unwrap(),
-            )
+            .submit(&draft)
             .await
             .unwrap();
         let mut client = database.pool.get().await.unwrap();
@@ -225,12 +224,71 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         .await
         .unwrap()
         .unwrap();
+        let checked = PgReviewSubmissionStore::submit_checked_in_transaction(&tx, &draft)
+            .await
+            .unwrap();
+        let checked_input = PgReviewSubmissionStore::validator_subject_from_checked_in_transaction(
+            &tx,
+            &checked,
+            REVISION_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(checked_input.value(), subject.value());
+        // A genuine original from another transaction is not a reusable proof,
+        // even in the same database with identical submission bytes.
+        let mut other_client = database.pool.get().await.unwrap();
+        let other_tx = other_client
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .start()
+            .await
+            .unwrap();
+        assert!(matches!(
+            checked.require_transaction(&other_tx),
+            Err(SubmissionStoreError::Invalid)
+        ));
         let bytes =
             RetainedValidatorCoverage::selection_bytes(&subject, &inspected, REVISION_LIMITS)
                 .unwrap();
-        selection::retain_in_transaction(&tx, &bytes, REVISION_LIMITS)
-            .await
-            .unwrap();
+        assert!(matches!(
+            selection::retain_preparation_for_checked_subject_in_transaction(
+                &other_tx,
+                &checked,
+                &bytes,
+                REVISION_LIMITS,
+            )
+            .await,
+            Err(SubmissionStoreError::Invalid)
+        ));
+        other_tx.rollback().await.unwrap();
+        drop(other_client);
+        let checked_selection = selection::retain_preparation_for_checked_subject_in_transaction(
+            &tx,
+            &checked,
+            &bytes,
+            REVISION_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(checked_selection.bytes(), bytes);
+        let mut crossed_subject: Value = serde_json::from_str(&bytes).unwrap();
+        crossed_subject["submission_id"] = json!(Uuid::new_v4());
+        assert!(matches!(
+            selection::retain_preparation_for_checked_subject_in_transaction(
+                &tx,
+                &checked,
+                &crossed_subject.to_string(),
+                REVISION_LIMITS,
+            )
+            .await,
+            Err(SubmissionStoreError::Invalid)
+        ));
+        drop(checked);
+        let fresh =
+            selection::retain_preparation_in_transaction(&tx, submission, &bytes, REVISION_LIMITS)
+                .await
+                .unwrap();
         selection::retain_in_transaction(&tx, &bytes, REVISION_LIMITS)
             .await
             .unwrap();
@@ -239,6 +297,50 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
             .unwrap()
             .unwrap();
         assert_eq!(saved.bytes(), bytes);
+        assert_eq!(fresh.bytes(), saved.bytes());
+        assert_eq!(fresh.validator_bytes(), saved.validator_bytes());
+        assert_eq!(fresh.subject_checksum(), saved.subject_checksum());
+        let bounds = |limits: brassclaw_skills::value_contract::ContractLimits| {
+            [limits.max_depth, limits.max_nodes, limits.max_bytes]
+        };
+        assert_eq!(
+            bounds(fresh.parsing_limits()),
+            bounds(saved.parsing_limits())
+        );
+        if let Some((other_id, (other_bytes, _))) = originals.iter().next() {
+            assert!(
+                matches!(
+                    selection::retain_preparation_in_transaction(
+                        &tx,
+                        *other_id,
+                        &bytes,
+                        REVISION_LIMITS
+                    )
+                    .await,
+                    Err(SubmissionStoreError::Invalid)
+                ),
+                "a verified selection cannot be handed off as another original"
+            );
+            // Both programme graphs are genuinely retained and valid. This
+            // is a same-ID byte conflict, not a malformed-parser rejection.
+            let mut changed: Value = serde_json::from_str(&bytes).unwrap();
+            let other: Value = serde_json::from_str(other_bytes).unwrap();
+            changed["validator_selection_bytes"] = other["validator_selection_bytes"].clone();
+            changed["validator_selection_checksum"] = other["validator_selection_checksum"].clone();
+            assert!(
+                matches!(
+                    selection::retain_preparation_in_transaction(
+                        &tx,
+                        submission,
+                        &changed.to_string(),
+                        REVISION_LIMITS
+                    )
+                    .await,
+                    Err(SubmissionStoreError::Conflict)
+                ),
+                "valid different bytes cannot replace the original selection"
+            );
+        }
         let restored = RetainedValidatorCoverage::restore_preparation(&saved).unwrap();
         assert_eq!(
             restored
@@ -283,7 +385,13 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         for changed in invalid {
             assert!(
                 matches!(
-                    selection::retain_in_transaction(&tx, &changed, REVISION_LIMITS).await,
+                    selection::retain_preparation_in_transaction(
+                        &tx,
+                        submission,
+                        &changed,
+                        REVISION_LIMITS
+                    )
+                    .await,
                     Err(SubmissionStoreError::Invalid)
                 ),
                 "forged binding was retained"

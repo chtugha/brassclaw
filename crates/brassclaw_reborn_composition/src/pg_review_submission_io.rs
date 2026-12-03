@@ -58,23 +58,40 @@ impl SubmissionIo {
         #[cfg(not(all(test, feature = "skills-db")))]
         let _ = (phase, status);
         #[cfg(all(test, feature = "skills-db"))]
-        if let Some(observation) = &self.observation
-            && let Ok(mut observed) = observation.try_lock()
-        {
-            observed.phase = phase;
-            observed.status = status;
-            observed.revision = self.settings.revision;
-            if matches!(status, "error" | "deadline") && observed.first_failure.is_none() {
-                observed.first_failure = Some((phase, status));
-            }
-            if status == "started" && matches!(phase, "author_commit" | "queue_author_commit") {
-                observed.author_commit_started = true;
-            }
-            if status == "commit_acknowledgement_lost" {
-                observed.commit_acknowledgement_lost = true;
-            }
+        if let Some(observation) = &self.observation {
+            record(observation, phase, status, self.settings.revision);
         }
     }
+}
+
+#[cfg(all(test, feature = "skills-db"))]
+fn record(
+    observation: &Arc<Mutex<Observation>>,
+    phase: &'static str,
+    status: &'static str,
+    revision: u64,
+) {
+    if let Ok(mut observed) = observation.try_lock() {
+        observed.phase = phase;
+        observed.status = status;
+        observed.revision = revision;
+        if matches!(status, "error" | "deadline") && observed.first_failure.is_none() {
+            observed.first_failure = Some((phase, status));
+        }
+        if status == "started" && matches!(phase, "author_commit" | "queue_author_commit") {
+            observed.author_commit_started = true;
+        }
+        if status == "commit_acknowledgement_lost" {
+            observed.commit_acknowledgement_lost = true;
+        }
+    }
+}
+
+/// Closed stage metadata for nested original-store operations in this exact
+/// observed task. No payload, source, SQL text or additional I/O is recorded.
+#[cfg(all(test, feature = "skills-db"))]
+pub(crate) fn note_current(phase: &'static str, status: &'static str, revision: u64) {
+    let _ = OBSERVATION.try_with(|observed| record(observed, phase, status, revision));
 }
 
 #[cfg(all(test, feature = "skills-db"))]

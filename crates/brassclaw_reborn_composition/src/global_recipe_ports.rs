@@ -885,16 +885,19 @@ impl GlobalRecipePorts {
                     .as_mut()
                     .ok_or_else(|| failure("recipe_execution_failed"))?;
                 self.check_fence()?;
-                let value = execution
+                let result = execution
                     .run_step(
                         transport,
                         step,
                         &object["inputs"],
                         selection.selected.tools.as_deref(),
                     )
-                    .await
-                    .map_err(|_| failure("recipe_execution_failed"))?;
+                    .await;
+                // Preserve the real cancellation even on a failed child. The
+                // root owns this same fence and must not replace a generic
+                // exception and retain it as an additional unresolved answer.
                 self.check_fence()?;
+                let value = result.map_err(|error| recipe_failure(&error, task))?;
                 Ok(json!({"ok":true,"return_value":value}))
             }
             // Root publication must use its retained reply Recipe. A changed
@@ -920,6 +923,66 @@ impl GlobalRecipePorts {
             }
         }
     }
+}
+fn recipe_failure(
+    error: &brassclaw_engine::executor::retained_recipe::RetainedExecutionError,
+    task: TaskHandle,
+) -> PortFailure {
+    use brassclaw_engine::executor::retained_recipe::RetainedExecutionError;
+    use brassclaw_monty_host::{VmFailure, global::Lifecycle, process::ProcessFailure};
+    use brassclaw_resources::MontyTaskBudgetError;
+    if let RetainedExecutionError::Process(error) = error
+        && error.kind == ProcessFailure::Vm(VmFailure::ResourceLimit)
+        && let Some(snapshot) = error.snapshot.as_deref()
+        && snapshot.lifecycle == Lifecycle::Ready
+        && snapshot.root.is_some()
+    {
+        let mut accounts = snapshot.task_accounting.iter().filter(|a| a.task == task);
+        if let Some(account) = accounts.next()
+            && accounts.next().is_none()
+            && account.compute_time.is_none()
+            && let Some(original) = &account.failure
+        {
+            // The current worker wire retains the actual budget error's Display
+            // value. Compare its owning enum, never a candidate exception/message.
+            // The root checks this same shared account before resolving the port.
+            let known = [
+                (
+                    MontyTaskBudgetError::ComputeExceeded,
+                    "task_compute_exceeded",
+                ),
+                (
+                    MontyTaskBudgetError::AccountingOverflow,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::AccountingUnavailable,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::ClockRegressed,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::InvalidSettings,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::RevisionConflict,
+                    "task_accounting_failed",
+                ),
+            ];
+            if let Some((_, reason)) = known
+                .into_iter()
+                .find(|(kind, _)| kind.to_string() == *original)
+            {
+                return failure(reason);
+            }
+        }
+    }
+    // Unknown native/accounting states retain the existing failure/reconciliation
+    // path. Classification neither clears a withheld result nor grants success.
+    failure("recipe_execution_failed")
 }
 fn retain(
     state: &mut State,

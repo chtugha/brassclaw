@@ -98,21 +98,23 @@ struct CaptureWire<'a> {
     domain: &'a DomainCapture,
 }
 
-pub(crate) const PRIVATE_DEFINITION_INSERT: &str = "INSERT INTO brassclaw_monty_private_preparations(work_id,definition_bytes,checksum) VALUES($1,$2,$3) ON CONFLICT(work_id) DO NOTHING";
+// Old /2 originals captured this statement's framing. Loading an immutable
+// original must not rejudge its capacity using a later writer's SQL suffix.
+const ORIGINAL_DEFINITION_INSERT: &str = "INSERT INTO brassclaw_monty_private_preparations(work_id,definition_bytes,checksum) VALUES($1,$2,$3) ON CONFLICT(work_id) DO NOTHING";
+pub(crate) const PRIVATE_DEFINITION_INSERT: &str = "INSERT INTO brassclaw_monty_private_preparations(work_id,definition_bytes,checksum) VALUES($1,$2,$3) ON CONFLICT(work_id) DO NOTHING RETURNING work_id,checksum";
 fn checked_definition_size(
     bytes: u64,
     preparation: &PreparationCapture,
+    statement_bytes: usize,
 ) -> Result<usize, RebornBuildError> {
     let policy = preparation.policy();
     if bytes > policy.max_value_bytes {
         return Err(invalid());
     }
     let size = usize::try_from(bytes).map_err(|_| invalid())?;
-    let request = brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(
-        PRIVATE_DEFINITION_INSERT.len(),
-        &[16, size, 32],
-    )
-    .ok_or_else(invalid)?;
+    let request =
+        brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(statement_bytes, &[16, size, 32])
+            .ok_or_else(invalid)?;
     if u64::try_from(request).map_err(|_| invalid())? > policy.max_ipc_frame_bytes {
         return Err(invalid());
     }
@@ -148,7 +150,7 @@ fn encode_capture(
     let length =
         brassclaw_common::json::count_json_bytes(wire, Some(preparation.policy().max_value_bytes))
             .map_err(|_| invalid())?;
-    let expected = checked_definition_size(length, preparation)?;
+    let expected = checked_definition_size(length, preparation, PRIVATE_DEFINITION_INSERT.len())?;
     let mut buffer = CheckedBuffer {
         bytes: Vec::new(),
         expected,
@@ -384,6 +386,7 @@ impl PrivateWorkDefinition {
             checked_definition_size(
                 u64::try_from(bytes.len()).map_err(|_| invalid())?,
                 &preparation,
+                ORIGINAL_DEFINITION_INSERT.len(),
             )?;
         }
         if request

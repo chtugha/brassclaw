@@ -620,11 +620,17 @@ impl PgPythonCodeStore {
                 true,
             ),
         };
+        #[cfg(feature = "skills-db")]
+        if let Some(source) = source {
+            source
+                .complete(subject.id)
+                .await
+                .map_err(|_| PgPythonCodeStoreError::Db {
+                    reason: "original queue committed; Source preparation remains unresolved"
+                        .into(),
+                })?;
+        }
         if created {
-            #[cfg(feature = "skills-db")]
-            if let Some(source) = source {
-                source.notify();
-            }
             #[cfg(feature = "skills-db")]
             queue_store.fire_q1_kick_if_wired(&scope, id, 22);
         }

@@ -44,13 +44,16 @@ impl crate::WebuiAuthenticator for Operator {
 }
 async fn start(rig: &crate::runtime::test_pg::PgRig, home: &std::path::Path) -> Arc<RebornRuntime> {
     rig.configure_runtime_memory(MontyMemoryMode::Manual).await;
-    Arc::new(
-        Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
+    let (runtime, original_io) = crate::pg_review_submission_io::observe(Box::pin(
+        build_reborn_runtime(RebornRuntimeInput::from_services(
             rig.build_input("k01-snapshot", home)
                 .with_runtime_policy(local_dev_runtime_policy()),
-        )))
-        .await
-        .unwrap(),
+        )),
+    ))
+    .await;
+    Arc::new(
+        runtime
+            .unwrap_or_else(|error| panic!("runtime startup failed: {error}; I/O: {original_io}")),
     )
 }
 async fn app(runtime: &Arc<RebornRuntime>) -> Router {
@@ -120,18 +123,22 @@ async fn send(app: &Router, method: &str, uri: &str, body: Option<&Value>) -> (S
         }
         None => String::new(),
     };
-    let response = app
-        .clone()
-        .oneshot(builder.body(Body::from(body)).unwrap())
-        .await
-        .unwrap();
+    let (response, original_io) = crate::pg_review_submission_io::observe(
+        app.clone().oneshot(builder.body(Body::from(body)).unwrap()),
+    )
+    .await;
+    let response = response.unwrap();
     let status = response.status();
+    if !status.is_success() {
+        eprintln!("original submission I/O: {original_io}");
+    }
     let bytes = to_bytes(response.into_body(), 512 * 1024 * 1024)
         .await
         .unwrap();
     (
         status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
     )
 }
 fn revision(id: Uuid, dependencies: &[Uuid], payload: &str) -> ComponentRevisionDraft {
@@ -1252,17 +1259,20 @@ async fn native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_
                     .same_preparation(saved.snapshot.revisions()[id].draft())
             );
         }
-        let again = crate::pg_review_submission::submit_with_catalogue_prepared(
-            &rig.pool,
-            runtime.actor_user_id.as_str(),
-            runtime.thread_scope.tenant_id.as_str(),
-            runtime.thread_scope.agent_id.as_str(),
-            serde_json::from_value(input.clone()).unwrap(),
-            &runtime.installed_catalogue,
-            Some(acknowledged_lower.original().clone()),
+        let (again, original_io) = crate::pg_review_submission_io::observe(
+            crate::pg_review_submission::submit_with_catalogue_prepared(
+                &rig.pool,
+                runtime.actor_user_id.as_str(),
+                runtime.thread_scope.tenant_id.as_str(),
+                runtime.thread_scope.agent_id.as_str(),
+                serde_json::from_value(input.clone()).unwrap(),
+                &runtime.installed_catalogue,
+                Some(acknowledged_lower.original().clone()),
+            ),
         )
-        .await
-        .unwrap();
+        .await;
+        let again = again
+            .unwrap_or_else(|error| panic!("original retry failed: {error}; I/O: {original_io}"));
         assert_eq!(serde_json::to_value(again).unwrap(), *receipt);
         assert_eq!(
             subjects
@@ -1291,12 +1301,38 @@ async fn native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_
     }
     // HTTP's independently live body cap still applies before a retry reaches
     // its original-ID store. Do not pretend a too-large transport was admitted.
-    assert_eq!(
-        send(&application, "POST", URI, Some(&originals[0].0))
-            .await
-            .0,
-        StatusCode::PAYLOAD_TOO_LARGE
-    );
+    let (status, response) = send(&application, "POST", URI, Some(&originals[0].0)).await;
+    if status != StatusCode::PAYLOAD_TOO_LARGE {
+        // Preserve the actual rejection plus acknowledged-control metadata.
+        // A successful retry cannot explain an intermittent unavailable owner.
+        // Neither observation dispatches/reconciles work or alters its policy.
+        let effective = runtime
+            .monty_settings_owner
+            .store()
+            .effective_view()
+            .get("default", "default")
+            .await;
+        let desired = settings.get("default", "default").await.unwrap();
+        eprintln!(
+            "L01 transport rejection: status={status}, response={response}, effective_revision={:?}, effective_error={:?}, control={}",
+            effective.as_ref().map(|settings| settings.revision).ok(),
+            effective.err().map(|error| error.to_string()),
+            serde_json::to_value(settings.runtime_observation(&desired)).unwrap()
+        );
+        // Join the actual owner before failing the fixture. A closed owner
+        // alone does not distinguish an ownership/connection deadline from a
+        // native worker/protocol failure. The existing observer emits only
+        // closed metadata, never candidate bytes or native result payloads.
+        let owner = runtime.global_monty_owner.ownership_check();
+        drop(application);
+        drop(settings);
+        let shutdown = shutdown_shared_runtime(runtime).await;
+        eprintln!(
+            "L01 actual owner exit: {}",
+            json!({"shutdown_acknowledged":shutdown.is_ok(),"owner":owner.test_terminal_facts()})
+        );
+        panic!("expected live HTTP body refusal 413, got {status}: {response}");
+    }
     // Measure the actual eight-field metadata DataRow including the original
     // canonical capture. Content and request are smaller than this boundary.
     let small = revision(Uuid::new_v4(), &[], "metadata boundary");
@@ -1345,6 +1381,203 @@ async fn native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_
     drop(originals);
     drop(settings);
     shutdown_shared_runtime(runtime).await.unwrap();
+}
+
+/// The tracked upgrade preserves original rows and trigger identities. The
+/// digest encoder must preserve the predecessor's binary and SQL-null contract.
+#[tokio::test]
+async fn native_private_digest_upgrade_preserves_originals_and_null_binary_semantics() {
+    use sha2::{Digest, Sha256};
+
+    let rig = crate::runtime::test_pg::native_pg::NativePostgres::start_schema(Some(222)).await;
+    let store = PgComponentRevisionStore::new(rig.pool.clone());
+    let draft = revision(Uuid::new_v4(), &[], "original before digest upgrade");
+    let reference = store.retain_packaged_draft(&draft).await.unwrap();
+    let guards = vec![
+        "protect_private_work_origin",
+        "verify_private_preparation_original",
+        "verify_private_terminal_original",
+        "verify_original_pure_case_failure",
+    ];
+    let history_sql = "SELECT jsonb_agg(to_jsonb(h) ORDER BY version) FROM refinery_schema_history h WHERE version<=222";
+    let guards_sql = "SELECT jsonb_agg(jsonb_build_array(p.oid::bigint,p.proname,p.provolatile,p.proisstrict,p.prosecdef,l.lanname) ORDER BY p.proname) FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.proname=ANY($1::text[]) AND p.pronamespace='public'::regnamespace";
+    let triggers_sql = "SELECT jsonb_agg(to_jsonb(t) ORDER BY t.oid) FROM pg_trigger t WHERE t.tgfoid IN (SELECT oid FROM pg_proc WHERE proname=ANY($1::text[]) AND pronamespace='public'::regnamespace)";
+    let before = {
+        let client = rig.pool.get().await.unwrap();
+        assert!(
+            client
+                .query_one(
+                    "SELECT to_regprocedure('private_work_sha256_array(bytea)') IS NULL",
+                    &[]
+                )
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
+        );
+        (
+            client
+                .query_one(history_sql, &[])
+                .await
+                .unwrap()
+                .get::<_, Value>(0),
+            client
+                .query_one(guards_sql, &[&guards])
+                .await
+                .unwrap()
+                .get::<_, Value>(0),
+            client
+                .query_one(triggers_sql, &[&guards])
+                .await
+                .unwrap()
+                .get::<_, Value>(0),
+        )
+    };
+    brassclaw_pg::migrations::run_migrations(&rig.pool)
+        .await
+        .unwrap();
+    brassclaw_pg::migrations::run_migrations(&rig.pool)
+        .await
+        .unwrap();
+    let retained = store
+        .read_revision(reference.uuid, reference.version)
+        .await
+        .unwrap();
+    assert_eq!(retained.reference(), reference);
+    assert_eq!(retained.draft().exact_bytes(), draft.exact_bytes());
+    let client = rig.pool.get().await.unwrap();
+    assert_eq!(
+        client
+            .query_one(history_sql, &[])
+            .await
+            .unwrap()
+            .get::<_, Value>(0),
+        before.0
+    );
+    assert_eq!(
+        client
+            .query_one(guards_sql, &[&guards])
+            .await
+            .unwrap()
+            .get::<_, Value>(0),
+        before.1
+    );
+    assert_eq!(
+        client
+            .query_one(triggers_sql, &[&guards])
+            .await
+            .unwrap()
+            .get::<_, Value>(0),
+        before.2
+    );
+    assert_eq!(before.1.as_array().unwrap().len(), guards.len());
+    assert!(!before.2.as_array().unwrap().is_empty());
+    let properties = client.query_one(
+        "SELECT p.provolatile='i' AND NOT p.proisstrict AND NOT p.prosecdef AND l.lanname='plpgsql' FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.oid='private_work_sha256_array(bytea)'::regprocedure",
+        &[],
+    ).await.unwrap().get::<_, bool>(0);
+    assert!(
+        properties,
+        "digest must be immutable, non-inlineable and preserve SQL NULL"
+    );
+    // Pure SQL-carriage equivalence only: these minimal envelopes are never
+    // inserted as Work or used as approval/acknowledgement evidence. Actual
+    // native Source tests separately exercise the unchanged domain triggers.
+    let id = Uuid::new_v4();
+    let policy = RetainedPreparation::encode(
+        1,
+        brassclaw_host_api::task_preparation::PreparationOrigin::AcknowledgedStartup,
+        brassclaw_host_api::MontyExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut tiny_limits = policy.policy();
+    tiny_limits.max_value_bytes = 1;
+    let tiny = RetainedPreparation::encode(
+        1,
+        brassclaw_host_api::task_preparation::PreparationOrigin::AcknowledgedStartup,
+        tiny_limits,
+    )
+    .unwrap();
+    let legacy = json!({"format":"private-work-definition/1","work_id":id});
+    let current = json!({"format":"private-work-definition/2","work_id":id,
+        "preparation_bytes":policy.bytes(),"preparation_checksum":policy.checksum()});
+    let mut bad_checksum = current.clone();
+    bad_checksum["preparation_checksum"] = json!("0".repeat(64));
+    let mut oversized = current.clone();
+    oversized["preparation_bytes"] = json!(tiny.bytes());
+    oversized["preparation_checksum"] = json!(tiny.checksum());
+    let mut crossed = current.clone();
+    crossed["work_id"] = json!(Uuid::new_v4());
+    let mut malformed_id = current.clone();
+    malformed_id["work_id"] = json!("not-a-uuid");
+    let mut unknown_format = current.clone();
+    unknown_format["format"] = json!("private-work-definition/future");
+    let predecessor = "SELECT (
+        (jsonb_typeof($1::text::jsonb)='object') IS TRUE
+        AND ($1::text::jsonb->>'format' IN ('private-work-definition/1','private-work-definition/2')) IS TRUE
+        AND (($1::text::jsonb->>'work_id')::uuid=$2) IS TRUE
+        AND (CASE WHEN $1::text::jsonb->>'format'='private-work-definition/2' THEN
+            brassclaw_checked_preparation_policy_v1($1::text::jsonb->>'preparation_bytes',$1::text::jsonb->>'preparation_checksum') IS NOT NULL
+            AND octet_length($1::text)::numeric <=
+                (brassclaw_checked_preparation_policy_v1($1::text::jsonb->>'preparation_bytes',$1::text::jsonb->>'preparation_checksum')->>'max_value_bytes')::numeric
+        ELSE true END) IS TRUE)";
+    for (bytes, expected) in [
+        (None, Some(false)),
+        (Some("null".to_owned()), Some(false)),
+        (Some("[]".to_owned()), Some(false)),
+        (Some("42".to_owned()), Some(false)),
+        (Some(legacy.to_string()), Some(true)),
+        (Some(current.to_string()), Some(true)),
+        (Some(crossed.to_string()), Some(false)),
+        (Some(unknown_format.to_string()), Some(false)),
+        (Some(bad_checksum.to_string()), Some(false)),
+        (Some(oversized.to_string()), Some(false)),
+        (
+            Some(json!({"format":"private-work-definition/2","work_id":id}).to_string()),
+            Some(false),
+        ),
+        (Some(malformed_id.to_string()), None),
+        (Some("{".to_owned()), None),
+    ] {
+        let old = client.query_one(predecessor, &[&bytes, &id]).await;
+        let new = client
+            .query_one(
+                "SELECT private_work_definition_envelope_valid($1,$2)",
+                &[&bytes, &id],
+            )
+            .await;
+        match (old, new, expected) {
+            (Ok(old), Ok(new), Some(expected)) => {
+                assert_eq!(old.get::<_, bool>(0), expected);
+                assert_eq!(new.get::<_, bool>(0), expected);
+            }
+            (Err(old), Err(new), None) => {
+                assert_eq!(
+                    old.as_db_error().unwrap().code(),
+                    new.as_db_error().unwrap().code()
+                );
+            }
+            _ => panic!("private envelope predicate changed its predecessor's result"),
+        }
+    }
+    for bytes in [
+        None,
+        Some(Vec::<u8>::new()),
+        Some(b"ascii".to_vec()),
+        Some("é猫\"\\\n".as_bytes().to_vec()),
+        Some((0u8..=u8::MAX).collect()),
+    ] {
+        let row = client.query_one(
+            "SELECT private_work_sha256_array($1::bytea), (SELECT jsonb_agg(get_byte(sha256($1::bytea),n) ORDER BY n) FROM generate_series(0,31)n)",
+            &[&bytes],
+        ).await.unwrap();
+        let actual: Value = row.get(0);
+        assert_eq!(actual, row.get::<_, Value>(1));
+        let expected = match bytes {
+            Some(bytes) => json!(Sha256::digest(bytes).to_vec()),
+            None => json!(vec![Value::Null; 32]),
+        };
+        assert_eq!(actual, expected);
+    }
 }
 
 /// Real V212 database, followed by the actual additive upgrade. No global VM is

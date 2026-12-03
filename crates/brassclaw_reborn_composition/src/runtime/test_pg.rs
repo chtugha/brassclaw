@@ -120,6 +120,48 @@ pub(crate) fn storage_root(reborn_home: &std::path::Path) -> std::path::PathBuf 
 }
 
 #[tokio::test]
+async fn native_postgres_occupied_first_port_uses_own_new_cluster_and_preserves_listener() {
+    let occupied = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("owned competing test listener");
+    let first = occupied.local_addr().expect("owned listener address");
+    let database =
+        native_pg::NativePostgres::start_schema_with_initial_port(None, Some(first.port())).await;
+    let directory = database.directory.path().to_owned();
+    let row = database
+        .pool
+        .get()
+        .await
+        .expect("new private server connection")
+        .query_one(
+            "SELECT inet_server_port(), current_setting('data_directory')",
+            &[],
+        )
+        .await
+        .expect("actual new native server identity");
+    assert_ne!(row.get::<_, i32>(0), i32::from(first.port()));
+    assert_eq!(
+        std::fs::canonicalize(row.get::<_, String>(1)).unwrap(),
+        std::fs::canonicalize(directory.join("data")).unwrap(),
+        "the accepted pool must address this fixture's dedicated cluster"
+    );
+    assert_eq!(occupied.local_addr().unwrap(), first);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio::net::TcpStream::connect(first),
+    )
+    .await
+    .expect("competing listener remains reachable")
+    .expect("competing listener was not stopped or replaced");
+    drop(database);
+    assert!(
+        !directory.exists(),
+        "acknowledged private cleanup removes its files"
+    );
+    assert_eq!(occupied.local_addr().unwrap(), first);
+}
+
+#[tokio::test]
 async fn native_postgres_failed_stop_preserves_cluster_without_forced_shutdown() {
     let database = native_pg::NativePostgres::start().await;
     let directory = database.directory.path().to_owned();

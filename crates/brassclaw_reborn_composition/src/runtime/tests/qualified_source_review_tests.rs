@@ -20,6 +20,9 @@ mod phase_regressions;
 #[path = "validator_evidence_capacity_tests.rs"]
 mod evidence_capacity;
 
+#[path = "qualified_source_preparation_tests.rs"]
+mod preparation_regressions;
+
 async fn start(
     rig: &crate::runtime::test_pg::PgRig,
     home: &std::path::Path,

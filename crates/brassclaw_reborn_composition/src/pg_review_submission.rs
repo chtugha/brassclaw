@@ -391,11 +391,14 @@ async fn submit_inner(
     }
     #[cfg(feature = "skills-db")]
     let source_preparation = match catalogue {
-        Some(owner) => owner
+        // The immutable existing subject was already fully read and compared
+        // above. Its source selection/work still pass the original read path
+        // below; do not construct a fresh preparation for an identical retry.
+        Some(owner) if existing.is_none() => owner
             .prepare_source_submission(&draft, &io)
             .await
             .map_err(storage_io)?,
-        None => None,
+        _ => None,
     };
     if let Some(project) = request.create_queue_project {
         if project.is_empty()
@@ -430,6 +433,10 @@ async fn submit_inner(
                 .await
                 .map_err(|_| storage_io("original queue source read deadline"))?
                 .map_err(storage_io)?;
+                owner
+                    .prepare_source_work(retained.id, None)
+                    .await
+                    .map_err(storage_io)?;
             }
             if let Some(wake) = owner.private_work_wake.get() {
                 wake.wake();
@@ -481,8 +488,8 @@ async fn submit_inner(
                 }
             }
         }
-        let retained =
-            crate::validation_queue::ValidationQueueStore::submit_original_in_transaction(
+        let checked_subject =
+            crate::validation_queue::ValidationQueueStore::submit_checked_original_in_transaction(
                 &tx,
                 &draft,
                 &targets,
@@ -498,7 +505,7 @@ async fn submit_inner(
         #[cfg(feature = "skills-db")]
         if let Some(prepared) = &source_preparation {
             prepared
-                .retain(&tx, retained.id)
+                .retain_checked(&tx, &checked_subject)
                 .await
                 .map_err(storage_io)?;
         }
@@ -507,10 +514,11 @@ async fn submit_inner(
             && source_preparation.is_none()
         {
             owner
-                .verify_source_submission(&tx, retained.id)
+                .verify_source_submission(&tx, checked_subject.subject().id)
                 .await
                 .map_err(storage_io)?;
         }
+        let retained = checked_subject.into_subject();
         io.note("author_commit", "started");
         if tx.commit().await.is_err() {
             io.note("author_commit", "commit_acknowledgement_lost");
@@ -588,6 +596,23 @@ async fn submit_inner(
             Ok::<_,RecipeStoreError>(saved)
         }).await.map_err(|_|storage_io("original commit readback deadline"))??,
     };
+    #[cfg(feature = "skills-db")]
+    if let Some(preparation) = source_preparation.as_ref() {
+        // Native/input construction is outside the SQL deadline. The passive
+        // test observer still distinguishes it from authoring and seal I/O.
+        io.note("source_complete", "started");
+        let completed = preparation.complete(retained.id).await;
+        io.note(
+            "source_complete",
+            if completed.is_ok() { "ok" } else { "error" },
+        );
+        completed.map_err(storage_io)?;
+    } else if let Some(owner) = catalogue {
+        owner
+            .prepare_source_work(retained.id, None)
+            .await
+            .map_err(storage_io)?;
+    }
     #[cfg(feature = "skills-db")]
     if let Some(owner) = catalogue
         && let Some(wake) = owner.private_work_wake.get()

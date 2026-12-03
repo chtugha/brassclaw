@@ -7,11 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Native test PostgreSQL startup custody — 2026-12-03**: Retry only the
+  definite pre-start occupied-port refusal using a fresh ephemeral port.
+  Preserve the isolated directory across unacknowledged startup/cancellation,
+  then transfer cleanup to the acknowledged server owner. Other startup errors
+  remain visible and are never retried or force-stopped.
+
 - **Task-local outgoing value limits — 2026-12-03**: Refuse oversized authenticated
   task arguments before dispatch without terminating the global Monty instance.
   Preserve strict control/token checks, original effects and live limits. Actual
   worker/file, native HTTP/PG and cancellation cases plus strict lint pass;
-  concurrent large-authoring refusal remains a separate open correction.
+  concurrent large-authoring behavior is tracked separately below.
+
+- **Source original preparation and seal — 2026-12-03**: Retain the immutable
+  pending original atomically, construct its full capture after author COMMIT,
+  and complete it through the existing reconciler without replacement work.
+  Reuse transaction-bound checked subjects; retain full conflict, qualification,
+  cancellation and uncertain-COMMIT checks while removing redundant large reads.
+  Strict lint, six native custody cases and two simultaneous large HTTP/original
+  cases pass for that snapshot. Later concurrent Source-seal and runtime-start
+  deadline findings remain open and retain their failed receipts.
+  Same-original capture construction now coordinates in the existing catalogue
+  before taking a PG connection; durable SQL lock/CAS checks remain unchanged.
+
+- **Native Pure failure custody — 2026-12-03**: Preserve actual task failure and
+  exact child cleanup; journal fenced Tool outcomes by their original invocation
+  before releasing retained results. Keep unknown/gated outcomes unresolved,
+  enforce full encoded-answer bounds and retire uncertain journal connections.
+  Strict lint, Modal compilation and native cancellation/ACK acceptance pass;
+  no candidate replay or installed requalification is introduced.
 
 - **Stopped Modal build reconciliation — 2026-12-03**: Add an explicit original-job
   reconciliation action that verifies provider termination and retained request

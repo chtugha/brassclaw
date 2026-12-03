@@ -216,6 +216,9 @@ impl InstalledMontyCatalogue {
         &self,
         submission_id: Uuid,
     ) -> Result<brassclaw_turns::private_work::PrivateWorkState, RebornBuildError> {
+        if let Some(state) = self.prepare_source_work(submission_id, None).await? {
+            return Ok(state);
+        }
         let original = self.read_validator_original(submission_id).await?;
         if let Some(state) = self.read_private_validator_original(&original).await? {
             return Ok(state);
@@ -843,24 +846,39 @@ impl InstalledMontyCatalogue {
             .await
             .map_err(|_| invalid("private preparation retention failed"))?;
         pin_mut!(rows);
-        while rows
+        let mut inserted = false;
+        while let Some(row) = rows
             .try_next()
             .await
             .map_err(|_| invalid("private preparation retention failed"))?
-            .is_some()
-        {}
-        let row = tx
-            .query_one(
-                "SELECT definition_bytes,checksum FROM brassclaw_monty_private_preparations
-            WHERE work_id=$1",
-                &[&state.request.work_id()],
-            )
-            .await
-            .map_err(|_| invalid("private preparation original unavailable"))?;
-        if row.get::<_, &str>(0) != definition.bytes()
-            || row.get::<_, Vec<u8>>(1).as_slice() != definition.checksum()
         {
-            return Err(invalid("private preparation original conflicts"));
+            let returned_id: Uuid = row
+                .try_get(0)
+                .map_err(|_| invalid("private preparation insertion identity unavailable"))?;
+            let returned_checksum: Vec<u8> = row
+                .try_get(1)
+                .map_err(|_| invalid("private preparation insertion checksum unavailable"))?;
+            if inserted || returned_id != work_id || returned_checksum.as_slice() != digest {
+                return Err(invalid("private preparation insertion receipt differs"));
+            }
+            inserted = true;
+        }
+        // A returned row identifies our checked INSERT, not its later COMMIT.
+        // A competing original returns no row and still needs exact full bytes.
+        if !inserted {
+            let row = tx
+                .query_one(
+                    "SELECT definition_bytes,checksum FROM brassclaw_monty_private_preparations
+            WHERE work_id=$1",
+                    &[&state.request.work_id()],
+                )
+                .await
+                .map_err(|_| invalid("private preparation original unavailable"))?;
+            if row.get::<_, &str>(0) != definition.bytes()
+                || row.get::<_, Vec<u8>>(1).as_slice() != definition.checksum()
+            {
+                return Err(invalid("private preparation original conflicts"));
+            }
         }
         store
             .seal_private_work_in_transaction(

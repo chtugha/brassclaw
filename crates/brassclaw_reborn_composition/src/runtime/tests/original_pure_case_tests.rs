@@ -119,6 +119,89 @@ fn source(component: Uuid) -> String {
         "includes":[],"dependency_registry":null,"preload":{"format":"python-preload/2","exports":exports,
             "private_functions":{},"constants":[],"imports":[],"dependencies":[],"default_export":"return_value"}}}).to_string()
 }
+async fn assert_failed_native_terminal(runtime: &RebornRuntime, id: Uuid, reason: &str) {
+    let client = runtime.installed_catalogue.pool.get().await.unwrap();
+    let row = client
+        .query_opt(
+            "SELECT w.status,a.phase,a.outcome,t.terminal_bytes FROM brassclaw_turns w
+         JOIN brassclaw_monty_task_admissions a ON a.private_work_id=w.work_id
+         JOIN brassclaw_monty_private_terminals t ON t.work_id=w.work_id AND t.run_id=a.run_id
+         WHERE w.work_id=$1 AND w.record_kind='private_work'",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    let Some(row) = row else {
+        let persisted: Value = client.query_one(
+            "SELECT jsonb_build_object('work_status',w.status,'cancellation_revision',w.private_cancel_revision,
+             'admission_phase',a.phase,'admission_outcome',a.outcome,
+             'invocations',(SELECT jsonb_agg(jsonb_build_object('phase',i.phase,
+                 'answer_kind',i.answer_bytes::jsonb->>'kind','answer_reason',i.answer_bytes::jsonb->>'reason_kind'))
+                 FROM brassclaw_monty_tool_invocations i WHERE i.run_id=a.run_id))
+             FROM brassclaw_turns w LEFT JOIN brassclaw_monty_task_admissions a ON a.private_work_id=w.work_id
+             WHERE w.work_id=$1 AND w.record_kind='private_work'", &[&id],
+        ).await.unwrap().get(0);
+        // The existing Factory witness only reads retained facts; it performs
+        // no reconciliation, settlement, acknowledgement or candidate call.
+        drop(client);
+        let retained = runtime
+            .monty_test_controls
+            .1
+            .test_settlement_observations(TurnRunId::from_uuid(id))
+            .await
+            .map(|rows| {
+                rows.into_iter().map(|row| {
+                    let observed = &row["observed_report"];
+                    json!({"settled":row["settled"],"receipt_outcome":row["receipt_outcome"],
+                        "retained_report_present":!row["retained_report"].is_null(),
+                        "observed_report_present":!observed.is_null(),
+                        "observed_report_failed":observed.get("Err").is_some(),
+                        "native_evidence_uncommitted":observed["Err"].as_str().is_some_and(|reason| reason.contains("native_result_evidence_uncommitted")),
+                        "withheld_root_answers":observed["Ok"]["withheld_root_answers"],
+                        "withheld_host_answers":observed["Ok"]["withheld_host_answers"]})
+                }).collect::<Vec<_>>()
+            }).ok();
+        // Keep payloads, attempt addresses, receipts and Debug errors out of
+        // this failure report; only original lifecycle facts are relevant.
+        let driver =
+            runtime
+                .monty_test_controls
+                .0
+                .test_settlement_observations(TurnRunId::from_uuid(id))
+                .map(|rows| {
+                    rows.into_iter().map(|row| json!({
+                "phase":row["phase"],"cancelled":row["cancelled"],
+                "native_outcome":row["service_receipt"]["Ok"]["outcome"],
+                "withheld_count":row["service_receipt"]["Ok"]["withheld_count"],
+                "settlement_started":row["settlement_started"],
+                "acknowledgement_present":!row["acknowledgement"].is_null(),
+                "acknowledgement_failed":row["acknowledgement"].get("Err").is_some(),
+                "host_has_withheld_results":row["host_has_withheld_results"]
+            })).collect::<Vec<_>>()
+                })
+                .ok();
+        panic!(
+            "actual failed native task must settle before admitting its independent follow-up; original={id}; persisted={persisted}; retained={retained:?}; driver={driver:?}"
+        );
+    };
+    assert_eq!(row.get::<_, &str>(0), "settled");
+    assert_eq!(row.get::<_, &str>(1), "settled");
+    let outcome: Value = row.get(2);
+    assert_eq!(outcome["status"], "failed");
+    assert_eq!(outcome["reason_kind"], reason);
+    assert_eq!(outcome["execution"]["withheld_root_answers"], 0);
+    assert_eq!(outcome["execution"]["withheld_host_answers"], false);
+    let terminal: Value = serde_json::from_str(row.get(3)).unwrap();
+    assert_eq!(terminal["address"]["work_id"], id.to_string());
+    assert_eq!(
+        terminal["completion"]["completion_origin"],
+        "native_receipt"
+    );
+    assert_eq!(
+        terminal["completion"]["outcome"],
+        json!({"status":"failed","reason_kind":reason})
+    );
+}
 async fn original_source(runtime: &RebornRuntime) -> (Uuid, Uuid) {
     let (submission, component) = (Uuid::new_v4(), Uuid::new_v4());
     let request = SubmitComponentReviewRequest {
@@ -733,12 +816,15 @@ async fn native_original_pure_case_lost_native_answer_ack_keeps_actual_result_wi
     let rig = crate::runtime::test_pg::pg_rig().await;
     let _db = rig.lock_db().await;
     let id = Uuid::new_v4();
+    // The earlier observation INSERT contains the raw observation JSON and is
+    // allowed to reconcile its own lost ACK. Target the later PortAnswer value,
+    // where that exact observation is a JSON-escaped string, instead.
     let transport = AckCutTransport::start(
         rig.url.expose_secret(),
         vec![AckCutRule::after_bind(
             1,
             vec![
-                b"original-pure-invocation/1".to_vec(),
+                b"\\\"format\\\":\\\"original-pure-invocation/1\\\"".to_vec(),
                 b"\"kind\":\"return\",\"value\":\"".to_vec(),
             ],
             vec![],
@@ -765,13 +851,16 @@ async fn native_original_pure_case_lost_native_answer_ack_keeps_actual_result_wi
     )
     .await
     .unwrap();
-    assert!(
-        tokio::time::timeout(WATCHDOG, waiter.wait())
-            .await
-            .unwrap()
-            .is_err()
+    let completed = tokio::time::timeout(WATCHDOG, waiter.wait()).await.unwrap();
+    assert_eq!(
+        transport.cut_count(),
+        1,
+        "actual native answer ACK must be cut"
     );
-    assert_eq!(transport.cut_count(), 1);
+    assert!(
+        completed.is_err(),
+        "lost answer ACK cannot complete its Harness"
+    );
     let client = rig.pool.get().await.unwrap();
     let row = client
         .query_one(
@@ -954,7 +1043,8 @@ async fn native_original_pure_case_actual_memory_limit_is_technical_failure_and_
         ),
         (1, 0, 0, 0)
     );
-    let failure:Value=serde_json::from_str(client.query_one("SELECT failure_bytes FROM reborn_original_pure_case_failures WHERE case_id=$1 AND phase='operation'",&[&id]).await.unwrap().get(0)).unwrap();
+    let failure_bytes: String = client.query_one("SELECT failure_bytes FROM reborn_original_pure_case_failures WHERE case_id=$1 AND phase='operation'",&[&id]).await.unwrap().get(0);
+    let failure: Value = serde_json::from_str(&failure_bytes).unwrap();
     assert_eq!(failure["native"]["started"], true);
     let actual: Value = serde_json::from_str(
         failure["originals"]["start"]["bytes"]
@@ -970,6 +1060,55 @@ async fn native_original_pure_case_actual_memory_limit_is_technical_failure_and_
         failure["failure"]["primary"]["cause"],
         json!({"kind":"process","failure":{"kind":"vm","failure":"Python"}})
     );
+    // Challenge the real persisted VM failure, not a manufactured successful
+    // receipt. BEFORE INSERT must reject it through the intended original guard
+    // before ON CONFLICT can turn an identical-ID insert into an apparent pass.
+    for attack in ["case_identity", "extra_stage", "receipt_checksum"] {
+        let mut changed = failure.clone();
+        match attack {
+            "case_identity" => changed["case_id"] = json!(Uuid::new_v4()),
+            "extra_stage" => {
+                changed["originals"]["unexpected_stage"] = failure["originals"]["start"].clone();
+            }
+            "receipt_checksum" => {
+                let first = changed["originals"]["start"]["checksum"][0]
+                    .as_u64()
+                    .unwrap();
+                changed["originals"]["start"]["checksum"][0] = json!((first + 1) % 256);
+            }
+            _ => unreachable!(),
+        }
+        let error = client.execute(
+            "INSERT INTO reborn_original_pure_case_failures(case_id,invocation_id,phase,failure_bytes,checksum)
+             SELECT case_id,invocation_id,phase,$2,sha256(convert_to($2,'UTF8'))
+             FROM reborn_original_pure_case_failures WHERE case_id=$1 AND phase='operation'
+             ON CONFLICT(case_id,phase) DO NOTHING",
+            &[&id, &changed.to_string()],
+        ).await.unwrap_err();
+        let database = error.as_db_error().expect("actual original failure guard");
+        assert_eq!(
+            database.code(),
+            &tokio_postgres::error::SqlState::CHECK_VIOLATION,
+            "{attack}"
+        );
+        assert_eq!(
+            database.message(),
+            "original Pure technical failure must retain its actual case/native invocation",
+            "{attack}"
+        );
+    }
+    let retained = client
+        .query_one(
+            "SELECT failure_bytes,checksum=sha256(convert_to(failure_bytes,'UTF8')),
+         (SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1)
+         FROM reborn_original_pure_case_failures WHERE case_id=$1 AND phase='operation'",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(retained.get::<_, String>(0), failure_bytes);
+    assert!(retained.get::<_, bool>(1));
+    assert_eq!(retained.get::<_, i64>(2), 1);
     drop(client);
     let (_, next) = one_case(
         &runtime,
@@ -1305,6 +1444,27 @@ async fn native_original_pure_case_cancellation_fences_begun_case_without_poison
     let command = pause.observation().unwrap();
     assert!(command.transport_started);
     assert!(command.received);
+    let host = runtime
+        .monty_test_controls
+        .0
+        .retained_host_for_run(TurnRunId::from_uuid(id))
+        .unwrap()
+        .unwrap();
+    let mut journal_gate = rig.pool.get().await.unwrap();
+    let gate_pid: i32 = journal_gate
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let held_journal = journal_gate.transaction().await.unwrap();
+    let invocation: Uuid = held_journal
+        .query_one(
+            "SELECT invocation_id FROM brassclaw_monty_tool_invocations WHERE run_id=$1 FOR UPDATE",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
     let compute_limit = runtime
         .global_monty_owner
         .client()
@@ -1321,7 +1481,109 @@ async fn native_original_pure_case_cancellation_fences_begun_case_without_poison
     .await
     .unwrap();
     pause.release.notify_one();
+    tokio::time::timeout(WATCHDOG, async {
+        while !host.has_withheld_results() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("actual fenced kernel outcome retained while its original journal ACK is blocked");
+    for (wrong_id, wrong_capability) in [
+        (
+            brassclaw_host_api::InvocationId::from_uuid(Uuid::new_v4()),
+            brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID,
+        ),
+        (
+            brassclaw_host_api::InvocationId::from_uuid(invocation),
+            "different_native_capability",
+        ),
+    ] {
+        assert!(
+            !host
+                .reconcile_retained_tool_outcome(wrong_id, wrong_capability, |_| async {
+                    Err(brassclaw_turns::run_profile::AgentLoopHostError::new(
+                        brassclaw_turns::run_profile::AgentLoopHostErrorKind::Unavailable,
+                        "mismatched original must not reach acknowledgement",
+                    ))
+                })
+                .await
+                .unwrap()
+        );
+        assert!(host.has_withheld_results());
+    }
+    // Cancel a real acknowledgement reader while blocked on this exact journal
+    // row. No successful ACK is supplied by the fixture; production's original
+    // journal writer remains responsible for the transfer after the lock opens.
+    let (observed, observation) = tokio::sync::oneshot::channel();
+    let probe = {
+        let host = host.clone();
+        let pool = rig.pool.clone();
+        tokio::spawn(async move {
+            host.reconcile_retained_tool_outcome(
+                brassclaw_host_api::InvocationId::from_uuid(invocation),
+                brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID,
+                |original| async move {
+                    let brassclaw_host_runtime::RuntimeCapabilityOutcome::Failed(failure) = original.outcome() else {
+                        panic!("real cancelled original must retain the actual failed kernel outcome");
+                    };
+                    assert_eq!(failure.capability_id.as_str(), brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID);
+                    let expected_answer = format!("retained_tool_{}", failure.kind.as_str());
+                    let mut client = crate::bootstrap_evidence::io::acquire(&pool).await.unwrap();
+                    let pid: i32 = client.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
+                    let tx = client.transaction().await.unwrap();
+                    observed.send((pid, expected_answer)).unwrap();
+                    tx.query_one("SELECT invocation_id FROM brassclaw_monty_tool_invocations WHERE invocation_id=$1 FOR UPDATE", &[&invocation]).await.unwrap();
+                    Err(brassclaw_turns::run_profile::AgentLoopHostError::new(
+                        brassclaw_turns::run_profile::AgentLoopHostErrorKind::Unavailable,
+                        "read-only probe supplies no native journal acknowledgement",
+                    ))
+                },
+            ).await
+        })
+    };
+    let (probe_pid, expected_answer) = observation.await.unwrap();
+    tokio::time::timeout(WATCHDOG, async {
+        loop {
+            if rig
+                .pool
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    // A production waiter can precede this probe in PostgreSQL's
+                    // row-lock queue. Follow the actual blocking ancestry to the
+                    // held original; assuming a direct blocker can wait forever.
+                    "WITH RECURSIVE blockers(pid) AS (
+                        SELECT unnest(pg_blocking_pids($2))
+                        UNION
+                        SELECT unnest(pg_blocking_pids(b.pid)) FROM blockers b
+                     ) SELECT EXISTS(SELECT 1 FROM blockers WHERE pid=$1)",
+                    &[&gate_pid, &probe_pid],
+                )
+                .await
+                .unwrap()
+                .get::<_, bool>(0)
+            {
+                break;
+            }
+            assert!(!probe.is_finished());
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("actual acknowledgement reader reaches the held original row");
+    probe.abort();
+    assert!(probe.await.unwrap_err().is_cancelled());
+    assert!(
+        host.has_withheld_results(),
+        "cancelled acknowledgement cannot release the original result"
+    );
+    held_journal.commit().await.unwrap();
+    drop(journal_gate);
     let result = tokio::time::timeout(WATCHDOG, waiter.wait()).await.unwrap();
+    if let Err(error) = &result {
+        eprintln!("actual cancellation driver result: {error}");
+    }
     if let Ok(driven) = result {
         assert!(driven.internal_completion.is_none());
         assert!(matches!(
@@ -1329,6 +1591,31 @@ async fn native_original_pure_case_cancellation_fences_begun_case_without_poison
             brassclaw_turns::LoopExit::Cancelled(_)
         ));
     }
+    // heartbeat_loop detects the durable cancellation and drops the producer
+    // before Worker::execute_claimed_run awaits stop_attempt. ProducerDelivery
+    // reports that interruption immediately; it is not the native settlement
+    // acknowledgement. Observe the actual existing owner's acknowledgement,
+    // without polling its future or initiating reconciliation from this test.
+    let settlement = tokio::time::timeout(WATCHDOG, async {
+        loop {
+            let observations = runtime
+                .monty_test_controls
+                .0
+                .test_settlement_observations(TurnRunId::from_uuid(id))
+                .unwrap();
+            assert_eq!(observations.len(), 1);
+            let acknowledgement = &observations[0]["acknowledgement"];
+            if !acknowledgement.is_null() {
+                return acknowledgement.get("Err").is_none();
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    // Preserve the filtered original/Factory/Driver diagnostics on failure;
+    // SQL terminal existence alone is still insufficient for acceptance below.
+    assert_failed_native_terminal(&runtime, id, "task_cancelled").await;
+    assert!(settlement.expect("actual native settlement acknowledgement must arrive"));
     // The unending candidate cannot finish normally. Do not let expiry of the
     // existing compute ceiling masquerade as successful cancellation coverage.
     assert!(cancel_started.elapsed() < compute_limit / 2);
@@ -1358,6 +1645,17 @@ async fn native_original_pure_case_cancellation_fences_begun_case_without_poison
         (1, 1, 1, 0, 0, 0)
     );
     drop(client);
+    assert!(!host.has_withheld_results());
+    let row = rig.pool.get().await.unwrap().query_one(
+        "SELECT phase,answer_bytes::jsonb FROM brassclaw_monty_tool_invocations WHERE invocation_id=$1",
+        &[&invocation],
+    ).await.unwrap();
+    assert_eq!(row.get::<_, &str>(0), "answered");
+    let answer: Value = row.get(1);
+    assert_eq!(
+        answer,
+        json!({"kind":"terminal_error","reason_kind":expected_answer})
+    );
     let (_, next) = one_case(
         &runtime,
         submission,
@@ -1836,6 +2134,31 @@ async fn native_original_pure_case_actual_compute_tracker_limit_is_not_a_python_
             .any(|account| account["task"] == failure["native"]["task"]
                 && !account["failure"].is_null())
     );
+    assert!(
+        failure["failure"]["cleanup"].is_null(),
+        "the actual terminal failure must permit its exact child cleanup: {}",
+        failure["failure"]
+    );
+    assert!(failure["native"]["pending_request"].is_null());
+    assert!(failure["native"]["received_request"].is_null());
+    assert!(failure["originals"].get("unresolved").is_none());
+    let released: Value = serde_json::from_str(
+        failure["originals"]["release"]["bytes"]
+            .as_str()
+            .expect("actual release receipt required"),
+    )
+    .unwrap();
+    assert!(released["failure"].is_null());
+    assert_eq!(released["snapshot"]["root"], failure["native"]["root"]);
+    assert_eq!(released["snapshot"]["recipe"]["kind"], "released");
+    assert_eq!(
+        released["snapshot"]["recipe"]["contexts"][0]["context"],
+        actual["snapshot"]["recipe"]["context"]
+    );
+    assert_eq!(
+        released["snapshot"]["recipe"]["parent_host"]["task"],
+        failure["native"]["task"]
+    );
     let counts = client
         .query_one(
             "SELECT
@@ -1857,8 +2180,21 @@ async fn native_original_pure_case_actual_compute_tracker_limit_is_not_a_python_
         (1, 0, 0, 0)
     );
     drop(client);
+    assert_failed_native_terminal(&runtime, id, "task_compute_exceeded").await;
     assert_technical_case(&runtime, id).await;
-    let (_, next) = one_case(
+    // Keep the failed original's captured one-second compute limit. Restore
+    // the acknowledged prior budget only for the distinct subsequent case;
+    // its full metadata/VM workflow must not inherit this fault injection.
+    let current = store.get("default", "default").await.unwrap();
+    assert_eq!(current.max_duration_secs, 1);
+    let restore = serde_json::from_value(json!({
+        "expected_revision": current.revision,
+        "max_duration_secs": before.max_duration_secs,
+    }))
+    .unwrap();
+    let restored = store.upsert("default", "default", &restore).await.unwrap();
+    assert_eq!(restored.max_duration_secs, before.max_duration_secs);
+    let (next_id, next) = one_case(
         &runtime,
         submission,
         "return_value",
@@ -1868,6 +2204,14 @@ async fn native_original_pure_case_actual_compute_tracker_limit_is_not_a_python_
     assert_eq!(
         next["outcome"]["value"],
         "independent task after compute failure"
+    );
+    let native: String = rig.pool.get().await.unwrap().query_one(
+        "SELECT native_receipts_bytes FROM reborn_original_pure_case_observations WHERE case_id=$1", &[&next_id]
+    ).await.unwrap().get(0);
+    let native: Value = serde_json::from_str(&native).unwrap();
+    assert_eq!(
+        native["root"], failure["native"]["root"],
+        "the independent task must use the same live global root"
     );
     runtime.shutdown().await.unwrap();
 }

@@ -27,6 +27,14 @@ pub struct RetainedValidatorCoverage {
     selection_checksum: [u8; 32],
 }
 
+#[cfg(feature = "skills-db")]
+struct SelectionSubject<'a> {
+    candidate: brassclaw_skills::association_contract::ComponentRevisionRef,
+    submission_id: uuid::Uuid,
+    checksum: &'a str,
+    function_review: bool,
+}
+
 /// Actual completed checking observations, never semantic approval, a Q1
 /// qualification, a durable task receipt or permission to activate/dispatch.
 /// Only comparison with executor-owned observations can construct this value.
@@ -138,6 +146,33 @@ impl RetainedValidatorCoverage {
         Self::selection_bytes_with_qualification(subject, inspected, Some(qualification), limits)
     }
 
+    /// Encode the small original selection from the immutable owner's checked
+    /// subject. The caller must retain it in that same transaction; full typed
+    /// validator input is constructed separately before any Ready seal.
+    #[cfg(feature = "skills-db")]
+    pub fn qualified_source_selection_for_checked_subject(
+        checked: &brassclaw_skills::review_submission_store::CheckedReviewSubmission<'_, '_>,
+        inspected: &crate::executor::retained_source::InspectedRetainedProgram,
+        qualification: &brassclaw_skills::review_submission_store::selection::SourceQualification,
+        limits: brassclaw_skills::value_contract::ContractLimits,
+    ) -> Result<String, &'static str> {
+        qualification
+            .validate()
+            .map_err(|_| "invalid source qualification pins")?;
+        let subject = checked.subject();
+        Self::selection_for_identity(
+            SelectionSubject {
+                candidate: subject.candidate,
+                submission_id: subject.id,
+                checksum: &subject.checksum,
+                function_review: subject.function_partner.is_some(),
+            },
+            inspected,
+            Some(qualification),
+            limits,
+        )
+    }
+
     /// Retain a proposed later Q1 graph separately from the original Source.
     /// This envelope grants no qualification, execution or approval. The actual
     /// captured policy bounds the complete escaped envelope before allocation.
@@ -218,8 +253,30 @@ impl RetainedValidatorCoverage {
         >,
         limits: brassclaw_skills::value_contract::ContractLimits,
     ) -> Result<String, &'static str> {
+        Self::selection_for_identity(
+            SelectionSubject {
+                candidate: subject.candidate(),
+                submission_id: subject.submission_id(),
+                checksum: subject.subject_checksum(),
+                function_review: subject.is_function_review(),
+            },
+            inspected,
+            qualification,
+            limits,
+        )
+    }
+
+    #[cfg(feature = "skills-db")]
+    fn selection_for_identity(
+        subject: SelectionSubject<'_>,
+        inspected: &crate::executor::retained_source::InspectedRetainedProgram,
+        qualification: Option<
+            &brassclaw_skills::review_submission_store::selection::SourceQualification,
+        >,
+        limits: brassclaw_skills::value_contract::ContractLimits,
+    ) -> Result<String, &'static str> {
         let coverage = Self::from_inputs(inspected.program().inputs())?;
-        coverage.require_subject(subject)?;
+        coverage.require_subject_identity(subject.candidate.class_code, subject.function_review)?;
         let (format, scope) = match (
             coverage.subject_kind,
             qualification.map(|pins| pins.profile.as_str()),
@@ -252,10 +309,17 @@ impl RetainedValidatorCoverage {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+        let candidate_checksum: String = subject
+            .candidate
+            .checksum
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let mut value = json!({"format":format,
-            "submission_id":subject.value()["submission_id"],
-            "subject_checksum":subject.value()["subject_checksum"],
-            "candidate":subject.value()["candidate"]["reference"],
+            "submission_id":subject.submission_id,
+            "subject_checksum":subject.checksum,
+            "candidate":{"uuid":subject.candidate.uuid,"class_code":subject.candidate.class_code,
+                "version":subject.candidate.version,"checksum":candidate_checksum},
             "validator_selection_bytes":selection.exact_bytes(),
             "validator_selection_checksum":checksum,"scope":scope});
         if let Some(qualification) = qualification {
@@ -607,13 +671,21 @@ impl RetainedValidatorCoverage {
     }
     #[cfg(feature = "skills-db")]
     fn require_subject_view(&self, subject: subject::SubjectView<'_>) -> Result<(), &'static str> {
-        if subject.is_function_review() && self.subject_kind != ValidatorSubjectKind::Function {
+        self.require_subject_identity(subject.candidate().class_code, subject.is_function_review())
+    }
+    #[cfg(feature = "skills-db")]
+    fn require_subject_identity(
+        &self,
+        class_code: i32,
+        function_review: bool,
+    ) -> Result<(), &'static str> {
+        if function_review && self.subject_kind != ValidatorSubjectKind::Function {
             return Err("single-class validator does not cover the complete function subject");
         }
-        if !subject.is_function_review() && self.subject_kind == ValidatorSubjectKind::Function {
+        if !function_review && self.subject_kind == ValidatorSubjectKind::Function {
             return Err("function validator requires the complete retained function subject");
         }
-        if subject.candidate().class_code != self.class_code {
+        if class_code != self.class_code {
             return Err("validator route differs from retained subject class");
         }
         Ok(())

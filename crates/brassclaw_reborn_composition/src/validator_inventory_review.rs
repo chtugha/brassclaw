@@ -122,6 +122,8 @@ pub(crate) use installation::{observe_installation, qualify_pure_workflow};
 #[path = "qualified_pure_source_review.rs"]
 mod qualified_source;
 pub(crate) use qualified_source::CheckedPureSourceOriginal;
+#[cfg(test)]
+pub(crate) use qualified_source::SourcePreparationPause;
 pub(crate) use qualified_source::{QualifiedSourceReview, SourceReviewPreparation};
 
 #[path = "bootstrap_inventory_qualification.rs"]

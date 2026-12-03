@@ -188,7 +188,8 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
                 let view =
                     inspect_with_source(&tx, id, Some(&self.catalogue.source_review)).await?;
                 let action = match view.status {
-                    ReviewWorkStatus::OriginalPreparationMissing => {
+                    ReviewWorkStatus::OriginalPreparationMissing
+                    | ReviewWorkStatus::AwaitingPreparation => {
                         if view.selection_preparation_present {
                             // Qualified selection present; create the private_work row.
                             Action::PrepareOriginal
