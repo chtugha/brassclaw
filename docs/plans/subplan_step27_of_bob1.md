@@ -26,9 +26,10 @@ Steps 1 and 2 below are implemented and accepted through their actual callers:
 [historical inbound](../validation/2026-12-02-ci-historical-inbound.md) and
 [retained review preparation](../validation/2026-12-02-ci-review-preparation.md).
 Failures and harness corrections remain documented; no full-suite pass is claimed.
-The next admission/cancellation connection-custody repair is specified in
-[subplan 28](subplan_step28_of_bob1.md); implement it before continuing step 3's
-remaining recorded clusters.
+The admission/cancellation connection-custody repair is also accepted under
+[subplan 28](subplan_step28_of_bob1.md). Continue step 3's installation-observer
+fault scope through [subplan 29](subplan_step29_of_bob1.md), then its remaining
+recorded clusters.
 
 ## Ordered corrections
 

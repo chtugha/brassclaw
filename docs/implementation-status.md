@@ -4,6 +4,17 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-03 — admission transaction custody accepted
+
+The shared PostgreSQL snapshot mutation and admission start detach uncertain
+connections and preserve exact original/CAS recovery. Five actual native PG
+cases and strict affected lint pass. Native Linux compilation/lint and 390
+applicable libtest/integration cases pass, including the corrected versioned/
+actual-local checkpoint contracts; see [the exact receipt](validation/2026-12-03-admission-transaction-custody.md).
+Full hosted gates and all Bob plans remain open. Next supporting correction:
+[installation-observer fault scope](plans/subplan_step29_of_bob1.md). Ledger
+prose changes alone do not claim installed uptake.
+
 ## 2026-12-02 — based originals and four CI fixture corrections accepted
 
 The supported content-edit comparison-base slice now retains both immutable

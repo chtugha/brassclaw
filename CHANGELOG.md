@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Admission transaction custody — 2026-12-03**: Detach unacknowledged PostgreSQL
+  snapshot/start transactions instead of recycling their connections. Preserve
+  confirmed rollback/CAS and exact original recovery without replay. Five native
+  PG cases, affected strict lint and 390 applicable native Linux contract cases
+  pass. Correct the obsolete local-checkpoint fixture and prove unsupported
+  local version CAS preserves original bytes; production refusal is unchanged.
+
 - **Historical inbound and review fixtures — 2026-12-02**: Rebuild only the
   dedicated historical test schema through V175 instead of deleting a middle
   migration record. Exercise the real identity/ambiguity guards, corrected

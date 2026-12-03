@@ -403,11 +403,12 @@ impl PgMontyAdmission {
         let reference = self.catalogue.get().copied().flatten();
         let catalogue_id = reference.map(|reference| reference.id);
         let catalogue_checksum = reference.map(|reference| hex::encode(reference.checksum));
-        let mut client = self
-            .pool
-            .get()
-            .await
-            .map_err(|_| failed("monty_admission_database_failed"))?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool
+                .get()
+                .await
+                .map_err(|_| failed("monty_admission_database_failed"))?,
+        );
         let transaction = client
             .transaction()
             .await
@@ -439,7 +440,9 @@ impl PgMontyAdmission {
         transaction
             .commit()
             .await
-            .map_err(|_| failed("monty_admission_database_failed"))
+            .map_err(|_| failed("monty_admission_database_failed"))?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     /// Only the verified actual root outcome belongs here. This method records
