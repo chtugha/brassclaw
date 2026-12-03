@@ -27,9 +27,11 @@ Steps 1 and 2 below are implemented and accepted through their actual callers:
 [retained review preparation](../validation/2026-12-02-ci-review-preparation.md).
 Failures and harness corrections remain documented; no full-suite pass is claimed.
 The admission/cancellation connection-custody repair is also accepted under
-[subplan 28](subplan_step28_of_bob1.md). Continue step 3's installation-observer
-fault scope through [subplan 29](subplan_step29_of_bob1.md), then its remaining
-recorded clusters.
+[subplan 28](subplan_step28_of_bob1.md). Step 3's installation-observer fault
+scope is accepted through [subplan 29](subplan_step29_of_bob1.md) and its
+[ten-case native receipt](../validation/2026-12-03-installation-observer-faults.md).
+Continue the remaining recorded clusters, including explicit original-readback
+fixtures; neither supporting acceptance closes the full CI gate.
 
 The independent factory memory regression is also accepted through the full
 initialized runtime and acknowledged shutdown across three starts; see

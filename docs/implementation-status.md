@@ -4,6 +4,17 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-03 — installation-observer fault scope accepted
+
+The intended original is selected by profile, canonical subject and operation
+domain. Cancellation hooks retain that operation; reservation ACK loss requires
+acknowledged, exactly bound cancellation cleanup. All ten actual native cases,
+compilation and affected strict lint pass; see [the scoped receipt](validation/2026-12-03-installation-observer-faults.md)
+and [subplan 29](plans/subplan_step29_of_bob1.md). This closes the supporting fault
+matrix, not full CI, complete Q1 or any Bob plan. Explicit original-readback
+fixtures and the remaining CI clusters continue under subplan 27. Ledger edits
+alone establish no installed uptake.
+
 ## 2026-12-03 — durable memory CI fixture accepted
 
 The native persistence/search/patch regression now uses the full runtime's real

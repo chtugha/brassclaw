@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Installation fault-test originals — 2026-12-03**: Scope injections to the
+  exact intended subject/operation while retaining legitimate later checking
+  workflows. Require acknowledged cancellation cleanup and bound immutable
+  closure for reservation ACK loss. Ten actual native fault/cancellation cases
+  and strict lint pass; production approval/startup contracts remain unchanged.
+
 - **Durable memory CI fixture — 2026-12-03**: Exercise registered memory Tools
   through the fully initialized runtime and acknowledged shutdown across three
   starts. Preserve fail-closed embedding attachment and actual unconfigured-role

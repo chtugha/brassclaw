@@ -170,7 +170,16 @@ pub(super) async fn negative_subject(
     ))
 }
 pub(super) async fn before_intent(context: &Arc<Context>) -> Result<(), RebornBuildError> {
-    let Some(plan) = plan().filter(|p| p.profile == context.selection.profile()) else {
+    let Some(plan) = plan().filter(|p| {
+        p.profile == context.selection.profile()
+            && context.subject.candidate().uuid
+                == packaged_component_id("validator:structural-presence")
+            && context.operation
+                == Uuid::new_v5(
+                    &context.selection.reference().id,
+                    b"controlled-installation-observation",
+                )
+    }) else {
         return Ok(());
     };
     {
@@ -250,6 +259,11 @@ pub(super) async fn after_quiescence(
 ) -> Result<(), RebornBuildError> {
     if plan().is_some_and(|p| {
         p.profile == context.selection.profile()
+            && p.context
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|original| original.operation == context.operation)
             && matches!(p.fault, Fault::LateCancel | Fault::CancelAck)
     }) {
         if let Some(plan) = plan() {
@@ -540,16 +554,49 @@ async fn run_case(fault: Fault, profile: store::InstallationProfile) {
     if let Some(run) = plan.reserved_run.get() {
         let row = tx
             .query_one(
-                "SELECT phase FROM brassclaw_monty_task_admissions WHERE run_id=$1",
+                "SELECT phase,outcome FROM brassclaw_monty_task_admissions WHERE run_id=$1",
                 &[run],
             )
             .await
             .unwrap();
         assert_eq!(
             row.get::<_, String>(0),
-            "reserved",
-            "lost real admission ACK stays original and unexecuted"
+            "settled",
+            "the exact provisional original must have acknowledged cancellation cleanup"
         );
+        assert_eq!(
+            row.get::<_, Option<Value>>(1),
+            Some(json!({"status":"failed","reason_kind":"task_cancelled"}))
+        );
+        let admission_id = context.id("admission-original");
+        let admission_bytes = evidence::read_evidence(&tx, admission_id)
+            .await
+            .unwrap()
+            .expect("the interrupted original admission intent remains retained");
+        let admission = strict_json(&admission_bytes, REVISION_LIMITS).unwrap();
+        assert_eq!(
+            admission["report"]["parent"],
+            json!({"id":context.operation,
+                "checksum":evidence::checksum(operation.as_ref().unwrap())})
+        );
+        let close_id = Uuid::new_v5(&admission_id, b"original-close");
+        let close_bytes = evidence::read_evidence(&tx, close_id)
+            .await
+            .unwrap()
+            .expect("the original reservation cleanup must be acknowledged");
+        let closed = strict_json(&close_bytes, REVISION_LIMITS).unwrap();
+        assert_eq!(closed["evidence_id"], json!(close_id));
+        assert_eq!(closed["succeeded"], false);
+        let close = &closed["report"];
+        assert_eq!(close["format"], "bootstrap-admission-close/1");
+        assert_eq!(close["run_id"], json!(run));
+        assert_eq!(
+            close["original"],
+            json!({"id":admission_id,"checksum":evidence::checksum(&admission_bytes)})
+        );
+        assert_eq!(close["status"], "cancelled");
+        assert_eq!(close["admission"], "cancelled");
+        assert_eq!(close["execution_handed_off"], false);
         assert_eq!(
             tx.query_one(
                 "SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1",

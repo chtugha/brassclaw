@@ -1,6 +1,8 @@
 # B1 supporting installation-observer fault-scope correction
 
-Pending after subplan 28 acceptance. Child of subplan 27 step 3. This is explicit
+Scoped hook/cleanup correction accepted, 2026-12-03. Actual-feature strict lint,
+compilation and all ten native cases pass; see [the exact receipt](../validation/2026-12-03-installation-observer-faults.md).
+Subplan 28 is accepted. Child of subplan 27 step 3. This is explicit
 development qualification; ordinary installation continues to transfer validation.
 
 1. Preserve the observed CI failures. Actual source establishes that the existing
@@ -26,7 +28,7 @@ development qualification; ordinary installation continues to transfer validatio
    assertions. Unknown cleanup must still fail; do not accept alternative phases.
 4. Review all hook users and all fault variants for identity and cleanup effects.
    Compile once after connected test corrections with actual feature flags and
-   strict affected lint. Run the five originally failed Pure ACK variants and
+   strict affected lint. Run the four originally failed Pure ACK variants and
    both reservation ACK variants. If the shared narrowing changes additional
    cancellation hooks, include both affected LateCancel/CancelAck variants.
    Use real native PG/worker and exact original wire cuts, not simulation, new
@@ -34,3 +36,8 @@ development qualification; ordinary installation continues to transfer validatio
 5. Record exact outcomes and failed receipts without claiming full hosted/Bob
    completion. Then return to subplan 27's next recorded CI cluster and eventually
    subplan 20/19 complete class-profile/phase lifecycle.
+
+Actual scoped matrix: four failed Pure binding/completion/close/Turn-close ACK
+cases, both failed reservation ACK cases, and Structure/Pure LateCancel/CancelAck
+(four affected cancellation-hook cases). Ten unique native cases. Existing real
+prerequisites remain independently qualified; no test-only success path is added.
