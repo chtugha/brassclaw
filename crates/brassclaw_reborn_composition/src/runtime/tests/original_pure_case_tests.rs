@@ -95,6 +95,52 @@ async fn assert_technical_case(runtime: &RebornRuntime, id: Uuid) {
         }
     }).await.expect("actual failed/unresolved terminal must have a technical operator projection");
 }
+/// A definite live-policy refusal is an answered native attempt, not a
+/// candidate execution, missing original, successful observation or unknown error.
+async fn assert_case_policy_denied(runtime: &RebornRuntime, id: Uuid) {
+    assert_technical_case(runtime, id).await;
+    let view = product_api(runtime)
+        .get_original_pure_case(caller(runtime), &id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(view.status, OriginalPureCaseStatus::TechnicalFailure);
+    let client = runtime.installed_catalogue.pool.get().await.unwrap();
+    let rows = client.query(
+        "SELECT phase,attempt_count,answer_bytes FROM brassclaw_monty_tool_invocations WHERE run_id=$1",
+        &[&id],
+    ).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<_, &str>(0), "answered");
+    assert_eq!(rows[0].get::<_, i16>(1), 1);
+    let answer: Value = serde_json::from_str(rows[0].get(2)).unwrap();
+    assert_eq!(
+        answer,
+        json!({"kind":"terminal_error","reason_kind":"retained_tool_authorization"})
+    );
+    let row = client
+        .query_one(
+            "SELECT (SELECT count(*) FROM reborn_original_pure_cases WHERE case_id=$1),
+         (SELECT count(*) FROM brassclaw_turns WHERE work_id=$1 AND record_kind='private_work'),
+         (SELECT count(*) FROM reborn_original_pure_case_executions WHERE case_id=$1),
+         (SELECT count(*) FROM reborn_original_pure_case_observations WHERE case_id=$1),
+         (SELECT count(*) FROM reborn_original_pure_case_settlements WHERE case_id=$1)",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            row.get::<_, i64>(0),
+            row.get::<_, i64>(1),
+            row.get::<_, i64>(2),
+            row.get::<_, i64>(3),
+            row.get::<_, i64>(4)
+        ),
+        (1, 1, 0, 0, 0),
+        "retain the real case/Work and never execute or settle the denied candidate"
+    );
+}
+
 fn source(component: Uuid) -> String {
     let exports = [
         "return_value",
@@ -906,6 +952,9 @@ async fn native_original_pure_case_lost_native_answer_ack_keeps_actual_result_wi
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_original_pure_case_uses_its_own_live_policy_and_does_not_inherit_parser_allow() {
+    use brassclaw_product_workflow::instance_tools::{
+        InstanceToolSettings, UpdateInstanceToolSetting,
+    };
     let rig = crate::runtime::test_pg::pg_rig().await;
     let _db = rig.lock_db().await;
     let home = tempfile::tempdir().unwrap();
@@ -918,18 +967,34 @@ async fn native_original_pure_case_uses_its_own_live_policy_and_does_not_inherit
             "validator:inspection:tool"
         )
     );
-    runtime
-        .installed_catalogue
-        .pool
-        .get()
+    let settings = crate::instance_tool_settings::PgInstanceToolSettings::new(
+        runtime.installed_catalogue.pool.clone(),
+    );
+    let original_policy = settings
+        .list()
         .await
         .unwrap()
-        .execute(
-            "UPDATE brassclaw_instance_tool_settings SET enabled=false WHERE tool_id=$1",
-            &[&tool],
+        .into_iter()
+        .find(|row| row.tool_id == tool)
+        .unwrap();
+    assert!(original_policy.enabled);
+    let disabled = settings
+        .update(
+            tool,
+            &UpdateInstanceToolSetting {
+                expected_revision: original_policy.revision,
+                enabled: false,
+                limits: original_policy.limits.clone(),
+            },
         )
         .await
         .unwrap();
+    assert!(!disabled.enabled);
+    assert_eq!(
+        disabled.revision,
+        original_policy.revision.checked_add(1).unwrap()
+    );
+    assert_eq!(disabled.limits, original_policy.limits);
     let id = Uuid::new_v4();
     let waiter = runtime
         .monty_test_controls
@@ -951,34 +1016,21 @@ async fn native_original_pure_case_uses_its_own_live_policy_and_does_not_inherit
             .unwrap()
             .is_err()
     );
-    let client = rig.pool.get().await.unwrap();
-    let row = client
-        .query_one(
-            "SELECT (SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1),
-        (SELECT count(*) FROM reborn_original_pure_case_executions WHERE case_id=$1),
-        (SELECT count(*) FROM reborn_original_pure_case_observations WHERE case_id=$1),
-        (SELECT count(*) FROM reborn_original_pure_case_settlements WHERE case_id=$1)",
-            &[&id],
+    assert_case_policy_denied(&runtime, id).await;
+    let restored = settings
+        .update(
+            tool,
+            &UpdateInstanceToolSetting {
+                expected_revision: disabled.revision,
+                enabled: true,
+                limits: original_policy.limits.clone(),
+            },
         )
         .await
         .unwrap();
-    assert_eq!(
-        (
-            row.get::<_, i64>(0),
-            row.get::<_, i64>(1),
-            row.get::<_, i64>(2),
-            row.get::<_, i64>(3)
-        ),
-        (1, 0, 0, 0)
-    );
-    client
-        .execute(
-            "UPDATE brassclaw_instance_tool_settings SET enabled=true WHERE tool_id=$1",
-            &[&tool],
-        )
-        .await
-        .unwrap();
-    drop(client);
+    assert!(restored.enabled);
+    assert_eq!(restored.revision, disabled.revision.checked_add(1).unwrap());
+    assert_eq!(restored.limits, original_policy.limits);
     let (_, result) = one_case(
         &runtime,
         submission,
@@ -990,7 +1042,7 @@ async fn native_original_pure_case_uses_its_own_live_policy_and_does_not_inherit
         result["outcome"]["value"],
         "new independent case after policy edit"
     );
-    assert_technical_case(&runtime, id).await;
+    assert_case_policy_denied(&runtime, id).await;
     runtime.shutdown().await.unwrap();
 }
 
@@ -2320,13 +2372,14 @@ async fn native_original_pure_case_actual_receipt_envelope_obeys_acknowledged_by
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn native_original_pure_case_initial_live_block_is_visible_unready_without_blocking_source_work()
+async fn native_original_pure_case_shipped_transfer_retains_live_block_without_blocking_source_work()
  {
     let rig = crate::runtime::test_pg::pg_rig().await;
     let _db = rig.lock_db().await;
     let tool = brassclaw_skills::pure_case_components::usage_ids().tool;
     // Enforce the real instance policy as soon as this new component identity
-    // exists, before its first fixture invocation. No qualification is faked.
+    // exists. Ordinary installation must transfer its exact shipped validation
+    // without invoking a qualification fixture or granting Tool permission.
     rig.pool.get().await.unwrap().batch_execute(&format!(r#"
         CREATE FUNCTION block_new_original_case_tool_for_test() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -2341,20 +2394,83 @@ async fn native_original_pure_case_initial_live_block_is_visible_unready_without
     "#)).await.unwrap();
     let home = tempfile::tempdir().unwrap();
     let runtime = start(&rig, home.path()).await;
-    assert!(runtime.installed_catalogue.case_harness.is_none());
+    let harness = runtime
+        .installed_catalogue
+        .case_harness
+        .as_ref()
+        .expect("canonical shipped harness is retained even while its Tool is blocked");
+    let program = harness.program();
+    let selected = program
+        .inputs()
+        .instruction()
+        .retained_selection()
+        .unwrap()
+        .exact_bytes()
+        .to_owned();
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    harness.require(&tx).await.unwrap();
+    let records = tx
+        .query(
+            "SELECT evidence_bytes FROM reborn_component_review_evidence
+         WHERE evidence_bytes::jsonb->'report'->'identity'->>'original_pure_case'=$1",
+            &[&selected],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        records.len(),
+        2,
+        "exact shipped Q1 and behavior transfer, no per-instance qualification"
+    );
+    let mut kinds = Vec::new();
+    for row in records {
+        let record: Value = serde_json::from_str(row.get(0)).unwrap();
+        assert_eq!(record["report"]["format"], "shipped-validation-transfer/1");
+        assert_eq!(record["report"]["validation_origin"], "provisioning");
+        assert_eq!(record["report"]["installation_execution"], false);
+        assert_eq!(record["report"]["identity"]["original_pure_case"], selected);
+        kinds.push(record["kind"].as_str().unwrap().to_owned());
+    }
+    kinds.sort();
+    assert_eq!(kinds, vec!["behavior".to_owned(), "q1".to_owned()]);
+    assert_eq!(
+        tx.query_one("SELECT count(*) FROM brassclaw_monty_task_admissions", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        0,
+        "installation must not execute qualification Recipes"
+    );
+    tx.commit().await.unwrap();
+    drop(client);
     let readiness = product_api(&runtime)
         .catalogue_status(caller(&runtime))
         .await
         .unwrap()
         .original_pure_case
         .expect("existing catalogue status exposes optional private support");
-    assert!(!readiness.ready);
+    assert!(
+        readiness.ready,
+        "technical retained readiness is not Tool permission"
+    );
     assert!(!readiness.evidence_pending);
-    assert_eq!(readiness.phase.as_deref(), Some("initial_tool_policy"));
-    assert_eq!(readiness.reason_kind.as_deref(), Some("case_tool_blocked"));
+    assert!(readiness.phase.is_none());
+    assert!(readiness.reason_kind.is_none());
     let (submission, _) = original_source(&runtime).await;
     let id = Uuid::new_v4();
-    let error = submit_case(
+    let waiter = runtime
+        .monty_test_controls
+        .0
+        .private_completion_waiter(TurnRunId::from_uuid(id))
+        .unwrap();
+    let admitted = submit_case(
         &runtime,
         id,
         submission,
@@ -2362,28 +2478,21 @@ async fn native_original_pure_case_initial_live_block_is_visible_unready_without
         &json!({"text":"blocked only new case capability"}),
     )
     .await
-    .err()
-    .expect("unqualified case support cannot admit a native invocation");
-    assert_eq!(error.status_code, 503);
-    let client = rig.pool.get().await.unwrap();
-    let counts = client
-        .query_one(
-            "SELECT
-        (SELECT count(*) FROM reborn_original_pure_cases WHERE case_id=$1),
-        (SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1),
-        (SELECT count(*) FROM reborn_original_pure_case_settlements WHERE case_id=$1)",
-            &[&id],
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        (
-            counts.get::<_, i64>(0),
-            counts.get::<_, i64>(1),
-            counts.get::<_, i64>(2)
-        ),
-        (0, 0, 0)
+    .unwrap();
+    assert_eq!(admitted.case_id, id.to_string());
+    assert_eq!(admitted.submission_id, submission.to_string());
+    assert!(
+        tokio::time::timeout(WATCHDOG, waiter.wait())
+            .await
+            .unwrap()
+            .is_err()
     );
+    assert_case_policy_denied(&runtime, id).await;
+    // The failed case does not poison the shared Root or the independent Source
+    // capability. This is a new original, never a replay of the denied case.
+    let (followup, _) = original_source(&runtime).await;
+    assert_ne!(followup, submission);
+    let client = rig.pool.get().await.unwrap();
     assert!(
         !client
             .query_one(

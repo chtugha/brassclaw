@@ -1,5 +1,12 @@
 # B1 supporting full-suite CI corrections
 
+The two live-policy/shipped-transfer Pure fixtures now have scoped acceptance:
+R380 strict lint, R381 exact Modal build/verified collection and simultaneous
+R382/R383 actual native cases all pass, with clean owned PostgreSQL processes.
+See [the receipt](../validation/2026-12-03-ci-pure-policy-fixtures.md). Continue
+the MCP corruption fixture and remaining clusters; this is not full-suite or
+complete B1 acceptance.
+
 Status: investigation and sequential implementation in progress. This supports
 the existing B1 acceptance gate; it replaces no class profile, approval or Bob
 step. Finish each correction's actual source review, then combine only the
@@ -59,6 +66,26 @@ twelve JS, seven actual LLM unit/legacy and ten real PG/native caller cases pass
 failures and exact old/new specification meanings. Continue the Pure policy /
 shipped readiness fixture correction next, then MCP corruption and the remaining
 catalogue/publication/transcript clusters; the full gate remains open.
+
+## Accepted correction: live Pure policy and shipped readiness
+
+Accepted after subplans32/46. The old live-policy fixture issued
+raw UPDATEs without advancing policy revisions and was correctly rejected by
+the existing SQL guard. Use the existing PgInstanceToolSettings list/update CAS,
+retain the exact limits and restore through the returned disabled revision.
+The other fixture expected an unready harness from an initial live Tool block,
+contradicting transferred shipped validation. Verify its exact retained Q1 and
+behavior transfer (provisioning origin, no installation execution), technical
+readiness and absence of qualification admissions, then execute a real private
+Case which must still fail at the current kernel policy.
+
+Both cases must retain one real case and Work, one answered native attempt with
+`retained_tool_authorization`, zero candidate executions/observations/settlements
+and exact TechnicalFailure. The first accepts a new independent case after a
+real revisioned enable; the second keeps the block and accepts independent Source
+work afterward. No production guard, qualification writer, deadline or resource
+policy is changed. The rebuilt harness and both actual native callers pass with
+own orderly PostgreSQL cleanup; the earlier CI failures remain recorded.
 
 ## Ordered corrections
 
