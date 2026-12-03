@@ -4,6 +4,18 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-03 — Provider/Secret custody fixtures accepted
+
+Four actual native CI fixtures now enforce the existing contracts: failed reloads
+retain the newly captured target and original mutation, invalid external selections
+remain visible/unresolved, history TRUNCATE reaches the immutable trigger, and an
+unversioned historical lease cannot consume latest credentials. Exact revocation
+and a separately selected new lease are required. Modal/local builds and affected
+strict lint pass; see [the scoped receipt](validation/2026-12-03-ci-provider-custody-fixtures.md).
+Production enforcement is unchanged. The separate captured-policy L01 HTTP 503 is
+still reproduced; full hosted gates, complete Q1/approval and all Bob plans remain
+open. Ledger edits alone establish no installed uptake.
+
 ## 2026-12-03 — original queue capture accepted
 
 The existing authoring/capture owner removes redundant large-body exchanges and

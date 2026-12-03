@@ -524,7 +524,7 @@ async fn native_pg_provider_secret_leases_preserve_scope_and_one_shot_consumptio
 async fn native_pg_secret_owner_keys_and_authenticated_legacy_upgrade() {
     use base64::Engine as _;
     use brassclaw_host_api::{InvocationId, ResourceScope, SecretHandle, TenantId, UserId};
-    use brassclaw_secrets::{SecretStore, SecretsCrypto, filesystem_secret_aad};
+    use brassclaw_secrets::{SecretStore, SecretStoreError, SecretsCrypto, filesystem_secret_aad};
     use secrecy::ExposeSecret;
     let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
     let master = "native-owner-isolation-master-key";
@@ -819,9 +819,26 @@ async fn native_pg_secret_owner_keys_and_authenticated_legacy_upgrade() {
         .encode([salt.as_slice(), ciphertext.as_slice()].concat());
     client.execute("INSERT INTO brassclaw_secrets (tenant_id, scope, name, ciphertext, key_version) VALUES ('physical-owner-a', $1, 'payload', $2, 1)", &[&format!("lease:{legacy_lease}"), &encoded]).await.unwrap();
     assert_eq!(store.leases_for_scope(&owner).await.unwrap().len(), 1);
+    // This historical envelope authenticates its owner but selected no exact
+    // credential generation. Preserve it for explicit revocation; consuming it
+    // must not read today's record or synthesize a selection reference.
+    assert!(matches!(store.consume(&owner, legacy_lease).await,
+        Err(SecretStoreError::LeaseRevoked { lease_id }) if lease_id == legacy_lease));
+    assert_eq!(client.query_one("SELECT ciphertext FROM brassclaw_secrets WHERE tenant_id='physical-owner-a' AND scope=$1 AND name='payload'", &[&format!("lease:{legacy_lease}")]).await.unwrap().get::<_, String>(0), encoded);
+    assert_eq!(store.leases_for_scope(&owner).await.unwrap().len(), 1);
+    let revoked = store.revoke(&owner, legacy_lease).await.unwrap();
+    assert_eq!(revoked.id, legacy_lease);
+    assert_eq!(
+        revoked.status,
+        brassclaw_secrets::SecretLeaseStatus::Revoked
+    );
+    assert!(store.leases_for_scope(&owner).await.unwrap().is_empty());
+    // Only an explicit fresh lease captures the already migrated record's real
+    // original reference and may consume that credential once.
+    let retained_lease = store.lease_once(&owner, &legacy_handle).await.unwrap();
     assert_eq!(
         store
-            .consume(&owner, legacy_lease)
+            .consume(&owner, retained_lease.id)
             .await
             .unwrap()
             .expose_secret(),
@@ -994,14 +1011,42 @@ async fn native_provider_revision_history_fences_stale_reactivation() {
     let mut client = rig.pool.get().await.unwrap();
     let original:serde_json::Value=client.query_one("SELECT definition FROM brassclaw_llm_provider_revisions WHERE tenant_id='native-provider-revisions' AND provider_id='retained-provider' AND revision=1",&[]).await.unwrap().get(0);
     assert_eq!(original, serde_json::to_value(&definition).unwrap());
+    let history: serde_json::Value = client.query_one(
+        "SELECT jsonb_agg(to_jsonb(r) ORDER BY revision) FROM brassclaw_llm_provider_revisions r WHERE tenant_id='native-provider-revisions' AND provider_id='retained-provider'", &[]
+    ).await.unwrap().get(0);
     for sql in [
         "UPDATE brassclaw_llm_provider_revisions SET definition='{}' WHERE tenant_id='native-provider-revisions'",
         "DELETE FROM brassclaw_llm_provider_revisions WHERE tenant_id='native-provider-revisions'",
-        "TRUNCATE brassclaw_llm_provider_revisions",
     ] {
         let error = client.batch_execute(sql).await.unwrap_err();
         assert_eq!(error.code().map(|code| code.code()), Some("42501"));
+        assert_eq!(
+            error.as_db_error().unwrap().message(),
+            "provider revision history is immutable"
+        );
     }
+    // Later real selections reference this history. Without CASCADE PostgreSQL
+    // refuses TRUNCATE at the FK prerequisite, before the immutability trigger.
+    // Exercise that actual trigger in a rollback-owned transaction, requiring
+    // its exact error rather than accepting either unrelated refusal code.
+    let truncate = client.transaction().await.unwrap();
+    let error = truncate
+        .batch_execute("TRUNCATE brassclaw_llm_provider_revisions CASCADE")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code().map(|code| code.code()), Some("42501"));
+    assert_eq!(
+        error.as_db_error().unwrap().message(),
+        "provider revision history is immutable"
+    );
+    truncate.rollback().await.unwrap();
+    let preserved: serde_json::Value = client.query_one(
+        "SELECT jsonb_agg(to_jsonb(r) ORDER BY revision) FROM brassclaw_llm_provider_revisions r WHERE tenant_id='native-provider-revisions' AND provider_id='retained-provider'", &[]
+    ).await.unwrap().get(0);
+    assert_eq!(
+        preserved, history,
+        "all original revision bytes/metadata survive refused mutations"
+    );
     let error=client.execute("UPDATE brassclaw_llm_providers SET revision=1 WHERE tenant_id='native-provider-revisions' AND id='retained-provider'",&[]).await.unwrap_err();
     assert_eq!(error.code().map(|code| code.code()), Some("23514"));
     let error=client.execute("UPDATE brassclaw_llm_providers SET id='renamed-provider' WHERE tenant_id='native-provider-revisions' AND id='retained-provider'",&[]).await.unwrap_err();
@@ -1153,10 +1198,35 @@ async fn native_provider_settings_view_is_coherent_and_resolves_aliases() {
     )
     .await
     .unwrap();
+    let unresolved = service.snapshot(caller.clone()).await.unwrap();
+    let selected = unresolved.kohai_active.as_ref().unwrap();
+    assert_eq!(selected.provider_id, "missing-selected-provider");
+    assert_eq!(selected.model.as_deref(), Some("generation64"));
     assert!(
-        service.snapshot(caller.clone()).await.is_err(),
-        "a named missing provider is not silently unconfigured"
+        matches!(
+            unresolved.desired_publications.get("kohai"),
+            Some(brassclaw_llm::ProviderPublication::Untracked)
+        ),
+        "an invalid external selection remains unresolved for operator repair, never unconfigured"
     );
+    assert_eq!(
+        unresolved.providers.len(),
+        1,
+        "the valid catalogue remains visible"
+    );
+    assert!(
+        unresolved
+            .providers
+            .iter()
+            .all(|provider| !provider.is_kohai)
+    );
+    for selected in [&unresolved.sempai_active, &unresolved.embedding_active] {
+        assert_eq!(selected.as_ref().unwrap().provider_id, "canonical-provider");
+        assert_eq!(
+            selected.as_ref().unwrap().model.as_deref(),
+            Some("generation64")
+        );
+    }
     crate::db_config::save_config_changes(
         &rig.pool,
         tenant,

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Provider and Secret CI fixtures — 2026-12-03**: Preserve exact failed reload
+  targets, visible unresolved selections and genuine immutable-history trigger
+  checks. Historical leases without a selected generation remain revocable and
+  cannot consume latest credentials. Four native PG cases, Modal/local builds
+  and strict lint pass; production security/publication contracts are unchanged.
+
 - **Original queue capture — 2026-12-03**: Remove redundant large-row exchanges
   and duplicate checksum work while preserving complete original/SQL guards,
   historical reads, request membership and unchanged deadlines. Reject invalid

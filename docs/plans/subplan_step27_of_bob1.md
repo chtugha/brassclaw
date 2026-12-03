@@ -53,6 +53,14 @@ source-slot refusal is preserved; no production provider fallback is introduced.
 
 ## Ordered corrections
 
+Provider/history/settings/reload and historical Secret lease fixtures have scoped
+acceptance through four actual native cases, Modal/local compilation and strict
+lint. Exact target binding and legacy-generation refusal are preserved; see
+[the receipt](../validation/2026-12-03-ci-provider-custody-fixtures.md).
+The independent L01 captured-policy case still returns HTTP 503 at R208, with
+confirmed cleanup. Diagnose its actual I/O stage next; do not extend a deadline,
+weaken the captured-policy/original checks or claim full CI completion.
+
 1. Repair the two V176 inbound-upgrade fixtures first. Their old helper drops
    only the receipt table/index and deletes a middle history entry while later
    migrations remain applied. Refinery correctly refuses that history before
