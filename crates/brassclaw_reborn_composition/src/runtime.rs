@@ -6154,9 +6154,54 @@ mod tests {
             .unwrap();
         let snapshot_key: String = snapshot.get(0);
         let original_payload: Value = snapshot.get(1);
-        // Claims are deliberately deferred until the real listener startup.
-        // A malformed snapshot must fail recovery, not become a missing run or
-        // seal startup as prepared. Restore the exact original before retry.
+        // Keep the SQL collection/address guard: a scalar runs value cannot be
+        // persisted, and that rejection must leave the complete original intact.
+        let invalid_collection = inspection
+            .execute(
+                "UPDATE brassclaw_turns SET payload=$3
+            WHERE tenant_id=$1 AND turn_id=$2 AND status='snapshot'",
+                &[
+                    &restart.thread_scope.tenant_id.as_str(),
+                    &snapshot_key,
+                    &json!({"runs":"deliberately malformed stored collection"}),
+                ],
+            )
+            .await
+            .expect_err("the existing SQL guard rejects a scalar run collection");
+        assert_eq!(
+            invalid_collection.as_db_error().unwrap().code(),
+            &tokio_postgres::error::SqlState::INVALID_PARAMETER_VALUE
+        );
+        let unchanged: Value = inspection
+            .query_one(
+                "SELECT payload FROM brassclaw_turns
+            WHERE tenant_id=$1 AND turn_id=$2 AND status='snapshot'",
+                &[&restart.thread_scope.tenant_id.as_str(), &snapshot_key],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(unchanged, original_payload);
+        // Exercise the real typed startup reader with the full original shape
+        // and every address preserved. Only this actual run's mandatory status
+        // is corrupt; no trigger is bypassed and no replacement run is invented.
+        let mut malformed_snapshot = original_payload.clone();
+        let runs = malformed_snapshot["runs"].as_array_mut().unwrap();
+        let matching: Vec<_> = runs
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| run["run_id"] == json!(failed_before_restart))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(matching.len(), 1);
+        let run = &mut runs[matching[0]];
+        let original_run: brassclaw_turns::TurnRunRecord =
+            serde_json::from_value(run.clone()).unwrap();
+        assert_eq!(original_run.run_id.as_uuid(), failed_before_restart);
+        run["status"] = json!("deliberately unsupported stored run status");
+        // Claims remain deferred until the real listener startup. A corrupt
+        // typed record must fail recovery, not become a missing run or seal
+        // startup as prepared. Restore the exact original before retry.
         assert_eq!(
             inspection
                 .execute(
@@ -6165,7 +6210,7 @@ mod tests {
                     &[
                         &restart.thread_scope.tenant_id.as_str(),
                         &snapshot_key,
-                        &json!({"runs":"deliberately malformed stored collection"})
+                        &malformed_snapshot
                     ]
                 )
                 .await

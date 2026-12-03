@@ -89,6 +89,19 @@ own orderly PostgreSQL cleanup; the earlier CI failures remain recorded.
 
 ## Ordered corrections
 
+Accepted scoped MCP correction: preserve V207's actual scalar-collection
+rejection and unchanged full snapshot, then corrupt only the mandatory typed
+status of the exact existing run inside its original complete collection. Pass
+the unchanged SQL guards, invoke the actual bridge startup reader and restore
+the exact original before asserting Storage. Preserve the rest of the full
+parent-surface/correlation/transcript/no-replay case. R385 strict, R386 exact
+Modal compilation/verified collection and the complete actual R387 native case
+pass; no SQL guard is weakened. See [the receipt](../validation/2026-12-03-ci-mcp-corruption-fixture.md).
+Independent R389 reproduces both unchanged catalogue failures with clean owned
+instances: restart snapshot-policy refusal and 9000-template activation HTTP503.
+Next correct the obsolete chat-scope wait for a genuine private Prefix original,
+then diagnose the two actual catalogue failures without raising limits.
+
 Source original preparation/sealing and exact retry now have scoped acceptance:
 [R335/R336/R340, six R338 native cases and simultaneous R344/R345 large cases](../validation/2026-12-03-source-original-preparation-seal.md).
 This completes the connected subplans 31/33/35/36/38/42/43 slice. Independent
