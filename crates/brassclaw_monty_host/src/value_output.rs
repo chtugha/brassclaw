@@ -86,9 +86,9 @@ fn admit_children(
         .max_value_nodes
         .checked_sub(budget.nodes)
         .and_then(|remaining| remaining.checked_sub(*queued))
-        .ok_or_else(|| VmError::kind(budget.failure))?;
+        .ok_or_else(|| VmError::kind(budget.capacity_failure))?;
     if count > remaining {
-        return Err(VmError::kind(budget.failure));
+        return Err(VmError::kind(budget.capacity_failure));
     }
     reserve(
         frames,
@@ -226,8 +226,27 @@ pub(super) fn arguments(
     args: &CallArgs,
     bounds: VmBounds,
 ) -> Result<(Vec<Value>, BTreeMap<String, Value>), VmError> {
+    arguments_with_capacity_failure(args, bounds, VmFailure::InvalidHostArguments)
+}
+
+/// Only an authenticated task data port may turn configured value-limit
+/// exhaustion into a local refusal. Malformed graphs and allocation failures
+/// keep their strict InvalidHostArguments classification.
+pub(super) fn task_arguments(
+    args: &CallArgs,
+    bounds: VmBounds,
+) -> Result<(Vec<Value>, BTreeMap<String, Value>), VmError> {
+    arguments_with_capacity_failure(args, bounds, VmFailure::ResourceLimit)
+}
+
+fn arguments_with_capacity_failure(
+    args: &CallArgs,
+    bounds: VmBounds,
+    capacity_failure: VmFailure,
+) -> Result<(Vec<Value>, BTreeMap<String, Value>), VmError> {
     let failure = VmFailure::InvalidHostArguments;
     let mut budget = ValueBudget::new(bounds, failure);
+    budget.capacity_failure = capacity_failure;
     let mut forest = JsonForest::default();
     let count = args.args().len();
     for value in args.args() {
@@ -349,6 +368,46 @@ mod tests {
             assert_eq!(
                 result(keyed.as_ref(), limited).unwrap_err().failure,
                 VmFailure::InvalidResult
+            );
+        }
+    }
+
+    #[test]
+    fn task_arguments_distinguish_configured_capacity_from_invalid_graphs() {
+        for value in [MontyObject::string("x".repeat(4097)), deep(17)] {
+            let mut call = CallArgs::new();
+            call.push_arg(value);
+            assert_eq!(
+                task_arguments(&call, bounds()).unwrap_err().failure,
+                VmFailure::ResourceLimit
+            );
+            assert_eq!(
+                arguments(&call, bounds()).unwrap_err().failure,
+                VmFailure::InvalidHostArguments
+            );
+        }
+        let mut call = CallArgs::new();
+        call.push_arg(MontyObject::list([
+            MontyObject::none(),
+            MontyObject::none(),
+        ]));
+        let limited = VmBounds {
+            max_value_nodes: 2,
+            ..bounds()
+        };
+        assert_eq!(
+            task_arguments(&call, limited).unwrap_err().failure,
+            VmFailure::ResourceLimit
+        );
+        for value in [
+            MontyObject::float(f64::NAN),
+            object_from_node(MontyNode::Tuple(vec![])),
+        ] {
+            let mut call = CallArgs::new();
+            call.push_arg(value);
+            assert_eq!(
+                task_arguments(&call, bounds()).unwrap_err().failure,
+                VmFailure::InvalidHostArguments
             );
         }
     }

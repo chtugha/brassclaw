@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Task-local outgoing value limits — 2026-12-03**: Refuse oversized authenticated
+  task arguments before dispatch without terminating the global Monty instance.
+  Preserve strict control/token checks, original effects and live limits. Actual
+  worker/file, native HTTP/PG and cancellation cases plus strict lint pass;
+  concurrent large-authoring refusal remains a separate open correction.
+
 - **Stopped Modal build reconciliation — 2026-12-03**: Add an explicit original-job
   reconciliation action that verifies provider termination and retained request
   identity before releasing build custody. Missing worker completion remains an

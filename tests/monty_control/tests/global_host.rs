@@ -504,6 +504,32 @@ fn tracked_admission_rejects_before_binding_and_unfinished_handoff_retains_owner
 }
 
 #[test]
+fn outgoing_value_limit_does_not_hide_foreign_tokens_or_malformed_control_calls() {
+    for invocation in [
+        "host.resolve_intent('foreign-token', 'x' * 32768)",
+        "host.resolve_intent(task['task_token'], (1, 2))",
+        "host.enter_task(task['task_token'], 'x' * 32768)",
+        "host.finish_task(task['task_token'], 'x' * 32768)",
+    ] {
+        let source = format!(
+            "import asyncio\nasync def worker(worker_id):\n    while True:\n        task = await host.await_next_task(worker_id)\n        if task is None:\n            return\n        host.enter_task(task['task_token'])\n        try:\n            {invocation}\n        except Exception:\n            pass\nawait asyncio.gather(worker(0), worker(1))\nNone\n"
+        );
+        let (mut vm, boundary) = start(&source, bounds());
+        let waits = settle_boot(&mut vm, boundary);
+        let error = vm
+            .admit(waits[0], task("actual-owner", "input"), task_budget())
+            .unwrap_err();
+        assert_eq!(
+            error.failure,
+            VmFailure::InvalidHostArguments,
+            "{invocation}"
+        );
+        assert_eq!(vm.lifecycle(), Lifecycle::Failed);
+        assert!(vm.task_active("actual-owner").unwrap());
+    }
+}
+
+#[test]
 fn failed_or_invalid_finish_answers_never_acknowledge_task_handoff() {
     let source = r#"
 import asyncio

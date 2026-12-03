@@ -69,6 +69,7 @@ struct FilePorts {
     reads: AtomicUsize,
     completed_reads: AtomicUsize,
     writes: AtomicUsize,
+    reply_calls: AtomicUsize,
     started: Notify,
     release: Notify,
     pause_read: bool,
@@ -106,6 +107,7 @@ impl FilePorts {
             reads: AtomicUsize::new(0),
             completed_reads: AtomicUsize::new(0),
             writes: AtomicUsize::new(0),
+            reply_calls: AtomicUsize::new(0),
             started: Notify::new(),
             release: Notify::new(),
             pause_read,
@@ -328,6 +330,7 @@ impl TaskPorts for FilePorts {
                     Ok(Value::String(value))
                 }
                 "post_reply" => {
+                    self.reply_calls.fetch_add(1, Ordering::AcqRel);
                     let value = args[0].as_str().ok_or_else(|| failure("invalid_reply"))?;
                     tokio::fs::write(&self.reply, value.as_bytes())
                         .await
@@ -2161,6 +2164,97 @@ async fn reduced_value_limit_preserves_completed_host_result_and_fails_only_its_
     assert_eq!(next_receipt.root, receipt.root);
     assert_eq!(owner.worker_process_id(), pid);
     graceful(&mut owner).await;
+}
+
+#[tokio::test]
+async fn reduced_outgoing_value_limits_refuse_only_the_authenticated_task_before_dispatch() {
+    use brassclaw_monty_host::process::TaskSettings;
+    for (label, expression) in [
+        ("bytes", "'x' * 2048"),
+        ("nodes", "[0 for i in range(256)]"),
+        ("depth", "[[[[[[[[[[0]]]]]]]]]]"),
+    ] {
+        let source = FILE_ROOT
+            .replace(
+                "            reference = await host.post_reply(token, value)",
+                &format!(
+                    "            if task['user_input'] == 'oversized outbound':\n                value = {expression}\n            reference = await host.post_reply(token, value)"
+                ),
+            )
+            .replace(
+                "if str(error) == 'task_cancelled':\n                outcome['reason_kind'] = 'task_cancelled'",
+                "if str(error) in ('task_cancelled', 'task_value_limit'):\n                outcome['reason_kind'] = str(error)",
+            );
+        let directory = tempfile::tempdir().unwrap();
+        let mut owner = start(&source).await;
+        let pid = owner.worker_process_id();
+        let client = owner.client();
+        let mut ports = FilePorts::new(directory.path(), label, true);
+        Arc::get_mut(&mut ports).unwrap().expected["user_input"] = json!("oversized outbound");
+        let ticket = client.submit(ports.input(), ports.clone()).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), ports.started.notified())
+            .await
+            .unwrap();
+        let mut bounds = client.vm_bounds();
+        match label {
+            "bytes" => bounds.max_value_bytes = 1024,
+            "nodes" => bounds.max_value_nodes = 128,
+            "depth" => bounds.max_value_depth = 8,
+            _ => unreachable!(),
+        }
+        client
+            .publish_runtime_settings(
+                1,
+                TaskSettings {
+                    revision: 2,
+                    max_compute_time: Duration::from_secs(30),
+                    token_budgets_enabled: false,
+                },
+                bounds,
+            )
+            .await
+            .unwrap();
+        ports.release.notify_one();
+        let receipt = tokio::time::timeout(Duration::from_secs(10), ticket.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&receipt.outcome, TaskOutcome::Failed { reason_kind } if reason_kind == "task_value_limit"),
+            "{label}: {:?}",
+            receipt.outcome
+        );
+        assert!(
+            receipt.withheld.is_empty(),
+            "the actual small read was delivered"
+        );
+        assert_eq!(ports.reads.load(Ordering::Acquire), 1);
+        assert_eq!(ports.completed_reads.load(Ordering::Acquire), 1);
+        assert_eq!(ports.reply_calls.load(Ordering::Acquire), 0);
+        assert_eq!(ports.writes.load(Ordering::Acquire), 0);
+        assert!(!ports.reply.exists());
+        assert_eq!(ports.finish_calls.load(Ordering::Acquire), 1);
+        let next = FilePorts::new(directory.path(), "bounded-outgoing-next", false);
+        let next_receipt = client
+            .submit(next.input(), next.clone())
+            .unwrap()
+            .wait()
+            .await
+            .unwrap();
+        assert!(matches!(
+            next_receipt.outcome,
+            TaskOutcome::Completed { .. }
+        ));
+        assert_eq!(
+            std::fs::read(&next.reply).unwrap(),
+            std::fs::read(&next.input).unwrap()
+        );
+        assert_eq!(next.reply_calls.load(Ordering::Acquire), 1);
+        assert_eq!(next.writes.load(Ordering::Acquire), 1);
+        assert_eq!(next_receipt.root, receipt.root);
+        assert_eq!(owner.worker_process_id(), pid);
+        graceful(&mut owner).await;
+    }
 }
 
 #[tokio::test]

@@ -1617,12 +1617,62 @@ impl GlobalVm {
                 break progress;
             }
             let context = call.tracker().execution_context();
+            let task_data_port =
+                !matches!(call.function_name.as_str(), "enter_task" | "finish_task");
+            if task_data_port {
+                // Authenticate the VM's actual scope and token before treating
+                // any configured capacity refusal as belonging to this task.
+                let token = call.args.arg(0).and_then(|value| value.as_str());
+                let valid = token
+                    .ok_or_else(|| VmError::kind(VmFailure::InvalidHostArguments))
+                    .and_then(|token| {
+                        self.control
+                            .validate_port(context, token, &call.function_name)
+                    });
+                valid.map_err(|error| self.fail(error))?;
+            }
+            let pending = self
+                .pending
+                .values()
+                .any(|pending| pending.context == context);
+            if call.function_name != "enter_task" && pending {
+                // Retain every real outstanding operation; never inject a
+                // local error while its external future is still unsettled.
+                return Err(self.fail(VmError::kind(VmFailure::UnsupportedBoundary)));
+            }
             let conversion_started = Instant::now();
-            let values = call_values(&call.args, self.bounds.values);
+            let values = if task_data_port {
+                crate::value_output::task_arguments(&call.args, self.bounds.values)
+            } else {
+                call_values(&call.args, self.bounds.values)
+            };
             self.control
                 .record_adaptation(context, conversion_started.elapsed())
                 .map_err(|error| self.fail(error))?;
-            let (args, kwargs) = values.map_err(|error| self.fail(error))?;
+            let (args, kwargs) = match values {
+                Ok(values) => values,
+                Err(error) if task_data_port && error.failure == VmFailure::ResourceLimit => {
+                    let reason = self
+                        .control
+                        .interruption(context, pending)
+                        .map_err(|error| self.fail(error))?
+                        .unwrap_or("task_value_limit");
+                    let RunProgress::FunctionCall(call) = progress else {
+                        unreachable!("validated above")
+                    };
+                    // No port dispatch, continuation or Tool result exists.
+                    // Fail at this call expression and let the trusted task
+                    // handler settle its original outcome on the same Root.
+                    result = call.resume(
+                        ExtFunctionResult::Error(monty_types::MontyException::runtime_error(
+                            reason,
+                        )),
+                        self.print_writer(),
+                    );
+                    continue;
+                }
+                Err(error) => return Err(self.fail(error)),
+            };
             let token = args
                 .first()
                 .and_then(Value::as_str)
@@ -1636,16 +1686,6 @@ impl GlobalVm {
                 entered.map_err(|error| self.fail(error))?;
                 Some(Ok(MontyObject::none()))
             } else {
-                let pending = self
-                    .pending
-                    .values()
-                    .any(|pending| pending.context == context);
-                if pending {
-                    // The trusted root awaits each scope's operation before
-                    // requesting another. Refuse invalid concurrent dispatch
-                    // while retaining all actual pending calls for supervision.
-                    return Err(self.fail(VmError::kind(VmFailure::UnsupportedBoundary)));
-                }
                 // Never inject while that task owns an unsettled external future.
                 // Its real await/result path must settle the correlation first.
                 let interruption = if call.function_name == "finish_task" {
@@ -1657,10 +1697,12 @@ impl GlobalVm {
                 if let Some(reason) = interruption {
                     Some(Err(monty_types::MontyException::runtime_error(reason)))
                 } else {
-                    let valid = self
-                        .control
-                        .validate_port(context, token, &call.function_name);
-                    valid.map_err(|error| self.fail(error))?;
+                    if !task_data_port {
+                        let valid = self
+                            .control
+                            .validate_port(context, token, &call.function_name);
+                        valid.map_err(|error| self.fail(error))?;
+                    }
                     None
                 }
             };
