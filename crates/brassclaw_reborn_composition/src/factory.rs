@@ -2966,21 +2966,45 @@ mod tests {
     }
 
     #[cfg(feature = "postgres")]
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_hybrid_memory_tools_preserve_documents_and_search_after_rebuild() {
         use brassclaw_conversations::{
             ConversationBindingService, ConversationRouteKind, ExternalConversationRef,
             ExternalEventId, ResolveConversationRequest,
         };
         use brassclaw_host_runtime::MEMORY_READ_CAPABILITY_ID;
+        use brassclaw_memory::EmbeddingProviderSource as _;
 
         let rig = crate::runtime::test_pg::pg_rig().await;
+        rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+            .await;
         let home = tempfile::tempdir().expect("runtime home");
         let input = || {
-            rig.build_input("durable-memory-owner", home.path())
-                .with_runtime_policy(crate::local_dev_runtime_policy().expect("local-dev policy"))
+            crate::RebornRuntimeInput::from_services(
+                rig.build_input("durable-memory-owner", home.path())
+                    .with_runtime_policy(
+                        crate::local_dev_runtime_policy().expect("local-dev policy"),
+                    ),
+            )
+            .with_identity(crate::RebornRuntimeIdentity {
+                tenant_id: "default".into(),
+                ..crate::RebornRuntimeIdentity::reborn_cli()
+            })
         };
-        let first = build_reborn_services(input()).await.expect("first build");
+        let first_runtime = Box::pin(crate::build_reborn_runtime(input()))
+            .await
+            .expect("first runtime build");
+        let first = first_runtime.services();
+        if let Some(source) = &first.memory_embedding_source {
+            assert!(
+                source
+                    .snapshot()
+                    .await
+                    .expect("attached DB embedding source")
+                    .is_none(),
+                "the unconfigured role must resolve through its real source"
+            );
+        }
         let binding_request = || ResolveConversationRequest {
             tenant_id: TenantId::new("durable-memory-tenant").expect("tenant"),
             adapter_kind: AdapterKind::new("telegram").expect("adapter"),
@@ -3035,10 +3059,19 @@ mod tests {
         )
         .await
         .expect("write through the ordinary registered Tool");
-        drop(first);
+        first_runtime
+            .shutdown()
+            .await
+            .expect("first runtime shutdown");
 
+        // The full runtime attaches the real DB embedding source before Tool
+        // dispatch; an unconfigured role yields no provider, not an unattached
+        // source slot. Shutdown must release every runtime before rebuilding.
         // No surviving runtime or repository may supply an in-memory cache.
-        let second = build_reborn_services(input()).await.expect("second build");
+        let second_runtime = Box::pin(crate::build_reborn_runtime(input()))
+            .await
+            .expect("second runtime build");
+        let second = second_runtime.services();
         let conversations = second
             .local_runtime
             .as_ref()
@@ -3087,8 +3120,14 @@ mod tests {
         )
         .await
         .expect("CAS patch against the persistent repository");
-        drop(second);
-        let third = build_reborn_services(input()).await.expect("third build");
+        second_runtime
+            .shutdown()
+            .await
+            .expect("second runtime shutdown");
+        let third_runtime = Box::pin(crate::build_reborn_runtime(input()))
+            .await
+            .expect("third runtime build");
+        let third = third_runtime.services();
         let read = invoke_json(
             third.host_runtime.as_ref().expect("third runtime").as_ref(),
             MEMORY_READ_CAPABILITY_ID,
@@ -3098,7 +3137,10 @@ mod tests {
         .await
         .expect("patched document survives another rebuild");
         assert_eq!(read["content"], "durable memory updated marker");
-        drop(third);
+        third_runtime
+            .shutdown()
+            .await
+            .expect("third runtime shutdown");
 
         rig.pool.close();
         let error =

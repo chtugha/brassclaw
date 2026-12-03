@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Durable memory CI fixture — 2026-12-03**: Exercise registered memory Tools
+  through the fully initialized runtime and acknowledged shutdown across three
+  starts. Preserve fail-closed embedding attachment and actual unconfigured-role
+  resolution. Native persistence/search/patch acceptance and strict lint pass;
+  production behavior is unchanged.
+
 - **Admission transaction custody — 2026-12-03**: Detach unacknowledged PostgreSQL
   snapshot/start transactions instead of recycling their connections. Preserve
   confirmed rollback/CAS and exact original recovery without replay. Five native

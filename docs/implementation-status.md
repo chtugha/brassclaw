@@ -4,6 +4,16 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-03 — durable memory CI fixture accepted
+
+The native persistence/search/patch regression now uses the full runtime's real
+embedding attachment and acknowledged shutdown between three starts. Actual
+unconfigured-role resolution, durable data and unavailable-pool refusal pass,
+along with affected strict lint; see [the scoped receipt](validation/2026-12-03-ci-memory-runtime.md).
+The existing production attachment refusal is preserved. Installation-observer
+fault acceptance, other CI clusters and all Bob/full-hosted gates remain open.
+Ledger prose changes alone establish no installed uptake.
+
 ## 2026-12-03 — admission transaction custody accepted
 
 The shared PostgreSQL snapshot mutation and admission start detach uncertain

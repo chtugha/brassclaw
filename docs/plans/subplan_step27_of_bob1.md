@@ -31,6 +31,11 @@ The admission/cancellation connection-custody repair is also accepted under
 fault scope through [subplan 29](subplan_step29_of_bob1.md), then its remaining
 recorded clusters.
 
+The independent factory memory regression is also accepted through the full
+initialized runtime and acknowledged shutdown across three starts; see
+[the native receipt](../validation/2026-12-03-ci-memory-runtime.md). The unattached
+source-slot refusal is preserved; no production provider fallback is introduced.
+
 ## Ordered corrections
 
 1. Repair the two V176 inbound-upgrade fixtures first. Their old helper drops
