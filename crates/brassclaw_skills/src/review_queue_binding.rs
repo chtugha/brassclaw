@@ -106,15 +106,55 @@ pub async fn retain_in_transaction(
         }
         return Ok(existing);
     }
-    tx.execute("INSERT INTO reborn_component_review_queue_bindings(queue_id,submission_id,component_id,binding_bytes,checksum) VALUES($1,$2,$3,$4,$5)",
+    // The INSERT trigger checks the complete actual subject/queue/component
+    // projection under the same locks. Its CHECK constraint independently hashes
+    // the stored bytes and rejects a different checksum. Read back these stored
+    // identities/checksum, rather than echoing the potentially large
+    // escaped seal across the wire and decoding/encoding it again. Existing
+    // originals still use the full strict reader above. This value remains
+    // transactional: deferred completeness guards and COMMIT belong to the caller.
+    let stored = tx.query_one("INSERT INTO reborn_component_review_queue_bindings(queue_id,submission_id,component_id,binding_bytes,checksum) VALUES($1,$2,$3,$4,$5)
+        RETURNING queue_id,submission_id,component_id,checksum",
         &[&queue_id,&subject.id,&component,&bytes,&checksum]).await.map_err(database)?;
-    let retained = read_in_transaction(tx, queue_id)
-        .await?
-        .ok_or(SubmissionStoreError::Invalid)?;
-    if retained.bytes != bytes || retained.checksum != checksum {
+    if stored.get::<_, Uuid>(0) != queue_id
+        || stored.get::<_, Uuid>(1) != subject.id
+        || stored.get::<_, Uuid>(2) != component
+        || stored.get::<_, &str>(3) != checksum
+    {
         return Err(SubmissionStoreError::Invalid);
     }
-    Ok(retained)
+    require_request_membership(tx, &binding, subject).await?;
+    Ok(RetainedQueueReview {
+        binding,
+        bytes,
+        checksum,
+    })
+}
+
+async fn require_request_membership(
+    tx: &Transaction<'_>,
+    binding: &Binding,
+    subject: &RetainedReviewSubmission,
+) -> Result<(), SubmissionStoreError> {
+    let expected = if subject.function_partner.is_some_and(|p| p.changed) {
+        2_i64
+    } else {
+        1_i64
+    };
+    let request=tx.query_opt("SELECT queue_ids, (SELECT count(*) FROM reborn_component_review_queue_bindings WHERE submission_id=$1) FROM reborn_component_review_queue_requests WHERE submission_id=$1",&[&binding.submission_id]).await.map_err(database)?
+        .ok_or(SubmissionStoreError::Invalid)?;
+    let targets: Vec<Uuid> = request.get(0);
+    // During an author transaction the second changed-root binding is not yet
+    // inserted. Final callers require the complete set through the deferred DB
+    // constraint at commit; this reader still verifies exact original membership.
+    if !targets.contains(&binding.queue_id)
+        || targets.len() as i64 != expected
+        || request.get::<_, i64>(1) > expected
+    {
+        return Err(SubmissionStoreError::Invalid);
+    }
+
+    Ok(())
 }
 
 /// Read the original operation, including after queue removal. Current-state
@@ -138,23 +178,7 @@ pub async fn read_in_transaction(
         .await?
         .ok_or(SubmissionStoreError::Invalid)?;
     let (candidate, base) = root(&subject, row.get(1))?;
-    let expected = if subject.function_partner.is_some_and(|p| p.changed) {
-        2_i64
-    } else {
-        1_i64
-    };
-    let request=tx.query_opt("SELECT queue_ids, (SELECT count(*) FROM reborn_component_review_queue_bindings WHERE submission_id=$1) FROM reborn_component_review_queue_requests WHERE submission_id=$1",&[&binding.submission_id]).await.map_err(database)?
-        .ok_or(SubmissionStoreError::Invalid)?;
-    let targets: Vec<Uuid> = request.get(0);
-    // During an author transaction the second changed-root binding is not yet
-    // inserted. Final callers require the complete set through the deferred DB
-    // constraint at commit; this reader still verifies exact original membership.
-    if !targets.contains(&queue_id)
-        || targets.len() as i64 != expected
-        || request.get::<_, i64>(1) > expected
-    {
-        return Err(SubmissionStoreError::Invalid);
-    }
+    require_request_membership(tx, &binding, &subject).await?;
 
     if serde_json::to_string(&binding).map_err(|_| SubmissionStoreError::Invalid)? != bytes
         || binding.format != "component-review-queue-binding/1"

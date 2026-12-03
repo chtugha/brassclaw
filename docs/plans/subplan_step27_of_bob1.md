@@ -37,8 +37,14 @@ The two private Structure/Pure original-readback fixtures are now accepted too:
 explicit native preparation precedes their unchanged audit and settings reduction.
 Both actual callers, Modal compilation/collection and strict lint pass; see
 [the exact receipt](../validation/2026-12-03-ci-structure-original-fixture.md).
-The independent expanded queue submission still reaches its authoring deadline
-before COMMIT; its correction remains open, without raised deadlines or quotas.
+The expanded queue submission is now accepted under
+[subplan 30](subplan_step30_of_bob1.md): complete locked capture reuses the SQL
+owners without redundant large-body exchanges or duplicate digest work. The
+unchanged large HTTP/deadline case and seven other native queue cases pass,
+including new request-membership/JSONB/checksum attacks. The real ownership-loss
+fixture also requires the existing public aggregate shutdown error and passes.
+See [the exact receipt](../validation/2026-12-03-ci-original-queue-capture.md).
+Continue the other recorded CI clusters; this does not close the full suite.
 
 The independent factory memory regression is also accepted through the full
 initialized runtime and acknowledged shutdown across three starts; see

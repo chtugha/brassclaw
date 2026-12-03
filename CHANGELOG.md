@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Original queue capture — 2026-12-03**: Remove redundant large-row exchanges
+  and duplicate checksum work while preserving complete original/SQL guards,
+  historical reads, request membership and unchanged deadlines. Reject invalid
+  legacy JSONB without panicking. Eight real PG queue cases and strict lint pass;
+  the real ownership-loss test also checks the current aggregate shutdown error.
+
 - **Native original-readback fixtures — 2026-12-03**: Prepare genuine development
   originals before auditing settings-reduced restoration. Preserve complete
   unchanged-audit and no-replay checks without adding installed qualification.

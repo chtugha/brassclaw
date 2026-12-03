@@ -4,6 +4,19 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-03 — original queue capture accepted
+
+The existing authoring/capture owner removes redundant large-body exchanges and
+duplicate digest work while retaining full independent SQL integrity, original
+bytes, request membership, historical readers and unchanged deadlines. Invalid
+legacy JSONB is a typed refusal. Actual-feature strict lint, Modal build/verified
+collection and eight native queue cases pass, including the >64-MiB HTTP original,
+same-ID retry and genuine checksum/metadata attacks. The separate real ownership-
+loss fixture also passes with the current public shutdown error. See
+[the scoped receipt](validation/2026-12-03-ci-original-queue-capture.md) and
+[subplan 30](plans/subplan_step30_of_bob1.md). Full hosted gates, class Q1/approval
+and all Bob plans remain open; ledger edits alone establish no installed uptake.
+
 ## 2026-12-03 — explicit original-readback fixtures accepted
 
 Both private Structure/Pure callers now prepare actual native originals before
