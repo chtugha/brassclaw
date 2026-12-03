@@ -130,6 +130,19 @@ closes the private-Prefix/SQL-observer fixture correction only; see
 The preceding failures remain historical. Continue the R389 restart-policy
 failure, then the 9000-template activation cause; neither full CI nor B1 is closed.
 
+Accepted bounded production correction for R389 restart: the canonical Catalogue
+checking workflow was read against today's new-graph capture before entering its
+ordinary shipped-transfer branch. A later acknowledged component-count limit of
+one therefore blocked loading the existing multi-revision canonical checker on
+restart. Only within the existing installation-transfer scope, use the same
+packaged graph profile as other canonical shipped readers. Explicit development
+qualification keeps its captured graph limits. Keep exact canonical topology,
+bytes, checker prerequisites, transfer evidence and live Tool policy; add safe
+owner-stage context to a snapshot error. R402 strict, R403 exact Modal build and
+simultaneous R404 complete real restart/R405 original-vs-new captured graph
+refusal pass, with clean own PostgreSQL. See [the receipt](../validation/2026-12-03-canonical-catalogue-restart.md).
+Continue the independent 9000-template activation cause; no full CI claim follows.
+
 Source original preparation/sealing and exact retry now have scoped acceptance:
 [R335/R336/R340, six R338 native cases and simultaneous R344/R345 large cases](../validation/2026-12-03-source-original-preparation-seal.md).
 This completes the connected subplans 31/33/35/36/38/42/43 slice. Independent

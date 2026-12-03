@@ -659,6 +659,15 @@ async fn prepare_program(
             .await?,
         );
     }
+    // These drafts come only from canonical(). Ordinary installation loads
+    // that exact shipped graph under its packaged profile, like the other
+    // shipped readers; a lower admission cap for NEW graphs cannot invalidate
+    // it on restart. Explicit development qualification keeps its captured cap.
+    let graph_limits = if crate::shipped_validation::transferring() {
+        SnapshotReadLimits::legacy_graph()
+    } else {
+        SnapshotReadLimits::captured(base.preparation.original()).map_err(invalid)?
+    };
     let snapshot = Arc::new(
         io::bounded_for(
             base.storage.as_ref(),
@@ -666,14 +675,11 @@ async fn prepare_program(
             root_id(),
             async {
                 store
-                    .read_exact(
-                        &[root_id()],
-                        &references,
-                        SnapshotReadLimits::captured(base.preparation.original())
-                            .map_err(invalid)?,
-                    )
+                    .read_exact(&[root_id()], &references, graph_limits)
                     .await
-                    .map_err(invalid)
+                    .map_err(|error| {
+                        invalid(format!("canonical Catalogue checking snapshot: {error}"))
+                    })
             },
         )
         .await?,

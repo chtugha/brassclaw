@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Canonical Catalogue checker restart — 2026-12-03**: Load the exact shipped
+  checking graph through the existing packaged installation profile even when
+  the operator has lowered admission limits for newly captured graphs. Explicit
+  development qualification and new authored graphs retain their captured limits;
+  canonical integrity, transferred validation and live Tool policy stay enforced.
+
 - **Exact-model configured context — 2026-12-03**: Keep model context windows
   in the existing immutable provider revisions, separate from input ceilings
   and output reservations. The shared Inference/Prefix editor, captured model
