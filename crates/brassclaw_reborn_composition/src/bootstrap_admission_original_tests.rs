@@ -1,5 +1,7 @@
 //! Actual PostgreSQL/held wire acknowledgements, without starting a VM or
 //! re-running a fixture to recover its interrupted admission.
+#![cfg(all(test, unix))]
+
 use super::*;
 use brassclaw_pg::test_support::{AckCutRule, AckCutTransport, AckHoldEnd, AckHoldTicket};
 use brassclaw_product_workflow::MontyVmSettingsStore;

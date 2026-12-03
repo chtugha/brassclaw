@@ -1,4 +1,6 @@
 //! Actual event uniqueness, failure atomicity and installed-schema upgrade.
+#![cfg(all(test, feature = "postgres"))]
+
 use super::*;
 use brassclaw_threads::{ReplayAcceptedInboundMessageRequest, ThreadHistoryRequest};
 

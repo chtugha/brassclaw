@@ -1,6 +1,8 @@
 //! Actual immutable subject -> IBS -> PostgreSQL preparation -> IBS restoration.
 //! The small private workflow reuses real presence/collection/aggregate exports.
 //! Preparation is not execution, a complete class validator, Q1 or Free approval.
+#![cfg(all(test, feature = "skills-db"))]
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use brassclaw_engine::{
