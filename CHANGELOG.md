@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Private preparation fixture original readback — 2026-12-04**: Preserve
+  coherent approval isolation and resolve a declined pre-commit preparation
+  only by authenticating its complete retained original on a fresh connection.
+  A lost commit acknowledgement stays explicitly unknown.
+
 - **Native state-fixture transcript admission — 2026-12-04**: Construct the
   child-cancellation and WebUI approval/audit fixtures from actual accepted
   parent and descendant messages before admission, preserving atomic transcript binding

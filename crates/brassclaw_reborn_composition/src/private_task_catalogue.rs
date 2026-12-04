@@ -722,8 +722,38 @@ impl InstalledMontyCatalogue {
             .start()
             .await
             .map_err(|_| invalid("private prefix preparation unavailable"))?;
-        self.prepare_private_prefix_definition_in_transaction(&tx, &definition)
-            .await?;
+        if let Err(primary) = self
+            .prepare_private_prefix_definition_in_transaction(&tx, &definition)
+            .await
+        {
+            // Approval needs a coherent snapshot. A concurrent same-ID winner
+            // can therefore make this transaction fail serialization. Retire
+            // this uncommitted connection before reading the exact original on
+            // a new coherent snapshot; never retry preparation or execution.
+            drop(tx);
+            drop(client);
+            return match crate::bootstrap_evidence::io::bounded_for(
+                self.resource_store_settings.as_ref(),
+                "private-prefix-fixture-original-readback",
+                definition.id,
+                self.read_private_prefix_original(&definition),
+            )
+            .await
+            {
+                Ok(()) => {
+                    tracing::debug!(
+                        error = %primary,
+                        "private prefix fixture resolved its complete retained original"
+                    );
+                    Ok(())
+                }
+                Err(readback) => Err(invalid(format!(
+                    "private prefix fixture unresolved: preparation={primary}; original={readback}"
+                ))),
+            };
+        }
+        // A lost COMMIT ACK remains unknown. Only a pre-COMMIT preparation
+        // refusal may resolve against an already complete original above.
         tx.commit()
             .await
             .map_err(|_| invalid("private prefix preparation commit unknown"))?;

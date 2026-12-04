@@ -301,3 +301,23 @@ scopes and held-ACK shutdown expectations. Keep production RepeatableRead
 snapshot/readback custody, mandatory native delivery ACK and ordinary installed
 validation transfer. Finish this CI cluster before complete profile20/phase19,
 then continue B1, B2 and B3. No complete-Q1 or Bob completion is inferred here.
+
+## Accepted support49: coherent private preparation with original readback
+
+R455 identifies a real concurrent-insert serialization failure. The first
+ReadCommitted candidate passes R466 lint/R467 compilation but fails both native
+cases R468/R469: approval correctly requires a coherent database view, so the
+ACK test never reaches its intended commit cut. That candidate is rejected;
+neither guard nor assertion is weakened.
+
+[Support49](subplan_step49_of_bob1.md) restores RepeatableRead and retires a
+failed pre-COMMIT transaction/connection before a bounded, coherent exact-original
+readback. Only the authenticated complete original can resolve that refusal.
+COMMIT failures remain explicitly unknown; preparation and native work are never
+retried. Production capture and its existing snapshot/readback custody do not
+change. R472 strict lint and R473 actual build/verified collection pass. The full
+concurrent prepare/claim/Chat-ID collision case R474 and lost-ACK reservation
+case R475 both pass with real native execution, clean own PostgreSQL, received
+finals and ended Screens. See [the scoped receipt](../validation/2026-12-04-private-preparation-readback.md).
+The distinct custom-driver delivery-pool correction follows next; complete
+parent27, profile20/phase19 and Bob implementation remain open.
