@@ -4701,8 +4701,9 @@ mod tests {
     };
     use brassclaw_run_state::ApprovalRequestStore;
     use brassclaw_threads::{
-        AppendToolResultReferenceRequest, EnsureThreadRequest, LoadContextMessagesRequest,
-        MessageKind, ThreadHistoryRequest, ThreadScope, ToolResultSafeSummary,
+        AcceptInboundMessageRequest, AppendToolResultReferenceRequest, EnsureThreadRequest,
+        LoadContextMessagesRequest, MessageContent, MessageKind, ThreadHistoryRequest,
+        ToolResultSafeSummary,
     };
     use brassclaw_turns::{
         AcceptedMessageRef, AllowAllTurnAdmissionPolicy, BlockedReason, GetRunStateRequest,
@@ -7986,12 +7987,33 @@ mod tests {
         let conversation = runtime.new_conversation().await.expect("conversation");
         let parent_scope = runtime.turn_scope_for(&conversation.0);
         let actor = TurnActor::new(runtime.actor_user_id.clone());
+        // Real coordinator admission atomically binds an existing transcript
+        // message. The stopped worker leaves subsequent state changes explicit.
+        let admitted_message = runtime
+            .thread_service
+            .accept_inbound_message(AcceptInboundMessageRequest {
+                scope: crate::pg_transcript_admission::thread_scope_from_turn_scope(&parent_scope),
+                thread_id: parent_scope.thread_id.clone(),
+                actor_id: actor.user_id.as_str().to_owned(),
+                source_binding_id: None,
+                reply_target_binding_id: None,
+                external_event_id: None,
+                content: MessageContent::text(
+                    "Cancel the explicitly constructed child-tree fixture.",
+                ),
+            })
+            .await
+            .expect("accept actual fixture message");
         let parent = runtime
             .turn_coordinator
             .submit_turn(SubmitTurnRequest {
                 scope: parent_scope.clone(),
                 actor: actor.clone(),
-                accepted_message_ref: AcceptedMessageRef::new("msg:cancel-parent").unwrap(),
+                accepted_message_ref: AcceptedMessageRef::new(format!(
+                    "msg:{}",
+                    admitted_message.message_id
+                ))
+                .unwrap(),
                 source_binding_ref: SourceBindingRef::new("source:cancel-parent").unwrap(),
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply:cancel-parent")
                     .unwrap(),
@@ -8009,12 +8031,78 @@ mod tests {
             run_id: parent_run_id,
             ..
         } = parent;
-        let child_scope = TurnScope::new(
+        assert_eq!(parent_scope.explicit_owner_user_id(), Some(&actor.user_id));
+        async fn descendant_input(
+            runtime: &super::RebornRuntime,
+            scope: &TurnScope,
+            text: &str,
+        ) -> AcceptedMessageRef {
+            let thread_scope = crate::pg_transcript_admission::thread_scope_from_turn_scope(scope);
+            runtime
+                .thread_service
+                .ensure_thread(EnsureThreadRequest {
+                    scope: thread_scope.clone(),
+                    thread_id: Some(scope.thread_id.clone()),
+                    created_by_actor_id: runtime.actor_user_id.as_str().to_owned(),
+                    title: Some("Cancellation state fixture".into()),
+                    metadata_json: None,
+                })
+                .await
+                .unwrap();
+            let message = runtime
+                .thread_service
+                .accept_inbound_message(AcceptInboundMessageRequest {
+                    scope: thread_scope,
+                    thread_id: scope.thread_id.clone(),
+                    actor_id: runtime.actor_user_id.as_str().to_owned(),
+                    source_binding_id: None,
+                    reply_target_binding_id: None,
+                    external_event_id: None,
+                    content: MessageContent::text(text),
+                })
+                .await
+                .unwrap();
+            AcceptedMessageRef::new(format!("msg:{}", message.message_id)).unwrap()
+        }
+        let child_scope = TurnScope::new_with_owner(
             parent_scope.tenant_id.clone(),
             parent_scope.agent_id.clone(),
             parent_scope.project_id.clone(),
             ThreadId::new("runtime-cancel-child-thread").unwrap(),
+            parent_scope.explicit_owner_user_id().cloned(),
         );
+        let child_run_id = TurnRunId::new();
+        let result_ref = LoopResultRef::new("result:runtime-cancel-child").unwrap();
+        // Metadata must exist before admission too: ensure_thread preserves an
+        // existing thread, so a later ensure cannot install missing lineage.
+        let child_thread_scope =
+            crate::pg_transcript_admission::thread_scope_from_turn_scope(&child_scope);
+        runtime
+            .thread_service
+            .ensure_thread(EnsureThreadRequest {
+                scope: child_thread_scope,
+                thread_id: Some(child_scope.thread_id.clone()),
+                created_by_actor_id: runtime.actor_user_id.as_str().to_owned(),
+                title: Some("Subagent".to_string()),
+                metadata_json: Some(
+                    serde_json::to_string(&SubagentThreadMetadata {
+                        kind: SubagentThreadKind::Subagent,
+                        parent_run_id,
+                        parent_thread_id: parent_scope.thread_id.clone(),
+                        tree_root_run_id: parent_run_id,
+                        child_run_id,
+                        subagent_kind: SubagentKindId::new("general").unwrap(),
+                        mode: SpawnSubagentMode::Blocking,
+                        result_ref: result_ref.clone(),
+                        handoff: None,
+                    })
+                    .unwrap(),
+                ),
+            })
+            .await
+            .expect("child thread metadata seeded");
+
+        let child_message = descendant_input(&runtime, &child_scope, "Cancel child fixture").await;
         let child = runtime
             .turn_tree_store
             .submit_child_turn(
@@ -8023,14 +8111,14 @@ mod tests {
                     parent_run_id,
                     child_scope: child_scope.clone(),
                     actor: actor.clone(),
-                    accepted_message_ref: AcceptedMessageRef::new("msg:cancel-child").unwrap(),
+                    accepted_message_ref: child_message,
                     source_binding_ref: SourceBindingRef::new("source:cancel-child").unwrap(),
                     reply_target_binding_ref: ReplyTargetBindingRef::new("reply:cancel-child")
                         .unwrap(),
                     requested_run_profile: None,
                     idempotency_key: IdempotencyKey::new("cancel-child").unwrap(),
                     received_at: Utc::now(),
-                    requested_run_id: None,
+                    requested_run_id: Some(child_run_id),
                     spawn_tree_descendant_cap: 4,
                 },
                 &AllowAllTurnAdmissionPolicy,
@@ -8039,34 +8127,23 @@ mod tests {
             .await
             .expect("child submitted");
         let SubmitTurnResponse::Accepted {
-            run_id: child_run_id,
+            run_id: admitted_child_run_id,
             ..
         } = child;
-        async fn ensure_descendant_thread(runtime: &super::RebornRuntime, scope: &TurnScope) {
-            runtime
-                .thread_service
-                .ensure_thread(EnsureThreadRequest {
-                    scope: ThreadScope {
-                        tenant_id: scope.tenant_id.clone(),
-                        agent_id: scope.agent_id.clone().unwrap(),
-                        project_id: scope.project_id.clone(),
-                        owner_user_id: Some(runtime.actor_user_id.clone()),
-                    },
-                    thread_id: Some(scope.thread_id.clone()),
-                    created_by_actor_id: "test".into(),
-                    title: Some("Cancellation state fixture".into()),
-                    metadata_json: None,
-                })
-                .await
-                .unwrap();
-        }
-        let grandchild_scope = TurnScope::new(
+        assert_eq!(admitted_child_run_id, child_run_id);
+        let grandchild_scope = TurnScope::new_with_owner(
             parent_scope.tenant_id.clone(),
             parent_scope.agent_id.clone(),
             parent_scope.project_id.clone(),
             ThreadId::new("runtime-cancel-grandchild").unwrap(),
+            parent_scope.explicit_owner_user_id().cloned(),
         );
-        ensure_descendant_thread(&runtime, &grandchild_scope).await;
+        let grandchild_message = descendant_input(
+            &runtime,
+            &grandchild_scope,
+            "Cancel queued grandchild fixture",
+        )
+        .await;
         let SubmitTurnResponse::Accepted {
             run_id: grandchild_run_id,
             ..
@@ -8078,7 +8155,7 @@ mod tests {
                     parent_run_id: child_run_id,
                     child_scope: grandchild_scope.clone(),
                     actor: actor.clone(),
-                    accepted_message_ref: AcceptedMessageRef::new("msg:cancel-grandchild").unwrap(),
+                    accepted_message_ref: grandchild_message,
                     source_binding_ref: SourceBindingRef::new("source:cancel-grandchild").unwrap(),
                     reply_target_binding_ref: ReplyTargetBindingRef::new("reply:cancel-grandchild")
                         .unwrap(),
@@ -8138,28 +8215,23 @@ mod tests {
         // The complete tree exceeds the former silent traversal cutoff.
         for index in 0..1000 {
             let name = format!("cancel-sibling-{index}");
-            let sibling_scope = TurnScope::new(
+            let sibling_scope = TurnScope::new_with_owner(
                 parent_scope.tenant_id.clone(),
                 parent_scope.agent_id.clone(),
                 parent_scope.project_id.clone(),
                 ThreadId::new(name.clone()).unwrap(),
+                parent_scope.explicit_owner_user_id().cloned(),
             );
-            ensure_descendant_thread(&runtime, &sibling_scope).await;
+            let sibling_message = descendant_input(&runtime, &sibling_scope, &name).await;
             runtime
                 .turn_tree_store
                 .submit_child_turn(
                     SubmitChildRunRequest {
                         parent_scope: parent_scope.clone(),
                         parent_run_id,
-                        child_scope: TurnScope::new(
-                            parent_scope.tenant_id.clone(),
-                            parent_scope.agent_id.clone(),
-                            parent_scope.project_id.clone(),
-                            ThreadId::new(name.clone()).unwrap(),
-                        ),
+                        child_scope: sibling_scope.clone(),
                         actor: actor.clone(),
-                        accepted_message_ref: AcceptedMessageRef::new(format!("msg:{name}"))
-                            .unwrap(),
+                        accepted_message_ref: sibling_message,
                         source_binding_ref: SourceBindingRef::new("source:cancel-sibling").unwrap(),
                         reply_target_binding_ref: ReplyTargetBindingRef::new(
                             "reply:cancel-sibling",
@@ -8177,7 +8249,6 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let result_ref = LoopResultRef::new("result:runtime-cancel-child").unwrap();
         runtime
             .thread_service
             .append_tool_result_reference(AppendToolResultReferenceRequest {
@@ -8191,37 +8262,6 @@ mod tests {
             })
             .await
             .expect("parent result reference seeded");
-        let child_thread_scope = ThreadScope {
-            tenant_id: child_scope.tenant_id.clone(),
-            agent_id: child_scope.agent_id.clone().unwrap(),
-            project_id: child_scope.project_id.clone(),
-            owner_user_id: Some(runtime.actor_user_id.clone()),
-        };
-        runtime
-            .thread_service
-            .ensure_thread(EnsureThreadRequest {
-                scope: child_thread_scope,
-                thread_id: Some(child_scope.thread_id.clone()),
-                created_by_actor_id: "test".to_string(),
-                title: Some("Subagent".to_string()),
-                metadata_json: Some(
-                    serde_json::to_string(&SubagentThreadMetadata {
-                        kind: SubagentThreadKind::Subagent,
-                        parent_run_id,
-                        parent_thread_id: parent_scope.thread_id.clone(),
-                        tree_root_run_id: parent_run_id,
-                        child_run_id,
-                        subagent_kind: SubagentKindId::new("general").unwrap(),
-                        mode: SpawnSubagentMode::Blocking,
-                        result_ref,
-                        handoff: None,
-                    })
-                    .unwrap(),
-                ),
-            })
-            .await
-            .expect("child thread metadata seeded");
-
         let before_version: i64 = rig.pool.get().await.unwrap().query_one(
             "SELECT version FROM brassclaw_turns WHERE tenant_id = $1 AND turn_id = $2 AND status = 'snapshot'",
             &[&parent_scope.tenant_id.as_str(), &parent_scope.thread_id.as_str()],
@@ -11105,12 +11145,33 @@ mod tests {
             .expect("create thread");
         let scope = caller.turn_scope(created.thread.thread_id.clone());
         let actor = caller.actor();
+        // Real coordinator admission atomically binds an existing transcript
+        // message. The stopped worker leaves subsequent state changes explicit.
+        let admitted_message = runtime
+            .thread_service
+            .accept_inbound_message(AcceptInboundMessageRequest {
+                scope: crate::pg_transcript_admission::thread_scope_from_turn_scope(&scope),
+                thread_id: scope.thread_id.clone(),
+                actor_id: actor.user_id.as_str().to_owned(),
+                source_binding_id: None,
+                reply_target_binding_id: None,
+                external_event_id: None,
+                content: MessageContent::text(
+                    "Review the explicitly constructed process approval fixture.",
+                ),
+            })
+            .await
+            .expect("accept actual fixture message");
         let submitted = runtime
             .turn_coordinator
             .submit_turn(SubmitTurnRequest {
                 scope: scope.clone(),
                 actor: actor.clone(),
-                accepted_message_ref: AcceptedMessageRef::new("msg:audit").unwrap(),
+                accepted_message_ref: AcceptedMessageRef::new(format!(
+                    "msg:{}",
+                    admitted_message.message_id
+                ))
+                .unwrap(),
                 source_binding_ref: SourceBindingRef::new("src:audit").unwrap(),
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply:audit").unwrap(),
                 requested_run_profile: None,

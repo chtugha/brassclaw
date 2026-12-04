@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Native state-fixture transcript admission — 2026-12-04**: Construct the
+  child-cancellation and WebUI approval/audit fixtures from actual accepted
+  parent and descendant messages before admission, preserving atomic transcript binding
+  and their complete state, isolation and redaction assertions.
+
 - **Large Catalogue routing verification — 2026-12-04**: Read the eligible
   physical routes of each selected component once, then verify exact intent
   anchors in the existing qualification owner. This avoids quadratic database

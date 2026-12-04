@@ -269,3 +269,35 @@ and concurrent R435 complete MCP pass with clean own PostgreSQL. See
 [the receipt](../validation/2026-12-04-retained-intent-publication-routing.md).
 Continue the two actual-transcript state fixtures, then the remaining distinct
 CI clusters; this does not close hosted CI, complete Q1 or Bob plans.
+
+## Accepted support48: actual transcript admission in state fixtures
+
+The Cancellation and WebUI approval/audit fixtures now submit actual accepted
+messages, retaining atomic transcript binding. Child admission uses the same
+participant too: every child, queued grandchild and all1000 siblings have actual
+same-owner inputs; initial Subagent metadata and its requested/acknowledged RunId
+agree. No production admission policy or database guard is weakened.
+
+R458 strict all-target lint, R459 actual Modal build/verified collection and the
+complete R461 native Cancellation case pass. The unchanged R451 full WebUI case
+remains applicable; the descendant correction changes only the other test body
+and its unused import. R461 confirms the whole-tree cancellation in one durable
+snapshot commit (4.0418s), terminal traversal and corrupt/read/restore checks.
+Both original partial-build/import/disk failures and R450's first-child failure
+remain recorded in [the scoped receipt](../validation/2026-12-04-native-transcript-fixtures.md).
+This closes [support48](subplan_step48_of_bob1.md), not parent27 or full CI.
+
+R462 also passes the complete component-deployment caller, including large
+Source jobs, real frozen model originals, independent Python oracle and native
+Prefix measurements. R453's missing fixture environment is corrected through
+verified existing originals and R460's dedicated pinned test environment, without
+skips or synthetic files. Own PostgreSQL cleanup, final receipt and Screen end
+are confirmed for both R461/R462. R453 remains a failed historical run with an
+expired undelivered final; no notification was replayed.
+
+Next: R452/R455's private original preparation race and distinct missing delivery
+pool in its rebuilt-driver fixture, then explicit development-qualification
+scopes and held-ACK shutdown expectations. Keep production RepeatableRead
+snapshot/readback custody, mandatory native delivery ACK and ordinary installed
+validation transfer. Finish this CI cluster before complete profile20/phase19,
+then continue B1, B2 and B3. No complete-Q1 or Bob completion is inferred here.
