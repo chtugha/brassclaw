@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Large Catalogue routing verification — 2026-12-04**: Read the eligible
+  physical routes of each selected component once, then verify exact intent
+  anchors in the existing qualification owner. This avoids quadratic database
+  scans immediately after seeding, while preserving
+  every input class, corrupt/missing-row refusal and routing checksum. Store
+  deadlines and activation transaction semantics remain unchanged.
+  Publish retained intents in typed, protocol-bounded batches, folding duplicate
+  aliases while preserving operator-owned rows, existing IDs and scores.
+
 - **Canonical Catalogue checker restart — 2026-12-03**: Load the exact shipped
   checking graph through the existing packaged installation profile even when
   the operator has lowered admission limits for newly captured graphs. Explicit

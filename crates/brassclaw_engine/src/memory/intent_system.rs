@@ -312,6 +312,8 @@ pub enum IntentSystemError {
     InvalidEligibility,
     #[error("intent catalogue eligibility cannot fit in available memory")]
     EligibilityCapacity,
+    #[error("retained intent publication cannot fit in memory or the PostgreSQL protocol")]
+    PublicationCapacity,
 }
 
 // ---------------------------------------------------------------------------
@@ -704,13 +706,13 @@ pub async fn record_disambiguation_choice(
 }
 
 #[cfg(feature = "skills-db")]
-const INTENT_SEED_SQL: &str = "INSERT INTO reborn_intent_inputs
+const INTENT_SEED_INSERT: &str = "INSERT INTO reborn_intent_inputs
                  (tenant_id, user_id, agent_id, project_id,
                   input_text, input_class, component_id, component_class_code,
                   score, source, needs_review, step_link,
-                  is_template, template_prefix, template_suffix)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$14)
-             ON CONFLICT (tenant_id, user_id, agent_id, project_id,
+                  is_template, template_prefix, template_suffix)";
+#[cfg(feature = "skills-db")]
+const INTENT_SEED_CONFLICT: &str = "ON CONFLICT (tenant_id, user_id, agent_id, project_id,
                           input_text, input_class, component_id)
              DO UPDATE SET
                  source          = EXCLUDED.source,
@@ -721,6 +723,98 @@ const INTENT_SEED_SQL: &str = "INSERT INTO reborn_intent_inputs
                  template_suffix = EXCLUDED.template_suffix,
                  updated_at      = now()";
 
+#[cfg(feature = "skills-db")]
+struct RetainedIntentRows<'a> {
+    inputs: &'a [String],
+    classes: Vec<i16>,
+    flags: Vec<bool>,
+    prefixes: Vec<Option<String>>,
+    suffixes: Vec<Option<String>>,
+}
+#[cfg(feature = "skills-db")]
+impl<'a> RetainedIntentRows<'a> {
+    fn new(inputs: &'a [String]) -> Result<Self, IntentSystemError> {
+        let mut rows = Self {
+            inputs,
+            classes: Vec::new(),
+            flags: Vec::new(),
+            prefixes: Vec::new(),
+            suffixes: Vec::new(),
+        };
+        let capacity = |_| IntentSystemError::PublicationCapacity;
+        rows.classes
+            .try_reserve_exact(inputs.len())
+            .map_err(capacity)?;
+        rows.flags
+            .try_reserve_exact(inputs.len())
+            .map_err(capacity)?;
+        rows.prefixes
+            .try_reserve_exact(inputs.len())
+            .map_err(capacity)?;
+        rows.suffixes
+            .try_reserve_exact(inputs.len())
+            .map_err(capacity)?;
+        for input in inputs {
+            let (flag, prefix, suffix) =
+                match crate::memory::template_extractor::parse_template(input) {
+                    Some((prefix, suffix)) => (true, Some(prefix), Some(suffix)),
+                    None => (false, None, None),
+                };
+            rows.classes.push(classify_query(input).as_i16());
+            rows.flags.push(flag);
+            rows.prefixes.push(prefix);
+            rows.suffixes.push(suffix);
+        }
+        Ok(rows)
+    }
+
+    fn batch_end(
+        &self,
+        start: usize,
+        query_bytes: usize,
+        mut parameters: [usize; 14],
+    ) -> Result<usize, IntentSystemError> {
+        // Binary one-dimensional arrays: twenty header bytes, then a signed
+        // four-byte length and the actual payload for each element. NULL text
+        // has no payload; empty text remains a distinct non-NULL value.
+        let mut arrays = [20usize; 5];
+        let mut end = start;
+        while end < self.inputs.len() {
+            let lengths = [
+                self.inputs[end].len(),
+                2,
+                1,
+                self.prefixes[end].as_ref().map_or(0, String::len),
+                self.suffixes[end].as_ref().map_or(0, String::len),
+            ];
+            let mut next = arrays;
+            let mut representable = true;
+            for (bytes, length) in next.iter_mut().zip(lengths) {
+                let Some(total) = bytes.checked_add(4).and_then(|n| n.checked_add(length)) else {
+                    representable = false;
+                    break;
+                };
+                *bytes = total;
+            }
+            if !representable {
+                break;
+            }
+            for (index, bytes) in [4, 5, 11, 12, 13].into_iter().zip(next) {
+                parameters[index] = bytes;
+            }
+            if !brassclaw_pg::wire_capacity::text_record_fits(query_bytes, &parameters) {
+                break;
+            }
+            arrays = next;
+            end += 1;
+        }
+        if end == start {
+            return Err(IntentSystemError::PublicationCapacity);
+        }
+        Ok(end)
+    }
+}
+
 /// Publish the exact selected Recipe's physical anchors in the catalogue owner's
 /// transaction. This neither selects versions nor approves or activates them.
 #[cfg(feature = "skills-db")]
@@ -729,35 +823,77 @@ pub async fn seed_retained_recipe_intents_in_transaction(
     scope: &IntentScope,
     instruction: &super::retained_instruction::RetainedRecipeInstruction,
 ) -> Result<(), IntentSystemError> {
+    let inputs = &instruction.variant().intent_examples;
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let rows = RetainedIntentRows::new(inputs)?;
     // Installation upgrades must not overwrite operator-owned routing metadata.
-    let sql = format!("{INTENT_SEED_SQL} WHERE reborn_intent_inputs.source='seeded'");
-    for input in &instruction.variant().intent_examples {
-        let anchors = crate::memory::template_extractor::parse_template(input);
-        let (is_template, prefix, suffix) = match anchors {
-            Some((prefix, suffix)) => (true, Some(prefix), Some(suffix)),
-            None => (false, None, None),
-        };
+    // Identical aliases must not update one conflict key twice in one INSERT.
+    // Distinct batches/instructions retain the prior sequential upsert meaning.
+    let sql = format!(
+        "{INTENT_SEED_INSERT}
+         SELECT $1,$2,$3,$4,w.input_text,w.input_class,$7,$8,1,$9,$10,$11,
+                w.is_template,w.prefix,w.suffix
+         FROM (SELECT DISTINCT * FROM
+            unnest($5::text[],$6::smallint[],$12::boolean[],$13::text[],$14::text[])
+            AS raw(input_text,input_class,is_template,prefix,suffix)) w WHERE true
+         {INTENT_SEED_CONFLICT} WHERE reborn_intent_inputs.source='seeded'"
+    );
+    let parameters = [
+        scope.tenant_id.len(),
+        scope.user_id.len(),
+        scope.agent_id.len(),
+        scope.project_id.len(),
+        0,
+        0,
+        16,
+        4,
+        IntentSource::Seeded.as_str().len(),
+        1,
+        instruction
+            .variant()
+            .step_link
+            .as_ref()
+            .map_or(0, String::len),
+        0,
+        0,
+        0,
+    ];
+    let statement = tx
+        .prepare(&sql)
+        .await
+        .map_err(|e| IntentSystemError::Db(e.to_string()))?;
+    let mut start = 0;
+    while start < inputs.len() {
+        let end = rows.batch_end(start, sql.len(), parameters)?;
+        let texts = &rows.inputs[start..end];
+        let classes = &rows.classes[start..end];
+        let flags = &rows.flags[start..end];
+        let prefixes = &rows.prefixes[start..end];
+        let suffixes = &rows.suffixes[start..end];
         tx.execute(
-            &sql,
+            &statement,
             &[
                 &scope.tenant_id,
                 &scope.user_id,
                 &scope.agent_id,
                 &scope.project_id,
-                &input,
-                &classify_query(input).as_i16(),
+                &texts,
+                &classes,
                 &instruction.recipe().uuid,
                 &21i32,
                 &IntentSource::Seeded.as_str(),
                 &IntentSource::Seeded.needs_review(),
                 &instruction.variant().step_link,
-                &is_template,
-                &prefix,
-                &suffix,
+                &flags,
+                &prefixes,
+                &suffixes,
             ],
         )
         .await
         .map_err(|e| IntentSystemError::Db(e.to_string()))?;
+        start = end;
     }
     Ok(())
 }
@@ -800,9 +936,13 @@ pub async fn seed_intent_input(
         .get()
         .await
         .map_err(|e| IntentSystemError::Db(e.to_string()))?;
+    let sql = format!(
+        "{INTENT_SEED_INSERT} VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$14)
+         {INTENT_SEED_CONFLICT}"
+    );
     client
         .execute(
-            INTENT_SEED_SQL,
+            &sql,
             &[
                 &scope.tenant_id,
                 &scope.user_id,
@@ -1128,5 +1268,52 @@ mod tests {
     #[test]
     fn score_cap_is_100() {
         assert_eq!(SCORE_CAP, 100);
+    }
+
+    #[cfg(feature = "skills-db")]
+    mod publication_tests {
+        use super::*;
+
+        #[test]
+        fn publication_batches_keep_all_rows_across_the_physical_wire_boundary() {
+            let inputs: Vec<_> = (0..128).map(|n| format!("wire fixture {n} % ü")).collect();
+            let rows = RetainedIntentRows::new(&inputs).unwrap();
+            // Model a nearly full fixed parameter by its byte count, without
+            // allocating a gigabyte. The actual protocol owner determines space.
+            let mut parameters = [0; 14];
+            parameters[0] = brassclaw_pg::wire_capacity::maximum_text_content_bytes() - 1024;
+            let mut start = 0;
+            let mut batches = 0;
+            while start < inputs.len() {
+                let end = rows.batch_end(start, 64, parameters).unwrap();
+                assert!(end > start && end <= inputs.len());
+                assert!(end - start < inputs.len());
+                start = end;
+                batches += 1;
+            }
+            assert!(batches > 1);
+        }
+
+        #[test]
+        fn publication_rejects_an_unrepresentable_row_and_arithmetic_overflow() {
+            let inputs = vec!["plain ü".to_owned(), "prefix %".to_owned()];
+            let rows = RetainedIntentRows::new(&inputs).unwrap();
+            assert_eq!(rows.batch_end(0, 64, [0; 14]).unwrap(), 2);
+            let mut parameters = [0; 14];
+            parameters[0] = brassclaw_pg::wire_capacity::maximum_text_content_bytes();
+            assert!(matches!(
+                rows.batch_end(0, 64, parameters),
+                Err(IntentSystemError::PublicationCapacity)
+            ));
+            parameters[0] = usize::MAX;
+            assert!(matches!(
+                rows.batch_end(0, 64, parameters),
+                Err(IntentSystemError::PublicationCapacity)
+            ));
+            assert!(matches!(
+                rows.batch_end(0, usize::MAX, [0; 14]),
+                Err(IntentSystemError::PublicationCapacity)
+            ));
+        }
     }
 }

@@ -143,6 +143,31 @@ simultaneous R404 complete real restart/R405 original-vs-new captured graph
 refusal pass, with clean own PostgreSQL. See [the receipt](../validation/2026-12-03-canonical-catalogue-restart.md).
 Continue the independent 9000-template activation cause; no full CI claim follows.
 
+The R408/R409 diagnostic reproduces the remaining 9000-template HTTP503 before
+COMMIT: zero activation/intent rows, unchanged stored/runtime generation, no
+remaining own PostgreSQL processes. Fixed-label SQL observations reach routing
+verification. R411/R412 use its actual schema/query on an isolated real server:
+with fresh statistics the join compares 80,991,000 row pairs and takes roughly
+4.9 seconds, exceeding the unchanged two-second store deadline. After ANALYZE
+the same query takes 8–20 ms; requiring fresh statistics during publication is
+not a correctness solution.
+
+At that intermediate checkpoint, R413's correlated aggregate performs the same
+exact anchor/class checks through
+the existing text index under custom and generic plans, both about 19 ms without
+ANALYZE. All 9000 ordinal/class/verdict rows agree. The intermediate candidate
+uses that query shape and retains the existing checksum document, all-class
+corruption/missing-row refusal and complete transaction/activation identity.
+No deadline, count cap, approval or success criterion changes. The unchanged
+9000-template activation and four real matching replies still require native
+acceptance on the corrected artifact; no full CI claim follows.
+
+R414/R415 pass strict/build, and R416's full publication consumer plus R417's
+complete MCP case pass. The 9000-template case remains failed before COMMIT,
+also reproduced alone in R419. Complete its shared retained seeder under
+[subplan 47](subplan_step47_of_bob1.md); neither the query improvement nor those
+passing consumers closes the outstanding activation case.
+
 Source original preparation/sealing and exact retry now have scoped acceptance:
 [R335/R336/R340, six R338 native cases and simultaneous R344/R345 large cases](../validation/2026-12-03-source-original-preparation-seal.md).
 This completes the connected subplans 31/33/35/36/38/42/43 slice. Independent
@@ -231,3 +256,16 @@ diagnosis; do not assume the same cause.
 After these supporting gates pass, resume subplan 20's complete class profile and
 qualified phase binding, then subplan 19's distinct Work/settlement. Full B1,
 B2 and B3 remain open. The current Main protection/release gate is unchanged.
+
+## Large retained-intent publication accepted — 2026-12-04
+
+Subplan47 is now scoped accepted: the final routing verifier reads eligible
+physical rows once and checks exact anchors/classes in its existing Rust owner.
+R430 showed the earlier correlated query still chose a quadratic component scan
+for actual runtime scope keys; that failure remains recorded. The typed seeder
+preserves duplicate/operator semantics and physical wire boundaries. R432 strict,
+R433 actual Modal compilation/collection, R434 all9000/published-catalogue cases
+and concurrent R435 complete MCP pass with clean own PostgreSQL. See
+[the receipt](../validation/2026-12-04-retained-intent-publication-routing.md).
+Continue the two actual-transcript state fixtures, then the remaining distinct
+CI clusters; this does not close hosted CI, complete Q1 or Bob plans.
