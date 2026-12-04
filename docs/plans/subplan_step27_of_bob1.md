@@ -321,3 +321,19 @@ case R475 both pass with real native execution, clean own PostgreSQL, received
 finals and ended Screens. See [the scoped receipt](../validation/2026-12-04-private-preparation-readback.md).
 The distinct custom-driver delivery-pool correction follows next; complete
 parent27, profile20/phase19 and Bob implementation remain open.
+
+## Accepted support50: delivery prerequisite before private execution
+
+The rebuilt-catalogue test driver omitted the admission pool already attached by
+the production runtime. [Support50](subplan_step50_of_bob1.md) checks that known
+prerequisite before private host/VM execution, inside the producer's published
+result future. Existing completion waiters receive the same refusal; the late
+durable delivery check remains. The complete original capture/restoration test
+proves zero Tool invocations/terminals on that refusal, then explicitly stops
+that producer and wires the real pool before driving the same retained claim.
+All original byte, native delivery and Worker fallback assertions pass. R477
+strict, R478 actual Modal build/verified collection and R479 native acceptance
+pass; own PostgreSQL is clean and finals/Screens are confirmed. See
+[the scoped receipt](../validation/2026-12-04-private-delivery-prerequisite.md).
+Continue the explicit development qualification fixtures and held-ACK shutdown
+oracle; the full gate, profile20/phase19 and all Bob plans remain open.

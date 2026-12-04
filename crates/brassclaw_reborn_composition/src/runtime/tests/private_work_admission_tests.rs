@@ -1318,6 +1318,40 @@ async fn private_same_id_capture_race_ready_reconstruction_and_worker_fallback_k
             .unwrap()
             .unwrap(),
     );
+    // A missing delivery owner must refuse before host/VM effects and publish
+    // that refusal to the actual waiter. Keep the original claimed reservation.
+    let waiter = driver
+        .private_completion_waiter(claim.attempt().run_id)
+        .unwrap();
+    let (drive, result) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(driver.drive_private(claim.clone()), waiter.wait())
+    })
+    .await
+    .expect("missing delivery pool must publish its pre-dispatch refusal");
+    let expected = brassclaw_turns::run_profile::AgentLoopDriverError::Failed {
+        reason_kind: "private_delivery_pool_unavailable".into(),
+    };
+    assert_eq!(drive.unwrap_err(), expected);
+    assert_eq!(result.err().expect("waiter must receive refusal"), expected);
+    assert_eq!(fixture.counts(id).await, ("claimed".into(), 1, 1, 0));
+    let invocations: i64 = fixture
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(invocations, 0);
+    // The failed waiter has left and no execution began. Explicitly stop this
+    // addressed producer, repair its configuration, and retain the same claim.
+    // Never use this sequence to retry an unknown executed attempt.
+    driver.private_attempt_stopped(claim.attempt());
+    let driver = driver.with_admission_pool(fixture.pool.clone());
     let waiter = driver
         .private_completion_waiter(claim.attempt().run_id)
         .unwrap();

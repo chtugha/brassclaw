@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Private delivery prerequisite — 2026-12-04**: Refuse a missing durable
+  delivery pool before private host execution and publish the failure to its
+  completion waiter. Restored-catalogue fixtures attach the actual admission
+  pool while retaining the original claim and native delivery acknowledgement.
+
 - **Private preparation fixture original readback — 2026-12-04**: Preserve
   coherent approval isolation and resolve a declined pre-commit preparation
   only by authenticating its complete retained original on a fresh connection.
