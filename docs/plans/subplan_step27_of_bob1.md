@@ -337,3 +337,29 @@ pass; own PostgreSQL is clean and finals/Screens are confirmed. See
 [the scoped receipt](../validation/2026-12-04-private-delivery-prerequisite.md).
 Continue the explicit development qualification fixtures and held-ACK shutdown
 oracle; the full gate, profile20/phase19 and all Bob plans remain open.
+
+## Accepted correction: explicit native development qualification fixtures
+
+The pair bootstrap test requires actual workflow journals but currently uses
+ordinary installation, which correctly transfers provisioning validation. Enter
+the existing cfg(test) shipped_validation::qualify_package scope around that
+build future. Keep the six genuine cases, retained proof/journal tampering and
+no-replay assertions. The interrupted-generation test likewise needs this scope
+around both original and resumed builds inside its existing interrupt/no-fresh-
+fixture wrappers. Preserve original IDs/bytes after changed profile/settings and
+zero generation effects. No product flag, production qualification change or
+installed requalification is needed. Review both callers and the task-local
+scope, then strict lint/compile once and run the complete two native cases on
+separate owned instances, authenticating the frozen source and normal worker.
+Keep the held-ACK shutdown oracle as the next sequential correction.
+
+R481 strict all-target lint and R482 actual Modal build/verified collection pass.
+The complete Pair journal/no-replay case R483 and interrupted-generation case
+R484 both pass on separate owned PostgreSQL instances. Original IDs/bytes,
+tamper refusals and zero replay remain asserted. R483's final notification
+expires without delivery; its successful local result is preserved separately.
+Both Screens end and both native runners confirm clean own PostgreSQL. After
+SSDE returns on2026-12-07, the entire tested source manifest and actual case-log
+checksums reverify unchanged. See [the scoped receipt](../validation/2026-12-07-explicit-development-qualification.md).
+Continue the held-ACK oracle, then complete profile20/phase19 and remaining Bob
+work. This closes only these fixture corrections, not the full CI gate.

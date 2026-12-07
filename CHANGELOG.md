@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Explicit qualification fixtures — 2026-12-04**: Pair journal and interrupted
+  generation tests enter the existing development qualification workflow,
+  preserving native proof/no-replay checks and ordinary installed validation
+  transfer.
+
 - **Private delivery prerequisite — 2026-12-04**: Refuse a missing durable
   delivery pool before private host execution and publish the failure to its
   completion waiter. Restored-catalogue fixtures attach the actual admission

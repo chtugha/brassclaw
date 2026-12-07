@@ -2887,10 +2887,11 @@ async fn native_generation_unfinished_original_retains_fixture_after_profile_and
                 .with_runtime_policy(local_dev_runtime_policy()),
         )
     };
-    let interrupted = crate::bootstrap_generation_approval::interrupt_after_original_intents(
-        Box::pin(build_reborn_runtime(input())),
-    )
-    .await;
+    let interrupted =
+        crate::bootstrap_generation_approval::interrupt_after_original_intents(Box::pin(
+            crate::shipped_validation::qualify_package(build_reborn_runtime(input())),
+        ))
+        .await;
     let error = match interrupted {
         Err(error) => error,
         Ok(_) => panic!("real original-intent boundary must interrupt startup"),
@@ -2929,7 +2930,7 @@ async fn native_generation_unfinished_original_retains_fixture_after_profile_and
     drop(client);
     assert!(revision as u64 > original[0]["fixture"]["profile_revision"].as_u64().unwrap());
     let resumed = crate::bootstrap_generation_approval::forbid_fresh_fixture(Box::pin(
-        build_reborn_runtime(input()),
+        crate::shipped_validation::qualify_package(build_reborn_runtime(input())),
     ))
     .await;
     let error = match resumed {
