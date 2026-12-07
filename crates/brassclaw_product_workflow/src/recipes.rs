@@ -861,6 +861,47 @@ pub trait RecipeStore: Send + Sync {
         ))
     }
 
+    async fn prepare_pure_behavior_plan(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _request: crate::SubmitPureBehaviorPlanRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
     async fn submit_original_pure_case(
         &self,
         _request: SubmitOriginalPureCaseRequest,

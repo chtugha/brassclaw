@@ -45,8 +45,13 @@ mod lifecycle;
 mod outbound_delivery;
 mod pg_safety_config_store;
 mod policy;
+mod pure_behavior_review;
 mod reborn_services;
 mod recipes;
+pub use pure_behavior_review::{
+    PureBehaviorCase, PureBehaviorPlanView, PureBehaviorPlannedCaseView, PureBehaviorSourceView,
+    SubmitPureBehaviorPlanRequest,
+};
 mod reduction_rules;
 mod safety_config;
 mod safety_config_store;

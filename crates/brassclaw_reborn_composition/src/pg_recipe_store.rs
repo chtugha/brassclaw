@@ -1648,6 +1648,127 @@ impl brassclaw_product_workflow::RecipeStore for PgRecipeStoreFacade {
     }
 
     #[cfg(feature = "skills-db")]
+    async fn prepare_pure_behavior_plan(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        submission: &str,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorSourceView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .prepare_pure_behavior_plan(submission)
+            .await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn submit_pure_behavior_plan(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        request: brassclaw_product_workflow::SubmitPureBehaviorPlanRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorPlanView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .submit_pure_behavior_plan(caller.user_id.as_str(), request, preparation)
+            .await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn get_pure_behavior_plan(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorPlanView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .get_pure_behavior_plan(plan_id)
+            .await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorPlanView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .admit_pure_behavior_plan_cases(plan_id)
+            .await
+    }
+
+    #[cfg(feature = "skills-db")]
     async fn submit_original_pure_case(
         &self,
         request: brassclaw_product_workflow::SubmitOriginalPureCaseRequest,

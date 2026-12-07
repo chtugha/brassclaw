@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Original Pure review plans — 2026-12-07**: Retain authenticated operator plans
+  against the exact displayed Source original before admitting their declared
+  single-case Work. Reserve case identities atomically, distinguish actual input
+  binding refusals from native invocations, and expose complete settled comparison
+  inputs without replaying cases or creating Q1, Q2 or approval.
+
 - **Original Pure behavior comparison — 2026-12-07**: Add a reusable checking
   component for complete per-export plans and original case observations. Preserve
   typed input/result distinctions, actual Python exceptions and output defects;

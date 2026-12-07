@@ -81,6 +81,27 @@ pub(crate) struct CheckedPureSourceOriginal {
     confirmation: SourceProofReference,
 }
 impl CheckedPureSourceOriginal {
+    pub(crate) async fn snapshot(
+        &self,
+        tx: &Transaction<'_>,
+    ) -> Result<
+        Arc<brassclaw_skills::component_revision::RetainedComponentSnapshot>,
+        RebornBuildError,
+    > {
+        let stored =
+            PgReviewSubmissionStore::read_in_transaction(tx, self.subject().submission_id())
+                .await
+                .map_err(invalid)?
+                .ok_or_else(|| invalid("original Pure subject missing"))?;
+        if stored.checksum != self.subject().subject_checksum()
+            || stored.candidate != self.subject().candidate()
+            || stored.function_partner.is_some()
+        {
+            return Err(invalid("original Pure subject selection differs"));
+        }
+        Ok(Arc::new(stored.snapshot))
+    }
+
     pub(crate) fn context(&self) -> &PrivateExecutionContext {
         self.delivery.original().request().context()
     }
@@ -92,6 +113,9 @@ impl CheckedPureSourceOriginal {
     }
     pub(crate) fn worker_checksum(&self) -> [u8; 32] {
         self.delivery.original().definition().worker_checksum()
+    }
+    pub(crate) fn original_preparation(&self) -> &PreparationCapture {
+        self.delivery.original().definition().preparation()
     }
     pub(crate) fn delivery_reference(&self) -> SourceProofReference {
         SourceProofReference {

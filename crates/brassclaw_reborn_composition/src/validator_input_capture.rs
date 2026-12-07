@@ -49,7 +49,7 @@ struct Wire {
 fn checksum(bytes: &str) -> String {
     hex::encode(Sha256::digest(bytes.as_bytes()))
 }
-pub(super) fn limits(preparation: &PreparationCapture) -> ContractLimits {
+pub(crate) fn limits(preparation: &PreparationCapture) -> ContractLimits {
     let bounds = preparation.limits().bounds;
     ContractLimits {
         max_depth: bounds.max_value_depth,

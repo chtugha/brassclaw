@@ -1339,6 +1339,39 @@ pub trait RebornServicesApi: Send + Sync {
         Err(recipe_store_unavailable())
     }
 
+    async fn prepare_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _request: crate::SubmitPureBehaviorPlanRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
     async fn submit_original_pure_case(
         &self,
         _caller: WebUiAuthenticatedCaller,
@@ -4727,6 +4760,59 @@ impl RebornServicesApi for RebornServices {
             .as_ref()
             .ok_or_else(recipe_store_unavailable)?
             .submit_component_review(&caller.user_id.to_string(), request, preparation)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn prepare_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .prepare_pure_behavior_plan(&caller, submission)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        request: crate::SubmitPureBehaviorPlanRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .submit_pure_behavior_plan(&caller, request, preparation)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .get_pure_behavior_plan(&caller, plan_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .admit_pure_behavior_plan_cases(&caller, plan_id)
             .await
             .map_err(map_recipe_store_error)
     }

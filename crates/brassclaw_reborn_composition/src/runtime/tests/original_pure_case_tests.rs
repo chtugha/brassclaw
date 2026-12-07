@@ -16,6 +16,8 @@ use uuid::Uuid;
 // response deadline or any product task compute limit. On expiry the test fails;
 // no original is replayed or filled in by the fixture.
 const WATCHDOG: Duration = Duration::from_secs(600);
+#[path = "pure_behavior_plan_tests.rs"]
+mod behavior_plans;
 async fn start(rig: &crate::runtime::test_pg::PgRig, home: &std::path::Path) -> RebornRuntime {
     rig.configure_runtime_memory(MontyMemoryMode::Manual).await;
     Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(

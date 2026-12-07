@@ -32,7 +32,7 @@ impl From<RebornBuildError> for CasePreparationError {
     }
 }
 impl CasePreparationError {
-    fn into_store_error(self) -> brassclaw_product_workflow::RecipeStoreError {
+    pub(crate) fn into_store_error(self) -> brassclaw_product_workflow::RecipeStoreError {
         use brassclaw_product_workflow::RecipeStoreError;
         match self {
             Self::Invalid(reason) => RecipeStoreError::Invalid(reason.into()),
@@ -293,7 +293,7 @@ impl InstalledMontyCatalogue {
             RecipeStoreError::Unavailable("original Pure case read deadline elapsed".into())
         })?
     }
-    async fn pure_case_context(
+    pub(crate) async fn pure_case_context(
         &self,
         tx: &Transaction<'_>,
         submission: Uuid,

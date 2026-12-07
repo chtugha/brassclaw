@@ -66,6 +66,19 @@ pub struct ContractError {
 }
 
 impl ContractError {
+    /// A resource/profile refusal is never an invalid-input behavioral result.
+    pub fn is_technical_bound(&self) -> bool {
+        matches!(
+            self.reason,
+            "invalid technical bounds"
+                | "technical value bound exceeded"
+                | "technical value capacity exceeded"
+                | "technical path bound exceeded"
+                | "node bound exceeded"
+                | "byte bound exceeded"
+        )
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }

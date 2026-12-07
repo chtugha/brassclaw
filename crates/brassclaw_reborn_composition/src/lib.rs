@@ -1212,6 +1212,10 @@ mod model_quote_settings;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod monty_kernel;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod pure_behavior_plan;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod pure_behavior_review;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod pure_case_evidence;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod pure_case_execution;

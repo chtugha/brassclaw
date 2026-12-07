@@ -6,7 +6,15 @@ R558 native retained comparison and both R562 native PostgreSQL cases pass.
 See [the scoped receipt](../validation/2026-12-07-original-pure-behavior-comparison.md).
 Catalogue subplans 19/20 and
 the pool prerequisite 51 are accepted in their recorded scopes. General Pure
-Q1, behavior-plan provenance, human Q2 and publication remain open.
+Q1, meaningful coverage qualification, human Q2 and publication remain open.
+
+The original operator plan/case-custody portion of item 3 is accepted in the
+[original-plan receipt](../validation/2026-12-07-original-pure-operator-plans.md).
+R584 strict, R585 actual Apple compilation, R583's three native PostgreSQL cases
+and R586's final depth/resource guard pass; R572/R574 cover the unchanged scoped
+middleware/descriptor boundaries. Meaningful plan coverage and the full Q1 phase
+are not established by this packet. One immutable plan per submission remains
+the supported data profile; general corrected review rounds need explicit identities.
 
 ## Existing owners and ordered work
 
@@ -30,8 +38,10 @@ JSON flag can establish their adequacy or trusted provenance.
    exceptions, output defects, null/missing and nested numeric distinctions.
    Feed real settled Pure cases to the same component in the existing native
    acceptance owner; fixture JSON alone does not establish native provenance.
-3. Connect independent plan production/review in the existing validator Recipe
-   owner. Preserve selected reviewer/prompt/code/model and exact response. The
+3. Connect independent plan production/review in the existing validator owner.
+   An authenticated operator may author the exact-view-bound plan as data; this
+   is separate from the final human Q2 decision. For model-produced proposals,
+   preserve selected reviewer/prompt/code/model and exact response. The
    fixed review contract owns required export/case categories; the candidate
    cannot supply the rule list. Meaningful valid/invalid/boundary coverage needs
    review, not merely labels or a larger case count. No fabricated invalid
@@ -78,3 +88,35 @@ The comparison's `/1` scope requires public exports. Private-helper-only subject
 need a genuine contained witness/context in the existing owner; no dummy Skill,
 changed candidate export visibility or borrowed witness approval. Specify supported
 re-review identities before promising a replacement plan under an immutable phase.
+
+## Connected original-plan packet
+
+The operator first reads the complete positive Source view (subject, original
+Source selection, worker, confirmation and delivered Work). The authenticated
+facade supplies the actor; the request supplies the displayed view checksum,
+one plan ID and data expectations, never an approval or execution result.
+One immutable plan per original submission is supported initially. Same-ID
+retries must match all bytes and actor before capturing any current settings.
+
+The native owner captures technical binding observations using the candidate's
+original recursive input contract and original preparation. Every planned case
+receives a domain-separated plan/ordinal ID. Atomic reservations precede any
+case admission and prevent adopting an already executed independent case,
+including under competing transactions. Invalid binding has no Case invocation;
+valid binding materializes only the explicitly declared existing single-case
+Work. A partially admitted set resumes by its original IDs. No parent task holds
+a task credit while waiting for the children.
+
+Readback authenticates the Source, complete original plan and every actual
+settlement in one metadata snapshot. Typed plans/observations are data for the
+checking components, never success or semantic-adequacy flags. The subsequent
+fixed pure Q1 graph receives these through native preparation/input capture,
+not a new metadata Tool. Existing input capture /1 and Catalogue /2 retain
+their meanings. Full profile qualification, complete negative/positive verdict,
+exact-view Q2 and B2 approval consumption remain required before publication.
+
+Acceptance for this packet includes exact retries after settings changes,
+source/actor/plan swaps, preexisting and racing case reservations, real valid
+cases, actual invalid-binding refusal without a native call, incomplete cases,
+real settled projections, typed defaults, cancellation and no approval side
+effects. Compile one coherent artifact for these connected cases.
