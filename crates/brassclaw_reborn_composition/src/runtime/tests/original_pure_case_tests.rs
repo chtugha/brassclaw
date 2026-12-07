@@ -249,12 +249,20 @@ async fn assert_failed_native_terminal(runtime: &RebornRuntime, id: Uuid, reason
     );
 }
 async fn original_source(runtime: &RebornRuntime) -> (Uuid, Uuid) {
-    let (submission, component) = (Uuid::new_v4(), Uuid::new_v4());
+    let component = Uuid::new_v4();
+    original_source_bytes(runtime, component, source(component)).await
+}
+async fn original_source_bytes(
+    runtime: &RebornRuntime,
+    component: Uuid,
+    bytes: String,
+) -> (Uuid, Uuid) {
+    let submission = Uuid::new_v4();
     let request = SubmitComponentReviewRequest {
         queue_ids: vec![],
         create_queue_project: None,
         submission_id: submission.to_string(),
-        candidate_bytes: source(component),
+        candidate_bytes: bytes,
         expected_previous_version: Some(0),
         base: None,
         dependencies: vec![],
@@ -316,13 +324,22 @@ async fn one_case_with_id(
     text: &str,
     id: Uuid,
 ) -> (Uuid, Value) {
+    one_case_with_inputs(runtime, submission, export, json!({"text":text}), id).await
+}
+async fn one_case_with_inputs(
+    runtime: &RebornRuntime,
+    submission: Uuid,
+    export: &str,
+    inputs: Value,
+    id: Uuid,
+) -> (Uuid, Value) {
     let run = TurnRunId::from_uuid(id);
     let waiter = runtime
         .monty_test_controls
         .0
         .private_completion_waiter(run)
         .unwrap();
-    let state = submit_case(runtime, id, submission, export, &json!({"text":text}))
+    let state = submit_case(runtime, id, submission, export, &inputs)
         .await
         .unwrap();
     assert_eq!(state.case_id, id.to_string());
@@ -395,6 +412,123 @@ async fn one_case_with_id(
         1
     );
     (id, observation)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_pure_behavior_comparison_detects_semantic_boundary_from_settled_originals() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    let home = tempfile::tempdir().unwrap();
+    let runtime = start(&rig, home.path()).await;
+    let approvals = || async {
+        rig.pool
+            .get()
+            .await
+            .unwrap()
+            .query_one("SELECT count(*) FROM reborn_pure_component_approvals", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let before = approvals().await;
+    let component = Uuid::new_v4();
+    let bytes=json!({"format":"component-revision/1","uuid":component,"class_code":22,"dependencies":[],"association":null,
+        "document":{"name":"Independent boundary fixture","description":"Two declared boolean interval functions with different boundary behavior",
+            "content":"def inclusive(inputs):\n    return inputs['value'] <= 5\n\ndef exclusive(inputs):\n    return inputs['value'] < 5\n",
+            "input_contract":{"value":{"type":"integer","required":true,"checks":[]}},"result_contract":{"type":"boolean"},
+            "includes":[],"dependency_registry":null,"preload":{"format":"python-preload/2","exports":{
+                "inclusive":{"symbol":"inclusive","parameters":["inputs"],"mapping":true},
+                "exclusive":{"symbol":"exclusive","parameters":["inputs"],"mapping":true}},
+                "private_functions":{},"constants":[],"imports":[],"dependencies":[],"default_export":"inclusive"}}
+    }).to_string();
+    let (submission, _) = original_source_bytes(&runtime, component, bytes).await;
+    let inputs = json!({"value":5});
+    let (first, a) = one_case_with_inputs(
+        &runtime,
+        submission,
+        "inclusive",
+        inputs.clone(),
+        Uuid::new_v4(),
+    )
+    .await;
+    let (second, b) = one_case_with_inputs(
+        &runtime,
+        submission,
+        "exclusive",
+        inputs.clone(),
+        Uuid::new_v4(),
+    )
+    .await;
+    assert_eq!(a["outcome"], json!({"kind":"return","value":true}));
+    assert_eq!(b["outcome"], json!({"kind":"return","value":false}));
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    let original = runtime
+        .installed_catalogue
+        .source_review
+        .read_positive_original(&tx, submission, &context(&runtime))
+        .await
+        .unwrap()
+        .unwrap();
+    let subject = original.subject().value().clone();
+    tx.commit().await.unwrap();
+    drop(client);
+    let mut plan = json!({"format":"pure-behavior-plan/1","subject_checksum":subject["subject_checksum"],"candidate":subject["candidate"]["reference"],
+        "exports":{"inclusive":[{"case_id":first,"inputs":inputs,"expected":{"kind":"return","value":true}}],
+            "exclusive":[{"case_id":second,"inputs":inputs,"expected":{"kind":"return","value":true}}]}});
+    let observations = json!({"format":"pure-behavior-observations/1","subject_checksum":subject["subject_checksum"],"candidate":subject["candidate"]["reference"],
+        "cases":[{"case_id":second,"export":"exclusive","inputs":inputs,"outcome":b["outcome"]},
+            {"case_id":first,"export":"inclusive","inputs":inputs,"outcome":a["outcome"]}]});
+    let encode = |plan: &Value| json!({"subject_json":subject.to_string(),"plan_json":plan.to_string(),"observations_json":observations.to_string()});
+    let mismatch = encode(&plan);
+    plan["exports"]["exclusive"][0]["expected"]["value"] = json!(false);
+    let compared =
+        crate::validator_pure_behavior_tests::evaluate(vec![mismatch, encode(&plan)]).await;
+    assert_eq!(
+        compared[0],
+        json!({"rule_id":"python_pure_behavior_comparison","ok":false,"errors":[format!("case {second}: actual outcome differs from the review expectation")]})
+    );
+    assert_eq!(
+        compared[1],
+        json!({"rule_id":"python_pure_behavior_comparison","ok":true,"errors":[]})
+    );
+    assert_eq!(
+        approvals().await,
+        before,
+        "comparison does not approve any component"
+    );
+    for (id, observation) in [(first, a), (second, b)] {
+        let view = product_api(&runtime)
+            .get_original_pure_case(caller(&runtime), &id.to_string())
+            .await
+            .unwrap();
+        assert_eq!(view.status, OriginalPureCaseStatus::Settled);
+        assert!(view.settlement_checksum.is_some());
+        assert_eq!(
+            serde_json::from_str::<Value>(view.observation_bytes.as_deref().unwrap()).unwrap(),
+            observation
+        );
+        let count: i64 = rig
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT count(*) FROM reborn_original_pure_case_executions WHERE case_id=$1",
+                &[&id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(count, 1, "comparison must never replay a candidate");
+    }
+    runtime.shutdown().await.unwrap();
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_original_pure_case_records_real_return_exception_and_contract_defect_without_approval()

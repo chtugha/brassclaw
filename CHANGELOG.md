@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Original Pure behavior comparison — 2026-12-07**: Add a reusable checking
+  component for complete per-export plans and original case observations. Preserve
+  typed input/result distinctions, actual Python exceptions and output defects;
+  reject missing, duplicate or foreign cases. Comparison alone grants no semantic
+  adequacy, full Q1, human Q2 or component approval.
+
 - **PostgreSQL pool capacity — 2026-12-07**: Repair managed-pool permit
   accounting when shrinking a partly filled pool, including borrowed objects,
   failed creation and cancellation. Preserve size-one connection and native

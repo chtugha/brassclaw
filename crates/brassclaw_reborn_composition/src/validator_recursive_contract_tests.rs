@@ -212,6 +212,18 @@ async fn catalogue_structure_package_retains_original_without_overwriting_operat
     assert_check_definition_retention(draft).await;
 }
 
+#[tokio::test]
+async fn pure_behavior_comparison_package_retains_original_without_overwriting_operator_or_approving()
+ {
+    assert_check_definition_retention(
+        brassclaw_skills::validator_components::pure_behavior_comparison_draft(
+            packaged_component_id("validator:pure-behavior-comparison"),
+        )
+        .unwrap(),
+    )
+    .await;
+}
+
 async fn assert_check_definition_retention(draft: ComponentRevisionDraft) {
     let rig = crate::runtime::test_pg::pg_rig().await;
     crate::builtin_bootstrap::retain_validator_check_drafts(&rig.pool)

@@ -39,6 +39,10 @@ pub use python_structure::{python_definitions_draft, python_graph_draft, python_
 mod python_pure;
 pub use python_pure::{python_pure_calls_draft, python_pure_structure_drafts};
 
+#[path = "validator_pure_behavior.rs"]
+mod pure_behavior;
+pub use pure_behavior::{PURE_BEHAVIOR_COMPARISON_SOURCE, pure_behavior_comparison_draft};
+
 pub const AGGREGATE_SOURCE: &str = include_str!("validator_aggregate.py");
 pub const COLLECT_SOURCE: &str = include_str!("validator_collect.py");
 pub const STRUCTURAL_PRESENCE_SOURCE: &str = include_str!("validator_structural_presence.py");
