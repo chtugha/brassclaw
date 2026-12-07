@@ -9,6 +9,9 @@ members = ["crates/brassclaw_model_encoding", "crates/brassclaw_common", "crates
 # is wired elsewhere — see plan.md Phase 6).
 exclude = [
     "vendor/minijinja-compat",
+    # Exact Deadpool compatibility source; pool/permit regression tests remain
+    # outside ordinary first-party workspace targets.
+    "vendor/deadpool-resize",
     # Vendored Monty retains its own upstream workspace and pinned manifests.
     "vendor/onig-sys-allocator",
     "vendor/monty-control",
@@ -401,5 +404,6 @@ aarch64-apple-darwin = "macos-14"
 
 # Python-compatible eager sequence concatenation for exact chat-template encoding.
 [patch.crates-io]
+deadpool = { path = "vendor/deadpool-resize" }
 onig_sys = { path = "vendor/onig-sys-allocator" }
 minijinja = { path = "vendor/minijinja-compat" }

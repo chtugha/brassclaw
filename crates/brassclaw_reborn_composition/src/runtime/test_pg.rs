@@ -119,6 +119,85 @@ pub(crate) fn storage_root(reborn_home: &std::path::Path) -> std::path::PathBuf 
     reborn_home.join("db")
 }
 
+/// Actual PostgreSQL checkouts establish capacity, not a possibly inconsistent
+/// status sample. This catches the released Deadpool partial-pool resize defect
+/// before a size-one ACK fixture can claim stronger isolation than it has.
+#[tokio::test]
+async fn native_postgres_resize_enforces_real_checkout_capacity_and_connection_reuse() {
+    use deadpool_postgres::{PoolError, TimeoutType, Timeouts};
+    use secrecy::ExposeSecret;
+    use std::{
+        future::Future,
+        task::{Context, Waker},
+        time::Duration,
+    };
+
+    async fn no_checkout(pool: &PgPool) {
+        match pool
+            .timeout_get(&Timeouts {
+                wait: Some(Duration::ZERO),
+                ..Timeouts::default()
+            })
+            .await
+        {
+            Err(PoolError::Timeout(TimeoutType::Wait)) => {}
+            Err(error) => panic!("capacity must refuse before any connection operation: {error}"),
+            Ok(_) => panic!("pool issued a real checkout beyond its resized capacity"),
+        }
+    }
+    async fn backend(client: &brassclaw_pg::PgClient) -> i32 {
+        client
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0)
+    }
+
+    let rig = pg_rig().await;
+    let _database = rig.lock_db().await;
+    let pool = brassclaw_pg::pool::build_pool_with_max_size(rig.url.expose_secret(), 5).unwrap();
+    // No allocated objects: shrinking must remove unused semaphore permits too.
+    pool.resize(0);
+    no_checkout(&pool).await;
+    pool.resize(5);
+    let first = pool.get().await.unwrap();
+    let second = pool.get().await.unwrap();
+    let originals = [backend(&first).await, backend(&second).await];
+    assert_ne!(originals[0], originals[1]);
+    drop((first, second));
+    pool.resize(1);
+    let held = pool.get().await.unwrap();
+    let pid = backend(&held).await;
+    let identity = brassclaw_pg::PgClient::id(&held);
+    assert!(originals.contains(&pid));
+    no_checkout(&pool).await;
+    // A genuinely blocked checkout is cancelled without manufacturing a client,
+    // losing capacity or changing the healthy original connection.
+    {
+        let mut blocked = Box::pin(pool.get());
+        assert!(
+            blocked
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+    pool.resize(0);
+    no_checkout(&pool).await;
+    pool.resize(1);
+    no_checkout(&pool).await;
+    drop(held);
+    let reused = pool.get().await.unwrap();
+    assert_eq!(brassclaw_pg::PgClient::id(&reused), identity);
+    assert_eq!(backend(&reused).await, pid);
+    drop(reused);
+    pool.close();
+    pool.resize(5);
+    assert_eq!(pool.status().max_size, 0);
+    assert!(matches!(pool.get().await, Err(PoolError::Closed)));
+    drop(pool);
+}
+
 #[tokio::test]
 async fn native_postgres_occupied_first_port_uses_own_new_cluster_and_preserves_listener() {
     let occupied = tokio::net::TcpListener::bind("127.0.0.1:0")

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **PostgreSQL pool capacity — 2026-12-07**: Repair managed-pool permit
+  accounting when shrinking a partly filled pool, including borrowed objects,
+  failed creation and cancellation. Preserve size-one connection and native
+  acknowledgement assertions, and keep close/resize capacity coherent.
+
 - **Held-ACK shutdown fixture — 2026-12-07**: Check the current exact aggregate
   owner-loss error while retaining wire closure, original custody and no-replay
   assertions for both BEGIN and COMMIT acknowledgement loss.
