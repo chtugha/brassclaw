@@ -65,6 +65,8 @@ mod native_answers;
 #[path = "private_pure_case_work.rs"]
 mod private_pure_case_work;
 
+#[path = "catalogue_phase_work.rs"]
+mod catalogue_phase_work;
 #[path = "private_task_catalogue.rs"]
 mod private_tasks;
 #[path = "task_catalogue_binding.rs"]

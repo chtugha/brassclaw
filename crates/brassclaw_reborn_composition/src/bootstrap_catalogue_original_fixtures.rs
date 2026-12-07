@@ -56,6 +56,18 @@ struct Observation {
     delivery: Option<DeliveryObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     comparison: Option<BaseObservation>,
+    // /5 records the real fixed V206 projection and its complete proposed row.
+    // Older carriers retain their original scope and never acquire this proof
+    // merely because their stored format or current support source changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projection: Option<ProjectionObservation>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectionObservation {
+    format: String,
+    fields: Vec<String>,
+    reviewed: Value,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +100,7 @@ enum ConsumerScope {
     Administration,
     PublicExclusion,
     PublicExclusionWithBase,
+    CompleteProjection,
 }
 pub(in super::super) struct OriginalCase {
     pub(super) subject: Value,
@@ -97,7 +110,7 @@ pub(in super::super) struct OriginalCase {
     consumer_scope: ConsumerScope,
 }
 
-fn support() -> BTreeMap<String, String> {
+pub(super) fn support() -> BTreeMap<String, String> {
     [
         (
             "fixture",
@@ -124,6 +137,14 @@ fn support() -> BTreeMap<String, String> {
         (
             "catalogue-schema",
             include_str!("../../brassclaw_pg/migrations/V053__reborn_extension_catalogues.sql"),
+        ),
+        (
+            "catalogue-formatted-projection-schema",
+            include_str!("../../brassclaw_pg/migrations/V055__reborn_dependency_registry.sql"),
+        ),
+        (
+            "catalogue-lineage-schema",
+            include_str!("../../brassclaw_pg/migrations/V064__drop_parent_mission_id.sql"),
         ),
         (
             "original-schema",
@@ -404,6 +425,18 @@ async fn observe(
         }
         let complete_row = tx.query_one("SELECT to_jsonb(c) FROM reborn_extension_catalogues c WHERE id=$1",
             &[&component]).await.map_err(invalid)?.get(0);
+        // Observe the actual fixed projection owner after deferred guards have
+        // run. The independent reader below compares every stored semantic
+        // field, all overlapping host fields and the actual proposed edit.
+        let projected = tx.query_one("SELECT review_queue_fields(23::smallint),
+            review_queue_proposed(23::smallint,$1::jsonb,q.proposed_payload)
+            FROM reborn_validation_queue q WHERE q.id=$2",
+            &[&serde_json::from_str::<Value>(binding.component_bytes()).map_err(invalid)?, &queue_id])
+            .await.map_err(invalid)?;
+        let projection = ProjectionObservation {
+            format: "catalogue-queue-projection/v206".into(),
+            fields: projected.get(0), reviewed: projected.get(1),
+        };
         let listing = PgSettingsListingService::new(base.pool.clone(), scope.tenant_id.clone());
         let (class, detail) = listing.get_with_client(&*tx, SPEC_EXTENSION_CATALOGUES, component)
             .await.map_err(invalid)?;
@@ -474,8 +507,7 @@ async fn observe(
         tx.commit().await.map_err(invalid)?;
         client.recycle_after_commit();
         let observation = Observation {
-            format: if comparison.is_some() { "catalogue-rollback-original-observation/4" }
-                else { "catalogue-rollback-original-observation/3" }.into(),
+            format: "catalogue-rollback-original-observation/5".into(),
             origin: "acknowledged-rollback-only-fixture".into(), identity: identity.into(),
             subject: subject.value().clone(), queue_id, binding_checksum: binding.checksum().into(),
             component_bytes: binding.component_bytes().into(), queue_bytes: binding.queue_bytes().into(),
@@ -483,8 +515,10 @@ async fn observe(
             consumer: Some(consumer),
             delivery: Some(delivery),
             comparison,
+            projection: Some(projection),
         };
         require_observation_scope(&observation)?;
+        require_projection(&observation, limits)?;
         Ok(observation)
     }).await
 }
@@ -564,7 +598,178 @@ fn require_comparison(
     Ok(())
 }
 
+// V206 is deliberately a fixed semantic projection. Its SQL column list is
+// observed independently; a later SQL/schema change cannot silently enlarge
+// this qualification contract. Audit JSON remains opaque data throughout.
+const CATALOGUE_PROJECTION_FIELDS: [&str; 15] = [
+    "name",
+    "description",
+    "consumer_tags",
+    "dependency_registry",
+    "prior_knowledge_content",
+    "override_prompt_creation",
+    "similarity_parent_id",
+    "replaces_id",
+    "parent_version",
+    "intent_examples",
+    "version",
+    "overview_doc",
+    "task_groups",
+    "child_component_ids",
+    "intent_index",
+];
+const CATALOGUE_HOST_FIELDS: [&str; 10] = [
+    "id",
+    "tenant_id",
+    "user_id",
+    "agent_id",
+    "project_id",
+    "class_code",
+    "prompt_uid",
+    "source",
+    "content_hash",
+    "formatted_content",
+];
+const CATALOGUE_LIFECYCLE_FIELDS: [&str; 5] = [
+    "created_at",
+    "updated_at",
+    "last_audit_at",
+    "audit_failure_count",
+    "validation_status",
+];
+
+fn require_projection(
+    observation: &Observation,
+    limits: brassclaw_skills::value_contract::ContractLimits,
+) -> Result<(), RebornBuildError> {
+    let projection = observation
+        .projection
+        .as_ref()
+        .ok_or_else(|| invalid("Catalogue complete projection original missing"))?;
+    let component = strict_json(&observation.component_bytes, limits).map_err(invalid)?;
+    let queue = strict_json(&observation.queue_bytes, limits).map_err(invalid)?;
+    let mut expected = observation
+        .complete_row
+        .as_object()
+        .cloned()
+        .ok_or_else(|| invalid("Catalogue complete row must be an object"))?;
+    if expected.len()
+        != CATALOGUE_PROJECTION_FIELDS.len()
+            + CATALOGUE_HOST_FIELDS.len()
+            + CATALOGUE_LIFECYCLE_FIELDS.len()
+        || CATALOGUE_PROJECTION_FIELDS
+            .iter()
+            .chain(&CATALOGUE_HOST_FIELDS)
+            .chain(&CATALOGUE_LIFECYCLE_FIELDS)
+            .any(|field| !expected.contains_key(*field))
+    {
+        return Err(invalid(
+            "Catalogue original contains missing or unclassified stored fields",
+        ));
+    }
+    // Exactly the lifecycle fields present in V053 and excluded by V206's
+    // review_component_bytes. No arbitrary semantic field is dropped here.
+    for field in CATALOGUE_LIFECYCLE_FIELDS {
+        if expected.remove(field).is_none() {
+            return Err(invalid("Catalogue complete lifecycle field missing"));
+        }
+    }
+    if component != Value::Object(expected.clone())
+        || projection.format != "catalogue-queue-projection/v206"
+        || projection
+            .fields
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            != CATALOGUE_PROJECTION_FIELDS
+        || queue["id"] != json!(observation.queue_id)
+        || queue["component_id"] != observation.complete_row["id"]
+        || queue["component_class"] != 23
+        || component["class_code"] != 23
+        || queue["original_binding_required"] != true
+        || observation.subject["actor"] != "controlled native rollback-only fixture"
+        || observation.subject.get("function_partner").is_some()
+    {
+        return Err(invalid("Catalogue complete original projection differs"));
+    }
+    for field in ["tenant_id", "user_id", "agent_id", "project_id"] {
+        if component
+            .get(field)
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+            || queue.get(field) != component.get(field)
+        {
+            return Err(invalid("Catalogue complete original scope differs"));
+        }
+    }
+    let proposal = queue
+        .get("proposed_payload")
+        .ok_or_else(|| invalid("Catalogue original proposal must be explicit"))?;
+    if !proposal.is_null() {
+        let fields = proposal
+            .as_object()
+            .filter(|fields| !fields.is_empty())
+            .ok_or_else(|| invalid("Catalogue original proposal must be an object"))?;
+        for (field, value) in fields {
+            let target = match field.as_str() {
+                "name" => "name",
+                "description" => "description",
+                "content" => "overview_doc",
+                _ => return Err(invalid("Catalogue original proposal field unsupported")),
+            };
+            if !value.is_string() {
+                return Err(invalid("Catalogue original proposal value must be text"));
+            }
+            expected.insert(target.into(), value.clone());
+        }
+    }
+    let document = observation.subject["candidate"]["revision"]["document"]
+        .as_object()
+        .ok_or_else(|| invalid("Catalogue original document missing"))?;
+    if projection.reviewed != Value::Object(expected)
+        || CATALOGUE_PROJECTION_FIELDS.iter().any(|field| {
+            !document.contains_key(*field)
+                || document.get(*field) != projection.reviewed.get(*field)
+        })
+        || document.iter().any(|(field, value)| {
+            projection
+                .reviewed
+                .get(field)
+                .is_some_and(|actual| actual != value)
+        })
+    {
+        return Err(invalid(
+            "Catalogue original candidate differs from proposed projection",
+        ));
+    }
+    Ok(())
+}
+
 fn require_observation_scope(observation: &Observation) -> Result<ConsumerScope, RebornBuildError> {
+    if observation.format == "catalogue-rollback-original-observation/5" {
+        let consumer = observation
+            .consumer
+            .as_ref()
+            .ok_or_else(|| invalid("Catalogue complete projection needs administration"))?;
+        let delivery = observation
+            .delivery
+            .as_ref()
+            .ok_or_else(|| invalid("Catalogue complete projection needs public exclusion"))?;
+        if observation.projection.is_none() {
+            return Err(invalid("Catalogue complete projection original missing"));
+        }
+        require_consumer(consumer, &observation.complete_row)?;
+        require_delivery(delivery)?;
+        if let Some(comparison) = &observation.comparison {
+            require_comparison(observation, comparison)?;
+        }
+        return Ok(ConsumerScope::CompleteProjection);
+    }
+    if observation.projection.is_some() {
+        return Err(invalid(
+            "historical Catalogue scope cannot acquire a projection",
+        ));
+    }
     match (
         observation.format.as_str(),
         &observation.consumer,
@@ -640,6 +845,12 @@ fn decode(
     .map_err(invalid)?;
     let identity_checksum = evidence::checksum(&observation.identity);
     let consumer_scope = require_observation_scope(&observation)?;
+    if consumer_scope == ConsumerScope::CompleteProjection {
+        require_projection(&observation, policy.limits())?;
+        if observation.comparison.is_some() != (identity.case == "based-content-edit") {
+            return Err(invalid("Catalogue projection comparison scope differs"));
+        }
+    }
     if observation.origin != "acknowledged-rollback-only-fixture"
         || identity.format != "catalogue-rollback-original-identity/1"
         || Uuid::new_v5(&root_id(), observation.identity.as_bytes()) != id
@@ -685,12 +896,7 @@ pub(super) fn require_identity(
     program: &RetainedToolProgram,
     worker: &str,
 ) -> Result<(), RebornBuildError> {
-    let scope = if key == "based-content-edit" {
-        ConsumerScope::PublicExclusionWithBase
-    } else {
-        ConsumerScope::PublicExclusion
-    };
-    if original.consumer_scope != scope
+    if original.consumer_scope != ConsumerScope::CompleteProjection
         || original.identity.case != key
         || original.identity.worker_checksum != worker
         || original.identity.selected != selected(program)
@@ -830,6 +1036,142 @@ mod tests {
             "prompt_uid":7,"validation_status":"pending","tier":null,"consumer_tags":[],
             "description":null,"version":"1"}]}});
         admin
+    }
+
+    #[test]
+    fn complete_projection_preserves_opaque_data_and_refuses_partial_or_changed_originals() {
+        // Codec refusal coverage only. The real producer/SQL projection and
+        // seven native retained executions are tested by the existing workflow.
+        let limits = brassclaw_skills::component_revision::REVISION_LIMITS;
+        let mut current = codec_administration_observation();
+        let mut row = current["complete_row"].as_object().unwrap().clone();
+        for field in CATALOGUE_PROJECTION_FIELDS
+            .iter()
+            .chain(&CATALOGUE_HOST_FIELDS)
+        {
+            row.entry(*field).or_insert(Value::Null);
+        }
+        row.insert("class_code".into(), json!(23));
+        row.insert(
+            "intent_index".into(),
+            json!({"opaque": [7, "host.forbidden()", null]}),
+        );
+        row.insert(
+            "dependency_registry".into(),
+            json!([false, {"literal": "{{vars.x}}"}]),
+        );
+        for field in ["tenant_id", "user_id", "agent_id", "project_id"] {
+            row.insert(field.into(), json!(format!("codec-{field}")));
+        }
+        row.remove("validation_status");
+        let component = Value::Object(row.clone());
+        let document = CATALOGUE_PROJECTION_FIELDS
+            .into_iter()
+            .map(|field| (field.to_owned(), component[field].clone()))
+            .collect::<serde_json::Map<String, Value>>();
+        for field in [
+            "created_at",
+            "updated_at",
+            "last_audit_at",
+            "audit_failure_count",
+        ] {
+            row.insert(field.into(), Value::Null);
+        }
+        row.insert("validation_status".into(), json!("pending"));
+        let queue_id = current["queue_id"].clone();
+        let mut queue = json!({"id":queue_id,"component_id":row["id"],"component_class":23,
+            "original_binding_required":true,"proposed_payload":null});
+        for field in ["tenant_id", "user_id", "agent_id", "project_id"] {
+            queue[field] = row[field].clone();
+        }
+        current["format"] = json!("catalogue-rollback-original-observation/5");
+        current["complete_row"] = Value::Object(row.clone());
+        current["consumer"]["detail"] = Value::Object(row);
+        current["subject"] = json!({"actor":"controlled native rollback-only fixture",
+            "candidate":{"revision":{"document":document}}});
+        current["component_bytes"] = json!(component.to_string());
+        current["queue_bytes"] = json!(queue.to_string());
+        current["delivery"] =
+            json!({"consumer_tag":"02:orchestrator","token_budget":null,"items":[]});
+        current["projection"] = json!({"format":"catalogue-queue-projection/v206",
+            "fields":CATALOGUE_PROJECTION_FIELDS,"reviewed":component});
+        let original: Observation = serde_json::from_value(current.clone()).unwrap();
+        assert_eq!(
+            require_observation_scope(&original).unwrap(),
+            ConsumerScope::CompleteProjection
+        );
+        require_projection(&original, limits).unwrap();
+        for field in CATALOGUE_PROJECTION_FIELDS {
+            let mut changed = current.clone();
+            changed["projection"]["reviewed"][field] = json!({"swapped":field});
+            assert!(
+                require_projection(&serde_json::from_value(changed).unwrap(), limits).is_err(),
+                "{field}"
+            );
+            let mut missing = current.clone();
+            missing["projection"]["reviewed"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            assert!(
+                require_projection(&serde_json::from_value(missing).unwrap(), limits).is_err(),
+                "missing {field}"
+            );
+        }
+        for field in [
+            "tenant_id",
+            "user_id",
+            "agent_id",
+            "project_id",
+            "component_id",
+        ] {
+            let mut changed = current.clone();
+            let mut changed_queue = queue.clone();
+            changed_queue[field] = json!("other");
+            changed["queue_bytes"] = json!(changed_queue.to_string());
+            assert!(
+                require_projection(&serde_json::from_value(changed).unwrap(), limits).is_err(),
+                "queue {field}"
+            );
+        }
+        let mut duplicate = current.clone();
+        duplicate["component_bytes"] = json!(format!(
+            "{{\"name\":\"duplicate\",{}",
+            &component.to_string()[1..]
+        ));
+        assert!(require_projection(&serde_json::from_value(duplicate).unwrap(), limits).is_err());
+        let mut historical = current.clone();
+        historical["format"] = json!("catalogue-rollback-original-observation/3");
+        assert!(require_observation_scope(&serde_json::from_value(historical).unwrap()).is_err());
+        let mut missing = current.clone();
+        missing.as_object_mut().unwrap().remove("projection");
+        assert!(require_observation_scope(&serde_json::from_value(missing).unwrap()).is_err());
+        let mut future = current.clone();
+        future["complete_row"]["unmapped_semantic_column"] = json!("future data");
+        future["consumer"]["detail"]["unmapped_semantic_column"] = json!("future data");
+        let mut expanded = component.clone();
+        expanded["unmapped_semantic_column"] = json!("future data");
+        future["component_bytes"] = json!(expanded.to_string());
+        future["projection"]["reviewed"] = expanded;
+        assert!(
+            require_projection(&serde_json::from_value(future).unwrap(), limits).is_err(),
+            "a mutually consistent future row cannot silently extend the fixed contract"
+        );
+        // The supported content proposal changes the reviewed candidate while
+        // preserving the exact original row. A proposal cannot silently alter
+        // another field or leave the candidate at its old content.
+        queue["proposed_payload"] = json!({"content":"edited metadata"});
+        current["queue_bytes"] = json!(queue.to_string());
+        assert!(
+            require_projection(&serde_json::from_value(current.clone()).unwrap(), limits).is_err()
+        );
+        current["projection"]["reviewed"]["overview_doc"] = json!("edited metadata");
+        current["subject"]["candidate"]["revision"]["document"]["overview_doc"] =
+            json!("edited metadata");
+        require_projection(&serde_json::from_value(current.clone()).unwrap(), limits).unwrap();
+        queue["proposed_payload"]["consumer_tags"] = json!([]);
+        current["queue_bytes"] = json!(queue.to_string());
+        assert!(require_projection(&serde_json::from_value(current).unwrap(), limits).is_err());
     }
 
     #[test]

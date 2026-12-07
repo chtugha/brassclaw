@@ -4,6 +4,27 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-07 — qualified Catalogue metadata Q1 phase accepted
+
+The existing review/catalogue owner connects the complete checking-profile
+original, immutable positive preparation, distinct retained phase Work, native
+Monty/Factory delivery and exact whole-original verdict/queue CAS. Both outcomes,
+cancellation, Source retention, lost confirmation ACK and existing Pure/Source
+consumers pass on native Linux/macOS, with default/full-feature strict lint.
+See [the scoped receipt](validation/2026-12-07-qualified-catalogue-q1-phase.md).
+Human Q2, authored own approvals, other classes, B2 publication/old-worker recovery,
+B3 and full hosted/Bob gates remain open. No installed uptake follows from ledger edits.
+
+## 2026-12-07 — pool prerequisite and actual model acceptance
+
+The reviewed Deadpool capacity successor preserves one-connection bounds across
+resize, cancellation and close. Its 42 selected generic tests, strict lint and
+five actual PostgreSQL capacity/ACK cases pass on macOS and Linux; see
+[the pool receipt](validation/2026-12-07-pool-capacity-and-native-custody.md).
+Six previously skipped live-model/MCP cases now also execute and pass without
+new compilation: [the separate receipt](validation/2026-12-07-live-model-and-mcp-acceptance.md).
+These scoped results do not close full CI, approval, publication or any Bob plan.
+
 ## 2026-12-03 — Provider/Secret custody fixtures accepted
 
 Four actual native CI fixtures now enforce the existing contracts: failed reloads

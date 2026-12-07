@@ -476,12 +476,22 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
         assert_eq!(identity["case"], expected_key);
         assert_eq!(
             report["format"],
-            if expected_key == "based-content-edit" {
-                "catalogue-rollback-original-observation/4"
-            } else {
-                "catalogue-rollback-original-observation/3"
-            }
+            "catalogue-rollback-original-observation/5"
         );
+        assert_eq!(
+            report["projection"]["format"],
+            "catalogue-queue-projection/v206"
+        );
+        let candidate = report["subject"]["candidate"]["revision"]["document"]
+            .as_object()
+            .unwrap();
+        for field in report["projection"]["fields"].as_array().unwrap() {
+            let field = field.as_str().unwrap();
+            assert_eq!(
+                candidate[field], report["projection"]["reviewed"][field],
+                "{expected_key}: {field}"
+            );
+        }
         assert_eq!(report["consumer"]["detail"], report["complete_row"]);
         assert_eq!(report["consumer"]["foreign_detail_missing"], true);
         assert_eq!(report["consumer"]["foreign_list_empty"], true);
@@ -833,6 +843,16 @@ async fn native_catalogue_checkers_bind_five_own_roots_and_original_inherited_pr
             .1,
         changed_root.version,
         "canonical restore must preserve an altered Recipe head"
+    );
+    crate::catalogue_review_preparation::tests::assert_native_rollback_binding(
+        catalogue,
+        &proof.profile,
+    )
+    .await;
+    assert_eq!(
+        counts(&rig.pool).await,
+        after,
+        "native binding fixture is rollback-only"
     );
     runtime.shutdown().await.unwrap();
 }

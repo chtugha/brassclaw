@@ -13,6 +13,9 @@ mod catalogue_cases;
 #[path = "bootstrap_catalogue_workflow.rs"]
 pub(super) mod catalogue_workflow;
 pub(crate) use catalogue_workflow::QualifiedCatalogueCheckSet;
+pub(crate) use catalogue_workflow::profile::Original as QualifiedCatalogueProfile;
+pub(crate) use catalogue_workflow::profile::require_descriptor as require_catalogue_profile_wire;
+pub(crate) use catalogue_workflow::profile::verify_pin_rows as verify_catalogue_profile_pins;
 #[path = "bootstrap_pure_source_cases.rs"]
 mod source_gallery;
 #[cfg(test)]
@@ -812,12 +815,29 @@ pub(crate) struct CheckedFunctionCheckerClosure {
     checked: CheckedCheckerExtension,
 }
 
-/// Independent checking functions, not complete class-23 Q1 or phase authority.
+/// Independent checking functions and the distinct complete checking profile.
+/// Neither is a candidate verdict, phase execution or dispatch permission.
 pub(crate) struct CheckedCatalogueCheckerClosure {
     checked: CheckedCheckerExtension,
     workflow: catalogue_workflow::CheckedWorkflow,
+    profile: QualifiedCatalogueProfile,
 }
 impl CheckedCatalogueCheckerClosure {
+    pub(crate) fn profile_program(&self) -> Arc<RetainedToolProgram> {
+        self.profile.program()
+    }
+    pub(crate) async fn qualified_profile(
+        &self,
+        tx: &Transaction<'_>,
+        worker: &PackagedExecutableImage,
+        validator_bytes: &str,
+    ) -> Result<Option<&QualifiedCatalogueProfile>, RebornBuildError> {
+        if !self.profile.matches(validator_bytes, worker)? {
+            return Ok(None);
+        }
+        self.profile.verify(tx).await?;
+        Ok(Some(&self.profile))
+    }
     pub(crate) async fn qualified_check_set(
         &self,
         tx: &Transaction<'_>,
@@ -838,7 +858,8 @@ impl CheckedCatalogueCheckerClosure {
         let functions = self.checked.proof_references(tx, pure).await?;
         self.workflow
             .verify(tx, pure, &self.checked, &functions)
-            .await
+            .await?;
+        self.profile.verify(tx).await
     }
 }
 
@@ -1036,8 +1057,13 @@ pub(crate) async fn qualify_catalogue(
     pure: &CheckedPureCheckerClosure,
 ) -> Result<CheckedCatalogueCheckerClosure, RebornBuildError> {
     let checked = qualify_extension(base.clone(), pure, CheckerExtensionKind::Catalogue).await?;
-    let workflow = catalogue_workflow::qualify(base, &checked, pure).await?;
-    Ok(CheckedCatalogueCheckerClosure { checked, workflow })
+    let workflow = catalogue_workflow::qualify(base.clone(), &checked, pure).await?;
+    let profile = workflow.complete_profile(&base, pure, &checked).await?;
+    Ok(CheckedCatalogueCheckerClosure {
+        checked,
+        workflow,
+        profile,
+    })
 }
 async fn qualify_extension(
     base: SessionInput,

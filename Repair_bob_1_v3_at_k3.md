@@ -258,6 +258,16 @@ alone establishes structural execution, not complete class Q1 or behavior.
 
 - [ ] **B1-04 — Implement the required checks and a sealed verdict.**
 
+**Current Catalogue metadata cutover accepted — 2026-12-07:** a complete
+checking-profile original and V226 positive preparation now feed distinct V227
+phase Work, actual native execution/Factory delivery, exact settled Q1 and the
+whole-original queue CAS. Positive/negative, cancellation, retained originals,
+lost ACK and existing Pure/Source consumers pass on native Linux/macOS, with
+explicit default/full-feature strict lint. See [the connected receipt](docs/validation/2026-12-07-qualified-catalogue-q1-phase.md)
+and subplans 20/19. This closes their current class-23 metadata scope only;
+other classes, behavior/human Q2, trusted own approval and B2/B3 remain open.
+The earlier dated checkpoints below keep their narrower historical meanings.
+
 **Implemented narrow transport boundary:** B-00 now authenticates the exact
 observed verdict only after native terminal settlement; cancellation/incomplete
 execution cannot become a negative candidate verdict. The incomplete-execution

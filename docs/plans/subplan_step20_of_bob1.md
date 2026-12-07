@@ -1,10 +1,14 @@
 # B1-04/B1-07 — complete Catalogue checking profile and original phase binding
 
-Status: implementation pending. This refines subplan 19, sections 1–2, in the
-existing Validator/Composition owners. It does not replace its Work, settlement,
-queue, reconciliation or acceptance steps. The accepted read-only prerequisite
-projection is recorded in [the scoped receipt](../validation/2026-12-01-passive-phase-prerequisites.md).
-No complete-Q1 qualification is inferred from that projection.
+Status: connected current Catalogue checking profile/preparation accepted,
+2026-12-07, with subplan 19's distinct phase Work/verdict/queue path. R532 Linux
+and R536 macOS pass `/5` original restoration and the comprehensive positive-
+binding cases; R542/R544 pass the corrected combined original/ACK/cancellation
+case. R529/R540 strict, actual Linux/Apple builds and R546 old-consumer cases pass.
+See [the exact receipt](../validation/2026-12-07-qualified-catalogue-q1-phase.md).
+Other class Q1/behavior/human Q2 and B2 historical worker compatibility/publication
+remain open. Earlier milestones below retain their original narrower scopes;
+only the connected current metadata boundary is accepted here.
 
 Accepted administrative-consumer follow-up: the real Settings query/decoder
 supports the same original transaction; native `/2` observations retain complete
@@ -74,6 +78,17 @@ The complete profile, immutable binding and subsequent phase lifecycle below
 remain unimplemented by this field-specific repair.
 
 ## 1. Fix the actual scope before constructing an authority-bearing value
+
+Current connected batch, 2026-12-07 (profile/preparation accepted in R532/R536;
+combined phase accepted in R542/R544): strengthen the
+native original fixture with a distinct `/5` carrier. It observes the actual
+fixed V206 field inventory and proposed complete projection, then independently
+compares the whole V053 row, queue scope, every semantic field and proposed edit
+against the immutable subject. Historical `/1`–`/4` carriers keep their exact
+scope; none is promoted to this additional proof. The actual seven-case native
+workflow and original restoration remain the acceptance path. This connected
+projection prerequisite alone does not establish a complete profile, positive
+phase binding or candidate Q1; continue sections 2–4 after its implementation.
 
 The first supported subject is a queue-bound, single-root class-23
 ExtensionCatalogue, with the exact original candidate and dependency snapshot.
@@ -160,6 +175,69 @@ latest binding or a changed historical request.
    silently qualifies a new worker. Do not introduce a second artifact service.
 
 ## 3. Persist qualification against the exact passive preparation
+
+### Connected cutover design after the `/5` projection prerequisite
+
+Current connected source batch, 2026-12-07 (acceptance pending): the closed
+complete-profile original now has a versioned immutable condition mapping,
+separate native/provisioning origins, and a V226 positive preparation binding.
+The existing reconciler prepares queued metadata directly; the strict original
+reader and read-only inspection preserve unsupported identities. Actual native
+tests cover the production author/reconciler, lost COMMIT ACK/readback,
+concurrent producers, interrupted preparation, changed settings/current rows,
+SQL refusal/immutability and rollback-only binding to the genuine native profile.
+Those scoped profile/preparation tests now pass on both native platforms in
+R532/R536. Distinct phase Work, native candidate execution, settlement and queue
+CAS are connected in subplan 19, whose corrected combined original/ACK/cancellation case passes in R542/R544. No full class approval is inferred here.
+
+Extend `CheckedWorkflow` in `bootstrap_catalogue_workflow` and its existing
+`CheckedCatalogueCheckerClosure`; do not turn `QualifiedCatalogueCheckSet` into
+an authority-bearing alias. The separate closed profile must bind this matrix,
+the actual canonical `structural_validator_rules(23)` inventory, complete
+retained selection/typed edges, worker, fixed V206 projection contract and its
+V053/V055/V064 schema support, and exact function/workflow originals. Native
+qualification authenticates every `/5` observation and the existing actual
+admission, terminal, quiescence, receipt and durable-close chain. Metadata prose
+agreement stays human Q2; this profile qualifies the checking programme, not an
+unexecuted candidate or referenced component inventory.
+
+Retain the complete profile in the existing immutable qualification/evidence
+owner with its own closed format and original Capture policy. A separate
+canonical `shipped_validation::Transfer` must identify that complete contract,
+selection, worker and support for installation. The existing narrower component
+transfer is not by itself this broader profile. Installation transfers this
+provisioning evidence without executing native fixtures. Native restoration
+authenticates original records before issuing the private checked value; later
+submission transactions authenticate its exact immutable profile/proof pins,
+rather than re-running qualification or repeatedly reconstructing native task
+history. Do not introduce a caller-deserializable trusted profile or a cache flag
+that replaces original verification.
+
+The positive phase binding belongs beside the existing review selection store.
+It is a distinct immutable record keyed by `(submission_id, q1)` with exact
+subject checksum, passive `/4` checksum, captured Preparation checksum, complete
+profile reference and original nonempty queue bindings. The small captured
+policy is restored before bounded carrier parsing. SQL guards and the strict
+Rust reader must reject missing/unknown/duplicate fields, wrong class/root/phase,
+swapped profile/proofs, mismatched digests or foreign references. Its presence
+remains preparation, not candidate Q1 or permission to dispatch.
+
+Read an existing binding before capturing new settings. Identical readback keeps
+all originals; an unsupported historical worker/support profile is visible and
+deferred, never treated as absent and replaced with today's programme. A corrupt
+record is an error. Reuse queue-before-component locking and the existing
+bounded transaction/uncertain-connection custody. Resolve a lost COMMIT only by
+authenticated original readback; never repeat native validation.
+
+Connect this through `ReviewWorkReconciler`'s read/action split after releasing
+its read snapshot. Queue-bound class23 metadata can prepare Q1 directly; it does
+not manufacture a Python Source Work. Discovery must also include an existing
+confirmed structural original lacking its distinct later binding. Preserve its
+old Work/run/observations/confirmation. The read-only phase inspection reports
+the actual original profile state without writing or setting candidate
+`q1_qualified`. Subplan19 then connects its own phase Work/run, fenced native
+execution, delivery, settled verdict and queue CAS. General authored approval
+stays closed until all those boundaries and human Q2 are connected.
 
 7. Recheck the current migration head before allocating a successor after V222.
    Add immutable positive phase-binding storage in the existing review owner.

@@ -4656,6 +4656,9 @@ mod tests {
     #[path = "validator_catalogue_work_admission_tests.rs"]
     mod validator_catalogue_work_admission_tests;
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    #[path = "catalogue_phase_work_tests.rs"]
+    mod catalogue_phase_work_tests;
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
     #[path = "validator_pc_body_tests.rs"]
     mod validator_pc_body_tests;
     #[cfg(all(feature = "postgres", feature = "skills-db"))]

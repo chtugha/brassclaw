@@ -5,6 +5,8 @@ use brassclaw_host_api::{AgentId, ProjectId, TenantId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use crate::validator_phase_identity::{PrivateValidatorPhase, validator_phase_work_id};
+
 use crate::{TurnActor, TurnLeaseToken, TurnRunId, TurnRunnerId};
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +51,16 @@ pub enum PrivateOriginalRef {
     ValidatorStructural {
         submission_id: Uuid,
         subject_checksum: [u8; 32],
+    },
+    /// Correlation to an independently authenticated later preparation. These
+    /// pins themselves grant neither qualification nor Work admission.
+    #[serde(rename = "validator_phase/1")]
+    ValidatorPhaseV1 {
+        submission_id: Uuid,
+        subject_checksum: [u8; 32],
+        phase: PrivateValidatorPhase,
+        selection_checksum: [u8; 32],
+        qualification_checksum: [u8; 32],
     },
     PrefixSourceOnly {
         job_id: Uuid,

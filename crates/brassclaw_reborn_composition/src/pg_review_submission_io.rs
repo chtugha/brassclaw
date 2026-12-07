@@ -280,6 +280,7 @@ pub(crate) fn projection_driver_error(error: &brassclaw_turns::run_profile::Agen
 pub(crate) fn projection_build_error(error: &crate::RebornBuildError) {
     use crate::RebornBuildError::*;
     let kind = match error {
+        CatalogueDatabase(..) => "CatalogueDatabase",
         NativeInventoryOriginal { .. } => "NativeInventoryOriginal",
         OriginalShippedPure { .. } => "OriginalShippedPure",
         OriginalPureEncoderQualification { .. } => "OriginalPureEncoderQualification",

@@ -1235,6 +1235,8 @@ mod source_inspection_components;
 pub(crate) mod validator_inventory_review;
 
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod catalogue_review_preparation;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod installed_monty_catalogue;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod private_work_definition;

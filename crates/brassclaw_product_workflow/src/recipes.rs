@@ -449,6 +449,51 @@ pub struct ReviewPhasePreparationView {
     /// None includes an old/different graph whose qualification this installed
     /// owner cannot authenticate. Never substitute the current graph for it.
     pub checker_prerequisite: Option<ReviewCheckerPrerequisiteView>,
+    /// An actual immutable qualification binding. Even a checked preparation
+    /// is not a candidate verdict, phase execution, human Q2 or activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualification_binding: Option<ReviewPhaseQualificationView>,
+    /// A separately authenticated later Work; original Source identifiers and
+    /// structural-only confirmations remain in the enclosing original view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<ReviewPhaseWorkView>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewPhaseWorkView {
+    pub status: ReviewPhaseWorkStatus,
+    pub work_id: String,
+    pub run_id: String,
+    pub delivery_checksum: Option<String>,
+    pub confirmation_checksum: Option<String>,
+    pub checks_succeeded: Option<bool>,
+    pub q1_qualified: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewPhaseWorkStatus {
+    AwaitingPreparation,
+    Ready,
+    Running,
+    ReconciliationRequired,
+    Cancelled,
+    NativeTerminalUnacknowledged,
+    DeliveryAwaitingConfirmation,
+    QualifiedQ1Passed,
+    QualifiedQ1Failed,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewPhaseQualificationView {
+    pub scope: String,
+    pub status: ReviewPhaseQualificationStatus,
+    pub binding_checksum: String,
+    pub profile: ReviewQualificationReference,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewPhaseQualificationStatus {
+    CheckedPreparation,
+    UnsupportedOriginalProfile,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

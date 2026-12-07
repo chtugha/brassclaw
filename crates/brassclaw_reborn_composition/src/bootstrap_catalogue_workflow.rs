@@ -8,6 +8,8 @@ use fixtures::{FixtureRuntimeInput, FixtureStep};
 
 #[path = "bootstrap_catalogue_original_fixtures.rs"]
 pub(super) mod originals;
+#[path = "bootstrap_catalogue_profile.rs"]
+pub(super) mod profile;
 
 // Independent fixed fixture expectations, never candidate-derived answers.
 const FIXTURE_RULES: [(&str, &str); 3] = [
@@ -402,6 +404,60 @@ impl QualifiedCatalogueCheckSet {
     }
 }
 impl CheckedWorkflow {
+    pub(super) async fn complete_profile(
+        &self,
+        base: &SessionInput,
+        pure: &CheckedPureCheckerClosure,
+        checked: &CheckedCheckerExtension,
+    ) -> Result<profile::Original, RebornBuildError> {
+        let selection = self
+            .program
+            .inputs()
+            .instruction()
+            .retained_selection()
+            .map_err(invalid)?;
+        let mut client = io::bounded_for(
+            base.storage.as_ref(),
+            "catalogue_profile_acquire",
+            root_id(),
+            io::acquire(&base.pool),
+        )
+        .await?;
+        let tx = io::bounded_for(
+            base.storage.as_ref(),
+            "catalogue_profile_begin",
+            root_id(),
+            async {
+                client
+                    .build_transaction()
+                    .isolation_level(IsolationLevel::RepeatableRead)
+                    .read_only(true)
+                    .start()
+                    .await
+                    .map_err(invalid)
+            },
+        )
+        .await?;
+        // Every existing original verifier retains its own bounded I/O. A
+        // whole qualification walk is not one wire exchange with an invented
+        // aggregate deadline; no native case is run by this restoration.
+        let complete = self
+            .qualified_check_set(&tx, pure, checked, &base.worker, selection.exact_bytes())
+            .await?
+            .ok_or_else(|| invalid("complete Catalogue checking selection missing"))?;
+        io::bounded_for(
+            base.storage.as_ref(),
+            "catalogue_profile_commit",
+            root_id(),
+            async { tx.commit().await.map_err(invalid) },
+        )
+        .await?;
+        client.recycle_after_commit();
+        drop(client);
+        // Release the coherent read before retaining the distinct original.
+        profile::prepare(base, &complete).await
+    }
+
     pub(super) async fn verify(
         &self,
         tx: &Transaction<'_>,

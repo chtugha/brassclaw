@@ -132,6 +132,26 @@ impl ReviewAdmissionSource {
         pool: Arc<PgPool>,
         storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
     ) -> Result<Self, &'static str> {
+        if prepared.phase_original().is_some() {
+            return Err("qualified phase cannot use the original structural source");
+        }
+        Self::from_checked(prepared, pool, storage)
+    }
+    pub(crate) fn from_qualified_phase(
+        prepared: Arc<PreparedValidatorReview>,
+        pool: Arc<PgPool>,
+        storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
+    ) -> Result<Self, &'static str> {
+        if prepared.phase_original().is_none() {
+            return Err("positive Catalogue phase original required");
+        }
+        Self::from_checked(prepared, pool, storage)
+    }
+    fn from_checked(
+        prepared: Arc<PreparedValidatorReview>,
+        pool: Arc<PgPool>,
+        storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
+    ) -> Result<Self, &'static str> {
         let inspected = prepared.inspected();
         let RetainedProgram::Tools(program) = inspected.program() else {
             return Err("validator programme must be a Tools programme");
@@ -140,7 +160,10 @@ impl ReviewAdmissionSource {
             return Err("structural validator must have zero Tool bindings");
         }
         Ok(Self {
-            reference: validator_review_reference(prepared.subject().submission_id()),
+            reference: match prepared.phase_original() {
+                Some(original) => format!("validator-phase-review:{}", original.work_id()),
+                None => validator_review_reference(prepared.subject().submission_id()),
+            },
             prepared,
             pool,
             storage,
@@ -154,7 +177,11 @@ impl ReviewAdmissionSource {
 #[async_trait]
 impl InternalRecipeSource for ReviewAdmissionSource {
     fn name(&self) -> &str {
-        "validator-structural-review"
+        if self.prepared.phase_original().is_some() {
+            "validator-phase-review"
+        } else {
+            "validator-structural-review"
+        }
     }
 
     fn reference(&self) -> &str {
@@ -226,7 +253,11 @@ impl InternalRecipeSource for ReviewAdmissionSource {
             limits: validator_input_capture::limits(self.input_capture().preparation()),
         }
         .observe(
-            ValidatorReceiptProfile::Structural,
+            if self.prepared.phase_original().is_some() {
+                ValidatorReceiptProfile::QualifiedCatalogue
+            } else {
+                ValidatorReceiptProfile::Structural
+            },
             receipt,
             selected,
             execution,
@@ -275,16 +306,31 @@ impl InternalRecipeSource for ReviewAdmissionSource {
         // produced by Display always round-trips through Uuid::parse_str without error.
         let task_handle = Uuid::parse_str(&execution.task_handle().to_string())
             .map_err(|_| failure("validator_receipt_task_handle_invalid"))?;
-        crate::pg_validator_q1_evidence::persist_validator_q1_evidence(
-            &self.pool,
-            &self.prepared.subject,
-            &self.prepared.selection,
-            &checks,
-            task_handle,
-            self.input_capture().preparation(),
-            self.storage.as_ref(),
-        )
-        .await
+        let result = match self.prepared.phase_original() {
+            Some(original) => {
+                crate::pg_validator_q1_evidence::persist_catalogue_phase_evidence(
+                    &self.pool,
+                    original,
+                    &checks,
+                    task_handle,
+                    self.storage.as_ref(),
+                )
+                .await
+            }
+            None => {
+                crate::pg_validator_q1_evidence::persist_validator_q1_evidence(
+                    &self.pool,
+                    &self.prepared.subject,
+                    &self.prepared.selection,
+                    &checks,
+                    task_handle,
+                    self.input_capture().preparation(),
+                    self.storage.as_ref(),
+                )
+                .await
+            }
+        };
+        result
         .map(|_| ())
         .map_err(|error| match error {
             crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Connection(_)
@@ -304,6 +350,7 @@ impl InternalRecipeSource for ReviewAdmissionSource {
 pub(crate) enum ValidatorReceiptProfile {
     Structural,
     Inventory,
+    QualifiedCatalogue,
 }
 pub(crate) struct ValidatorReceiptSubject<'a> {
     pub(crate) subject: &'a RetainedValidatorSubject,
@@ -457,13 +504,15 @@ pub(crate) fn recorded_receipt_results(
         ValidatorReceiptProfile::Structural => {
             serde_json::from_str(receipt).map_err(|_| "validator_receipt_parse_failed")?
         }
-        ValidatorReceiptProfile::Inventory => {
+        ValidatorReceiptProfile::Inventory | ValidatorReceiptProfile::QualifiedCatalogue => {
             brassclaw_skills::value_contract::strict_json(receipt, limits)
                 .map_err(|_| "validator_receipt_parse_failed")?
         }
     };
     let expected_format = match profile {
-        ValidatorReceiptProfile::Structural => "validator-structural-receipt/1",
+        ValidatorReceiptProfile::Structural | ValidatorReceiptProfile::QualifiedCatalogue => {
+            "validator-structural-receipt/1"
+        }
         ValidatorReceiptProfile::Inventory => "validator-step-results/1",
     };
     if value["format"] != expected_format {
@@ -473,10 +522,12 @@ pub(crate) fn recorded_receipt_results(
         .get("results")
         .and_then(Value::as_object)
         .ok_or("validator_receipt_results_missing")?;
-    if matches!(profile, ValidatorReceiptProfile::Inventory)
-        && (value.as_object().is_none_or(|object| object.len() != 2)
-            || values.len() != expected.len()
-            || expected.iter().any(|step| !values.contains_key(*step)))
+    if matches!(
+        profile,
+        ValidatorReceiptProfile::Inventory | ValidatorReceiptProfile::QualifiedCatalogue
+    ) && (value.as_object().is_none_or(|object| object.len() != 2)
+        || values.len() != expected.len()
+        || expected.iter().any(|step| !values.contains_key(*step)))
     {
         return Err("validator_receipt_steps_invalid");
     }

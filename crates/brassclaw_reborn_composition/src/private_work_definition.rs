@@ -39,6 +39,11 @@ pub(crate) enum DomainCapture {
         capture_bytes: String,
         capture_checksum: [u8; 32],
     },
+    #[serde(rename = "validator_phase/1")]
+    ValidatorPhaseV1 {
+        capture_bytes: String,
+        capture_checksum: [u8; 32],
+    },
     PrefixSourceOnly {
         job_id: Uuid,
     },
@@ -319,6 +324,63 @@ impl PrivateWorkDefinition {
         original.verify_retained_root(tx).await?;
         Ok(original)
     }
+    /// The small original policy is authenticated before a complete definition
+    /// crosses the wire. Shared by Ready-original recovery and actual private
+    /// dispatch; an immutable checksum alone is no allocation/frame budget.
+    pub(crate) async fn read_original(
+        tx: &tokio_postgres::Transaction<'_>,
+        request: &PrivateWorkRequest,
+        request_checksum: [u8; 32],
+        expected: Option<[u8; 32]>,
+    ) -> Result<Self, RebornBuildError> {
+        crate::bootstrap_evidence::require_coherent(tx).await?;
+        let preparation = Self::read_preparation(tx, request, request_checksum).await?;
+        let metadata = tx
+            .query_opt(
+                "SELECT octet_length(definition_bytes),checksum
+            FROM brassclaw_monty_private_preparations WHERE work_id=$1",
+                &[&request.work_id()],
+            )
+            .await
+            .map_err(|_| invalid())?
+            .ok_or_else(invalid)?;
+        let length: i32 = metadata.get(0);
+        let size = usize::try_from(length).map_err(|_| invalid())?;
+        let frame = brassclaw_pg::wire_capacity::binary_data_row_bytes(&[Some(size), Some(32)])
+            .ok_or_else(invalid)?;
+        let stored: [u8; 32] = metadata
+            .get::<_, Vec<u8>>(1)
+            .try_into()
+            .map_err(|_| invalid())?;
+        if size == 0
+            || size > preparation.limits().bounds.max_value_bytes
+            || u64::try_from(frame).map_err(|_| invalid())?
+                > preparation.policy().max_ipc_frame_bytes
+            || expected.is_some_and(|expected| expected != stored)
+        {
+            return Err(invalid());
+        }
+        let row = tx
+            .query_opt(
+                "SELECT definition_bytes,checksum
+            FROM brassclaw_monty_private_preparations WHERE work_id=$1
+                AND octet_length(definition_bytes)=$2",
+                &[&request.work_id(), &length],
+            )
+            .await
+            .map_err(|_| invalid())?
+            .ok_or_else(invalid)?;
+        if row.get::<_, Vec<u8>>(1).as_slice() != stored {
+            return Err(invalid());
+        }
+        let original = Self::restore(tx, request, request_checksum, row.get(0), stored).await?;
+        if original.preparation().bytes() != preparation.bytes()
+            || original.preparation().checksum() != preparation.checksum()
+        {
+            return Err(invalid());
+        }
+        Ok(original)
+    }
     fn decode(
         request: &PrivateWorkRequest,
         expected_request_checksum: [u8; 32],
@@ -425,6 +487,13 @@ impl PrivateWorkDefinition {
                     capture_checksum,
                 },
                 brassclaw_turns::private_work::PrivateOriginalRef::ValidatorStructural { .. },
+            ) if checksum(capture_bytes) == *capture_checksum => {}
+            (
+                DomainCapture::ValidatorPhaseV1 {
+                    capture_bytes,
+                    capture_checksum,
+                },
+                brassclaw_turns::private_work::PrivateOriginalRef::ValidatorPhaseV1 { .. },
             ) if checksum(capture_bytes) == *capture_checksum => {}
             _ => return Err(invalid()),
         }

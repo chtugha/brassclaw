@@ -13,7 +13,14 @@ use uuid::Uuid;
 
 #[path = "review_confirmation_io.rs"]
 mod io;
-pub(crate) use io::ConfirmationIo;
+pub(crate) use io::{ConfirmationIo, ExchangeScope};
+#[path = "catalogue_phase_confirmation.rs"]
+mod catalogue_phase;
+#[cfg(test)]
+pub(crate) use catalogue_phase::confirm_catalogue_phase_using_write_pool;
+pub(crate) use catalogue_phase::{
+    CompleteCatalogueQ1, confirm_catalogue_phase, read_catalogue_phase,
+};
 
 fn invalid() -> AgentLoopDriverError {
     AgentLoopDriverError::Failed {
@@ -219,6 +226,37 @@ async fn exchange(
     source: Option<&crate::validator_inventory_review::QualifiedSourceReview>,
     write: bool,
 ) -> Result<Option<Value>, ExchangeFailure> {
+    exchange_subject(
+        pool,
+        io,
+        policy,
+        ConfirmationSubject::Original {
+            id,
+            context,
+            source,
+        },
+        write,
+    )
+    .await
+}
+enum ConfirmationSubject<'a> {
+    Original {
+        id: Uuid,
+        context: &'a PrivateExecutionContext,
+        source: Option<&'a crate::validator_inventory_review::QualifiedSourceReview>,
+    },
+    Catalogue {
+        id: Uuid,
+        owner: &'a crate::installed_monty_catalogue::InstalledMontyCatalogue,
+    },
+}
+async fn exchange_subject(
+    pool: &brassclaw_pg::PgPool,
+    io: &ConfirmationIo,
+    policy: brassclaw_resources::PgResourceStoreSettings,
+    subject: ConfirmationSubject<'_>,
+    write: bool,
+) -> Result<Option<Value>, ExchangeFailure> {
     let scope = io
         .register(pool, policy)
         .map_err(ExchangeFailure::Unresolved)?;
@@ -239,10 +277,21 @@ async fn exchange(
             .start()
             .await
             .map_err(database)?;
-        let result = if write {
-            confirm_with_source(&tx, id, context, source).await?
-        } else {
-            read_with_source(&tx, id, context, source).await?
+        let result = match subject {
+            ConfirmationSubject::Original {
+                id,
+                context,
+                source,
+            } => {
+                if write {
+                    confirm_with_source(&tx, id, context, source).await?
+                } else {
+                    read_with_source(&tx, id, context, source).await?
+                }
+            }
+            ConfirmationSubject::Catalogue { id, owner } => {
+                catalogue_phase::exchange_in_transaction(&tx, id, owner, write).await?
+            }
         };
         tx.commit().await.map_err(database)?;
         client.recycle_after_commit();

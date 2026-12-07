@@ -30,6 +30,19 @@ impl brassclaw_turns::pg_turn_state_store::PgPrivateOriginalVerifier for Install
             reason: "private domain original mismatch".into(),
         };
         match request.original() {
+            PrivateOriginalRef::ValidatorPhaseV1 { submission_id, .. } => {
+                let original = crate::catalogue_review_preparation::read_phase_original(
+                    tx,
+                    *submission_id,
+                    self,
+                )
+                .await
+                .map_err(|_| error())?
+                .ok_or_else(error)?;
+                original
+                    .require_request(self, request)
+                    .map_err(|_| error())?;
+            }
             PrivateOriginalRef::OriginalPureCaseV1 {
                 case_id,
                 case_checksum,
@@ -464,22 +477,11 @@ impl InstalledMontyCatalogue {
                     self.verify_original(&tx, &state.request)
                         .await
                         .map_err(|_| unresolved())?;
-                    let row = tx
-                        .query_opt(
-                            "SELECT definition_bytes,checksum FROM brassclaw_monty_private_preparations WHERE work_id=$1",
-                            &[&state.request.work_id()],
-                        )
-                        .await
-                        .map_err(|_| unresolved())?
-                        .ok_or_else(unresolved)?;
-                    let definition = PrivateWorkDefinition::restore(
+                    let definition = PrivateWorkDefinition::read_original(
                         &tx,
                         &state.request,
                         state.request_checksum,
-                        row.get(0),
-                        row.get::<_, Vec<u8>>(1)
-                            .try_into()
-                            .map_err(|_| unresolved())?,
+                        None,
                     )
                     .await?;
                     if definition.root().reference() != original.root.reference()
@@ -948,28 +950,13 @@ impl InstalledMontyCatalogue {
             .await
             .map_err(|_| failed())?;
         preparation_phase!("original_definition_query_started");
-        let row = tx
-            .query_opt(
-                "SELECT definition_bytes,checksum FROM brassclaw_monty_private_preparations
-            WHERE work_id=$1",
-                &[&claim.request().work_id()],
-            )
-            .await
-            .map_err(|_| failed())?
-            .ok_or_else(failed)?;
-        let bytes: String = row.get(0);
-        let expected: [u8; 32] = row.get::<_, Vec<u8>>(1).try_into().map_err(|_| failed())?;
-        if expected != claim.definition_checksum() {
-            return Err(failed());
-        }
         preparation_phase!("original_root_verification_started");
         let captured = Arc::new(
-            PrivateWorkDefinition::restore(
+            PrivateWorkDefinition::read_original(
                 &tx,
                 claim.request(),
                 claim.request_checksum(),
-                &bytes,
-                expected,
+                Some(claim.definition_checksum()),
             )
             .await
             .map_err(|_| failed())?,
@@ -1116,6 +1103,58 @@ impl InstalledMontyCatalogue {
                     }),
                     pool: self.pool.clone(),
                 });
+                Ok(crate::global_task_factory::CapturedPrivateRecipe {
+                    definition: captured,
+                    source,
+                })
+            }
+            DomainCapture::ValidatorPhaseV1 {
+                capture_bytes,
+                capture_checksum,
+            } => {
+                let PrivateOriginalRef::ValidatorPhaseV1 { submission_id, .. } =
+                    claim.request().original()
+                else {
+                    return Err(failed());
+                };
+                let original = crate::catalogue_review_preparation::read_phase_original(
+                    &tx,
+                    *submission_id,
+                    self,
+                )
+                .await
+                .map_err(|_| failed())?
+                .ok_or_else(failed)?;
+                original
+                    .require_request(self, claim.request())
+                    .map_err(|_| failed())?;
+                crate::pg_review_admission_source::ValidatorInputCapture::verify_historical_phase(
+                    &original, &captured,
+                )
+                .map_err(|_| failed())?;
+                tx.commit().await.map_err(|_| failed())?;
+                client.recycle_after_commit();
+                drop(client);
+                let prepared=crate::pg_review_admission_source::PreparedValidatorReview::restore_qualified_phase(
+                    original,self.worker_image.clone(),capture_bytes,&hex::encode(capture_checksum))
+                    .await.map_err(|_|failed())?;
+                if decode_checksum(prepared.input_capture().validator_checksum())
+                    .map_err(|_| failed())?
+                    != captured.workflow_checksum()
+                    || decode_checksum(prepared.input_capture().input_checksum())
+                        .map_err(|_| failed())?
+                        != captured.input_checksum()
+                {
+                    return Err(failed());
+                }
+                let source = Arc::new(
+                    crate::pg_review_admission_source::ReviewAdmissionSource::from_qualified_phase(
+                        prepared,
+                        self.pool.clone(),
+                        self.resource_store_settings.clone(),
+                    )
+                    .map_err(|_| failed())?,
+                );
                 Ok(crate::global_task_factory::CapturedPrivateRecipe {
                     definition: captured,
                     source,

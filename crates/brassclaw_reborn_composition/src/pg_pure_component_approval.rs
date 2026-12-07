@@ -489,7 +489,7 @@ async fn record_approval(
                  FROM reborn_validator_q1_runs r
                  JOIN reborn_component_review_submissions s
                    ON s.submission_id = r.submission_id
-                 WHERE r.evidence_id = $1",
+                 WHERE r.evidence_id = $1 AND r.review_phase='original'",
                 &[&q1],
             )
             .await

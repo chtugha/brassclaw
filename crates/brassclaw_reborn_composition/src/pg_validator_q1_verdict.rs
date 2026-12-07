@@ -70,23 +70,64 @@ pub(crate) async fn read_delivered_validator_q1(
     selection: &RetainedValidatorSelection,
     delivery: &crate::pg_monty_admission::DeliveredPrivateCompletion,
 ) -> Result<SettledValidatorQ1Verdict, ValidatorQ1EvidenceError> {
+    read_delivered_observation(tx, subject, selection, delivery, None).await
+}
+pub(crate) async fn read_delivered_catalogue_q1(
+    tx: &tokio_postgres::Transaction<'_>,
+    original: &crate::catalogue_review_preparation::QualifiedCataloguePhaseOriginal,
+    delivery: &crate::pg_monty_admission::DeliveredPrivateCompletion,
+) -> Result<SettledValidatorQ1Verdict, ValidatorQ1EvidenceError> {
+    read_delivered_observation(
+        tx,
+        &original.subject(),
+        &original.selection(),
+        delivery,
+        Some(original),
+    )
+    .await
+}
+async fn read_delivered_observation(
+    tx: &tokio_postgres::Transaction<'_>,
+    subject: &RetainedValidatorSubject,
+    selection: &RetainedValidatorSelection,
+    delivery: &crate::pg_monty_admission::DeliveredPrivateCompletion,
+    phase: Option<&crate::catalogue_review_preparation::QualifiedCataloguePhaseOriginal>,
+) -> Result<SettledValidatorQ1Verdict, ValidatorQ1EvidenceError> {
     use brassclaw_turns::private_work::PrivateOriginalRef;
     let request = delivery.original().request();
     if selection.submission_id() != subject.submission_id()
         || selection.subject_checksum() != subject.subject_checksum()
-        || !matches!(request.original(),PrivateOriginalRef::ValidatorStructural{submission_id,subject_checksum}
-            if *submission_id==subject.submission_id() && hex::encode(subject_checksum)==subject.subject_checksum())
+        || match phase {
+            Some(original) => {
+                request.original() != &original.original_ref()
+                    || request.work_id() != original.work_id()
+                    || request.run_id().as_uuid() != original.work_id()
+            }
+            None => {
+                !matches!(request.original(),PrivateOriginalRef::ValidatorStructural{submission_id,subject_checksum}
+                if *submission_id==subject.submission_id() && hex::encode(subject_checksum)==subject.subject_checksum())
+            }
+        }
         || delivery.original().definition().workflow_checksum()
             != <[u8; 32]>::from(Sha256::digest(selection.validator_bytes().as_bytes()))
     {
         return Err(invalid("delivered validator subject differs"));
     }
-    crate::pg_review_admission_source::ValidatorInputCapture::verify_historical(
-        subject,
-        selection,
-        delivery.original().definition(),
-    )
+    match phase {
+        Some(original) => {
+            crate::pg_review_admission_source::ValidatorInputCapture::verify_historical_phase(
+                original,
+                delivery.original().definition(),
+            )
+        }
+        None => crate::pg_review_admission_source::ValidatorInputCapture::verify_historical(
+            subject,
+            selection,
+            delivery.original().definition(),
+        ),
+    }
     .map_err(|_| invalid("original validator input capture differs"))?;
+    let review_phase = if phase.is_some() { "q1" } else { "original" };
     let task = Uuid::parse_str(&delivery.task().to_string())
         .map_err(|_| invalid("validator task identity invalid"))?;
     let selection_checksum = hex::encode(Sha256::digest(selection.validator_bytes().as_bytes()));
@@ -103,8 +144,8 @@ pub(crate) async fn read_delivered_validator_q1(
         CASE WHEN octet_length(e.preparation_checksum)=64 THEN e.preparation_checksum END,
         e.preparation_bytes IS NULL AND e.preparation_checksum IS NULL
         FROM reborn_validator_q1_runs r JOIN reborn_component_review_evidence e USING(evidence_id)
-        WHERE r.submission_id=$1 AND r.validator_selection_checksum=$2 AND r.task_handle=$3 AND r.candidate_class_code=$4",
-        &[&subject.submission_id(),&selection_checksum,&task,&class_code,&carrier]).await.map_err(db)?
+        WHERE r.submission_id=$1 AND r.validator_selection_checksum=$2 AND r.task_handle=$3 AND r.candidate_class_code=$4 AND r.review_phase=$6",
+        &[&subject.submission_id(),&selection_checksum,&task,&class_code,&carrier,&review_phase]).await.map_err(db)?
         .ok_or_else(|| invalid("original delivered validator evidence missing"))?;
     let historical = row.get::<_, bool>(6);
     let length = row.get::<_, i32>(2);
@@ -212,12 +253,90 @@ pub(crate) async fn read_delivered_validator_q1(
             "validator observations differ from the original execution",
         ));
     }
+    if phase.is_some() {
+        require_native_phase_summary(
+            selection,
+            delivery,
+            observed,
+            subject,
+            task,
+            evidence_limits,
+        )?;
+    }
     Ok(SettledValidatorQ1Verdict {
         succeeded,
         errors: diagnostics(&observed["aggregation"], succeeded)?,
         evidence_id: row.get(0),
         evidence_checksum: row.get(3),
     })
+}
+
+/// Reconstruct factual summary from the actual native acknowledged receipt,
+/// never by running a check again or trusting an evidence-row pass flag. Only
+/// the separately authenticated qualified phase can use this full-verdict path.
+fn require_native_phase_summary(
+    selection: &RetainedValidatorSelection,
+    delivery: &crate::pg_monty_admission::DeliveredPrivateCompletion,
+    observed: &Value,
+    subject: &RetainedValidatorSubject,
+    task: Uuid,
+    limits: brassclaw_skills::value_contract::ContractLimits,
+) -> Result<(), ValidatorQ1EvidenceError> {
+    use crate::pg_review_admission_source::{ValidatorReceiptProfile, recorded_receipt_results};
+    use brassclaw_engine::memory::retained_validator::RetainedValidatorCoverage;
+    let program = RetainedValidatorCoverage::restore_preparation(selection).map_err(invalid)?;
+    let coverage = RetainedValidatorCoverage::from_inputs(program.inputs()).map_err(invalid)?;
+    coverage.require_subject(subject).map_err(invalid)?;
+    let order = program
+        .program()
+        .steplist
+        .iter()
+        .map(|step| step.step_id.as_str())
+        .collect::<Vec<_>>();
+    let expected = order
+        .iter()
+        .copied()
+        .filter(|step| *step != coverage.receipt_step())
+        .collect::<Vec<_>>();
+    let receipt = delivery.report()["internal_receipt"]
+        .as_str()
+        .ok_or_else(|| invalid("phase native receipt unavailable"))?;
+    let results = recorded_receipt_results(
+        ValidatorReceiptProfile::QualifiedCatalogue,
+        receipt,
+        &expected,
+        coverage.receipt_step(),
+        limits,
+    )
+    .map_err(invalid)?;
+    let native = &delivery.report()["recipes"][0];
+    if native["completed_steps"] != json!(order)
+        || native["composed"] != true
+        || !native["pending_step"].is_null()
+        || !native["failed_step"].is_null()
+    {
+        return Err(invalid("phase native execution is incomplete"));
+    }
+    let mut report = coverage
+        .recorded_result_summary(&program, &results, limits)
+        .map_err(invalid)?;
+    let fields = report
+        .as_object_mut()
+        .ok_or_else(|| invalid("phase native summary invalid"))?;
+    fields.insert(
+        "format".into(),
+        json!("observed-subject-validator-checks/1"),
+    );
+    fields.insert("scope".into(), json!("subject-bound-validator-execution"));
+    fields.insert("submission_id".into(), json!(subject.submission_id()));
+    fields.insert("subject_checksum".into(), json!(subject.subject_checksum()));
+    fields.insert("task_handle".into(), json!(task));
+    if &report != observed {
+        return Err(invalid(
+            "phase observation differs from actual native receipt",
+        ));
+    }
+    Ok(())
 }
 
 fn diagnostics(

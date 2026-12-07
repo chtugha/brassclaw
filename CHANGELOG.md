@@ -12,6 +12,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed creation and cancellation. Preserve size-one connection and native
   acknowledgement assertions, and keep close/resize capacity coherent.
 
+- **Qualified Catalogue Q1 phase — 2026-12-07**: Connect positively prepared
+  metadata to distinct retained private Work and the existing global native
+  runner. Authenticate actual delivered results before the whole-original queue
+  transition, preserve original Source evidence, and retain physical database
+  custody across cancellation and lost acknowledgements. Human Q2 and activation
+  remain separate; this cutover is limited to qualified Catalogue metadata.
+
+- **Catalogue checking-profile preparation — 2026-12-07**: Bind the qualified
+  metadata checking programme and its exact original proofs to a queued Q1
+  preparation. Preserve native/provisioning origins and captured settings;
+  reconcile through the existing owner and expose read-only preparation status.
+  Candidate execution, verdict, human Q2 and activation remain separate gates.
+
+- **Catalogue original projection — 2026-12-07**: Retain the actual V206
+  semantic field inventory and proposed row in a distinct native qualification
+  observation. Compare the complete stored row, scoped queue and every projected
+  candidate field independently. Preserve historical observation formats and
+  opaque audit data; this prerequisite grants no candidate Q1 or activation.
+
 - **Held-ACK shutdown fixture — 2026-12-07**: Check the current exact aggregate
   owner-loss error while retaining wire closure, original custody and no-replay
   assertions for both BEGIN and COMMIT acknowledgement loss.

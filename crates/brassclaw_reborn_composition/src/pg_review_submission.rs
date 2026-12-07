@@ -795,6 +795,11 @@ async fn get_inner(
                     "original review phase requires reconciliation".into(),
                 )
             })?;
+        view.q1_qualified = view
+            .phase_preparation
+            .as_ref()
+            .and_then(|phase| phase.work.as_ref())
+            .is_some_and(|work| work.q1_qualified);
         Some(view)
     };
     #[cfg(not(feature = "skills-db"))]
