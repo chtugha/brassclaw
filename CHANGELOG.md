@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Held-ACK shutdown fixture — 2026-12-07**: Check the current exact aggregate
+  owner-loss error while retaining wire closure, original custody and no-replay
+  assertions for both BEGIN and COMMIT acknowledgement loss.
+
 - **Explicit qualification fixtures — 2026-12-04**: Pair journal and interrupted
   generation tests enter the existing development qualification workflow,
   preserving native proof/no-replay checks and ordinary installed validation

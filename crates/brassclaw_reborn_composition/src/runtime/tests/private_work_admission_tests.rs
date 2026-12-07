@@ -2504,8 +2504,9 @@ async fn private_prefix_producer_held_ack_shutdown_fails_without_fabricated_succ
         .await
         .unwrap();
         assert!(
-            matches!(result, Err(crate::RebornRuntimeError::InvalidArgument { reason })
-            if reason == "global Monty shutdown requires reconciliation")
+            matches!(&result, Err(crate::RebornRuntimeError::InvalidArgument { reason })
+            if reason == "global_monty_shutdown_failed"),
+            "lost owner must remain the exact aggregate shutdown failure: {result:?}"
         );
     }
 }

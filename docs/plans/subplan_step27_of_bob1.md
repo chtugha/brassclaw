@@ -363,3 +363,24 @@ SSDE returns on2026-12-07, the entire tested source manifest and actual case-log
 checksums reverify unchanged. See [the scoped receipt](../validation/2026-12-07-explicit-development-qualification.md).
 Continue the held-ACK oracle, then complete profile20/phase19 and remaining Bob
 work. This closes only these fixture corrections, not the full CI gate.
+
+## Current correction: held-ACK shutdown aggregate oracle
+
+The held-BEGIN/COMMIT transport shutdown test still expects the obsolete inner
+global-owner error text. Runtime shutdown now drains every owner and reports
+fixed aggregate markers. Require exactly global_monty_shutdown_failed, as in the
+actual owner-connection-loss test, with the unexpected result in diagnostics.
+Keep actual wire closure, failed producer, ended backend, unchanged original
+bytes/counts and failed runtime shutdown for both ACK boundaries. Additional
+cleanup failures must not be hidden by a substring or arbitrary Err assertion.
+This changes only the test oracle. Strict lint and the complete two-boundary
+native test follow on one authenticated build; production cleanup is unchanged.
+
+R488 strict lint, R489 actual Modal build/verified collection and R490 complete
+native test pass. Both real ACK boundaries retain the exact aggregate failure,
+original custody and no-replay assertions. The native runner confirms no own
+postmaster/process remains. Finals are received/accepted and Screens ended.
+See [the scoped receipt](../validation/2026-12-07-held-ack-shutdown-oracle.md).
+The separately required full Composition suite proceeds on R492's immutable
+source snapshot as R493 while sequential profile20 implementation continues.
+This is not a full CI, Q1-profile or Bob-completion claim.
