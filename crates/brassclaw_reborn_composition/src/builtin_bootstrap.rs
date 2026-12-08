@@ -1011,9 +1011,24 @@ pub(crate) async fn retain_validator_check_drafts(
         }
     }
 
+    // Keep the behavior checking graph distinct from every original Source
+    // selection. Retention supplies private definitions, never qualification,
+    // candidate Q1, approval or ordinary activation.
+    for draft in brassclaw_skills::validator_components::pure_behavior_workflow_drafts().map_err(
+        |error| SeedBuiltinBootstrapError::ComponentRevision {
+            reason: error.to_string(),
+        },
+    )? {
+        store.retain_packaged_draft(&draft).await.map_err(|error| {
+            SeedBuiltinBootstrapError::ComponentRevision {
+                reason: error.to_string(),
+            }
+        })?;
+    }
+
     tracing::debug!(
         "retained validator check drafts: shared checking components \
-         + 8 class validator Recipe revision drafts (source-only, no approval)"
+         + 8 class Source Recipe drafts and separate Pure behavior checking drafts (no approval)"
     );
     Ok(())
 }

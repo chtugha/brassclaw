@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed Pure behavior checking graph — 2026-12-08**: Add private reusable
+  plan-data checks and a fixed Recipe connecting their actual result to the
+  existing outcome comparator, collector, aggregate and complete receipt.
+  Preserve Source selections and comparator bytes. Negative or incomplete plan
+  data cannot become a positive comparison skip; semantic adequacy, qualified
+  full-Q1 custody, human Q2 and approval remain separate gates.
+
 - **Original Pure aggregate capacity — 2026-12-07**: Bound complete settled
   observation sets and comparison input envelopes under their original plan's
   captured policy before allocating copied JSON graphs. Check record lengths

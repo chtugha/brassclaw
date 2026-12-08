@@ -127,3 +127,27 @@ source/actor/plan swaps, preexisting and racing case reservations, real valid
 cases, actual invalid-binding refusal without a native call, incomplete cases,
 real settled projections, typed defaults, cancellation and no approval side
 effects. Compile one coherent artifact for these connected cases.
+
+
+## Fixed checking graph accepted in bounded scope — 2026-12-08
+
+Implement the separate five-step private plan/comparison/collection/aggregate/
+receipt Recipe. Reuse the unchanged comparator's explicitly declared helper
+symbols through its retained dependency closure; the actual current loader
+rejects duplicated global symbols, so do not copy helpers into another selected
+component or expose new helper exports. Validate actual plan data and genuine
+binding refusals; missing/contradictory coverage and invalid expectations yield
+negative plan diagnostics. A prior negative rule produces a clearly negative
+non-comparison result, never a successful skip. Semantic adequacy and any
+not-applicable rationale require exact-view human review.
+
+The bounded checking-data behavior and exact private draft retention are accepted
+in [the scoped receipt](../validation/2026-12-08-fixed-pure-behavior-checking-workflow.md).
+R597 Skills strict and final R601 Composition strict pass. R602 compiled and
+collected the final actual Apple test/worker artifacts. R603 passes 19 native
+selected-graph data scenarios; R604 passes the genuine original-plan/runtime/PG
+consumer, retention/no-approval and original-retry assertions. R599's fixture
+allocator failure occurred before checking and was corrected before the final
+artifact; it is not acceptance evidence. Independent exact checking-profile
+qualification, native full-Q1 input capture/Work/settlement, human Q2 and B2
+consumption remain subsequent connected work; these private drafts activate none.

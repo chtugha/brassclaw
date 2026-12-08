@@ -61,6 +61,35 @@ async fn native_original_behavior_plan_binds_operator_view_and_real_settled_case
     let _db = rig.lock_db().await;
     let home = tempfile::tempdir().unwrap();
     let runtime = start(&rig, home.path()).await;
+    let revision_store = brassclaw_skills::revision_store::PgComponentRevisionStore::new(
+        runtime.installed_catalogue.pool.clone(),
+    );
+    let mut checking_ids = Vec::new();
+    for draft in brassclaw_skills::validator_components::pure_behavior_workflow_drafts().unwrap() {
+        let retained = revision_store.read_revision(draft.uuid(), 1).await.unwrap();
+        assert_eq!(
+            retained.draft().exact_bytes(),
+            draft.exact_bytes(),
+            "ordinary runtime retained the exact private checking definitions"
+        );
+        checking_ids.push(draft.uuid());
+    }
+    let private_approvals: i64 = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT count(*) FROM reborn_pure_component_approvals WHERE root_id=ANY($1)",
+            &[&checking_ids],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        private_approvals, 0,
+        "retaining private checking drafts creates no approval"
+    );
     let component = Uuid::new_v4();
     let (submission, _) = original_source_bytes(&runtime, component, candidate(component)).await;
     let api = product_api(&runtime);
@@ -153,13 +182,28 @@ async fn native_original_behavior_plan_binds_operator_view_and_real_settled_case
     assert_eq!(settled.plan_checksum, view.plan_checksum);
     assert!(settled.cases[0].admitted && settled.cases[0].settled);
     assert!(!settled.cases[1].admitted && !settled.cases[1].settled);
+    let comparison_inputs = settled.comparison_inputs.unwrap();
     let compared =
-        crate::validator_pure_behavior_tests::evaluate(vec![settled.comparison_inputs.unwrap()])
-            .await;
+        crate::validator_pure_behavior_tests::evaluate(vec![comparison_inputs.clone()]).await;
     assert_eq!(
         compared,
         vec![json!({"rule_id":"python_pure_behavior_comparison","ok":true,"errors":[]})]
     );
+    let mut original_inputs = comparison_inputs;
+    original_inputs
+        .as_object_mut()
+        .unwrap()
+        .insert("original_plan_json".into(), json!(settled.plan_bytes));
+    let checked =
+        crate::validator_component_tests::pure_behavior_workflow::evaluate(vec![original_inputs])
+            .await;
+    assert_eq!(checked.len(), 1);
+    let results = checked.into_iter().next().unwrap().unwrap();
+    assert_eq!(results["0:1"]["ok"], true);
+    assert_eq!(results["0:2"]["ok"], true);
+    assert_eq!(results["0:4"]["pass"], true);
+    // The full selected checking graph consumes genuine originals as data.
+    // Neither it nor its fixture observation is a full-Q1/approval writer.
     // Narrow today's acknowledged data policy below the original plan carrier.
     // Historical retry/readback must keep its original capture and observations.
     let settings = runtime.webui_monty_settings_store();
