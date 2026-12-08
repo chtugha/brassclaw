@@ -5,7 +5,8 @@ use brassclaw_product_workflow::{
     SubmitPureBehaviorPlanRequest,
 };
 use brassclaw_skills::value_contract::strict_json;
-use serde_json::json;
+#[path = "pure_behavior_observations.rs"]
+mod observations;
 use tokio_postgres::IsolationLevel;
 use uuid::Uuid;
 
@@ -183,47 +184,124 @@ impl InstalledMontyCatalogue {
             .validate()
             .map_err(unavailable)?
             .timeout;
-        tokio::time::timeout(timeout,async {
-            let mut client=TransactionClient::from_client(self.pool.get().await.map_err(unavailable)?);
-            let tx=client.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start().await.map_err(unavailable)?;
-            let Some(row)=tx.query_opt("SELECT submission_id FROM reborn_pure_behavior_plans WHERE plan_id=$1",&[&id]).await.map_err(unavailable)? else {
+        tokio::time::timeout(timeout, async {
+            let mut client =
+                TransactionClient::from_client(self.pool.get().await.map_err(unavailable)?);
+            let tx = client
+                .build_transaction()
+                .isolation_level(IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .await
+                .map_err(unavailable)?;
+            let Some(row) = tx
+                .query_opt(
+                    "SELECT submission_id FROM reborn_pure_behavior_plans WHERE plan_id=$1",
+                    &[&id],
+                )
+                .await
+                .map_err(unavailable)?
+            else {
                 tx.commit().await.map_err(unavailable)?;
                 client.recycle_after_commit();
-                return Ok(None)
+                return Ok(None);
             };
-            let submission:Uuid=row.get(0);
-            let context=self.pure_case_context(&tx,submission).await.map_err(unavailable)?;
-            let source=self.source_review.read_positive_original(&tx,submission,&context).await.map_err(unavailable)?
-                .ok_or_else(||unavailable("original Pure Source not acknowledged"))?;
-            let plan=CheckedPureBehaviorPlan::read(&tx,&source,id).await.map_err(unavailable)?
-                .ok_or_else(||unavailable("original Pure plan missing"))?;
-            if let Some((reviewer,request))=retry {
-                plan.require_request(reviewer,request).map_err(|_|RecipeStoreError::Conflict("original Pure plan retry differs".into()))?;
+            let submission: Uuid = row.get(0);
+            let context = self
+                .pure_case_context(&tx, submission)
+                .await
+                .map_err(unavailable)?;
+            let source = self
+                .source_review
+                .read_positive_original(&tx, submission, &context)
+                .await
+                .map_err(unavailable)?
+                .ok_or_else(|| unavailable("original Pure Source not acknowledged"))?;
+            let plan = CheckedPureBehaviorPlan::read(&tx, &source, id)
+                .await
+                .map_err(unavailable)?
+                .ok_or_else(|| unavailable("original Pure plan missing"))?;
+            if let Some((reviewer, request)) = retry {
+                plan.require_request(reviewer, request).map_err(|_| {
+                    RecipeStoreError::Conflict("original Pure plan retry differs".into())
+                })?;
             }
-            let mut cases=Vec::new();
-            let mut observations=Vec::new();
-            let mut complete=true;
+            let mut cases = Vec::new();
+            let limits =
+                crate::pg_review_admission_source::validator_input_limits(&plan.preparation());
+            let mut observations = observations::Observations::new(limits).map_err(unavailable)?;
+            let mut complete = true;
             for case in plan.cases() {
-                let admitted=tx.query_one("SELECT EXISTS(SELECT 1 FROM reborn_original_pure_cases WHERE case_id=$1)",&[&case.id]).await.map_err(unavailable)?.get(0);
-                let settled=crate::pure_case_settlement::read(&tx,case.id,&context,&self.source_review).await.map_err(unavailable)?;
-                if let Some(settled)=&settled {
-                    let original=settled.original();
-                    if case.bound_inputs.is_none() || original.submission_id()!=submission || original.export()!=case.export
-                        || serde_json::to_string(original.inputs()).map_err(unavailable)?!=serde_json::to_string(&case.inputs).map_err(unavailable)? {
+                let state = tx
+                    .query_one(
+                        "SELECT EXISTS(SELECT 1 FROM reborn_original_pure_cases WHERE case_id=$1), EXISTS(SELECT 1 FROM reborn_original_pure_case_settlements WHERE case_id=$1)",
+                        &[&case.id],
+                    )
+                    .await
+                    .map_err(unavailable)?;
+                let admitted: bool = state.get(0);
+                let settled = if state.get::<_, bool>(1) {
+                    observations::require_record_capacity(&tx, case.id, limits)
+                        .await
+                        .map_err(unavailable)?;
+                    crate::pure_case_settlement::read(&tx, case.id, &context, &self.source_review)
+                        .await
+                        .map_err(unavailable)?
+                } else {
+                    None
+                };
+                if let Some(settled) = &settled {
+                    let original = settled.original();
+                    if case.bound_inputs.is_none()
+                        || original.submission_id() != submission
+                        || original.export() != case.export
+                        || serde_json::to_string(original.inputs()).map_err(unavailable)?
+                            != serde_json::to_string(&case.inputs).map_err(unavailable)?
+                    {
                         return Err(unavailable("settled Pure case differs from original plan"));
                     }
-                    let observation=strict_json(settled.observation_bytes(),crate::pg_review_admission_source::validator_input_limits(&plan.preparation())).map_err(unavailable)?;
-                    observations.push(json!({"case_id":case.id,"export":case.export,"inputs":case.inputs,"outcome":observation["outcome"]}));
-                } else if case.bound_inputs.is_some() {complete=false;}
-                if case.bound_inputs.is_none() && admitted {return Err(unavailable("rejected binding has a candidate invocation"));}
-                cases.push(PureBehaviorPlannedCaseView{case_id:case.id.to_string(),export:case.export.clone(),binding_rejected:case.bound_inputs.is_none(),admitted,settled:settled.is_some()});
+                    let observation = strict_json(settled.observation_bytes(), limits)
+                    .map_err(unavailable)?;
+                    let outcome = observation
+                        .get("outcome")
+                        .ok_or_else(|| unavailable("original Pure outcome missing"))?;
+                    observations.push(case, outcome).map_err(unavailable)?;
+                } else if case.bound_inputs.is_some() {
+                    complete = false;
+                }
+                if case.bound_inputs.is_none() && admitted {
+                    return Err(unavailable("rejected binding has a candidate invocation"));
+                }
+                cases.push(PureBehaviorPlannedCaseView {
+                    case_id: case.id.to_string(),
+                    export: case.export.clone(),
+                    binding_rejected: case.bound_inputs.is_none(),
+                    admitted,
+                    settled: settled.is_some(),
+                });
             }
-            let comparison_inputs=if complete {Some(plan.comparison_inputs(&source,observations).map_err(unavailable)?)} else {None};
-            let view=PureBehaviorPlanView{plan_id:plan.id().to_string(),submission_id:submission.to_string(),plan_bytes:plan.bytes().into(),plan_checksum:hex::encode(plan.checksum()),cases,comparison_inputs};
+            let comparison_inputs = if complete {
+                Some(
+                    plan.comparison_inputs(&source, observations.finish().map_err(unavailable)?)
+                        .map_err(unavailable)?,
+                )
+            } else {
+                None
+            };
+            let view = PureBehaviorPlanView {
+                plan_id: plan.id().to_string(),
+                submission_id: submission.to_string(),
+                plan_bytes: plan.bytes().into(),
+                plan_checksum: hex::encode(plan.checksum()),
+                cases,
+                comparison_inputs,
+            };
             tx.commit().await.map_err(unavailable)?;
             client.recycle_after_commit();
             Ok(Some(view))
-        }).await.map_err(unavailable)?
+        })
+        .await
+        .map_err(unavailable)?
     }
     /// Materialize only explicit original single-case requests. No parent task,
     /// child wait, workflow loop or candidate invocation is introduced here.

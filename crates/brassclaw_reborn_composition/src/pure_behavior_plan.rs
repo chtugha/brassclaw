@@ -326,20 +326,82 @@ impl CheckedPureBehaviorPlan {
         source: &CheckedPureSourceOriginal,
         observed: Vec<Value>,
     ) -> Result<Value, RebornBuildError> {
-        let mut exports: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+        #[derive(Serialize)]
+        struct Case<'a> {
+            case_id: Uuid,
+            inputs: &'a Value,
+            expected: &'a Value,
+        }
+        #[derive(Serialize)]
+        struct Plan<'a> {
+            format: &'static str,
+            subject_checksum: &'a str,
+            candidate: &'a Value,
+            exports: BTreeMap<&'a str, Vec<Case<'a>>>,
+        }
+        #[derive(Serialize)]
+        struct Observations<'a> {
+            format: &'static str,
+            subject_checksum: &'a str,
+            candidate: &'a Value,
+            cases: &'a [Value],
+        }
+        #[derive(Serialize)]
+        struct Inputs<'a> {
+            subject_json: &'a str,
+            plan_json: &'a str,
+            observations_json: &'a str,
+        }
+        let limits = crate::pg_review_admission_source::validator_input_limits(&self.preparation);
+        let maximum = u64::try_from(limits.max_bytes).map_err(invalid)?;
+        let mut exports: BTreeMap<&str, Vec<Case<'_>>> = BTreeMap::new();
         for case in self.cases().iter().filter(|c| c.bound_inputs.is_some()) {
             let entry = &self.original.request.exports[&case.export][case.ordinal];
-            exports
-                .entry(&case.export)
-                .or_default()
-                .push(json!({"case_id":case.id,"inputs":case.inputs,"expected":entry.expected}));
+            exports.entry(&case.export).or_default().push(Case {
+                case_id: case.id,
+                inputs: &case.inputs,
+                expected: &entry.expected,
+            });
         }
-        Ok(
-            json!({"subject_json":serde_json::to_string(source.subject().value()).map_err(invalid)?,
-            "plan_json":serde_json::to_string(&json!({"format":"pure-behavior-plan/1",
-                "subject_checksum":source.subject().subject_checksum(),"candidate":source.subject().value()["candidate"]["reference"],"exports":exports})).map_err(invalid)?,
-            "observations_json":serde_json::to_string(&json!({"format":"pure-behavior-observations/1",
-                "subject_checksum":source.subject().subject_checksum(),"candidate":source.subject().value()["candidate"]["reference"],"cases":observed})).map_err(invalid)?}),
+        let subject_json =
+            crate::pure_case_evidence::encode_original(source.subject().value(), maximum)
+                .map_err(invalid)?;
+        let plan_json = crate::pure_case_evidence::encode_original(
+            &Plan {
+                format: "pure-behavior-plan/1",
+                subject_checksum: source.subject().subject_checksum(),
+                candidate: &source.subject().value()["candidate"]["reference"],
+                exports,
+            },
+            maximum,
         )
+        .map_err(invalid)?;
+        let observations_json = crate::pure_case_evidence::encode_original(
+            &Observations {
+                format: "pure-behavior-observations/1",
+                subject_checksum: source.subject().subject_checksum(),
+                candidate: &source.subject().value()["candidate"]["reference"],
+                cases: &observed,
+            },
+            maximum,
+        )
+        .map_err(invalid)?;
+        // Checking functions parse these strings as data. Include each full
+        // inner envelope's keys/depth in the original aggregate budget too.
+        for original in [&subject_json, &plan_json, &observations_json] {
+            strict_json(original, limits).map_err(invalid)?;
+        }
+        // Bound the actual three-string consumer envelope before copying those
+        // strings into a new Value graph, including JSON escaping overhead.
+        let bytes = crate::pure_case_evidence::encode_original(
+            &Inputs {
+                subject_json: &subject_json,
+                plan_json: &plan_json,
+                observations_json: &observations_json,
+            },
+            maximum,
+        )
+        .map_err(invalid)?;
+        strict_json(&bytes, limits).map_err(invalid)
     }
 }

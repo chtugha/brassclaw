@@ -16,6 +16,13 @@ middleware/descriptor boundaries. Meaningful plan coverage and the full Q1 phase
 are not established by this packet. One immutable plan per submission remains
 the supported data profile; general corrected review rounds need explicit identities.
 
+The original-plan aggregate/copy guard is accepted on 2026-12-08 in
+[its scoped receipt](../validation/2026-12-08-original-pure-aggregate-capacity.md).
+R591 strict, R592 compilation/R595 collection and both R593 native cases pass,
+including five resource scenarios with 35 genuine Case invocations. Complete
+inner envelopes and final escaped input carriers use the original captured
+bounds. This correction does not close meaningful coverage or the full Q1 phase.
+
 ## Existing owners and ordered work
 
 Reuse the qualified Source original, OriginalPureCase admission, native child

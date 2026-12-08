@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Original Pure aggregate capacity — 2026-12-07**: Bound complete settled
+  observation sets and comparison input envelopes under their original plan's
+  captured policy before allocating copied JSON graphs. Check record lengths
+  before hydrating independently admitted cases with a wider execution policy;
+  capacity refusals preserve originals without replay or approval.
+
 - **Original Pure review plans — 2026-12-07**: Retain authenticated operator plans
   against the exact displayed Source original before admitting their declared
   single-case Work. Reserve case identities atomically, distinguish actual input
