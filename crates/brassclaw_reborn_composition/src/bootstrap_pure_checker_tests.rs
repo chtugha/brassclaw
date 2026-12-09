@@ -4,6 +4,9 @@
 use super::*;
 use secrecy::ExposeSecret;
 
+#[path = "bootstrap_pure_behavior_tests.rs"]
+mod behavior;
+
 #[test]
 fn pure_fixture_receipt_key_matches_variant_producer_and_manifest() {
     use super::super::fixtures::{FixtureStep, Suite, checker_suites, normalize_suite, recipe_at};

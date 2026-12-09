@@ -449,7 +449,7 @@ impl serde_json::ser::Formatter for ReceiptSpacing {
         writer.write_all(b": ")
     }
 }
-fn literal_json(value: &Value) -> Result<String, RebornBuildError> {
+pub(super) fn literal_json(value: &Value) -> Result<String, RebornBuildError> {
     let mut bytes = Vec::new();
     value
         .serialize(&mut serde_json::Serializer::with_formatter(

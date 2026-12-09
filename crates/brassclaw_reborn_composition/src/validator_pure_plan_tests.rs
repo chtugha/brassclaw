@@ -37,6 +37,12 @@ use uuid::Uuid;
 pub(crate) async fn inspected_program() -> Arc<InspectedRetainedProgram> {
     let mut drafts = pure_behavior_workflow_drafts().unwrap();
     drafts.push(
+        brassclaw_skills::validator_components::aggregate_draft(
+            brassclaw_skills::validator_components::python_pure_structure_aggregate_id(),
+        )
+        .unwrap(),
+    );
+    drafts.push(
         pure_behavior_comparison_draft(packaged_component_id("validator:pure-behavior-comparison"))
             .unwrap(),
     );

@@ -8,6 +8,8 @@ pub(super) mod case_encoder;
 #[path = "bootstrap_pure_checker_fixtures.rs"]
 mod cases;
 
+#[path = "bootstrap_pure_behavior_cases.rs"]
+mod behavior_cases;
 #[path = "bootstrap_catalogue_checker_cases.rs"]
 mod catalogue_cases;
 #[path = "bootstrap_catalogue_workflow.rs"]
@@ -815,6 +817,22 @@ pub(crate) struct CheckedFunctionCheckerClosure {
     checked: CheckedCheckerExtension,
 }
 
+/// Own checking-function qualification only. No whole behavior workflow,
+/// original candidate phase or complete-Q1 profile is implied.
+pub(crate) struct CheckedPureBehaviorCheckerClosure {
+    checked: CheckedCheckerExtension,
+}
+impl CheckedPureBehaviorCheckerClosure {
+    pub(crate) async fn verify_in_transaction(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+    ) -> Result<(), RebornBuildError> {
+        self.checked.proof_references(tx, pure).await?;
+        Ok(())
+    }
+}
+
 /// Independent checking functions and the distinct complete checking profile.
 /// Neither is a candidate verdict, phase execution or dispatch permission.
 pub(crate) struct CheckedCatalogueCheckerClosure {
@@ -867,12 +885,14 @@ impl CheckedCatalogueCheckerClosure {
 enum CheckerExtensionKind {
     FunctionSource,
     Catalogue,
+    PureBehavior,
 }
 impl CheckerExtensionKind {
     fn subjects(self) -> Vec<Uuid> {
         match self {
             Self::FunctionSource => function_checker_ids().to_vec(),
             Self::Catalogue => catalogue_checker_ids().to_vec(),
+            Self::PureBehavior => pure_behavior_checker_ids().to_vec(),
         }
     }
 }
@@ -901,6 +921,16 @@ fn catalogue_checker_ids() -> [Uuid; 5] {
         components::structural_validator_aggregate_id(23),
         components::structural_validator_receipt_id(23),
     ]
+}
+fn pure_behavior_checker_ids() -> [Uuid; 5] {
+    [
+        "comparison",
+        "plan",
+        "guarded-comparison",
+        "collect",
+        "receipt",
+    ]
+    .map(|part| packaged_component_id(&format!("validator:pure-behavior-{part}")))
 }
 impl CheckedFunctionCheckerClosure {
     pub(crate) fn require_program(
@@ -1065,6 +1095,14 @@ pub(crate) async fn qualify_catalogue(
         profile,
     })
 }
+pub(crate) async fn qualify_pure_behavior(
+    base: SessionInput,
+    pure: &CheckedPureCheckerClosure,
+) -> Result<CheckedPureBehaviorCheckerClosure, RebornBuildError> {
+    Ok(CheckedPureBehaviorCheckerClosure {
+        checked: qualify_extension(base, pure, CheckerExtensionKind::PureBehavior).await?,
+    })
+}
 async fn qualify_extension(
     base: SessionInput,
     pure: &CheckedPureCheckerClosure,
@@ -1094,6 +1132,11 @@ async fn qualify_extension(
             CheckerExtensionKind::Catalogue => drafts.extend(
                 crate::builtin_bootstrap::validator_recipe_drafts_for_class(23).map_err(invalid)?,
             ),
+            CheckerExtensionKind::PureBehavior => {
+                // The shared builtin inventory already contains the comparator.
+                // Select this exact canonical family once, without duplicates.
+                drafts = behavior_cases::drafts()?.into_values().collect();
+            }
         }
         drafts.retain(|draft| subjects.contains(&draft.uuid()));
         if drafts.len() != subjects.len()
@@ -1158,6 +1201,7 @@ async fn qualify_extension(
     let mut specs = match kind {
         CheckerExtensionKind::FunctionSource => cases::function_specs(&base).await?,
         CheckerExtensionKind::Catalogue => catalogue_cases::specs()?,
+        CheckerExtensionKind::PureBehavior => behavior_cases::specs()?,
     };
     if specs
         .iter()

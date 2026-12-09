@@ -173,3 +173,19 @@ the original aggregate/escaped-carrier PostgreSQL cases pass. The escaped-carrie
 fixture now explicitly captures its two-MiB limit through Settings; its initial
 default-limit failure is retained, not counted as acceptance. See the
 [bounded input-custody receipt](../validation/2026-12-09-original-pure-input-custody.md).
+
+## Independent behavior checking functions accepted — 2026-12-09
+
+Extend the existing contained checking-function qualification owner with the
+comparator, plan rule, guarded comparison, two-rule collector and five-step
+receipt as five distinct own roots. Reuse the exact Reader prerequisite and
+the independently qualified generic Pure Source aggregate. The successor
+checking Recipe references that shared aggregate; historical private aggregate
+and Recipe revisions remain retained. Ordinary installation transfers reviewed
+validation; only the explicit development workflow executes the 35 literal
+checking-function cases. Their supplied candidate data authenticates no original
+Case or operator plan. Whole-W qualification and production full-Q1 capture,
+Work/verdict and exact-view human Q2 remain closed. Skills/Composition strict
+lint, the full architecture crate, all nineteen checking-graph scenarios and
+both actual PostgreSQL consumers pass. See the [own-root qualification
+receipt](../validation/2026-12-09-pure-behavior-own-checkers.md).

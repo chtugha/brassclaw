@@ -63,6 +63,7 @@ mod shipped;
 pub(crate) use pure::CheckedCatalogueCheckerClosure;
 pub(crate) use pure::QualifiedCatalogueProfile;
 pub(crate) use pure::qualify_catalogue as qualify_catalogue_checkers;
+pub(crate) use pure::qualify_pure_behavior as qualify_pure_behavior_checkers;
 pub(crate) use pure::require_catalogue_profile_wire;
 pub(crate) use pure::verify_catalogue_profile_pins;
 pub(crate) use pure::{

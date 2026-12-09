@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Independent Pure behavior checker qualification — 2026-12-09**: Extend
+  the existing contained owner with five independent checking-function roots
+  and reuse the exact generic Pure Source aggregate in the private checking
+  Recipe. Strict lint, architecture and native own-root/history/reuse checks
+  pass. Whole-workflow qualification and full candidate Q1 remain closed.
+
 - **Original Pure input custody — 2026-12-08**: Share the coherent original
   case-set reader while retaining exact case/settlement references. Extend the
   common Engine technical observer for canonical subject-bound multi-input

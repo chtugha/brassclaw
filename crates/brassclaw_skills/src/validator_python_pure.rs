@@ -9,6 +9,12 @@ use crate::{
     value_contract::{InputContract, ValueContract},
 };
 
+/// Existing generic aggregate qualified independently with the Pure Source
+/// checking functions. Other checking workflows reuse its exact definition.
+pub fn python_pure_structure_aggregate_id() -> Uuid {
+    packaged_component_id("validator:python-pure-structure:aggregate")
+}
+
 pub fn python_pure_calls_draft(
     id: Uuid,
     source: &str,
@@ -78,7 +84,7 @@ pub fn python_pure_structure_drafts(
             "python_pure_calls".into(),
         ],
     )?;
-    let aggregation = super::aggregate_draft(new_id("aggregate"))?;
+    let aggregation = super::aggregate_draft(python_pure_structure_aggregate_id())?;
     let base_draft = |id| {
         base.iter()
             .find(|draft| draft.uuid() == id)

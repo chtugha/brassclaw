@@ -37,7 +37,9 @@ pub use python_structure::{python_definitions_draft, python_graph_draft, python_
 
 #[path = "validator_python_pure.rs"]
 mod python_pure;
-pub use python_pure::{python_pure_calls_draft, python_pure_structure_drafts};
+pub use python_pure::{
+    python_pure_calls_draft, python_pure_structure_aggregate_id, python_pure_structure_drafts,
+};
 
 #[path = "validator_pure_behavior.rs"]
 mod pure_behavior;

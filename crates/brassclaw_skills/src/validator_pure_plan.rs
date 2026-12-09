@@ -88,14 +88,16 @@ pub fn pure_behavior_workflow_id() -> Uuid {
 }
 
 /// New workflow-owned drafts only. Resolve the unchanged comparator and subject
-/// reader through their existing constructors/store. One fixed graph regardless
-/// of original Case count; no native candidate invocations occur in this graph.
+/// reader and the independently qualified generic Source aggregate through their
+/// existing constructors/store. Keep historical private aggregate revisions and
+/// old workflow pins intact. One fixed graph regardless of original Case count;
+/// no native candidate invocations occur in this graph.
 pub fn pure_behavior_workflow_drafts() -> Result<Vec<ComponentRevisionDraft>, RevisionError> {
     let plan = pure_behavior_plan_draft(id("plan"))?;
     let comparison = pure_behavior_guarded_comparison_draft(id("guarded-comparison"))?;
     let rule_ids = PURE_BEHAVIOR_RULE_IDS.map(str::to_owned);
     let collect = super::collect_draft(id("collect"), &rule_ids)?;
-    let aggregate = super::aggregate_draft(id("aggregate"))?;
+    let aggregate = super::aggregate_draft(super::python_pure_structure_aggregate_id())?;
     let mut rule = super::rule_contract();
     rule["required"] = json!(true);
     let mut aggregation = aggregate.document()["result_contract"].clone();
@@ -145,7 +147,5 @@ pub fn pure_behavior_workflow_drafts() -> Result<Vec<ComponentRevisionDraft>, Re
             "invocations":{"original-pure-behavior":{"0:1":"check_review_pure_plan","0:2":"compare_review_pure_behavior_after_plan","0:3":"collect_validator_checks","0:4":"aggregate_validator_checks","0:5":"encode_pure_behavior_receipt"}}},
         "dependencies":[plan.uuid(),comparison.uuid(),collect.uuid(),aggregate.uuid(),receipt.uuid()],"association":null
     }).to_string())?;
-    Ok(vec![
-        plan, comparison, collect, aggregate, receipt, workflow,
-    ])
+    Ok(vec![plan, comparison, collect, receipt, workflow])
 }
