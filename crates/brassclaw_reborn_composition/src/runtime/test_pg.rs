@@ -3,6 +3,7 @@
 //! Initialization failures fail the test; database checks never silently skip.
 //! A pool never crosses independent Tokio test runtimes. The final owner
 //! closes the pool and stops PostgreSQL before removing its temporary files.
+#![cfg(test)]
 
 use crate::input::RebornBuildInput;
 use brassclaw_pg::PgPool;

@@ -108,6 +108,16 @@ async fn native_original_behavior_plan_binds_operator_view_and_real_settled_case
         .await
         .unwrap();
     assert!(view.comparison_inputs.is_none());
+    let plan_id = Uuid::parse_str(&view.plan_id).unwrap();
+    assert!(
+        runtime
+            .installed_catalogue
+            .original_pure_behavior_inputs(plan_id)
+            .await
+            .unwrap()
+            .is_none(),
+        "pending original cases cannot create complete inputs"
+    );
     assert_eq!(view.cases.len(), 2);
     assert!(view.cases.iter().all(|c| !c.admitted && !c.settled));
     assert!(!view.cases[0].binding_rejected);
@@ -189,14 +199,100 @@ async fn native_original_behavior_plan_binds_operator_view_and_real_settled_case
         compared,
         vec![json!({"rule_id":"python_pure_behavior_comparison","ok":true,"errors":[]})]
     );
-    let mut original_inputs = comparison_inputs;
-    original_inputs
-        .as_object_mut()
+    let original_inputs = runtime
+        .installed_catalogue
+        .original_pure_behavior_inputs(plan_id)
+        .await
         .unwrap()
-        .insert("original_plan_json".into(), json!(settled.plan_bytes));
-    let checked =
-        crate::validator_component_tests::pure_behavior_workflow::evaluate(vec![original_inputs])
-            .await;
+        .unwrap();
+    assert_eq!(
+        original_inputs.inputs()["original_plan_json"],
+        settled.plan_bytes
+    );
+    assert_eq!(
+        original_inputs.inputs()["plan_json"],
+        comparison_inputs["plan_json"]
+    );
+    assert_eq!(
+        original_inputs.inputs()["observations_json"],
+        comparison_inputs["observations_json"]
+    );
+    let original_references: Value = serde_json::from_str(original_inputs.references()).unwrap();
+    assert_eq!(
+        original_references["format"],
+        "complete-original-pure-case-set/1"
+    );
+    assert_eq!(original_references["plan"]["id"], json!(plan_id));
+    assert_eq!(
+        original_references["plan"]["checksum"],
+        settled.plan_checksum
+    );
+    assert_eq!(original_references["cases"].as_array().unwrap().len(), 1);
+    assert_eq!(original_references["cases"][0]["id"], json!(valid));
+    let client = rig.pool.get().await.unwrap();
+    let pins = client.query_one(
+        "SELECT c.checksum,s.checksum FROM reborn_original_pure_cases c JOIN reborn_original_pure_case_settlements s USING(case_id) WHERE c.case_id=$1",
+        &[&valid],
+    ).await.unwrap();
+    assert_eq!(
+        original_references["cases"][0]["original_checksum"],
+        hex::encode(pins.get::<_, Vec<u8>>(0))
+    );
+    assert_eq!(
+        original_references["cases"][0]["settlement_checksum"],
+        hex::encode(pins.get::<_, Vec<u8>>(1))
+    );
+    assert_eq!(
+        original_references["source_delivery"],
+        serde_json::to_value(original_inputs.source().delivery_reference()).unwrap()
+    );
+    assert_eq!(
+        original_references["source_confirmation"],
+        serde_json::to_value(original_inputs.source().confirmation_reference()).unwrap()
+    );
+    drop(client);
+    let inspected =
+        crate::validator_component_tests::pure_behavior_workflow::inspected_program().await;
+    let phase_bytes = brassclaw_engine::memory::retained_validator::RetainedValidatorCoverage::phase_preparation_bytes(
+        original_inputs.source().subject(), &inspected, original_inputs.plan().preparation().original(),
+    ).unwrap();
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .start()
+        .await
+        .unwrap();
+    use brassclaw_skills::review_submission_store::selection::{self, ReviewSelectionPhase};
+    selection::retain_phase_in_transaction(
+        &tx,
+        ReviewSelectionPhase::Q1,
+        &phase_bytes,
+        original_inputs.plan().preparation().original(),
+    )
+    .await
+    .unwrap();
+    let saved = selection::read_phase_in_transaction(
+        &tx,
+        submission,
+        ReviewSelectionPhase::Q1,
+        brassclaw_skills::component_revision::REVISION_LIMITS,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        saved.source_qualification().is_none(),
+        "a passive preparation is not qualification"
+    );
+    tx.commit().await.unwrap();
+    drop(client);
+    let checked = crate::validator_component_tests::pure_behavior_workflow::evaluate_original(
+        inspected,
+        &original_inputs,
+        &saved,
+    )
+    .await;
     assert_eq!(checked.len(), 1);
     let results = checked.into_iter().next().unwrap().unwrap();
     assert_eq!(results["0:1"]["ok"], true);
@@ -234,6 +330,14 @@ async fn native_original_behavior_plan_binds_operator_view_and_real_settled_case
             .plan_bytes,
         view.plan_bytes
     );
+    let original_again = runtime
+        .installed_catalogue
+        .original_pure_behavior_inputs(plan_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original_again.inputs(), original_inputs.inputs());
+    assert_eq!(original_again.references(), original_inputs.references());
     let client = rig.pool.get().await.unwrap();
     assert_eq!(
         client
@@ -275,6 +379,122 @@ async fn native_original_behavior_plan_binds_operator_view_and_real_settled_case
             .unwrap()
             .get::<_, i64>(0),
         before
+    );
+    drop(client);
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_original_behavior_inputs_bound_the_full_escaped_plan_carrier() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    let home = tempfile::tempdir().unwrap();
+    let runtime = start(&rig, home.path()).await;
+    let component = Uuid::new_v4();
+    let (submission, _) = original_source_bytes(&runtime, component, candidate(component)).await;
+    let api = product_api(&runtime);
+    let settings = runtime.webui_monty_settings_store();
+    let current = settings.get("default", "default").await.unwrap();
+    let mut limits = current.execution_limits;
+    limits.max_value_bytes = 2 * 1024 * 1024;
+    let update = serde_json::from_value(json!({
+        "expected_revision":current.revision,"execution_limits":limits
+    }))
+    .unwrap();
+    settings
+        .upsert("default", "default", &update)
+        .await
+        .unwrap();
+    let preparation = runtime
+        .installed_catalogue
+        .capture_task_preparation()
+        .await
+        .unwrap();
+    let captured = crate::pg_review_admission_source::validator_input_limits(&preparation);
+    assert_eq!(captured.max_bytes, 2 * 1024 * 1024);
+    let mut request = request(&runtime, submission).await;
+    // The independently authored plan fits its own captured two-MiB envelope.
+    // Escaping that original again in the four-string checking carrier does
+    // not fit. Three-string operator comparison remains valid and unchanged.
+    request.exports.get_mut("inclusive").unwrap()[0].explanation = "\"".repeat(600_000);
+    let plan = api
+        .submit_pure_behavior_plan(caller(&runtime), request.clone(), None)
+        .await
+        .unwrap();
+    assert!(plan.plan_bytes.len() < captured.max_bytes);
+    assert!(serde_json::to_string(&plan.plan_bytes).unwrap().len() > captured.max_bytes);
+    let plan_id = Uuid::parse_str(&plan.plan_id).unwrap();
+    let valid = Uuid::parse_str(&plan.cases[0].case_id).unwrap();
+    let waiter = runtime
+        .monty_test_controls
+        .0
+        .private_completion_waiter(TurnRunId::from_uuid(valid))
+        .unwrap();
+    api.admit_pure_behavior_plan_cases(caller(&runtime), &plan.plan_id)
+        .await
+        .unwrap();
+    tokio::time::timeout(WATCHDOG, waiter.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    let settled = tokio::time::timeout(WATCHDOG, async {
+        loop {
+            let view = api
+                .get_pure_behavior_plan(caller(&runtime), &plan.plan_id)
+                .await
+                .unwrap();
+            if view.comparison_inputs.is_some() {
+                break view;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(settled.plan_bytes, plan.plan_bytes);
+    assert!(
+        runtime
+            .installed_catalogue
+            .original_pure_behavior_inputs(plan_id)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        api.submit_pure_behavior_plan(caller(&runtime), request, None)
+            .await
+            .unwrap()
+            .plan_bytes,
+        plan.plan_bytes
+    );
+    let client = rig.pool.get().await.unwrap();
+    let invocations: i64 = client
+        .query_one(
+            "SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1",
+            &[&valid],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        invocations, 1,
+        "carrier refusal never replays the original case"
+    );
+    let approvals: i64 = client
+        .query_one(
+            "SELECT count(*) FROM reborn_pure_component_approvals WHERE root_id=$1",
+            &[&component],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(approvals, 0);
+    let phase: i64 = client.query_one(
+        "SELECT count(*) FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='q1'",
+        &[&submission],
+    ).await.unwrap().get(0);
+    assert_eq!(
+        phase, 0,
+        "capacity refusal supplies no phase preparation or verdict"
     );
     drop(client);
     runtime.shutdown().await.unwrap();

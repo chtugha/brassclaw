@@ -151,3 +151,25 @@ allocator failure occurred before checking and was corrected before the final
 artifact; it is not acceptance evidence. Independent exact checking-profile
 qualification, native full-Q1 input capture/Work/settlement, human Q2 and B2
 consumption remain subsequent connected work; these private drafts activate none.
+
+## Original case-set/input-edge package accepted — 2026-12-09
+
+Factor the actual coherent plan/settlement reader into an opaque complete value
+that preserves original case and post-Factory settlement references. Keep the
+public three-string comparison projection unchanged. The separate four-string
+carrier counts original-plan escaping before allocation. The common Engine
+technical binder and live/historical observer require the exact canonical
+subject and every original input fingerprint; their borrowed raw input view
+grants no extra-data provenance or qualification.
+
+Native preparation currently uses an explicitly test-only seam over that same
+production original read and the existing passive `/4` preparation store. This
+is not a production positive phase or `validator-input-capture/3`; old Source
+and Catalogue captures retain their meanings. Noncircular exact checking-profile
+qualification and the connected positive phase/Work/verdict producer remain
+open. Engine/Composition strict lint, the full architecture crate, the nineteen
+native checking scenarios, actual original-input/fingerprint acceptance and
+the original aggregate/escaped-carrier PostgreSQL cases pass. The escaped-carrier
+fixture now explicitly captures its two-MiB limit through Settings; its initial
+default-limit failure is retained, not counted as acceptance. See the
+[bounded input-custody receipt](../validation/2026-12-09-original-pure-input-custody.md).

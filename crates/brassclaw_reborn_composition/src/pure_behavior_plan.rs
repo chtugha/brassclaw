@@ -324,7 +324,25 @@ impl CheckedPureBehaviorPlan {
     pub(super) fn comparison_inputs(
         &self,
         source: &CheckedPureSourceOriginal,
-        observed: Vec<Value>,
+        observed: &[Value],
+    ) -> Result<Value, RebornBuildError> {
+        self.consumer_inputs(source, observed, None)
+    }
+    /// The fixed checking Recipe additionally consumes the original operator
+    /// plan. Count its full escaped carrier before allocating copied strings.
+    #[cfg(test)]
+    pub(super) fn checking_inputs(
+        &self,
+        source: &CheckedPureSourceOriginal,
+        observed: &[Value],
+    ) -> Result<Value, RebornBuildError> {
+        self.consumer_inputs(source, observed, Some(self.bytes()))
+    }
+    fn consumer_inputs(
+        &self,
+        source: &CheckedPureSourceOriginal,
+        observed: &[Value],
+        original_plan_json: Option<&str>,
     ) -> Result<Value, RebornBuildError> {
         #[derive(Serialize)]
         struct Case<'a> {
@@ -351,6 +369,8 @@ impl CheckedPureBehaviorPlan {
             subject_json: &'a str,
             plan_json: &'a str,
             observations_json: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            original_plan_json: Option<&'a str>,
         }
         let limits = crate::pg_review_admission_source::validator_input_limits(&self.preparation);
         let maximum = u64::try_from(limits.max_bytes).map_err(invalid)?;
@@ -381,23 +401,28 @@ impl CheckedPureBehaviorPlan {
                 format: "pure-behavior-observations/1",
                 subject_checksum: source.subject().subject_checksum(),
                 candidate: &source.subject().value()["candidate"]["reference"],
-                cases: &observed,
+                cases: observed,
             },
             maximum,
         )
         .map_err(invalid)?;
         // Checking functions parse these strings as data. Include each full
         // inner envelope's keys/depth in the original aggregate budget too.
-        for original in [&subject_json, &plan_json, &observations_json] {
+        for original in [&subject_json, &plan_json, &observations_json]
+            .into_iter()
+            .map(String::as_str)
+            .chain(original_plan_json)
+        {
             strict_json(original, limits).map_err(invalid)?;
         }
-        // Bound the actual three-string consumer envelope before copying those
+        // Bound the actual consumer envelope before copying those
         // strings into a new Value graph, including JSON escaping overhead.
         let bytes = crate::pure_case_evidence::encode_original(
             &Inputs {
                 subject_json: &subject_json,
                 plan_json: &plan_json,
                 observations_json: &observations_json,
+                original_plan_json,
             },
             maximum,
         )

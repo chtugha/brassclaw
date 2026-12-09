@@ -1,12 +1,14 @@
 //! Operator management of declared original cases. This owner materializes
 //! explicit Work requests; the existing Case Recipe/global VM executes them.
 use brassclaw_product_workflow::{
-    PureBehaviorPlanView, PureBehaviorPlannedCaseView, PureBehaviorSourceView, RecipeStoreError,
-    SubmitPureBehaviorPlanRequest,
+    PureBehaviorPlanView, PureBehaviorSourceView, RecipeStoreError, SubmitPureBehaviorPlanRequest,
 };
-use brassclaw_skills::value_contract::strict_json;
 #[path = "pure_behavior_observations.rs"]
 mod observations;
+#[path = "pure_behavior_case_set.rs"]
+mod originals;
+#[cfg(test)]
+pub(crate) use originals::OriginalInputs;
 use tokio_postgres::IsolationLevel;
 use uuid::Uuid;
 
@@ -177,6 +179,30 @@ impl InstalledMontyCatalogue {
         id: Uuid,
         retry: Option<(&str, &SubmitPureBehaviorPlanRequest)>,
     ) -> Result<Option<PureBehaviorPlanView>, RecipeStoreError> {
+        self.read_original_pure_behavior_plan(id, retry)
+            .await?
+            .map(originals::OriginalPlanRead::into_view)
+            .transpose()
+            .map_err(unavailable)
+    }
+    /// Native acceptance seam mirroring the same production original read.
+    /// The future qualified phase input producer consumes these facts; this
+    /// seam grants no positive phase qualification or Work admission.
+    #[cfg(test)]
+    pub(crate) async fn original_pure_behavior_inputs(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<OriginalInputs>, RecipeStoreError> {
+        let Some(original) = self.read_original_pure_behavior_plan(id, None).await? else {
+            return Ok(None);
+        };
+        original.complete_inputs().map_err(unavailable)
+    }
+    async fn read_original_pure_behavior_plan(
+        &self,
+        id: Uuid,
+        retry: Option<(&str, &SubmitPureBehaviorPlanRequest)>,
+    ) -> Result<Option<originals::OriginalPlanRead>, RecipeStoreError> {
         let timeout = self
             .resource_store_settings
             .snapshot()
@@ -226,79 +252,12 @@ impl InstalledMontyCatalogue {
                     RecipeStoreError::Conflict("original Pure plan retry differs".into())
                 })?;
             }
-            let mut cases = Vec::new();
-            let limits =
-                crate::pg_review_admission_source::validator_input_limits(&plan.preparation());
-            let mut observations = observations::Observations::new(limits).map_err(unavailable)?;
-            let mut complete = true;
-            for case in plan.cases() {
-                let state = tx
-                    .query_one(
-                        "SELECT EXISTS(SELECT 1 FROM reborn_original_pure_cases WHERE case_id=$1), EXISTS(SELECT 1 FROM reborn_original_pure_case_settlements WHERE case_id=$1)",
-                        &[&case.id],
-                    )
-                    .await
-                    .map_err(unavailable)?;
-                let admitted: bool = state.get(0);
-                let settled = if state.get::<_, bool>(1) {
-                    observations::require_record_capacity(&tx, case.id, limits)
-                        .await
-                        .map_err(unavailable)?;
-                    crate::pure_case_settlement::read(&tx, case.id, &context, &self.source_review)
-                        .await
-                        .map_err(unavailable)?
-                } else {
-                    None
-                };
-                if let Some(settled) = &settled {
-                    let original = settled.original();
-                    if case.bound_inputs.is_none()
-                        || original.submission_id() != submission
-                        || original.export() != case.export
-                        || serde_json::to_string(original.inputs()).map_err(unavailable)?
-                            != serde_json::to_string(&case.inputs).map_err(unavailable)?
-                    {
-                        return Err(unavailable("settled Pure case differs from original plan"));
-                    }
-                    let observation = strict_json(settled.observation_bytes(), limits)
-                    .map_err(unavailable)?;
-                    let outcome = observation
-                        .get("outcome")
-                        .ok_or_else(|| unavailable("original Pure outcome missing"))?;
-                    observations.push(case, outcome).map_err(unavailable)?;
-                } else if case.bound_inputs.is_some() {
-                    complete = false;
-                }
-                if case.bound_inputs.is_none() && admitted {
-                    return Err(unavailable("rejected binding has a candidate invocation"));
-                }
-                cases.push(PureBehaviorPlannedCaseView {
-                    case_id: case.id.to_string(),
-                    export: case.export.clone(),
-                    binding_rejected: case.bound_inputs.is_none(),
-                    admitted,
-                    settled: settled.is_some(),
-                });
-            }
-            let comparison_inputs = if complete {
-                Some(
-                    plan.comparison_inputs(&source, observations.finish().map_err(unavailable)?)
-                        .map_err(unavailable)?,
-                )
-            } else {
-                None
-            };
-            let view = PureBehaviorPlanView {
-                plan_id: plan.id().to_string(),
-                submission_id: submission.to_string(),
-                plan_bytes: plan.bytes().into(),
-                plan_checksum: hex::encode(plan.checksum()),
-                cases,
-                comparison_inputs,
-            };
+            let original = originals::read(&tx, source, plan, &self.source_review)
+                .await
+                .map_err(unavailable)?;
             tx.commit().await.map_err(unavailable)?;
             client.recycle_after_commit();
-            Ok(Some(view))
+            Ok(Some(original))
         })
         .await
         .map_err(unavailable)?

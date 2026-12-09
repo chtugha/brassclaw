@@ -10,7 +10,9 @@ use brassclaw_engine::{
     memory::{
         retained_inputs::prepare_retained_unbound_program,
         retained_instruction::{WorkflowClass, compile_retained_recipe},
-        retained_validator::RetainedValidatorCoverage,
+        retained_validator::{
+            OriginalValidatorInputView, RetainedValidatorCoverage, ValidatorInputFingerprint,
+        },
         typed_bindings::PreparedReference,
     },
 };
@@ -21,16 +23,18 @@ use brassclaw_monty_host::{
 use brassclaw_skills::{
     component_revision::{ComponentRevisionDraft, REVISION_LIMITS, RetainedComponentSnapshot},
     global_bootstrap_components::packaged_component_id,
+    review_submission_store::{RetainedValidatorSubject, selection::RetainedValidatorSelection},
     validator_components::{
         pure_behavior_comparison_draft, pure_behavior_workflow_drafts, pure_behavior_workflow_id,
         review_subject_reader_draft,
     },
+    value_contract::ContractLimits,
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
 
-pub(crate) async fn evaluate(cases: Vec<Value>) -> Vec<Result<BTreeMap<String, Value>, String>> {
+pub(crate) async fn inspected_program() -> Arc<InspectedRetainedProgram> {
     let mut drafts = pure_behavior_workflow_drafts().unwrap();
     drafts.push(
         pure_behavior_comparison_draft(packaged_component_id("validator:pure-behavior-comparison"))
@@ -87,6 +91,37 @@ pub(crate) async fn evaluate(cases: Vec<Value>) -> Vec<Result<BTreeMap<String, V
     assert_eq!(coverage.rules()["python_pure_behavior_comparison"], "0:2");
     assert_eq!(coverage.aggregate_step(), "0:4");
     assert_eq!(coverage.receipt_step(), "0:5");
+    inspected
+}
+
+pub(crate) async fn evaluate(cases: Vec<Value>) -> Vec<Result<BTreeMap<String, Value>, String>> {
+    run(inspected_program().await, cases, None).await
+}
+
+pub(crate) async fn evaluate_original(
+    inspected: Arc<InspectedRetainedProgram>,
+    original: &crate::pure_behavior_review::OriginalInputs,
+    saved: &RetainedValidatorSelection,
+) -> Vec<Result<BTreeMap<String, Value>, String>> {
+    run(
+        inspected,
+        vec![original.inputs().clone()],
+        Some((original.source().subject(), saved, original.limits())),
+    )
+    .await
+}
+
+async fn run(
+    inspected: Arc<InspectedRetainedProgram>,
+    cases: Vec<Value>,
+    original: Option<(
+        &RetainedValidatorSubject,
+        &RetainedValidatorSelection,
+        ContractLimits,
+    )>,
+) -> Vec<Result<BTreeMap<String, Value>, String>> {
+    let coverage = RetainedValidatorCoverage::from_inputs(inspected.program().inputs()).unwrap();
+    let data_limits = original.map_or(REVISION_LIMITS, |(_, _, limits)| limits);
     let settings = brassclaw_host_api::MontyExecutionLimits::default();
     let source = "import asyncio\nasync def observe():\n    task = await host.await_next_task(0)\n    host.enter_task(task['task_token'])\n    await host.validation_hold(task['task_token'])\nasyncio.run(observe())\n";
     let mut boot = observation_runtime::boot(source);
@@ -129,11 +164,24 @@ pub(crate) async fn evaluate(cases: Vec<Value>) -> Vec<Result<BTreeMap<String, V
     let parent = parent.open(&transport).await.unwrap();
     let mut outputs = Vec::new();
     for input in cases {
-        let inputs = inspected
-            .program()
-            .inputs()
-            .bind_task_inputs_with_limits(&input, REVISION_LIMITS)
-            .unwrap();
+        let inputs = if let Some((subject, _, _)) = original {
+            coverage
+                .original_subject_task_inputs(
+                    OriginalValidatorInputView {
+                        subject,
+                        inputs: &input,
+                    },
+                    inspected.program().inputs(),
+                    data_limits,
+                )
+                .unwrap()
+        } else {
+            inspected
+                .program()
+                .inputs()
+                .bind_task_inputs_with_limits(&input, data_limits)
+                .unwrap()
+        };
         let mut execution = RetainedRecipeExecution::new_child_for_behavioral_validation(
             task,
             parent,
@@ -142,11 +190,7 @@ pub(crate) async fn evaluate(cases: Vec<Value>) -> Vec<Result<BTreeMap<String, V
         .unwrap();
         let mut results: BTreeMap<String, Value> = BTreeMap::new();
         let mut refusal = None;
-        assert!(
-            coverage
-                .observe(&execution, &results, REVISION_LIMITS)
-                .is_err()
-        );
+        assert!(coverage.observe(&execution, &results, data_limits).is_err());
         // This is the explicitly selected native acceptance fixture. Product
         // sequencing remains in Monty; no production Rust checking loop is added.
         for step in inspected
@@ -186,16 +230,10 @@ pub(crate) async fn evaluate(cases: Vec<Value>) -> Vec<Result<BTreeMap<String, V
         }
         if let Some(reason) = refusal {
             assert!(!execution.is_complete());
-            assert!(
-                coverage
-                    .observe(&execution, &results, REVISION_LIMITS)
-                    .is_err()
-            );
+            assert!(coverage.observe(&execution, &results, data_limits).is_err());
             outputs.push(Err(reason));
         } else {
-            let observed = coverage
-                .observe(&execution, &results, REVISION_LIMITS)
-                .unwrap();
+            let observed = coverage.observe(&execution, &results, data_limits).unwrap();
             assert_eq!(observed.report()["q1_qualification"], false);
             assert_eq!(observed.report()["semantic_approval"], false);
             let receipt: Value =
@@ -210,18 +248,110 @@ pub(crate) async fn evaluate(cases: Vec<Value>) -> Vec<Result<BTreeMap<String, V
             let mut changed = results.clone();
             changed.get_mut("0:2").unwrap()["ok"] = json!(true);
             changed.get_mut("0:2").unwrap()["errors"] = json!(["forged result"]);
-            assert!(
-                coverage
-                    .observe(&execution, &changed, REVISION_LIMITS)
-                    .is_err()
-            );
+            assert!(coverage.observe(&execution, &changed, data_limits).is_err());
             let mut missing = results.clone();
             missing.remove("0:1");
-            assert!(
+            assert!(coverage.observe(&execution, &missing, data_limits).is_err());
+            if let Some((subject, saved, _)) = original {
+                let view = || OriginalValidatorInputView {
+                    subject,
+                    inputs: &input,
+                };
+                let observed = coverage
+                    .observe_original_subject(view(), saved, &execution, &results, data_limits)
+                    .unwrap();
+                assert_eq!(observed.report()["q1_qualification"], false);
+                assert_eq!(observed.report()["semantic_approval"], false);
+                let fingerprints = execution
+                    .observations()
+                    .iter()
+                    .map(|(step, actual)| {
+                        (
+                            step.clone(),
+                            ValidatorInputFingerprint {
+                                checksum: actual.input_checksum(),
+                                limits: actual.data_limits(),
+                            },
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>();
                 coverage
-                    .observe(&execution, &missing, REVISION_LIMITS)
-                    .is_err()
-            );
+                    .verify_original_subject_input_fingerprints(
+                        view(),
+                        saved,
+                        inspected.program(),
+                        &results,
+                        &fingerprints,
+                        data_limits,
+                    )
+                    .unwrap();
+                assert!(
+                    coverage
+                        .observe_subject(subject, saved, &execution, &results, data_limits)
+                        .is_err()
+                );
+                let mut changed = input.clone();
+                let mut observations = changed["observations_json"].as_str().unwrap().to_owned();
+                observations.push(' ');
+                changed["observations_json"] = json!(observations);
+                let changed_view = || OriginalValidatorInputView {
+                    subject,
+                    inputs: &changed,
+                };
+                assert!(
+                    coverage
+                        .observe_original_subject(
+                            changed_view(),
+                            saved,
+                            &execution,
+                            &results,
+                            data_limits,
+                        )
+                        .is_err()
+                );
+                assert!(
+                    coverage
+                        .verify_original_subject_input_fingerprints(
+                            changed_view(),
+                            saved,
+                            inspected.program(),
+                            &results,
+                            &fingerprints,
+                            data_limits,
+                        )
+                        .is_err()
+                );
+                let mut incomplete = fingerprints;
+                incomplete.remove("0:1");
+                assert!(
+                    coverage
+                        .verify_original_subject_input_fingerprints(
+                            view(),
+                            saved,
+                            inspected.program(),
+                            &results,
+                            &incomplete,
+                            data_limits,
+                        )
+                        .is_err()
+                );
+                let mut swapped = input.clone();
+                swapped["subject_json"] =
+                    json!(format!(" {}", input["subject_json"].as_str().unwrap()));
+                assert!(
+                    coverage
+                        .original_subject_task_inputs(
+                            OriginalValidatorInputView {
+                                subject,
+                                inputs: &swapped
+                            },
+                            inspected.program().inputs(),
+                            data_limits,
+                        )
+                        .is_err(),
+                    "equivalent substituted subject bytes differ from the canonical original"
+                );
+            }
             outputs.push(Ok(results));
         }
         // Release this actual fixture child before the next independent case;

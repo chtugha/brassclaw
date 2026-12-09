@@ -12,7 +12,8 @@ use super::{retained_inputs::RetainedRecipeInputs, typed_bindings::PreparedRefer
 mod subject;
 #[cfg(feature = "skills-db")]
 pub use subject::{
-    ObservedInstallationValidatorChecks, ObservedSubjectValidatorChecks, ValidatorInputFingerprint,
+    ObservedInstallationValidatorChecks, ObservedSubjectValidatorChecks,
+    OriginalValidatorInputView, ValidatorInputFingerprint,
 };
 
 /// Exact route and rule-to-step selection from the checksummed Recipe revision.

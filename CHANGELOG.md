@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Original Pure input custody — 2026-12-08**: Share the coherent original
+  case-set reader while retaining exact case/settlement references. Extend the
+  common Engine technical observer for canonical subject-bound multi-input
+  data and identical live/historical input-edge verification. Exercise the
+  bounded four-string plan carrier through the contained native preparation
+  seam; production positive full-Q1 capture, qualification and approval remain
+  closed pending their connected profile and Work implementation.
+
 - **Fixed Pure behavior checking graph — 2026-12-08**: Add private reusable
   plan-data checks and a fixed Recipe connecting their actual result to the
   existing outcome comparator, collector, aggregate and complete receipt.
