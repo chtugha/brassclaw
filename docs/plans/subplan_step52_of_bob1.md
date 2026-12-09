@@ -189,3 +189,26 @@ Work/verdict and exact-view human Q2 remain closed. Skills/Composition strict
 lint, the full architecture crate, all nineteen checking-graph scenarios and
 both actual PostgreSQL consumers pass. See the [own-root qualification
 receipt](../validation/2026-12-09-pure-behavior-own-checkers.md).
+
+
+## Fixed literal checking-workflow qualification accepted in bounded scope
+
+Reuse the current contained qualification owner for the exact canonical
+five-step Pure checking Recipe and its eight literal checking-data cases.
+Require the exact independently qualified five own functions plus inherited
+Reader/Source aggregate. Keep the Pure workflow domain distinct from previous
+Catalogue domains and from general Pure component approval. Project the actual
+selected step manifest through the shared fixture owner; both workflows consume
+that projection. Verify every native input edge, complete result map and exact
+receipt, and restore original records without executing the fixtures again.
+
+These literal inputs authenticate no operator plan or Case original. Hard Python
+stops remain covered by the own-function/native graph fixtures; the current
+contained stop custody supports a single observed step, not an arbitrary partial
+five-step execution. R626 Composition strict lint, R630 all 33 architecture
+tests and R628 all three actual native PostgreSQL consumers pass. R627 compiled
+the final artifact; R631 collected that same completed job after the necessary
+R629 cache cleanup. Ordinary installation still transfers without executing
+fixtures. See the [bounded workflow receipt](../validation/2026-12-09-pure-behavior-literal-workflow.md).
+Original-backed whole-profile qualification, production full-Q1
+phase/Work/verdict, semantic adequacy, human Q2 and B2 remain subsequent work.

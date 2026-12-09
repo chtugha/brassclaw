@@ -1,7 +1,7 @@
 #![cfg(test)]
 
-//! Real own-checker qualification and historical graph preservation, not Q1 of
-//! the literal fixture candidate or the complete behavior checking workflow.
+//! Real own-checker and fixed literal workflow qualification. Supplied fixture
+//! data authenticates no original candidate plan and grants no candidate Q1.
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -112,8 +112,61 @@ async fn native_pure_behavior_checkers_qualify_five_own_roots_without_reapprovin
         .await
         .unwrap();
     let references = checked.checked.proof_references(&tx, &pure).await.unwrap();
+    checked.verify_in_transaction(&tx, &pure).await.unwrap();
     assert_eq!(&references[..inherited.len()], inherited);
     assert_eq!(references.len(), inherited.len() + 5);
+    assert_eq!(checked.workflow.contexts().len(), 8);
+    for context in checked.workflow.contexts() {
+        assert_eq!(context.claim.root.uuid, workflow_id);
+        assert_eq!(context.claim.root.class_code, 21);
+        assert_eq!(context.claim.recipe, context.claim.root);
+        assert_eq!(context.claim.suites.len(), 1);
+        let profile = context.profile.as_ref().unwrap();
+        assert!(matches!(profile.scope, Scope::PureBehaviorWorkflow));
+        assert!(!profile.approves_function());
+        assert!(!profile.uses_original_policy());
+        assert_eq!(profile.record_domain(), "pure-behavior-checking-workflow");
+        assert_eq!(
+            context.claim.format,
+            "pure-behavior-checking-execution-context/1"
+        );
+        let suite = &context.claim.suites[0];
+        assert_eq!(suite.steps.len(), 5);
+        assert_eq!(suite.task_input().unwrap().as_object().unwrap().len(), 4);
+        let (_, observed) = context
+            .read::<Observed>(
+                &tx,
+                context.id(&format!("{}:observed", suite.variant)),
+                "behavior",
+                false,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        context.verify_observed(suite, &observed).unwrap();
+        for index in 0..5 {
+            let mut changed = observed.clone();
+            changed.steps[index].input_checksum = "00".repeat(32);
+            assert!(context.verify_observed(suite, &changed).is_err());
+        }
+        let mut missing = observed.clone();
+        missing.steps.remove(2);
+        assert!(context.verify_observed(suite, &missing).is_err());
+        let mut changed = observed.clone();
+        let mut receipt: Value = serde_json::from_str(changed.receipt.as_ref().unwrap()).unwrap();
+        receipt["results"].as_object_mut().unwrap().remove("0:1");
+        changed.receipt = Some(receipt.to_string());
+        assert!(context.verify_observed(suite, &changed).is_err());
+        // A syntactically valid duplicate result must not be hidden by map parsing.
+        let mut duplicate = observed.clone();
+        duplicate.receipt = Some(observed.receipt.as_ref().unwrap().replacen(
+            "\"results\": {",
+            "\"results\": {\"0:1\": null,",
+            1,
+        ));
+        assert_ne!(duplicate.receipt, observed.receipt);
+        assert!(context.verify_observed(suite, &duplicate).is_err());
+    }
     assert_eq!(
         pure.proof_references(&tx).await.unwrap(),
         inherited,
@@ -204,11 +257,20 @@ async fn native_pure_behavior_checkers_qualify_five_own_roots_without_reapprovin
         .unwrap()
         .get::<_, i64>(0),
         0,
-        "five own function proofs do not approve the whole workflow"
+        "literal workflow checking does not create a Pure component approval"
     );
     tx.commit().await.unwrap();
     drop(client);
     let restored = qualify_pure_behavior(base, &pure).await.unwrap();
+    for (old, new) in checked
+        .workflow
+        .contexts()
+        .iter()
+        .zip(restored.workflow.contexts())
+    {
+        assert!(old.op() == new.op());
+        assert!(old.claim.components == new.claim.components);
+    }
     assert_eq!(
         counts(&rig.pool).await,
         after,

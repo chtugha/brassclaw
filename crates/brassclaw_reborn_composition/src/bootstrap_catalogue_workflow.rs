@@ -1,8 +1,7 @@
 //! Qualification of the actual canonical checking Recipe, not candidate-class Q1.
 use super::*;
-use brassclaw_engine::memory::{
-    retained_validator::RetainedValidatorCoverage, typed_bindings::PreparedReference,
-};
+use brassclaw_engine::memory::retained_validator::RetainedValidatorCoverage;
+use brassclaw_engine::memory::typed_bindings::PreparedReference;
 use brassclaw_skills::revision_store::SnapshotReadLimits;
 use fixtures::{FixtureRuntimeInput, FixtureStep};
 
@@ -105,57 +104,7 @@ pub(crate) fn require_program(program: &RetainedToolProgram) -> Result<(), Rebor
 }
 fn steps(program: &RetainedToolProgram) -> Result<Vec<FixtureStep>, RebornBuildError> {
     require_program(program)?;
-    let inputs = program.inputs();
-    let instruction = inputs.instruction();
-    let recipe = instruction.snapshot().revisions()[&root_id()]
-        .draft()
-        .document();
-    let invocations = &recipe["invocations"][&instruction.variant().variant_key];
-    instruction
-        .ordered()
-        .step_order()
-        .iter()
-        .map(|step| {
-            let component = inputs
-                .components()
-                .get(step)
-                .ok_or_else(|| invalid("checking step component missing"))?
-                .uuid;
-            let export = invocations[step]
-                .as_str()
-                .ok_or_else(|| invalid("checking step export missing"))?;
-            let mut constants = serde_json::Map::new();
-            let mut results = BTreeMap::new();
-            for (name, source) in inputs
-                .layout()
-                .steps()
-                .get(step)
-                .ok_or_else(|| invalid("checking step bindings missing"))?
-            {
-                match source {
-                    PreparedReference::Input { .. } => {} // Actual task bindings remain in the selected layout.
-                    PreparedReference::Constant { value } => {
-                        constants.insert(name.clone(), value.clone());
-                    }
-                    PreparedReference::Result { step_id, path } if path.is_empty() => {
-                        results.insert(name.clone(), step_id.clone());
-                    }
-                    PreparedReference::Result { .. } => {
-                        return Err(invalid(
-                            "canonical checking profile requires complete result edges",
-                        ));
-                    }
-                }
-            }
-            Ok(FixtureStep {
-                id: step.clone(),
-                component,
-                export: export.into(),
-                constants: Value::Object(constants),
-                results,
-            })
-        })
-        .collect()
+    fixtures::selected_workflow_steps(program)
 }
 
 /// The selected executable revisions must equal their own independent proof

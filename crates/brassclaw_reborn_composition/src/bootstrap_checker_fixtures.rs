@@ -3,6 +3,66 @@ use super::*;
 use brassclaw_skills::component_revision::ComponentRevisionDraft;
 
 pub(super) const RECEIPT_SOURCE: &str = include_str!("bootstrap_checker_receipt.py");
+
+/// Project the actual selected layout into the existing fixture manifest.
+/// The owning workflow first checks its canonical graph; this grants no
+/// qualification. Task bindings remain in the pinned Recipe layout.
+pub(super) fn selected_workflow_steps(
+    program: &RetainedToolProgram,
+) -> Result<Vec<FixtureStep>, RebornBuildError> {
+    use brassclaw_engine::memory::typed_bindings::PreparedReference;
+    let inputs = program.inputs();
+    let instruction = inputs.instruction();
+    let recipe = instruction.snapshot().revisions()[&instruction.recipe().uuid]
+        .draft()
+        .document();
+    let invocations = &recipe["invocations"][&instruction.variant().variant_key];
+    instruction
+        .ordered()
+        .step_order()
+        .iter()
+        .map(|step| {
+            let component = inputs
+                .components()
+                .get(step)
+                .ok_or_else(|| invalid("checking step component missing"))?
+                .uuid;
+            let export = invocations[step]
+                .as_str()
+                .ok_or_else(|| invalid("checking step export missing"))?;
+            let mut constants = serde_json::Map::new();
+            let mut results = BTreeMap::new();
+            for (name, source) in inputs
+                .layout()
+                .steps()
+                .get(step)
+                .ok_or_else(|| invalid("checking step bindings missing"))?
+            {
+                match source {
+                    PreparedReference::Input { .. } => {}
+                    PreparedReference::Constant { value } => {
+                        constants.insert(name.clone(), value.clone());
+                    }
+                    PreparedReference::Result { step_id, path } if path.is_empty() => {
+                        results.insert(name.clone(), step_id.clone());
+                    }
+                    PreparedReference::Result { .. } => {
+                        return Err(invalid(
+                            "canonical checking profile requires complete result edges",
+                        ));
+                    }
+                }
+            }
+            Ok(FixtureStep {
+                id: step.clone(),
+                component,
+                export: export.into(),
+                constants: Value::Object(constants),
+                results,
+            })
+        })
+        .collect()
+}
 pub(super) fn receipt_id() -> Uuid {
     packaged_component_id("validator:structural:qualification:receipt")
 }

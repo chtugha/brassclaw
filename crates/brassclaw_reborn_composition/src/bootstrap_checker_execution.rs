@@ -266,7 +266,10 @@ impl Context {
             .as_ref()
             .is_some_and(|profile| profile.is_workflow())
         {
-            pure::catalogue_workflow::require_program(source_program)?;
+            self.profile
+                .as_ref()
+                .ok_or_else(|| invalid("checking workflow profile missing"))?
+                .require_workflow_program(source_program)?;
             let graph = source_program
                 .inputs()
                 .instruction()
@@ -417,7 +420,10 @@ impl Context {
                 .as_ref()
                 .is_some_and(|profile| profile.is_workflow())
             {
-                pure::catalogue_workflow::require_program(program)?;
+                self.profile
+                    .as_ref()
+                    .ok_or_else(|| invalid("checking workflow profile missing"))?
+                    .require_workflow_program(program)?;
             } else {
                 inspected
                     .pure_component(self.claim.root.uuid)

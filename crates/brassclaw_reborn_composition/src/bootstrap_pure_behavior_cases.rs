@@ -79,6 +79,88 @@ impl Data {
         input["coverage"] = coverage;
         input
     }
+    fn workflow(&self) -> Value {
+        let mut input = self.comparison();
+        input["original_plan_json"] = json!(self.original.to_string());
+        input
+    }
+}
+
+/// Literal whole-workflow oracle. This is not an authenticated original plan.
+pub(super) struct WorkflowCase {
+    pub(super) input: Value,
+    pub(super) expected: (Value, Value),
+}
+pub(super) fn workflow_cases() -> Result<Vec<WorkflowCase>, RebornBuildError> {
+    let complete = |data: Data, plan: Value, comparison: Value| WorkflowCase {
+        input: data.workflow(),
+        expected: (plan, comparison),
+    };
+    let mut cases = vec![complete(
+        Data::new()?,
+        rule(PLAN, &[]),
+        rule(COMPARISON, &[]),
+    )];
+    for (outcome, error) in [
+        (
+            json!({"kind":"return","value":1}),
+            "case accepted: actual outcome differs from the review expectation",
+        ),
+        (
+            json!({"kind":"result_contract_violation","value":true}),
+            "case accepted: candidate result violates its original contract",
+        ),
+    ] {
+        let mut data = Data::new()?;
+        data.observed["cases"][0]["outcome"] = outcome;
+        cases.push(complete(data, rule(PLAN, &[]), rule(COMPARISON, &[error])));
+    }
+    let skipped = "review plan is incomplete; candidate comparison was not performed";
+    let mut incomplete = Data::new()?;
+    incomplete.original["request"]["exports"]["boundary"][0]["categories"] = json!(["boundary"]);
+    cases.push(complete(
+        incomplete,
+        rule(
+            PLAN,
+            &["export boundary: a genuinely accepted valid invocation is required"],
+        ),
+        rule(COMPARISON, &[skipped]),
+    ));
+    let mut missing = Data::new()?;
+    missing.original["request"]["exports"] = json!({});
+    missing.original["cases"] = json!([]);
+    missing.plan["exports"] = json!({});
+    cases.push(complete(
+        missing,
+        rule(
+            PLAN,
+            &["review plan must cover every original public export"],
+        ),
+        rule(COMPARISON, &[skipped]),
+    ));
+    let mut raw = Data::new()?;
+    raw.original["request"]["exports"]["boundary"][1]["inputs"] = json!([]);
+    raw.original["cases"][1]["inputs"] = json!([]);
+    cases.push(complete(raw, rule(PLAN, &[]), rule(COMPARISON, &[])));
+    let mut invalid = Data::new()?;
+    let invalid_expected = json!({"kind":"result_contract_violation","value":true});
+    invalid.original["request"]["exports"]["boundary"][0]["expected"] = invalid_expected.clone();
+    invalid.plan["exports"]["boundary"][0]["expected"] = invalid_expected;
+    cases.push(complete(
+        invalid,
+        rule(
+            PLAN,
+            &["export boundary: supported expected outcome required"],
+        ),
+        rule(COMPARISON, &[skipped]),
+    ));
+    let mut exception = Data::new()?;
+    let outcome = json!({"kind":"python_exception","exception":{"format":"native-python-exception/1","class":"ValueError","message":"domain invalid"}});
+    exception.original["request"]["exports"]["boundary"][0]["expected"] = outcome.clone();
+    exception.plan["exports"]["boundary"][0]["expected"] = outcome.clone();
+    exception.observed["cases"][0]["outcome"] = outcome;
+    cases.push(complete(exception, rule(PLAN, &[]), rule(COMPARISON, &[])));
+    Ok(cases)
 }
 
 fn comparison_cases() -> Result<Vec<Case>, RebornBuildError> {

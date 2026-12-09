@@ -1387,8 +1387,11 @@ async fn qualify_specs_traced(
         let shipped = profile.as_ref().is_some_and(|p| p.is_shipped());
         let framed = profile.as_ref().is_some_and(|p| p.uses_original_policy());
         let workflow = profile.as_ref().is_some_and(|p| p.is_workflow());
+        let behavior_workflow = profile.as_ref().is_some_and(|p| p.is_behavior_workflow());
         let claim = Claim {
-            format: if workflow {
+            format: if behavior_workflow {
+                "pure-behavior-checking-execution-context/1"
+            } else if workflow {
                 "catalogue-checking-execution-context/1"
             } else if shipped {
                 "shipped-pure-r1-execution-context/1"
@@ -1398,7 +1401,9 @@ async fn qualify_specs_traced(
                 "structural-checker-claim/1"
             }
             .into(),
-            scope: if workflow {
+            scope: if behavior_workflow {
+                "installation-pure-behavior-checking-fixture"
+            } else if workflow {
                 "installation-catalogue-checking-fixture"
             } else if shipped {
                 "installation-shipped-pure-r1-fixture"

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Fixed Pure checking-workflow qualification**: Extend the
+  existing contained owner with a distinct literal workflow scope, exact
+  independent checking prerequisites, all five actual result/input edges and
+  complete receipts. Ordinary installation transfers reviewed definitions.
+  Strict lint, architecture and native workflow/history/receipt/reuse checks
+  pass; original-backed full candidate Q1 remains closed.
+
 - **Independent Pure behavior checker qualification — 2026-12-09**: Extend
   the existing contained owner with five independent checking-function roots
   and reuse the exact generic Pure Source aggregate in the private checking
