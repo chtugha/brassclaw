@@ -18,8 +18,10 @@ pub(crate) use io::{ConfirmationIo, ExchangeScope};
 mod catalogue_phase;
 #[cfg(test)]
 pub(crate) use catalogue_phase::confirm_catalogue_phase_using_write_pool;
+#[cfg(test)]
+pub(crate) use catalogue_phase::read_catalogue_phase;
 pub(crate) use catalogue_phase::{
-    CompleteValidatorQ1, confirm_catalogue_phase, read_catalogue_phase,
+    CompleteValidatorQ1, confirm_catalogue_phase, read_checked_phase,
 };
 
 fn invalid() -> AgentLoopDriverError {

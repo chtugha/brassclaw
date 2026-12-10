@@ -406,6 +406,51 @@ pub struct ComponentReviewSubmissionView {
     /// Original custody only. Structural completion does not qualify full Q1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<ReviewWorkView>,
+    /// Exact original facts for human review, never human evidence or approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_review: Option<ComponentHumanReviewView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentHumanReviewStatus {
+    UnsupportedSubject,
+    OwnerUnavailable,
+    OriginalPreparationMissing,
+    OriginalInputsPending,
+    QualifiedQ1Pending,
+    QualifiedQ1Failed,
+    QualifiedQ1Passed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentHumanReviewQueueStatus {
+    Unbound,
+    Q1PendingExact,
+    Q2PendingExact,
+    Changed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentHumanReviewGates {
+    pub status: ComponentHumanReviewStatus,
+    pub queue: ComponentHumanReviewQueueStatus,
+    /// These facts do not perform the eventual decision's locked base CAS.
+    pub current_base_checked: bool,
+    pub semantic_review_required: bool,
+    pub q2_decision_supported: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentHumanReviewView {
+    /// Complete bounded original envelope; includes these exact gates.
+    pub review_bytes: String,
+    /// SHA-256 with the component-human-review/1 domain, over review_bytes.
+    pub review_checksum: String,
+    pub gates: ComponentHumanReviewGates,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -18,11 +18,35 @@ fn checksum(bytes: &str) -> String {
     hex::encode(Sha256::digest(bytes.as_bytes()))
 }
 
+pub(crate) struct OriginalPhaseInspection {
+    pub(crate) view: Option<ReviewPhasePreparationView>,
+    pub(crate) original: Option<
+        std::sync::Arc<crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal>,
+    >,
+    pub(crate) confirmation: Option<crate::review_work_confirmation::CompleteValidatorQ1>,
+}
+impl OriginalPhaseInspection {
+    fn without_confirmation(view: Option<ReviewPhasePreparationView>) -> Self {
+        Self {
+            view,
+            original: None,
+            confirmation: None,
+        }
+    }
+}
+#[cfg(test)]
 pub(crate) async fn inspect(
     tx: &Transaction<'_>,
     submission: Uuid,
     catalogue: Option<&crate::installed_monty_catalogue::InstalledMontyCatalogue>,
 ) -> Result<Option<ReviewPhasePreparationView>, RebornBuildError> {
+    Ok(inspect_original(tx, submission, catalogue).await?.view)
+}
+pub(crate) async fn inspect_original(
+    tx: &Transaction<'_>,
+    submission: Uuid,
+    catalogue: Option<&crate::installed_monty_catalogue::InstalledMontyCatalogue>,
+) -> Result<OriginalPhaseInspection, RebornBuildError> {
     let Some(saved) = selection::read_phase_in_transaction(
         tx,
         submission,
@@ -32,7 +56,7 @@ pub(crate) async fn inspect(
     .await
     .map_err(invalid)?
     else {
-        return Ok(None);
+        return Ok(OriginalPhaseInspection::without_confirmation(None));
     };
     // Reuse the full retained inspector's preparation reconstruction, not just
     // a JSON rule list. No candidate or checking function is executed here.
@@ -49,7 +73,7 @@ pub(crate) async fn inspect(
         work: None,
     };
     let Some(catalogue) = catalogue else {
-        return Ok(Some(view));
+        return Ok(OriginalPhaseInspection::without_confirmation(Some(view)));
     };
     use crate::catalogue_review_preparation::ReadBinding;
     let binding =
@@ -84,11 +108,13 @@ pub(crate) async fn inspect(
             },
         });
     }
-    if let Some(original) =
-        crate::catalogue_review_preparation::read_phase_original(tx, submission, catalogue).await?
+    let mut confirmation = None;
+    let original =
+        crate::catalogue_review_preparation::read_phase_original(tx, submission, catalogue).await?;
+    if let Some(original) = &original
         && original.execution_context(catalogue)?.is_some()
         && let Some(state) = catalogue
-            .read_catalogue_phase_work_in_transaction(tx, &original)
+            .read_catalogue_phase_work_in_transaction(tx, original)
             .await?
     {
         use brassclaw_product_workflow::{ReviewPhaseWorkStatus as Status, ReviewPhaseWorkView};
@@ -119,16 +145,14 @@ pub(crate) async fn inspect(
         {
             work.delivery_checksum = Some(hex::encode(delivery.checksum()));
             work.status = Status::DeliveryAwaitingConfirmation;
-            if let Some(record) =
-                crate::review_work_confirmation::read_catalogue_phase(tx, submission, catalogue)
+            if let Some(proof) =
+                crate::review_work_confirmation::read_checked_phase(tx, submission, catalogue)
                     .await
                     .map_err(invalid)?
             {
-                let passed = record["checks_succeeded"]
-                    .as_bool()
-                    .ok_or_else(|| invalid("Catalogue phase verdict malformed"))?;
-                let encoded = serde_json::to_string(&record).map_err(invalid)?;
-                work.confirmation_checksum = Some(checksum(&encoded));
+                let passed = proof.succeeded();
+                work.confirmation_checksum = Some(hex::encode(proof.checksum()));
+                confirmation = Some(proof);
                 work.checks_succeeded = Some(passed);
                 work.q1_qualified = passed;
                 work.status = if passed {
@@ -188,7 +212,11 @@ pub(crate) async fn inspect(
                 checking_functions: proofs("checking_functions")?,
                 checking_workflows: workflows,
             });
-            return Ok(Some(view));
+            return Ok(OriginalPhaseInspection {
+                view: Some(view),
+                original,
+                confirmation,
+            });
         }
     }
     let Some(checked) = catalogue
@@ -201,7 +229,11 @@ pub(crate) async fn inspect(
         )
         .await?
     else {
-        return Ok(Some(view));
+        return Ok(OriginalPhaseInspection {
+            view: Some(view),
+            original,
+            confirmation,
+        });
     };
     let validator_bytes = checked
         .program()
@@ -225,5 +257,9 @@ pub(crate) async fn inspect(
         checking_functions: checked.checker_proofs().iter().map(reference).collect(),
         checking_workflows: checked.workflow_proofs().iter().map(reference).collect(),
     });
-    Ok(Some(view))
+    Ok(OriginalPhaseInspection {
+        view: Some(view),
+        original,
+        confirmation,
+    })
 }

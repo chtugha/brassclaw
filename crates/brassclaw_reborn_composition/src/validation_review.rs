@@ -108,6 +108,22 @@ impl ValidationQueueStore {
         tx: &tokio_postgres::Transaction<'_>,
         submission_id: Uuid,
     ) -> Result<bool, ValidationQueueError> {
+        Self::original_queue_has_state(tx, submission_id, STATE_Q1_PENDING).await
+    }
+    /// Read-only Q2 projection. It cannot authorize a decision across a
+    /// concurrent edit, and is distinct from the existing Q1 freshness gate.
+    #[cfg(feature = "skills-db")]
+    pub(crate) async fn original_q2_queue_is_current(
+        tx: &tokio_postgres::Transaction<'_>,
+        submission_id: Uuid,
+    ) -> Result<bool, ValidationQueueError> {
+        Self::original_queue_has_state(tx, submission_id, super::STATE_Q1_PASSED).await
+    }
+    async fn original_queue_has_state(
+        tx: &tokio_postgres::Transaction<'_>,
+        submission_id: Uuid,
+        expected_state: i16,
+    ) -> Result<bool, ValidationQueueError> {
         let rows = tx
             .query(
                 "SELECT b.queue_id FROM reborn_component_review_queue_bindings b
@@ -116,6 +132,9 @@ impl ValidationQueueStore {
             )
             .await
             .map_err(map_pg)?;
+        if expected_state == super::STATE_Q1_PASSED && rows.len() != 1 {
+            return Ok(false);
+        }
         for row in rows {
             let queue_id: Uuid = row.get(0);
             let original =
@@ -127,7 +146,7 @@ impl ValidationQueueStore {
                     })?;
             let Some(current)=tx.query_opt("SELECT tenant_id,user_id,agent_id,project_id,component_id,component_class,state,review_queue_bytes(q)
                 FROM reborn_validation_queue q WHERE id=$1",&[&queue_id]).await.map_err(map_pg)? else {return Ok(false);};
-            if current.get::<_, i16>(6) != STATE_Q1_PENDING
+            if current.get::<_, i16>(6) != expected_state
                 || current.get::<_, &str>(7) != original.queue_bytes()
             {
                 return Ok(false);

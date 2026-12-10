@@ -17,6 +17,15 @@ pub(crate) struct CompleteValidatorQ1 {
     checksum: [u8; 32],
 }
 impl CompleteValidatorQ1 {
+    pub(crate) fn original(&self) -> &QualifiedValidatorPhaseOriginal {
+        &self.original
+    }
+    pub(crate) fn bytes(&self) -> &str {
+        &self.bytes
+    }
+    pub(crate) fn checksum(&self) -> [u8; 32] {
+        self.checksum
+    }
     pub(crate) fn class_code(&self) -> i32 {
         self.original.inputs().class_code()
     }
@@ -148,12 +157,29 @@ async fn read_exact(
     Ok(true)
 }
 /// Native/history authentication only; no mutable queue required after delivery.
+pub(crate) async fn read_checked_phase(
+    tx: &Transaction<'_>,
+    id: Uuid,
+    owner: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
+) -> Result<Option<CompleteValidatorQ1>, AgentLoopDriverError> {
+    let Some(proof) = prepare_phase(tx, id, owner).await? else {
+        return Ok(None);
+    };
+    if read_exact(tx, &proof).await? {
+        Ok(Some(proof))
+    } else {
+        Ok(None)
+    }
+}
+#[cfg(test)]
 pub(crate) async fn read_catalogue_phase(
     tx: &Transaction<'_>,
     id: Uuid,
     owner: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
 ) -> Result<Option<Value>, AgentLoopDriverError> {
-    exchange_in_transaction(tx, id, owner, false).await
+    Ok(read_checked_phase(tx, id, owner)
+        .await?
+        .map(|proof| proof.record))
 }
 pub(super) async fn exchange_in_transaction(
     tx: &Transaction<'_>,

@@ -775,7 +775,7 @@ async fn get_inner(
     #[cfg(all(test, feature = "skills-db"))]
     crate::pg_review_submission_io::projection_phase("work_inspection", None);
     #[cfg(feature = "skills-db")]
-    let work = {
+    let (work, human_review) = {
         let mut view = crate::review_work_reconciliation::inspect_with_source(
             &tx,
             id,
@@ -788,22 +788,37 @@ async fn get_inner(
             let _ = error;
             RecipeStoreError::Unavailable("original review work requires reconciliation".into())
         })?;
-        view.phase_preparation = crate::review_phase_inspection::inspect(&tx, id, catalogue)
+        let inspected = crate::review_phase_inspection::inspect_original(&tx, id, catalogue)
             .await
             .map_err(|_| {
                 RecipeStoreError::Unavailable(
                     "original review phase requires reconciliation".into(),
                 )
             })?;
+        let human_review = crate::original_human_review::inspect(
+            &tx,
+            &retained,
+            !retained_receipt.queue_ids.is_empty(),
+            catalogue,
+            inspected.original.as_deref(),
+            inspected.confirmation.as_ref(),
+        )
+        .await
+        .map_err(|_| {
+            RecipeStoreError::Unavailable("original human review view unavailable".into())
+        })?;
+        view.phase_preparation = inspected.view;
         view.q1_qualified = view
             .phase_preparation
             .as_ref()
             .and_then(|phase| phase.work.as_ref())
             .is_some_and(|work| work.q1_qualified);
-        Some(view)
+        (Some(view), Some(human_review))
     };
     #[cfg(not(feature = "skills-db"))]
     let work = None;
+    #[cfg(not(feature = "skills-db"))]
+    let human_review = None;
     #[cfg(all(test, feature = "skills-db"))]
     crate::pg_review_submission_io::projection_phase("snapshot_commit", None);
     tx.commit().await.map_err(|error| {
@@ -828,6 +843,7 @@ async fn get_inner(
             .collect(),
         review_selection_bytes,
         work,
+        human_review,
     })
 }
 

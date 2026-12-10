@@ -114,6 +114,21 @@ async fn native_queued_pure_q1_uses_actual_originals_and_restores_both_verdicts_
         eprintln!("queued Pure phase {key}");
         let (id, component, request) = queued(&runtime, key).await;
         let owner = &runtime.installed_catalogue;
+        let pending = api
+            .get_component_review_submission(caller(&runtime), &id.to_string())
+            .await
+            .unwrap()
+            .human_review
+            .unwrap();
+        assert_eq!(
+            pending.gates.status,
+            brassclaw_product_workflow::ComponentHumanReviewStatus::OriginalInputsPending
+        );
+        assert_eq!(
+            pending.gates.queue,
+            brassclaw_product_workflow::ComponentHumanReviewQueueStatus::Q1PendingExact
+        );
+        assert!(!pending.gates.q2_decision_supported);
         // Positive Source alone cannot issue this later Q1 selection/binding.
         owner.prepare_catalogue_q1(id).await.unwrap();
         let row=rig.pool.get().await.unwrap().query_one("SELECT count(*) FROM reborn_component_review_phase_qualifications WHERE submission_id=$1",&[&id]).await.unwrap();
@@ -253,12 +268,78 @@ async fn native_queued_pure_q1_uses_actual_originals_and_restores_both_verdicts_
         }
         tx.commit().await.unwrap();
         drop(client);
-        originals.push((id, record));
+        let view = api
+            .get_component_review_submission(caller(&runtime), &id.to_string())
+            .await
+            .unwrap();
+        // Old clients may omit the added optional projection.
+        let mut legacy = serde_json::to_value(&view).unwrap();
+        legacy.as_object_mut().unwrap().remove("human_review");
+        assert!(
+            serde_json::from_value::<brassclaw_product_workflow::ComponentReviewSubmissionView>(
+                legacy
+            )
+            .unwrap()
+            .human_review
+            .is_none()
+        );
+        let human = view.human_review.unwrap();
+        use brassclaw_product_workflow::{
+            ComponentHumanReviewQueueStatus as Queue, ComponentHumanReviewStatus as Human,
+        };
+        assert_eq!(
+            human.gates.status,
+            if passed {
+                Human::QualifiedQ1Passed
+            } else {
+                Human::QualifiedQ1Failed
+            }
+        );
+        assert_eq!(
+            human.gates.queue,
+            if passed {
+                Queue::Q2PendingExact
+            } else {
+                Queue::Q1PendingExact
+            }
+        );
+        assert!(!human.gates.q2_decision_supported);
+        assert!(!human.gates.current_base_checked);
+        assert!(human.gates.semantic_review_required);
+        let exact: Value = serde_json::from_str(&human.review_bytes).unwrap();
+        assert_eq!(exact["format"], "component-human-review/1");
+        assert_eq!(exact["gates"], serde_json::to_value(&human.gates).unwrap());
+        assert_eq!(
+            exact["subject"]["candidate"]["reference"]["uuid"],
+            component.to_string()
+        );
+        assert_eq!(
+            exact["subject"]["subject_checksum"],
+            view.receipt.subject_checksum
+        );
+        assert!(exact["checking_inputs"].is_object());
+        let bound: Value =
+            serde_json::from_str(exact["qualification_binding_bytes"].as_str().unwrap()).unwrap();
+        assert_eq!(bound["format"], "pure-q1-preparation-binding/1");
+        assert_eq!(
+            serde_json::from_str::<Value>(exact["phase_confirmation_bytes"].as_str().unwrap())
+                .unwrap(),
+            record
+        );
+        let plan_bytes: Value =
+            serde_json::from_str(exact["plan_bytes"].as_str().unwrap()).unwrap();
+        assert_eq!(plan_bytes["request"]["plan_id"], plan.plan_id);
+        use sha2::Digest;
+        let mut digest = sha2::Sha256::new();
+        digest.update(b"component-human-review/1\0");
+        digest.update(human.review_bytes.as_bytes());
+        assert_eq!(human.review_checksum, hex::encode(digest.finalize()));
+        originals.push((id, component, record, human));
     }
     let before = actual_counts(&runtime).await;
     runtime.shutdown().await.unwrap();
     let restarted = start(&rig, home.path()).await;
-    for (id, record) in originals {
+    for (id, component, record, human) in originals {
         assert_eq!(confirmation(&restarted, id).await, record);
         assert_eq!(
             crate::review_work_confirmation::confirm_catalogue_phase(
@@ -270,6 +351,43 @@ async fn native_queued_pure_q1_uses_actual_originals_and_restores_both_verdicts_
             .unwrap(),
             record
         );
+        let api = product_api(&restarted);
+        let restored = api
+            .get_component_review_submission(caller(&restarted), &id.to_string())
+            .await
+            .unwrap()
+            .human_review
+            .unwrap();
+        assert_eq!(restored.review_bytes, human.review_bytes);
+        assert_eq!(restored.review_checksum, human.review_checksum);
+        if human.gates.status
+            == brassclaw_product_workflow::ComponentHumanReviewStatus::QualifiedQ1Passed
+        {
+            rig.pool.get().await.unwrap().execute("UPDATE reborn_python_code SET description='edited after Q1 before Q2 view' WHERE id=$1", &[&component]).await.unwrap();
+            let changed = api
+                .get_component_review_submission(caller(&restarted), &id.to_string())
+                .await
+                .unwrap()
+                .human_review
+                .unwrap();
+            assert_eq!(
+                changed.gates.status, human.gates.status,
+                "historical Q1 survives mutable edits"
+            );
+            assert_eq!(
+                changed.gates.queue,
+                brassclaw_product_workflow::ComponentHumanReviewQueueStatus::Changed
+            );
+            assert_ne!(changed.review_checksum, human.review_checksum);
+            let old: Value = serde_json::from_str(&human.review_bytes).unwrap();
+            let new: Value = serde_json::from_str(&changed.review_bytes).unwrap();
+            assert_eq!(old["subject"], new["subject"]);
+            assert_eq!(old["checking_inputs"], new["checking_inputs"]);
+            assert_eq!(
+                old["phase_confirmation_bytes"],
+                new["phase_confirmation_bytes"]
+            );
+        }
     }
     assert_eq!(
         actual_counts(&restarted).await,

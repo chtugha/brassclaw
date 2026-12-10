@@ -4,6 +4,23 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-10 — standalone Pure Q1 and original human-review view
+
+The existing owner connects actual Pure Source/plan/Case/Factory inputs to the
+complete qualified checking profile and retained Q1 phase Work, native verdict
+and exact queue CAS. See the [original-workflow](validation/2026-12-10-pure-original-workflow.md),
+[complete-profile](validation/2026-12-10-pure-complete-checking-profile.md) and
+[phase-Work receipts](validation/2026-12-10-pure-qualified-phase-work.md).
+The existing operator original-submission GET now prepares bounded exact facts,
+a domain-separated view checksum and distinct Q1/Q2 queue status. Strict lint,
+33 architecture tests, the envelope bounds test and actual five-outcome native
+getter/restart/stale-readback test pass; see the
+[read-only view receipt](validation/2026-12-10-pure-original-human-review-view.md),
+including its observed temporary disk-reserve breach and subsequent cleanup.
+Semantic human Q2, authored own approvals/current-base CAS, class-21/joint review,
+B2 publication, B3 presentation and all whole hosted/Bob gates remain open.
+The view grants no approval or installed uptake.
+
 ## 2026-12-07 — qualified Catalogue metadata Q1 phase accepted
 
 The existing review/catalogue owner connects the complete checking-profile
