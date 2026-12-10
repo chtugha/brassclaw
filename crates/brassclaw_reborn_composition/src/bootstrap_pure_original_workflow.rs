@@ -3,7 +3,13 @@
 use super::*;
 use crate::pure_behavior_review::OriginalInputs;
 
-pub(super) const KEYS: [&str; 3] = ["matching", "wrong-expectation", "missing-valid-category"];
+pub(super) const KEYS: [&str; 5] = [
+    "matching",
+    "wrong-expectation",
+    "missing-valid-category",
+    "two-exports",
+    "missing-export",
+];
 
 /// One controlled fixture definition, also reused by the existing native facade
 /// fixture. Its ordinary Source/Case execution remains in those existing owners.
@@ -16,57 +22,90 @@ pub(crate) fn fixture_candidate(id: Uuid) -> Result<ComponentRevisionDraft, Rebo
         "preload":{"format":"python-preload/2","exports":{"inclusive":{"symbol":"inclusive","parameters":["inputs"],"mapping":true}},
         "private_functions":{},"constants":[],"imports":[],"dependencies":[],"default_export":"inclusive"}}}).to_string()).map_err(invalid)
 }
+pub(crate) fn fixture_candidate_for(
+    key: &str,
+    id: Uuid,
+) -> Result<ComponentRevisionDraft, RebornBuildError> {
+    if !KEYS.contains(&key) {
+        return Err(invalid("unknown original Pure checking fixture"));
+    }
+    let candidate = fixture_candidate(id)?;
+    if !matches!(key, "two-exports" | "missing-export") {
+        return Ok(candidate);
+    }
+    let mut value: Value = serde_json::from_str(candidate.exact_bytes()).map_err(invalid)?;
+    value["document"]["content"] = json!(
+        "def inclusive(inputs):\n    return inputs['value'] <= 5\ndef above(inputs):\n    return inputs['value'] > 5\n"
+    );
+    value["document"]["preload"]["exports"]["above"] =
+        json!({"symbol":"above","parameters":["inputs"],"mapping":true});
+    ComponentRevisionDraft::from_json(&value.to_string()).map_err(invalid)
+}
 fn oracle(
     key: &str,
     original: &OriginalInputs,
 ) -> Result<behavior_cases::WorkflowCase, RebornBuildError> {
-    if !KEYS.contains(&key) {
-        return Err(invalid("unknown original Pure checking fixture"));
-    }
     let subject = original.source().subject();
-    let candidate = fixture_candidate(subject.candidate().uuid)?;
+    let candidate = fixture_candidate_for(key, subject.candidate().uuid)?;
     if subject.value()["candidate"]["revision_bytes"] != candidate.exact_bytes() {
         return Err(invalid("original Pure fixture candidate differs"));
     }
     let plan = strict_json(original.plan().bytes(), original.limits()).map_err(invalid)?;
     let exports = &plan["request"]["exports"];
-    let entries = exports["inclusive"]
-        .as_array()
-        .ok_or_else(|| invalid("original fixture export missing"))?;
-    let valid_categories = if key == "missing-valid-category" {
-        json!(["boundary"])
+    let expected_exports = if key == "two-exports" {
+        vec!["above", "inclusive"]
     } else {
-        json!(["valid", "boundary"])
+        vec!["inclusive"]
     };
-    let expected = json!({"kind":"return","value":key!="wrong-expectation"});
-    if exports.as_object().is_none_or(|v| v.len() != 1)
-        || entries.len() != 2
-        || entries[0]["inputs"] != json!({})
-        || entries[0]["categories"] != valid_categories
-        || entries[0]["expected"] != expected
-        || entries[1]["inputs"] != json!({"value":null})
-        || entries[1]["categories"] != json!(["invalid"])
-        || entries[1]["expected"] != json!({"kind":"input_rejection"})
+    if exports
+        .as_object()
+        .is_none_or(|v| v.keys().map(String::as_str).collect::<Vec<_>>() != expected_exports)
     {
-        return Err(invalid("controlled original Pure fixture plan differs"));
+        return Err(invalid(
+            "controlled original Pure fixture export inventory differs",
+        ));
+    }
+    for export in &expected_exports {
+        let entries = exports[*export]
+            .as_array()
+            .ok_or_else(|| invalid("original fixture export missing"))?;
+        let categories = if key == "missing-valid-category" {
+            json!(["boundary"])
+        } else {
+            json!(["valid", "boundary"])
+        };
+        if entries.len() != 2
+            || entries[0]["inputs"] != json!({})
+            || entries[0]["categories"] != categories
+            || entries[0]["expected"]
+                != json!({"kind":"return","value":*export == "inclusive" && key != "wrong-expectation"})
+            || entries[1]["inputs"] != json!({"value":null})
+            || entries[1]["categories"] != json!(["invalid"])
+            || entries[1]["expected"] != json!({"kind":"input_rejection"})
+        {
+            return Err(invalid("controlled original Pure fixture plan differs"));
+        }
     }
     let references = strict_json(original.references(), original.limits()).map_err(invalid)?;
     let cases = references["cases"]
         .as_array()
         .ok_or_else(|| invalid("original fixture case references missing"))?;
-    if cases.len() != 1 {
-        return Err(invalid("one original accepted fixture case required"));
+    if cases.len() != expected_exports.len() {
+        return Err(invalid("all original accepted fixture cases required"));
     }
     let case = cases[0]["id"]
         .as_str()
         .ok_or_else(|| invalid("original fixture case identity missing"))?;
-    let plan_rule = if key == "missing-valid-category" {
-        cases::rule(
+    let plan_rule = match key {
+        "missing-valid-category" => cases::rule(
             "python_pure_behavior_plan",
             &["export inclusive: a genuinely accepted valid invocation is required"],
-        )
-    } else {
-        cases::rule("python_pure_behavior_plan", &[])
+        ),
+        "missing-export" => cases::rule(
+            "python_pure_behavior_plan",
+            &["review plan must cover every original public export"],
+        ),
+        _ => cases::rule("python_pure_behavior_plan", &[]),
     };
     let comparison_rule = match key {
         "wrong-expectation" => cases::rule(
@@ -75,7 +114,7 @@ fn oracle(
                 "case {case}: actual outcome differs from the review expectation"
             )],
         ),
-        "missing-valid-category" => cases::rule(
+        "missing-valid-category" | "missing-export" => cases::rule(
             "python_pure_behavior_comparison",
             &["review plan is incomplete; candidate comparison was not performed"],
         ),
@@ -89,9 +128,9 @@ fn oracle(
 
 pub(in super::super) struct CheckedOriginalWorkflow {
     storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
-    program: Arc<RetainedToolProgram>,
-    deployment: Option<crate::shipped_validation::Components>,
-    contexts: Vec<Arc<Context>>,
+    pub(super) program: Arc<RetainedToolProgram>,
+    pub(super) deployment: Option<crate::shipped_validation::Components>,
+    pub(super) contexts: Vec<Arc<Context>>,
     originals: Vec<(String, Arc<OriginalInputs>)>,
     prerequisites: Vec<RecordRef>,
 }
@@ -103,6 +142,17 @@ impl CheckedOriginalWorkflow {
         pure: &CheckedPureCheckerClosure,
         functions: &[Value],
     ) -> Result<(), RebornBuildError> {
+        self.proof_references(tx, checked, pure, functions)
+            .await
+            .map(|_| ())
+    }
+    pub(in super::super) async fn proof_references(
+        &self,
+        tx: &Transaction<'_>,
+        checked: &CheckedCheckerExtension,
+        pure: &CheckedPureCheckerClosure,
+        functions: &[Value],
+    ) -> Result<Vec<RecordRef>, RebornBuildError> {
         require_program(&self.program)?;
         require_checkers(&self.program, checked, pure)?;
         if let Some(deployment) = &self.deployment {
@@ -115,14 +165,14 @@ impl CheckedOriginalWorkflow {
                 ));
             }
             deployment.require_program(&self.program)?;
-            io::bounded_for(
+            let proof = io::bounded_for(
                 self.storage.as_ref(),
                 "pure_original_workflow_transfer",
                 deployment.id(),
                 deployment.verify(tx),
             )
             .await?;
-            return Ok(());
+            return Ok(vec![serde_json::from_value(proof).map_err(invalid)?]);
         }
         let prerequisites = functions
             .iter()
@@ -136,6 +186,7 @@ impl CheckedOriginalWorkflow {
         {
             return Err(invalid("complete original Pure checking fixtures required"));
         }
+        let mut proofs = Vec::new();
         for ((context, (key, input)), expected_key) in
             self.contexts.iter().zip(&self.originals).zip(KEYS)
         {
@@ -175,15 +226,17 @@ impl CheckedOriginalWorkflow {
             require_checkers(context.program(&suite.variant)?, checked, pure)?;
             // verify_final re-reads all Source/plan/Case/Factory originals via the
             // opaque Profile input, then its actual native checking observations.
-            io::bounded_for(
-                self.storage.as_ref(),
-                "pure_original_workflow_original",
-                root_id(),
-                context.verify_final(tx),
-            )
-            .await?;
+            proofs.push(
+                io::bounded_for(
+                    self.storage.as_ref(),
+                    "pure_original_workflow_original",
+                    root_id(),
+                    context.verify_final(tx),
+                )
+                .await?,
+            );
         }
-        Ok(())
+        Ok(proofs)
     }
 }
 

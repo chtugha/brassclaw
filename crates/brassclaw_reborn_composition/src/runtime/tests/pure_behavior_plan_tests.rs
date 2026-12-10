@@ -11,6 +11,18 @@ fn candidate(id: Uuid) -> String {
         .to_owned()
 }
 async fn request(runtime: &RebornRuntime, submission: Uuid) -> SubmitPureBehaviorPlanRequest {
+    request_for(
+        runtime,
+        submission,
+        "def inclusive(inputs):\n    return inputs['value'] <= 5\n",
+    )
+    .await
+}
+async fn request_for(
+    runtime: &RebornRuntime,
+    submission: Uuid,
+    expected_source: &str,
+) -> SubmitPureBehaviorPlanRequest {
     let view = product_api(runtime)
         .prepare_pure_behavior_plan(caller(runtime), &submission.to_string())
         .await
@@ -25,7 +37,7 @@ async fn request(runtime: &RebornRuntime, submission: Uuid) -> SubmitPureBehavio
     let source: Value = serde_json::from_str(&view.source_view_bytes).unwrap();
     assert_eq!(
         source["subject"]["candidate"]["revision"]["document"]["content"],
-        "def inclusive(inputs):\n    return inputs['value'] <= 5\n"
+        expected_source
     );
     SubmitPureBehaviorPlanRequest {
         plan_id: Uuid::new_v4().to_string(),
@@ -62,12 +74,27 @@ async fn native_original_pure_checking_workflow_authenticates_cases_and_restores
     let api = product_api(&runtime);
     let mut originals = Vec::new();
     let mut candidates = Vec::new();
-    for key in ["matching", "wrong-expectation", "missing-valid-category"] {
+    for key in [
+        "matching",
+        "wrong-expectation",
+        "missing-valid-category",
+        "two-exports",
+        "missing-export",
+    ] {
         let component = Uuid::new_v4();
+        let fixture = crate::bootstrap_validator_approval::original_pure_fixture_candidate_for(
+            key, component,
+        )
+        .unwrap();
         let (submission, _) =
-            original_source_bytes(&runtime, component, candidate(component)).await;
+            original_source_bytes(&runtime, component, fixture.exact_bytes().to_owned()).await;
         candidates.push(component);
-        let mut planned = request(&runtime, submission).await;
+        let mut planned = request_for(
+            &runtime,
+            submission,
+            fixture.document()["content"].as_str().unwrap(),
+        )
+        .await;
         let valid = &mut planned.exports.get_mut("inclusive").unwrap()[0];
         if key == "wrong-expectation" {
             valid.expected = json!({"kind":"return","value":false});
@@ -75,23 +102,38 @@ async fn native_original_pure_checking_workflow_authenticates_cases_and_restores
         if key == "missing-valid-category" {
             valid.categories = vec!["boundary".into()];
         }
+        if key == "two-exports" {
+            let mut other = planned.exports["inclusive"].clone();
+            other[0].expected = json!({"kind":"return","value":false});
+            planned.exports.insert("above".into(), other);
+        }
         let view = api
             .submit_pure_behavior_plan(caller(&runtime), planned, None)
             .await
             .unwrap();
-        let case = Uuid::parse_str(&view.cases[0].case_id).unwrap();
-        let waiter = runtime
-            .monty_test_controls
-            .0
-            .private_completion_waiter(TurnRunId::from_uuid(case))
-            .unwrap();
+        let mut waiters = Vec::new();
+        for case in &view.cases {
+            // Refused inputs never create candidate Work.
+            if !case.binding_rejected {
+                let case = Uuid::parse_str(&case.case_id).unwrap();
+                waiters.push(
+                    runtime
+                        .monty_test_controls
+                        .0
+                        .private_completion_waiter(TurnRunId::from_uuid(case))
+                        .unwrap(),
+                );
+            }
+        }
         api.admit_pure_behavior_plan_cases(caller(&runtime), &view.plan_id)
             .await
             .unwrap();
-        tokio::time::timeout(WATCHDOG, waiter.wait())
-            .await
-            .unwrap()
-            .unwrap();
+        for waiter in waiters {
+            tokio::time::timeout(WATCHDOG, waiter.wait())
+                .await
+                .unwrap()
+                .unwrap();
+        }
         let plan_id = Uuid::parse_str(&view.plan_id).unwrap();
         let input = tokio::time::timeout(WATCHDOG, async {
             loop {
@@ -141,10 +183,61 @@ async fn native_original_pure_checking_workflow_authenticates_cases_and_restores
         .await
         .unwrap();
     let after = count().await;
+    let profile = proof.profile().retained();
+    let descriptor: Value = serde_json::from_str(profile.descriptor()).unwrap();
+    assert_eq!(descriptor["format"], "pure-q1-checking-profile/1");
+    assert_eq!(descriptor["literal_origin"], "provisioning");
+    assert_eq!(descriptor["original_origin"], "native-development");
+    assert_eq!(descriptor["original_workflow"].as_array().unwrap().len(), 5);
+    assert!(
+        !descriptor["checking_functions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let limits = crate::pg_review_admission_source::validator_input_limits(&base.preparation);
+    crate::bootstrap_validator_approval::require_pure_profile_wire(profile.descriptor(), limits)
+        .unwrap();
+    for key in [
+        "checking_functions",
+        "literal_workflow",
+        "original_workflow",
+    ] {
+        let mut changed = descriptor.clone();
+        changed[key] = json!([]);
+        assert!(
+            crate::bootstrap_validator_approval::require_pure_profile_wire(
+                &changed.to_string(),
+                limits
+            )
+            .is_err()
+        );
+    }
+    let mut changed = descriptor.clone();
+    changed["contract_bytes"] = json!("Source-only is not full checking");
+    assert!(
+        crate::bootstrap_validator_approval::require_pure_profile_wire(
+            &changed.to_string(),
+            limits
+        )
+        .is_err()
+    );
+    let program = profile.program();
+    let selection = program.inputs().instruction().retained_selection().unwrap();
+    assert!(
+        profile
+            .matches(selection.exact_bytes(), &catalogue.worker_image)
+            .unwrap()
+    );
+    assert!(
+        !profile
+            .matches("different retained selection", &catalogue.worker_image)
+            .unwrap()
+    );
     assert_eq!(
         after,
-        before + 3,
-        "only three actual fixed checking workflows were admitted; no candidate Case replays"
+        before + 5,
+        "only five actual fixed checking workflows were admitted; no candidate Case replays"
     );
     let mut client = rig.pool.get().await.unwrap();
     let tx = client
@@ -191,6 +284,8 @@ async fn native_original_pure_checking_workflow_authenticates_cases_and_restores
         "an authenticated different plan cannot supply the controlled fixture's expected inputs"
     );
     assert_eq!(count().await, after);
+    let profile_ref = profile.reference();
+    let profile_bytes = profile.descriptor().to_owned();
     let restored = catalogue
         .behavior_checkers
         .qualify_original_cases(base, &catalogue.checker_prerequisites, originals.clone())
@@ -201,6 +296,8 @@ async fn native_original_pure_checking_workflow_authenticates_cases_and_restores
         after,
         "original checking qualification restores without reexecution"
     );
+    assert_eq!(restored.profile().retained().reference(), profile_ref);
+    assert_eq!(restored.profile().retained().descriptor(), profile_bytes);
     let mut client = rig.pool.get().await.unwrap();
     let tx = client
         .build_transaction()

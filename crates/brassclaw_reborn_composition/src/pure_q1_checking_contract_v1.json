@@ -1,0 +1,20 @@
+{
+  "format": "pure-q1-checking-contract/1",
+  "subject_kind": "queue-bound-single-root-public-export-python-code",
+  "class_code": 22,
+  "conditions": {
+    "original_identity": "retained standalone subject, submitting actor, candidate/base and complete dependency graph",
+    "source": "separately positive exact Source original with acknowledged delivery and confirmation",
+    "plan": "one immutable operator plan per submission, original reviewer and Source view",
+    "case_custody": "every accepted input has actual retained export/input/outcome Case Work and Factory settlement; rejected inputs retain binding refusal without candidate execution",
+    "plan_coverage": "python_pure_behavior_plan over every original public export and recorded valid/invalid/boundary coverage or permitted explicit rationale",
+    "comparison": "python_pure_behavior_comparison over all actual accepted original Cases; negative plan cannot produce a positive skip",
+    "execution": "fixed five-step retained typed graph, complete collection, aggregate and original receipt",
+    "native_custody": "original claim, attempt/generation, completion, quiescence and durable close",
+    "no_replay": "checking consumes original data; it never reexecutes candidate Cases"
+  },
+  "excluded_subjects": ["joint-skill-code", "function-review", "private-only-helper"],
+  "human_semantic_agreement": "meaningful cases, expectations and not-applicable rationales require separate exact-view human Q2",
+  "candidate_verdict": "requires separate exact phase execution, settlement and queue CAS",
+  "inventory_membership_grants_approval": false
+}

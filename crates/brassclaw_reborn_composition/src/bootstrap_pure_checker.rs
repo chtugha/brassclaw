@@ -13,7 +13,12 @@ mod behavior_cases;
 #[path = "bootstrap_pure_behavior_workflow.rs"]
 mod behavior_workflow;
 #[cfg(test)]
-pub(crate) use behavior_workflow::originals::fixture_candidate as original_pure_fixture_candidate;
+pub(crate) use behavior_workflow::originals::{
+    fixture_candidate as original_pure_fixture_candidate,
+    fixture_candidate_for as original_pure_fixture_candidate_for,
+};
+#[cfg(test)]
+pub(crate) use behavior_workflow::profile::require_descriptor as require_pure_profile_wire;
 #[path = "bootstrap_catalogue_checker_cases.rs"]
 mod catalogue_cases;
 #[path = "bootstrap_catalogue_workflow.rs"]
@@ -908,6 +913,7 @@ pub(crate) struct CheckedPureBehaviorCheckerClosure {
 /// Original-backed checking qualification, still separate from candidate Q1.
 pub(crate) struct CheckedOriginalPureWorkflow {
     checked: behavior_workflow::originals::CheckedOriginalWorkflow,
+    profile: behavior_workflow::profile::Original,
 }
 impl CheckedOriginalPureWorkflow {
     pub(crate) async fn verify_in_transaction(
@@ -919,7 +925,12 @@ impl CheckedOriginalPureWorkflow {
         let functions = behavior.checked.proof_references(tx, pure).await?;
         self.checked
             .verify(tx, &behavior.checked, pure, &functions)
-            .await
+            .await?;
+        self.profile.verify(tx).await
+    }
+    #[cfg(test)]
+    pub(crate) fn profile(&self) -> &behavior_workflow::profile::Original {
+        &self.profile
     }
 }
 impl CheckedPureBehaviorCheckerClosure {
@@ -930,10 +941,17 @@ impl CheckedPureBehaviorCheckerClosure {
         pure: &CheckedPureCheckerClosure,
         cases: Vec<(String, Arc<crate::pure_behavior_review::OriginalInputs>)>,
     ) -> Result<CheckedOriginalPureWorkflow, RebornBuildError> {
-        Ok(CheckedOriginalPureWorkflow {
-            checked: behavior_workflow::originals::qualify(base, &self.checked, pure, cases)
-                .await?,
-        })
+        let checked =
+            behavior_workflow::originals::qualify(base.clone(), &self.checked, pure, cases).await?;
+        let profile = behavior_workflow::profile::prepare(
+            &base,
+            pure,
+            &self.checked,
+            &self.workflow,
+            &checked,
+        )
+        .await?;
+        Ok(CheckedOriginalPureWorkflow { checked, profile })
     }
     pub(crate) async fn verify_in_transaction(
         &self,
@@ -1220,8 +1238,14 @@ pub(crate) async fn qualify_pure_behavior(
     let checked = qualify_extension(base.clone(), pure, CheckerExtensionKind::PureBehavior).await?;
     let workflow = behavior_workflow::qualify(base.clone(), &checked, pure).await?;
     let original = if crate::shipped_validation::transferring() {
+        let original =
+            behavior_workflow::originals::qualify(base.clone(), &checked, pure, vec![]).await?;
+        let profile =
+            behavior_workflow::profile::prepare(&base, pure, &checked, &workflow, &original)
+                .await?;
         Some(CheckedOriginalPureWorkflow {
-            checked: behavior_workflow::originals::qualify(base, &checked, pure, vec![]).await?,
+            checked: original,
+            profile,
         })
     } else {
         None

@@ -6,6 +6,8 @@ use brassclaw_skills::revision_store::SnapshotReadLimits;
 use fixtures::FixtureRuntimeInput;
 #[path = "bootstrap_pure_original_workflow.rs"]
 pub(super) mod originals;
+#[path = "bootstrap_pure_profile.rs"]
+pub(super) mod profile;
 
 fn root_id() -> Uuid {
     brassclaw_skills::validator_components::pure_behavior_workflow_id()
@@ -159,18 +161,29 @@ impl CheckedWorkflow {
         checked: &CheckedCheckerExtension,
         functions: &[Value],
     ) -> Result<(), RebornBuildError> {
+        self.proof_references(tx, pure, checked, functions)
+            .await
+            .map(|_| ())
+    }
+    pub(super) async fn proof_references(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+        checked: &CheckedCheckerExtension,
+        functions: &[Value],
+    ) -> Result<Vec<RecordRef>, RebornBuildError> {
         require_program(&self.program)?;
         require_checkers(&self.program, checked, pure)?;
         if let Some(deployment) = &self.deployment {
             deployment.require_program(&self.program)?;
-            io::bounded_for(
+            let proof = io::bounded_for(
                 self.storage.as_ref(),
                 "pure_behavior_workflow_transfer",
                 deployment.id(),
                 deployment.verify(tx),
             )
             .await?;
-            return Ok(());
+            return Ok(vec![serde_json::from_value(proof).map_err(invalid)?]);
         }
         let prerequisites = functions
             .iter()
@@ -184,6 +197,7 @@ impl CheckedWorkflow {
                 "complete literal Pure workflow qualification required",
             ));
         }
+        let mut proofs = Vec::new();
         for (context, case) in self.contexts.iter().zip(cases) {
             let profile = context
                 .profile
@@ -210,15 +224,17 @@ impl CheckedWorkflow {
             }
             require_program(context.program(&suite.variant)?)?;
             require_checkers(context.program(&suite.variant)?, checked, pure)?;
-            io::bounded_for(
-                self.storage.as_ref(),
-                "pure_behavior_workflow_original",
-                root_id(),
-                context.verify_final(tx),
-            )
-            .await?;
+            proofs.push(
+                io::bounded_for(
+                    self.storage.as_ref(),
+                    "pure_behavior_workflow_original",
+                    root_id(),
+                    context.verify_final(tx),
+                )
+                .await?,
+            );
         }
-        Ok(())
+        Ok(proofs)
     }
     #[cfg(test)]
     pub(super) fn contexts(&self) -> &[Arc<Context>] {

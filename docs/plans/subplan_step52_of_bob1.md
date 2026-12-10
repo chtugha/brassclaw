@@ -236,3 +236,23 @@ collection and R644 all three actual native acceptance cases pass. Genuine
 original qualification, role-swap refusal and restore without replay passed
 alongside the existing own-function/literal-W and Catalogue consumers. See
 [the scoped original-workflow receipt](../validation/2026-12-10-pure-original-workflow.md).
+
+## Complete Pure checking profile accepted in bounded scope
+
+This bounded change binds the fixed standalone public-export class-22
+checking contract to exact own-function, literal-workflow and genuine-original
+workflow proofs, the retained selection, worker/application and native support.
+It reuses the existing Catalogue profile's immutable evidence persistence with
+separate Pure domains and immutable contract bytes. Provisioning inherits
+validation without fixture execution; mixed workflow proof origins stay distinct.
+Genuine two-export and missing-export cases extend original qualification.
+This is not yet a candidate phase producer, Q1 verdict, exact-view human Q2,
+joint Skill/code support, private-only helper support or B2 publication.
+
+R654 final Composition strict and R652 all 33 architecture checks pass.
+R655/R658 compile and verify the corrected actual Apple artifact. R656 passes
+all five genuine original/profile cases, refusals and no-replay restoration;
+unchanged own-function/literal-W and Catalogue consumers passed in R648. Each
+owned temporary PostgreSQL/runtime instance ended orderly. The initial new
+case's fixed one-export test-helper assumption was corrected and repeated;
+it is not counted as a pass. See [the scoped complete-profile receipt](../validation/2026-12-10-pure-complete-checking-profile.md).

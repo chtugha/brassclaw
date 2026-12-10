@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Pure complete checking profile**: Bind the exact
+  standalone public-export Pure checking contract, independent checking-function
+  proofs, literal and original workflow proofs, worker/application identity and
+  separate provenance. Reuse existing immutable profile persistence. Add genuine
+  two-export and missing-export cases; strict, architecture and native profile/
+  restore/consumer checks pass. Candidate phase/Work/verdict and human
+  Q2/publication remain closed pending their connected cutover.
+
 - **Original-backed Pure checking workflow**: Authenticate
   complete checking inputs by re-reading original Source, plan, Case and Factory
   custody through the existing shared owner. Add a distinct contained qualification

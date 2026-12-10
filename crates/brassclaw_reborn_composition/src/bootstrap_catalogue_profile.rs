@@ -226,12 +226,54 @@ pub(in super::super) async fn prepare(
 ) -> Result<Original, RebornBuildError> {
     let descriptor = descriptor(checked, &base.application_checksum)?;
     let pins = proof_pins(checked)?;
-    if checked.transferred_workflow() {
+    retain(
+        base,
+        checked.program(),
+        descriptor,
+        pins,
+        checked.worker_checksum(),
+        checked.transferred_workflow(),
+        ProfileKind::Catalogue,
+    )
+    .await
+}
+
+/// Shared immutable persistence for the two actual checking-profile consumers.
+/// Each domain owner authenticates its opaque complete set before calling this.
+#[derive(Clone, Copy)]
+pub(in super::super) enum ProfileKind {
+    Catalogue,
+    Pure,
+}
+impl ProfileKind {
+    fn transfer_key(self) -> &'static str {
+        match self {
+            Self::Catalogue => "catalogue_q1_checking_profile_bytes",
+            Self::Pure => "pure_q1_checking_profile_bytes",
+        }
+    }
+    fn original_format(self) -> &'static str {
+        match self {
+            Self::Catalogue => "catalogue-q1-checking-profile-original/1",
+            Self::Pure => "pure-q1-checking-profile-original/1",
+        }
+    }
+}
+pub(in super::super) async fn retain(
+    base: &SessionInput,
+    program: Arc<RetainedToolProgram>,
+    descriptor: String,
+    pins: BTreeMap<Uuid, String>,
+    worker_checksum: [u8; 32],
+    transferred: bool,
+    kind: ProfileKind,
+) -> Result<Original, RebornBuildError> {
+    if transferred {
         // This distinct canonical transfer binds the complete checking contract,
         // host support and worker. The narrower component transfer alone is not
         // silently promoted. Its private installer enforces provisioning scope.
         let transfer = crate::shipped_validation::Transfer::new(json!({
-            "catalogue_q1_checking_profile_bytes":descriptor
+            (kind.transfer_key()):descriptor
         }));
         transfer.install(&base.pool).await?;
         let proof = serde_json::from_value(transfer.reference()).map_err(invalid)?;
@@ -240,14 +282,16 @@ pub(in super::super) async fn prepare(
             proof,
             origin: Origin::Provisioning(transfer),
             pins,
-            program: checked.program(),
-            worker_checksum: checked.worker_checksum(),
+            program,
+            worker_checksum,
         });
     }
     let digest = evidence::checksum(&descriptor);
-    let id = Uuid::new_v5(&root_id(), descriptor.as_bytes());
-    let components = checked
-        .program()
+    let id = Uuid::new_v5(
+        &program.inputs().instruction().recipe().uuid,
+        descriptor.as_bytes(),
+    );
+    let components = program
         .inputs()
         .instruction()
         .snapshot()
@@ -258,7 +302,7 @@ pub(in super::super) async fn prepare(
     let read = || {
         io::bounded_for(
             base.storage.as_ref(),
-            "catalogue_profile_original",
+            "checking_profile_original",
             id,
             async {
                 let mut client = io::acquire(&base.pool).await?;
@@ -281,8 +325,14 @@ pub(in super::super) async fn prepare(
         Some(original) => original,
         None => {
             let policy = shipped_policy::OriginalPolicy::new(base.preparation.original())?;
-            let bytes = policy.encode(id, "behavior", true, &digest, &components,
-                json!({"format":"catalogue-q1-checking-profile-original/1","profile_bytes":descriptor}))?;
+            let bytes = policy.encode(
+                id,
+                "behavior",
+                true,
+                &digest,
+                &components,
+                json!({"format":kind.original_format(),"profile_bytes":descriptor}),
+            )?;
             let write = policy
                 .retain(&base.pool, base.storage.as_ref(), id, &bytes, false)
                 .await;
@@ -295,7 +345,7 @@ pub(in super::super) async fn prepare(
                 }
                 None => {
                     write?;
-                    return Err(invalid("Catalogue profile original commit unresolved"));
+                    return Err(invalid("checking profile original commit unresolved"));
                 }
             }
         }
@@ -306,13 +356,13 @@ pub(in super::super) async fn prepare(
         true,
         &digest,
         &components,
-        json!({"format":"catalogue-q1-checking-profile-original/1","profile_bytes":descriptor}),
+        json!({"format":kind.original_format(),"profile_bytes":descriptor}),
     )?;
     if bytes != expected {
-        return Err(invalid("Catalogue complete profile original differs"));
+        return Err(invalid("complete checking profile original differs"));
     }
     if let Some(error) = recovered_write {
-        tracing::debug!(%error, %id, "Catalogue profile write resolved through its exact original");
+        tracing::debug!(%error, %id, "checking profile write resolved through its exact original");
     }
     Ok(Original {
         descriptor,
@@ -322,8 +372,8 @@ pub(in super::super) async fn prepare(
             bytes,
         },
         pins,
-        program: checked.program(),
-        worker_checksum: checked.worker_checksum(),
+        program,
+        worker_checksum,
     })
 }
 
