@@ -4,6 +4,8 @@ use super::*;
 use brassclaw_engine::memory::retained_validator::RetainedValidatorCoverage;
 use brassclaw_skills::revision_store::SnapshotReadLimits;
 use fixtures::FixtureRuntimeInput;
+#[path = "bootstrap_pure_original_workflow.rs"]
+pub(super) mod originals;
 
 fn root_id() -> Uuid {
     brassclaw_skills::validator_components::pure_behavior_workflow_id()
@@ -360,6 +362,7 @@ pub(super) async fn qualify(
             expected: BTreeMap::from([(variant.clone(), expected)]),
             prerequisites: prerequisites.clone(),
             native_inputs: vec![],
+            pure_original: None,
         };
         // Actual cases select the same unchanged canonical variant separately;
         // they do not depend on one another or invent fixture variants in W.

@@ -802,6 +802,7 @@ pub(super) async fn qualify(
             expected: BTreeMap::from([(variant.clone(), expected)]),
             prerequisites: prerequisites.clone(),
             native_inputs: vec![],
+            pure_original: None,
         };
         let spec = Spec {
             candidate: recipe.clone(),
@@ -828,6 +829,7 @@ pub(super) async fn qualify(
             expected: BTreeMap::from([(variant.clone(), expected)]),
             prerequisites: prerequisites.clone(),
             native_inputs: vec![original.native_input],
+            pure_original: None,
         };
         let suite = Suite {
             runtime_input: Some(FixtureRuntimeInput {

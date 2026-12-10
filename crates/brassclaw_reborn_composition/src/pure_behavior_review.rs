@@ -7,7 +7,6 @@ use brassclaw_product_workflow::{
 mod observations;
 #[path = "pure_behavior_case_set.rs"]
 mod originals;
-#[cfg(test)]
 pub(crate) use originals::OriginalInputs;
 use tokio_postgres::IsolationLevel;
 use uuid::Uuid;
@@ -252,7 +251,7 @@ impl InstalledMontyCatalogue {
                     RecipeStoreError::Conflict("original Pure plan retry differs".into())
                 })?;
             }
-            let original = originals::read(&tx, source, plan, &self.source_review)
+            let original = originals::read(&tx, source, plan, self.source_review.clone())
                 .await
                 .map_err(unavailable)?;
             tx.commit().await.map_err(unavailable)?;

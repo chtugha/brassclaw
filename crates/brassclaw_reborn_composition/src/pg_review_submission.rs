@@ -779,7 +779,7 @@ async fn get_inner(
         let mut view = crate::review_work_reconciliation::inspect_with_source(
             &tx,
             id,
-            catalogue.map(|c| &c.source_review),
+            catalogue.map(|c| c.source_review.as_ref()),
         )
         .await
         .map_err(|error| {

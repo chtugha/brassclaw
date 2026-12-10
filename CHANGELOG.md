@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Original-backed Pure checking workflow**: Authenticate
+  complete checking inputs by re-reading original Source, plan, Case and Factory
+  custody through the existing shared owner. Add a distinct contained qualification
+  scope for three genuine facade/runtime fixtures. Strict lint, architecture and
+  native original/restore/consumer checks pass. Candidate full Q1, phase/Work/
+  verdict, human Q2 and publication remain closed.
+
 - **Fixed Pure checking-workflow qualification**: Extend the
   existing contained owner with a distinct literal workflow scope, exact
   independent checking prerequisites, all five actual result/input edges and

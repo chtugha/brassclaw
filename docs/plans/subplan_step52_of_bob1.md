@@ -212,3 +212,27 @@ R629 cache cleanup. Ordinary installation still transfers without executing
 fixtures. See the [bounded workflow receipt](../validation/2026-12-09-pure-behavior-literal-workflow.md).
 Original-backed whole-profile qualification, production full-Q1
 phase/Work/verdict, semantic adequacy, human Q2 and B2 remain subsequent work.
+
+
+## Original-backed fixed workflow qualification accepted in bounded scope
+
+Re-read each opaque complete four-input carrier through the existing qualified
+Source owner, immutable operator plan and every actual Case/Factory settlement
+in one coherent metadata snapshot. Share that Source owner by Arc without
+copying its identity or retaining the whole catalogue. The internal carrier
+remains factual custody; its ordinary product getter stays a native acceptance
+seam until the connected qualified phase producer is ready.
+
+The new original-checking scope and domain remain distinct from literal checking
+and candidate Q1. Its actual selected W inputs must equal those sealed original
+facts. Controlled genuine fixtures cover the default boundary plus actual null
+binding refusal, a wrong expected return, and a missing valid category. Use the
+real facade/Source/Case Work/global Monty/Factory before contained W qualification.
+Ordinary installation only transfers canonical validation. No new executor or
+approval writer is introduced; production full-Q1 profile/phase/Work/verdict and
+exact-view human Q2/B2 remain subsequent gates. R639 Composition strict, R642
+all 33 architecture checks, R640/R643 final artifact compilation/verified
+collection and R644 all three actual native acceptance cases pass. Genuine
+original qualification, role-swap refusal and restore without replay passed
+alongside the existing own-function/literal-W and Catalogue consumers. See
+[the scoped original-workflow receipt](../validation/2026-12-10-pure-original-workflow.md).

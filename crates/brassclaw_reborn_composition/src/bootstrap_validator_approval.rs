@@ -69,6 +69,8 @@ pub(crate) use pure::verify_catalogue_profile_pins;
 pub(crate) use pure::{
     CheckedFunctionCheckerClosure, qualify_function as qualify_function_checkers,
 };
+#[cfg(test)]
+pub(crate) use pure::{CheckedPureBehaviorCheckerClosure, original_pure_fixture_candidate};
 pub(crate) use pure::{CheckedPureCheckerClosure, pure_source_cases, qualify as qualify_pure};
 pub(crate) use shipped::{ShippedFunction, qualify as qualify_shipped_function};
 
@@ -1388,8 +1390,13 @@ async fn qualify_specs_traced(
         let framed = profile.as_ref().is_some_and(|p| p.uses_original_policy());
         let workflow = profile.as_ref().is_some_and(|p| p.is_workflow());
         let behavior_workflow = profile.as_ref().is_some_and(|p| p.is_behavior_workflow());
+        let original_behavior = profile
+            .as_ref()
+            .is_some_and(|p| p.is_original_behavior_workflow());
         let claim = Claim {
-            format: if behavior_workflow {
+            format: if original_behavior {
+                "pure-original-checking-execution-context/1"
+            } else if behavior_workflow {
                 "pure-behavior-checking-execution-context/1"
             } else if workflow {
                 "catalogue-checking-execution-context/1"
@@ -1401,7 +1408,9 @@ async fn qualify_specs_traced(
                 "structural-checker-claim/1"
             }
             .into(),
-            scope: if behavior_workflow {
+            scope: if original_behavior {
+                "installation-pure-original-checking-fixture"
+            } else if behavior_workflow {
                 "installation-pure-behavior-checking-fixture"
             } else if workflow {
                 "installation-catalogue-checking-fixture"

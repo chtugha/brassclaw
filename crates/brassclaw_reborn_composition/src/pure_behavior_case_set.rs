@@ -2,13 +2,13 @@
 //! input preparation. Completion here is factual custody, never a Q1 verdict.
 use super::observations;
 use brassclaw_product_workflow::{PureBehaviorPlanView, PureBehaviorPlannedCaseView};
-#[cfg(test)]
 use brassclaw_skills::value_contract::ContractLimits;
 use brassclaw_skills::{
     review_submission_store::selection::SourceProofReference, value_contract::strict_json,
 };
 use serde::Serialize;
 use serde_json::Value;
+use std::sync::Arc;
 use tokio_postgres::Transaction;
 
 use crate::{
@@ -76,6 +76,7 @@ pub(super) struct OriginalPlanRead {
     plan: CheckedPureBehaviorPlan,
     views: Vec<PureBehaviorPlannedCaseView>,
     complete: Option<Complete>,
+    review: Arc<QualifiedSourceReview>,
 }
 impl OriginalPlanRead {
     pub(super) fn into_view(self) -> Result<PureBehaviorPlanView, RebornBuildError> {
@@ -97,10 +98,9 @@ impl OriginalPlanRead {
             comparison_inputs,
         })
     }
-    /// Native acceptance seam for the later qualified phase-input producer.
-    /// Mirrors this same production operator read; it creates no positive
-    /// phase, Work, qualification, approval or public product API.
-    #[cfg(test)]
+    /// Complete internal facts for explicit checking qualification and the later
+    /// phase-input producer. The product getter remains a native acceptance seam;
+    /// these facts create no positive phase, candidate approval or public API.
     pub(super) fn complete_inputs(self) -> Result<Option<OriginalInputs>, RebornBuildError> {
         let Some(complete) = self.complete else {
             return Ok(None);
@@ -123,19 +123,59 @@ impl OriginalPlanRead {
             inputs,
             references,
             limits,
+            review: self.review,
         }))
     }
 }
-#[cfg(test)]
 pub(crate) struct OriginalInputs {
     source: CheckedPureSourceOriginal,
     plan: CheckedPureBehaviorPlan,
     inputs: Value,
     references: String,
     limits: ContractLimits,
+    review: Arc<QualifiedSourceReview>,
 }
-#[cfg(test)]
 impl OriginalInputs {
+    pub(crate) fn qualification_reference(&self) -> Value {
+        serde_json::json!({"format":"original-pure-checking-inputs/1",
+            "source_delivery":self.source.delivery_reference(),
+            "source_confirmation":self.source.confirmation_reference(),
+            "plan":{"id":self.plan.id(),"checksum":hex::encode(self.plan.checksum())},
+            "case_set":{"bytes":self.references,"checksum":hex::encode(crate::private_work_definition::checksum(&self.references))},
+            "limits":{"max_depth":self.limits.max_depth,"max_nodes":self.limits.max_nodes,"max_bytes":self.limits.max_bytes}})
+    }
+    /// Re-read all factual originals in this caller's coherent metadata snapshot.
+    /// The shared Source owner is retained by identity, not copied/reconstructed.
+    /// No current settings or latest component selection replaces original pins.
+    pub(crate) async fn verify(&self, tx: &Transaction<'_>) -> Result<(), RebornBuildError> {
+        crate::bootstrap_evidence::require_coherent(tx).await?;
+        let source = self
+            .review
+            .read_positive_original(
+                tx,
+                self.source.subject().submission_id(),
+                self.source.context(),
+            )
+            .await?
+            .ok_or_else(|| invalid("original Pure Source acknowledgement missing"))?;
+        let plan = CheckedPureBehaviorPlan::read(tx, &source, self.plan.id())
+            .await?
+            .ok_or_else(|| invalid("original Pure plan missing"))?;
+        let current = read(tx, source, plan, self.review.clone())
+            .await?
+            .complete_inputs()?
+            .ok_or_else(|| invalid("complete original Pure case set missing"))?;
+        if current.inputs != self.inputs
+            || current.references != self.references
+            || current.plan.bytes() != self.plan.bytes()
+            || current.limits.max_depth != self.limits.max_depth
+            || current.limits.max_nodes != self.limits.max_nodes
+            || current.limits.max_bytes != self.limits.max_bytes
+        {
+            return Err(invalid("original Pure checking inputs changed"));
+        }
+        Ok(())
+    }
     pub(crate) fn source(&self) -> &CheckedPureSourceOriginal {
         &self.source
     }
@@ -157,7 +197,7 @@ pub(super) async fn read(
     tx: &Transaction<'_>,
     source: CheckedPureSourceOriginal,
     plan: CheckedPureBehaviorPlan,
-    review: &QualifiedSourceReview,
+    review: Arc<QualifiedSourceReview>,
 ) -> Result<OriginalPlanRead, RebornBuildError> {
     let limits = crate::pg_review_admission_source::validator_input_limits(&plan.preparation());
     let mut observations = observations::Observations::new(limits)?;
@@ -178,7 +218,7 @@ pub(super) async fn read(
         let admitted: bool = state.get(0);
         let settled = if state.get::<_, bool>(1) {
             observations::require_record_capacity(tx, case.id, limits).await?;
-            crate::pure_case_settlement::read(tx, case.id, source.context(), review)
+            crate::pure_case_settlement::read(tx, case.id, source.context(), &review)
                 .await
                 .map_err(invalid)?
         } else {
@@ -240,5 +280,6 @@ pub(super) async fn read(
         plan,
         views,
         complete,
+        review,
     })
 }

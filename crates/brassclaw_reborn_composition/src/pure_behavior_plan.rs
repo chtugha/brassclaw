@@ -330,7 +330,6 @@ impl CheckedPureBehaviorPlan {
     }
     /// The fixed checking Recipe additionally consumes the original operator
     /// plan. Count its full escaped carrier before allocating copied strings.
-    #[cfg(test)]
     pub(super) fn checking_inputs(
         &self,
         source: &CheckedPureSourceOriginal,

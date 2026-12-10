@@ -149,9 +149,12 @@ pub(crate) struct InstalledCatalogueStartup<'a> {
 
 pub(crate) struct InstalledMontyCatalogue {
     pub(crate) confirmation_io: Arc<crate::review_work_confirmation::ConfirmationIo>,
-    pub(crate) source_review: crate::validator_inventory_review::QualifiedSourceReview,
+    pub(crate) source_review: Arc<crate::validator_inventory_review::QualifiedSourceReview>,
     pub(crate) checker_prerequisites:
         Arc<crate::bootstrap_validator_approval::CheckedPureCheckerClosure>,
+    #[cfg(test)]
+    pub(crate) behavior_checkers:
+        crate::bootstrap_validator_approval::CheckedPureBehaviorCheckerClosure,
     pub(crate) catalogue_checkers:
         crate::bootstrap_validator_approval::CheckedCatalogueCheckerClosure,
     pub(crate) case_harness: Option<Arc<crate::pure_case_qualification::QualifiedCaseHarness>>,
@@ -1345,12 +1348,16 @@ impl InstalledMontyCatalogue {
             case_unready,
             confirmation_io: Arc::new(crate::review_work_confirmation::ConfirmationIo::default()),
             checker_prerequisites: pure_checkers.clone(),
+            #[cfg(test)]
+            behavior_checkers,
             catalogue_checkers,
-            source_review: crate::validator_inventory_review::QualifiedSourceReview::new(
-                pure_workflow,
-                pure_checkers,
-                function_workflows,
-                function_checkers,
+            source_review: Arc::new(
+                crate::validator_inventory_review::QualifiedSourceReview::new(
+                    pure_workflow,
+                    pure_checkers,
+                    function_workflows,
+                    function_checkers,
+                ),
             ),
             initial_preparation,
             private_work_context: std::sync::OnceLock::new(),

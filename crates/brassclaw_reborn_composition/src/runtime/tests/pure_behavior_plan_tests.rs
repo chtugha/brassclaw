@@ -2,16 +2,13 @@
 //! settlement. A complete case comparison still grants no Q1/Q2/approval.
 use super::*;
 use brassclaw_product_workflow::{PureBehaviorCase, SubmitPureBehaviorPlanRequest};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 fn candidate(id: Uuid) -> String {
-    json!({"format":"component-revision/1","uuid":id,"class_code":22,"dependencies":[],"association":null,
-        "document":{"name":"Planned original boundary","description":"Return whether value is at most five",
-        "content":"def inclusive(inputs):\n    return inputs['value'] <= 5\n",
-        "input_contract":{"value":{"type":"integer","required":false,"default":5,"checks":[]}},
-        "result_contract":{"type":"boolean"},"includes":[],"dependency_registry":null,
-        "preload":{"format":"python-preload/2","exports":{"inclusive":{"symbol":"inclusive","parameters":["inputs"],"mapping":true}},
-        "private_functions":{},"constants":[],"imports":[],"dependencies":[],"default_export":"inclusive"}}}).to_string()
+    crate::bootstrap_validator_approval::original_pure_fixture_candidate(id)
+        .unwrap()
+        .exact_bytes()
+        .to_owned()
 }
 async fn request(runtime: &RebornRuntime, submission: Uuid) -> SubmitPureBehaviorPlanRequest {
     let view = product_api(runtime)
@@ -53,6 +50,187 @@ async fn request(runtime: &RebornRuntime, submission: Uuid) -> SubmitPureBehavio
             ],
         )]),
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_original_pure_checking_workflow_authenticates_cases_and_restores_without_replay() {
+    use tokio_postgres::IsolationLevel;
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _database = rig.lock_db().await;
+    let home = tempfile::tempdir().unwrap();
+    let runtime = start(&rig, home.path()).await;
+    let api = product_api(&runtime);
+    let mut originals = Vec::new();
+    let mut candidates = Vec::new();
+    for key in ["matching", "wrong-expectation", "missing-valid-category"] {
+        let component = Uuid::new_v4();
+        let (submission, _) =
+            original_source_bytes(&runtime, component, candidate(component)).await;
+        candidates.push(component);
+        let mut planned = request(&runtime, submission).await;
+        let valid = &mut planned.exports.get_mut("inclusive").unwrap()[0];
+        if key == "wrong-expectation" {
+            valid.expected = json!({"kind":"return","value":false});
+        }
+        if key == "missing-valid-category" {
+            valid.categories = vec!["boundary".into()];
+        }
+        let view = api
+            .submit_pure_behavior_plan(caller(&runtime), planned, None)
+            .await
+            .unwrap();
+        let case = Uuid::parse_str(&view.cases[0].case_id).unwrap();
+        let waiter = runtime
+            .monty_test_controls
+            .0
+            .private_completion_waiter(TurnRunId::from_uuid(case))
+            .unwrap();
+        api.admit_pure_behavior_plan_cases(caller(&runtime), &view.plan_id)
+            .await
+            .unwrap();
+        tokio::time::timeout(WATCHDOG, waiter.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        let plan_id = Uuid::parse_str(&view.plan_id).unwrap();
+        let input = tokio::time::timeout(WATCHDOG, async {
+            loop {
+                if let Some(input) = runtime
+                    .installed_catalogue
+                    .original_pure_behavior_inputs(plan_id)
+                    .await
+                    .unwrap()
+                {
+                    break input;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        originals.push((key.to_owned(), Arc::new(input)));
+    }
+    let catalogue = &runtime.installed_catalogue;
+    let base = crate::bootstrap_validator_approval::SessionInput {
+        pool: rig.pool.clone(),
+        worker: catalogue.worker_image.clone(),
+        root: catalogue.root_definition.clone(),
+        executor: catalogue.startup_executor.clone(),
+        preparation: catalogue.capture_task_preparation().await.unwrap(),
+        storage: catalogue.resource_store_settings.clone(),
+        application_checksum: hex::encode(catalogue._image.checksum()),
+    };
+    let count = || async {
+        rig.pool
+            .get()
+            .await
+            .unwrap()
+            .query_one("SELECT count(*) FROM brassclaw_monty_task_admissions", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let before = count().await;
+    let proof = catalogue
+        .behavior_checkers
+        .qualify_original_cases(
+            base.clone(),
+            &catalogue.checker_prerequisites,
+            originals.clone(),
+        )
+        .await
+        .unwrap();
+    let after = count().await;
+    assert_eq!(
+        after,
+        before + 3,
+        "only three actual fixed checking workflows were admitted; no candidate Case replays"
+    );
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    for (_, input) in &originals {
+        input.verify(&tx).await.unwrap();
+    }
+    proof
+        .verify_in_transaction(
+            &tx,
+            &catalogue.checker_prerequisites,
+            &catalogue.behavior_checkers,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        tx.query_one(
+            "SELECT count(*) FROM reborn_pure_component_approvals WHERE root_id=ANY($1)",
+            &[&candidates]
+        )
+        .await
+        .unwrap()
+        .get::<_, i64>(0),
+        0,
+        "actual checking fixture execution grants no candidate approval"
+    );
+    tx.commit().await.unwrap();
+    drop(client);
+    let mut swapped = originals.clone();
+    let first = swapped[0].1.clone();
+    swapped[0].1 = swapped[1].1.clone();
+    swapped[1].1 = first;
+    assert!(
+        catalogue
+            .behavior_checkers
+            .qualify_original_cases(base.clone(), &catalogue.checker_prerequisites, swapped)
+            .await
+            .is_err(),
+        "an authenticated different plan cannot supply the controlled fixture's expected inputs"
+    );
+    assert_eq!(count().await, after);
+    let restored = catalogue
+        .behavior_checkers
+        .qualify_original_cases(base, &catalogue.checker_prerequisites, originals.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        count().await,
+        after,
+        "original checking qualification restores without reexecution"
+    );
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    restored
+        .verify_in_transaction(
+            &tx,
+            &catalogue.checker_prerequisites,
+            &catalogue.behavior_checkers,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    assert!(
+        originals[0].1.verify(&tx).await.is_err(),
+        "original verification requires one coherent snapshot"
+    );
+    tx.commit().await.unwrap();
+    drop(client);
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
