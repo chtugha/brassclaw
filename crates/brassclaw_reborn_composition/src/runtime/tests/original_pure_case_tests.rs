@@ -16,10 +16,10 @@ use uuid::Uuid;
 // response deadline or any product task compute limit. On expiry the test fails;
 // no original is replayed or filled in by the fixture.
 const WATCHDOG: Duration = Duration::from_secs(600);
-#[path = "pure_behavior_plan_tests.rs"]
-mod behavior_plans;
 #[path = "pure_behavior_aggregate_tests.rs"]
 mod behavior_aggregate;
+#[path = "pure_behavior_plan_tests.rs"]
+mod behavior_plans;
 async fn start(rig: &crate::runtime::test_pg::PgRig, home: &std::path::Path) -> RebornRuntime {
     rig.configure_runtime_memory(MontyMemoryMode::Manual).await;
     Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
@@ -261,10 +261,18 @@ async fn original_source_bytes(
     component: Uuid,
     bytes: String,
 ) -> (Uuid, Uuid) {
+    original_source_bytes_in_queue(runtime, component, bytes, None).await
+}
+async fn original_source_bytes_in_queue(
+    runtime: &RebornRuntime,
+    component: Uuid,
+    bytes: String,
+    project: Option<String>,
+) -> (Uuid, Uuid) {
     let submission = Uuid::new_v4();
     let request = SubmitComponentReviewRequest {
         queue_ids: vec![],
-        create_queue_project: None,
+        create_queue_project: project,
         submission_id: submission.to_string(),
         candidate_bytes: bytes,
         expected_previous_version: Some(0),

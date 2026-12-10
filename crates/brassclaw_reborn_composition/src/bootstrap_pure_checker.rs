@@ -17,8 +17,9 @@ pub(crate) use behavior_workflow::originals::{
     fixture_candidate as original_pure_fixture_candidate,
     fixture_candidate_for as original_pure_fixture_candidate_for,
 };
-#[cfg(test)]
-pub(crate) use behavior_workflow::profile::require_descriptor as require_pure_profile_wire;
+pub(crate) use behavior_workflow::profile::{
+    Original as QualifiedPureProfile, require_descriptor as require_pure_profile_wire,
+};
 #[path = "bootstrap_catalogue_checker_cases.rs"]
 mod catalogue_cases;
 #[path = "bootstrap_catalogue_workflow.rs"]
@@ -934,6 +935,26 @@ impl CheckedOriginalPureWorkflow {
     }
 }
 impl CheckedPureBehaviorCheckerClosure {
+    pub(crate) fn profile_program(&self) -> Option<Arc<RetainedToolProgram>> {
+        self.original
+            .as_ref()
+            .map(|original| original.profile.program())
+    }
+    pub(crate) async fn qualified_profile(
+        &self,
+        tx: &Transaction<'_>,
+        worker: &PackagedExecutableImage,
+        validator_bytes: &str,
+    ) -> Result<Option<&QualifiedPureProfile>, RebornBuildError> {
+        let Some(original) = &self.original else {
+            return Ok(None);
+        };
+        if !original.profile.matches(validator_bytes, worker)? {
+            return Ok(None);
+        }
+        original.profile.verify(tx).await?;
+        Ok(Some(&original.profile))
+    }
     #[cfg(test)]
     pub(crate) async fn qualify_original_cases(
         &self,

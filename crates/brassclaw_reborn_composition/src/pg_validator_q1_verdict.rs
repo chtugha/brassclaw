@@ -74,7 +74,7 @@ pub(crate) async fn read_delivered_validator_q1(
 }
 pub(crate) async fn read_delivered_catalogue_q1(
     tx: &tokio_postgres::Transaction<'_>,
-    original: &crate::catalogue_review_preparation::QualifiedCataloguePhaseOriginal,
+    original: &crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal,
     delivery: &crate::pg_monty_admission::DeliveredPrivateCompletion,
 ) -> Result<SettledValidatorQ1Verdict, ValidatorQ1EvidenceError> {
     read_delivered_observation(
@@ -91,7 +91,7 @@ async fn read_delivered_observation(
     subject: &RetainedValidatorSubject,
     selection: &RetainedValidatorSelection,
     delivery: &crate::pg_monty_admission::DeliveredPrivateCompletion,
-    phase: Option<&crate::catalogue_review_preparation::QualifiedCataloguePhaseOriginal>,
+    phase: Option<&crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal>,
 ) -> Result<SettledValidatorQ1Verdict, ValidatorQ1EvidenceError> {
     use brassclaw_turns::private_work::PrivateOriginalRef;
     let request = delivery.original().request();
@@ -253,8 +253,9 @@ async fn read_delivered_observation(
             "validator observations differ from the original execution",
         ));
     }
-    if phase.is_some() {
+    if let Some(phase) = phase {
         require_native_phase_summary(
+            phase,
             selection,
             delivery,
             observed,
@@ -275,6 +276,7 @@ async fn read_delivered_observation(
 /// never by running a check again or trusting an evidence-row pass flag. Only
 /// the separately authenticated qualified phase can use this full-verdict path.
 fn require_native_phase_summary(
+    phase: &crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal,
     selection: &RetainedValidatorSelection,
     delivery: &crate::pg_monty_admission::DeliveredPrivateCompletion,
     observed: &Value,
@@ -302,7 +304,11 @@ fn require_native_phase_summary(
         .as_str()
         .ok_or_else(|| invalid("phase native receipt unavailable"))?;
     let results = recorded_receipt_results(
-        ValidatorReceiptProfile::QualifiedCatalogue,
+        if phase.inputs().pure().is_some() {
+            ValidatorReceiptProfile::QualifiedPure
+        } else {
+            ValidatorReceiptProfile::QualifiedCatalogue
+        },
         receipt,
         &expected,
         coverage.receipt_step(),

@@ -167,7 +167,7 @@ pub(crate) async fn persist_validator_source_evidence(
 /// separate full-profile verdict owner authenticate completion.
 pub(crate) async fn persist_catalogue_phase_evidence(
     pool: &PgPool,
-    original: &crate::catalogue_review_preparation::QualifiedCataloguePhaseOriginal,
+    original: &crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal,
     checks: &ObservedSubjectValidatorChecks,
     task_handle: Uuid,
     storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
@@ -193,7 +193,7 @@ struct ObservationContext<'a> {
     subject: &'a RetainedValidatorSubject,
     selection: &'a RetainedValidatorSelection,
     preparation: &'a PreparationCapture,
-    phase: Option<&'a crate::catalogue_review_preparation::QualifiedCataloguePhaseOriginal>,
+    phase: Option<&'a crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal>,
 }
 async fn persist_observation(
     pool: &PgPool,

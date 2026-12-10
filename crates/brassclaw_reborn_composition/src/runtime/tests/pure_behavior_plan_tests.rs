@@ -1,6 +1,8 @@
 //! Actual operator facade -> immutable plan -> existing Case Work/native/Factory
 //! settlement. A complete case comparison still grants no Q1/Q2/approval.
 use super::*;
+#[path = "pure_q1_phase_tests.rs"]
+mod q1_phase;
 use brassclaw_product_workflow::{PureBehaviorCase, SubmitPureBehaviorPlanRequest};
 use std::{collections::BTreeMap, sync::Arc};
 

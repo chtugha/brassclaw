@@ -131,7 +131,6 @@ fn check(value: &Descriptor, bytes: &str) -> Result<BTreeMap<Uuid, String>, Rebo
 
 /// Passive historical decoding only, with the original caller's captured bounds.
 /// Exact references still require authentication; this constructs no Original.
-#[cfg(test)]
 pub(crate) fn require_descriptor(
     bytes: &str,
     limits: ContractLimits,
@@ -258,7 +257,25 @@ pub(in super::super) async fn prepare(
     Ok(Original { retained })
 }
 impl Original {
-    pub(in super::super) async fn verify(
+    pub(crate) fn descriptor(&self) -> &str {
+        self.retained.descriptor()
+    }
+    pub(crate) fn reference(
+        &self,
+    ) -> brassclaw_skills::review_submission_store::selection::SourceProofReference {
+        self.retained.reference()
+    }
+    pub(crate) fn program(&self) -> Arc<RetainedToolProgram> {
+        self.retained.program()
+    }
+    pub(crate) fn matches(
+        &self,
+        validator_bytes: &str,
+        worker: &PackagedExecutableImage,
+    ) -> Result<bool, RebornBuildError> {
+        self.retained.matches(validator_bytes, worker)
+    }
+    pub(crate) async fn verify(
         &self,
         tx: &Transaction<'_>,
     ) -> Result<(), RebornBuildError> {

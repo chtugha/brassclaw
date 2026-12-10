@@ -16,9 +16,12 @@ use std::sync::Arc;
 use tokio_postgres::Transaction;
 use uuid::Uuid;
 
+#[path = "validator_phase_profile.rs"]
+mod profiles;
+use profiles::{Kind, Profile};
 #[path = "catalogue_phase_original.rs"]
 mod phase;
-pub(crate) use phase::{QualifiedCataloguePhaseOriginal, read_phase_original};
+pub(crate) use phase::{QualifiedValidatorPhaseOriginal, read_phase_original};
 
 #[cfg(test)]
 #[path = "catalogue_review_preparation_tests.rs"]
@@ -39,6 +42,8 @@ struct Binding {
     profile: SourceProofReference,
     profile_bytes: String,
     queue_bindings: Vec<SourceProofReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original_pure_inputs: Option<serde_json::Value>,
 }
 
 pub(crate) enum ReadBinding {
@@ -47,6 +52,7 @@ pub(crate) enum ReadBinding {
     Unsupported {
         checksum: String,
         profile: SourceProofReference,
+        scope: &'static str,
     },
     Checked(Box<CheckedPreparation>),
 }
@@ -55,8 +61,12 @@ pub(crate) struct CheckedPreparation {
     bytes: String,
     checksum: String,
     subject: Arc<RetainedValidatorSubject>,
+    inputs: profiles::PhaseInputs,
 }
 impl CheckedPreparation {
+    pub(crate) fn scope(&self) -> &'static str {
+        self.inputs.binding_scope()
+    }
     pub(crate) fn checksum(&self) -> &str {
         &self.checksum
     }
@@ -69,9 +79,7 @@ async fn original_queues(
     tx: &Transaction<'_>,
     subject: &RetainedValidatorSubject,
 ) -> Result<Vec<SourceProofReference>, RebornBuildError> {
-    if subject.candidate().class_code != 23 || subject.is_function_review() {
-        return Err(invalid("Catalogue Q1 requires a single metadata root"));
-    }
+    Kind::subject(subject)?;
     let row = tx
         .query_opt(
             "SELECT queue_ids FROM reborn_component_review_queue_requests WHERE submission_id=$1",
@@ -112,7 +120,7 @@ async fn read_selected(
     tx: &Transaction<'_>,
     id: Uuid,
     owner: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
-    expected: Option<&crate::bootstrap_validator_approval::QualifiedCatalogueProfile>,
+    expected: Option<Profile<'_>>,
 ) -> Result<ReadBinding, RebornBuildError> {
     crate::bootstrap_evidence::require_coherent(tx).await?;
     let Some(metadata) = tx
@@ -161,7 +169,7 @@ async fn read_bound(
     owner: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
     saved: &RetainedValidatorSelection,
     metadata: tokio_postgres::Row,
-    expected: Option<&crate::bootstrap_validator_approval::QualifiedCatalogueProfile>,
+    expected: Option<Profile<'_>>,
 ) -> Result<ReadBinding, RebornBuildError> {
     if saved.phase() != ReviewSelectionPhase::Q1 {
         return Err(invalid("Catalogue positive binding requires Q1"));
@@ -197,10 +205,23 @@ async fn read_bound(
     // The selection store authenticated its exact graph and captured policy.
     // A checked result below additionally requires byte identity with the
     // already compiled complete profile; unsupported originals grant nothing.
-    let pins = crate::bootstrap_validator_approval::require_catalogue_profile_wire(
-        &binding.profile_bytes,
-        saved.parsing_limits(),
-    )?;
+    let kind = Kind::subject(&subject)?;
+    let pins = match kind {
+        Kind::Catalogue => crate::bootstrap_validator_approval::require_catalogue_profile_wire(
+            &binding.profile_bytes,
+            saved.parsing_limits(),
+        )?,
+        Kind::Pure => crate::bootstrap_validator_approval::require_pure_profile_wire(
+            &binding.profile_bytes,
+            saved.parsing_limits(),
+        )?,
+    };
+    let inputs = profiles::originals(tx, owner, &subject)
+        .await?
+        .ok_or_else(|| invalid("complete original phase prerequisites missing"))?;
+    if inputs.references() != binding.original_pure_inputs {
+        return Err(invalid("qualified phase original input references differ"));
+    }
     crate::bootstrap_validator_approval::verify_catalogue_profile_pins(tx, &pins).await?;
     let profile_metadata = tx
         .query_opt(
@@ -210,7 +231,7 @@ async fn read_bound(
         .await
         .map_err(invalid)?
         .ok_or_else(|| invalid("Catalogue profile original is missing"))?;
-    if binding.format != "catalogue-q1-preparation-binding/1"
+    if binding.format != kind.binding_format()
         || binding.phase != "q1"
         || binding.submission_id != id
         || binding.subject_checksum != subject.subject_checksum()
@@ -231,28 +252,28 @@ async fn read_bound(
     // Unknown supported-old identity is not absence. Never manufacture a fresh
     // current profile under that immutable original's key.
     let profile = match expected {
-        Some(profile) if profile.matches(saved.validator_bytes(), &owner.worker_image)? => {
+        Some(profile)
+            if profile.kind() == kind
+                && profile.matches(saved.validator_bytes(), &owner.worker_image)? =>
+        {
             profile.verify(tx).await?;
             Some(profile)
         }
         Some(_) => None,
-        None => {
-            owner
-                .catalogue_checkers
-                .qualified_profile(tx, &owner.worker_image, saved.validator_bytes())
-                .await?
-        }
+        None => profiles::current(owner, tx, kind, saved.validator_bytes()).await?,
     };
     let Some(profile) = profile else {
         return Ok(ReadBinding::Unsupported {
             checksum: digest,
             profile: binding.profile,
+            scope: inputs.binding_scope(),
         });
     };
     if profile.reference() != binding.profile || profile.descriptor() != binding.profile_bytes {
         return Ok(ReadBinding::Unsupported {
             checksum: digest,
             profile: binding.profile,
+            scope: inputs.binding_scope(),
         });
     }
     Ok(ReadBinding::Checked(Box::new(CheckedPreparation {
@@ -260,6 +281,7 @@ async fn read_bound(
         bytes,
         checksum: digest,
         subject: Arc::new(subject),
+        inputs,
     })))
 }
 
@@ -276,22 +298,37 @@ async fn retain(
             .await
             .map_err(invalid)?
             .ok_or_else(|| invalid("Catalogue passive Q1 preparation missing"))?;
-    let profile = owner
-        .catalogue_checkers
-        .qualified_profile(tx, &owner.worker_image, saved.validator_bytes())
+    let subject = PgReviewSubmissionStore::read_validator_subject_in_transaction(
+        tx,
+        id,
+        saved.parsing_limits(),
+    )
+    .await
+    .map_err(invalid)?
+    .ok_or_else(|| invalid("phase original subject missing"))?;
+    let profile = profiles::current(owner, tx, Kind::subject(&subject)?, saved.validator_bytes())
         .await?
-        .ok_or_else(|| invalid("Catalogue original checking profile unavailable"))?;
-    retain_with_profile(tx, id, owner, profile).await
+        .ok_or_else(|| invalid("original checking profile unavailable"))?;
+    retain_checked_profile(tx, id, owner, profile).await
 }
 
 /// Used by ordinary preparation and the existing explicit native qualification
 /// owner. The supplied profile is a closed genuinely checked value, never a
 /// caller DTO, label, serialized descriptor or alternate approval route.
+#[cfg(test)]
 pub(crate) async fn retain_with_profile(
     tx: &Transaction<'_>,
     id: Uuid,
     owner: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
     profile: &crate::bootstrap_validator_approval::QualifiedCatalogueProfile,
+) -> Result<CheckedPreparation, RebornBuildError> {
+    retain_checked_profile(tx, id, owner, Profile::Catalogue(profile)).await
+}
+async fn retain_checked_profile(
+    tx: &Transaction<'_>,
+    id: Uuid,
+    owner: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
+    profile: Profile<'_>,
 ) -> Result<CheckedPreparation, RebornBuildError> {
     match read_selected(tx, id, owner, Some(profile)).await? {
         ReadBinding::Checked(original) => return Ok(*original),
@@ -315,7 +352,11 @@ pub(crate) async fn retain_with_profile(
     .await
     .map_err(invalid)?
     .ok_or_else(|| invalid("Catalogue original subject missing"))?;
-    if !profile.matches(saved.validator_bytes(), &owner.worker_image)? {
+    let kind = Kind::subject(&subject)?;
+    let inputs = profiles::originals(tx, owner, &subject)
+        .await?
+        .ok_or_else(|| invalid("complete original phase prerequisites missing"))?;
+    if profile.kind() != kind || !profile.matches(saved.validator_bytes(), &owner.worker_image)? {
         return Err(invalid(
             "Catalogue checked profile/worker selection differs",
         ));
@@ -325,7 +366,7 @@ pub(crate) async fn retain_with_profile(
         .phase_preparation()
         .ok_or_else(|| invalid("Catalogue original policy missing"))?;
     let binding = Binding {
-        format: "catalogue-q1-preparation-binding/1".into(),
+        format: kind.binding_format().into(),
         phase: "q1".into(),
         submission_id: id,
         subject_checksum: subject.subject_checksum().into(),
@@ -334,6 +375,7 @@ pub(crate) async fn retain_with_profile(
         profile: profile.reference(),
         profile_bytes: profile.descriptor().into(),
         queue_bindings: original_queues(tx, &subject).await?,
+        original_pure_inputs: inputs.references(),
     };
     let bytes = serde_json::to_value(&binding).map_err(invalid)?.to_string();
     strict_json(&bytes, saved.parsing_limits()).map_err(invalid)?;
@@ -355,6 +397,7 @@ pub(crate) async fn retain_with_profile(
 struct Pending {
     subject: Arc<RetainedValidatorSubject>,
     phase: Option<RetainedValidatorSelection>,
+    program: Arc<brassclaw_engine::memory::retained_tools::RetainedToolProgram>,
 }
 impl crate::installed_monty_catalogue::InstalledMontyCatalogue {
     /// Existing reconciliation owner prepares metadata Q1 directly. It never
@@ -410,7 +453,7 @@ impl crate::installed_monty_catalogue::InstalledMontyCatalogue {
             None => {
                 let capture = self.capture_task_preparation().await?;
                 let inspected=brassclaw_engine::executor::retained_source::InspectedRetainedProgram::inspect_with_limits(
-                    brassclaw_engine::executor::retained_recipe::RetainedProgram::Tools(self.catalogue_checkers.profile_program()),
+                    brassclaw_engine::executor::retained_recipe::RetainedProgram::Tools(pending.program),
                     &self.worker_image.path(),capture.limits()).await.map_err(invalid)?;
                 let bytes = RetainedValidatorCoverage::phase_preparation_bytes(
                     &pending.subject,
@@ -528,7 +571,8 @@ impl crate::installed_monty_catalogue::InstalledMontyCatalogue {
             .await
             .map_err(invalid)?
             .ok_or_else(|| invalid("Catalogue review original missing"))?;
-        if original.candidate.class_code != 23 || original.function_partner.is_some() {
+        if !matches!(original.candidate.class_code, 22 | 23) || original.function_partner.is_some()
+        {
             return Ok(None);
         }
         let queues=tx.query_opt("SELECT queue_ids FROM reborn_component_review_queue_requests WHERE submission_id=$1",
@@ -574,7 +618,13 @@ impl crate::installed_monty_catalogue::InstalledMontyCatalogue {
             selection::read_phase_in_transaction(tx, id, ReviewSelectionPhase::Q1, REVISION_LIMITS)
                 .await
                 .map_err(invalid)?;
-        let program = self.catalogue_checkers.profile_program();
+        let kind = Kind::subject(&subject)?;
+        if profiles::originals(tx, self, &subject).await?.is_none() {
+            return Ok(None);
+        }
+        let Some(program) = profiles::program(self, kind) else {
+            return Ok(None);
+        };
         let selected = program
             .inputs()
             .instruction()
@@ -583,18 +633,14 @@ impl crate::installed_monty_catalogue::InstalledMontyCatalogue {
         let bytes = phase
             .as_ref()
             .map_or_else(|| selected.exact_bytes(), |p| p.validator_bytes());
-        if self
-            .catalogue_checkers
-            .qualified_profile(tx, &self.worker_image, bytes)
-            .await?
-            .is_none()
-        {
+        if profiles::current(self, tx, kind, bytes).await?.is_none() {
             tracing::debug!(%id,"Catalogue preparation deferred: original checking profile unavailable");
             return Ok(None);
         }
         Ok(Some(Pending {
             subject: Arc::new(subject),
             phase,
+            program,
         }))
     }
 }

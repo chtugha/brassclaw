@@ -61,6 +61,7 @@ pub(crate) use shipped_policy::OriginalPolicy as OriginalShippedR1Policy;
 #[path = "bootstrap_shipped_r1.rs"]
 mod shipped;
 pub(crate) use pure::CheckedCatalogueCheckerClosure;
+pub(crate) use pure::CheckedPureBehaviorCheckerClosure;
 pub(crate) use pure::QualifiedCatalogueProfile;
 pub(crate) use pure::qualify_catalogue as qualify_catalogue_checkers;
 pub(crate) use pure::qualify_pure_behavior as qualify_pure_behavior_checkers;
@@ -69,12 +70,10 @@ pub(crate) use pure::verify_catalogue_profile_pins;
 pub(crate) use pure::{
     CheckedFunctionCheckerClosure, qualify_function as qualify_function_checkers,
 };
-#[cfg(test)]
-pub(crate) use pure::{
-    CheckedPureBehaviorCheckerClosure, original_pure_fixture_candidate,
-    original_pure_fixture_candidate_for, require_pure_profile_wire,
-};
 pub(crate) use pure::{CheckedPureCheckerClosure, pure_source_cases, qualify as qualify_pure};
+pub(crate) use pure::{QualifiedPureProfile, require_pure_profile_wire};
+#[cfg(test)]
+pub(crate) use pure::{original_pure_fixture_candidate, original_pure_fixture_candidate_for};
 pub(crate) use shipped::{ShippedFunction, qualify as qualify_shipped_function};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

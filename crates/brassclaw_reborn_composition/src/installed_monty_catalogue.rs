@@ -152,7 +152,6 @@ pub(crate) struct InstalledMontyCatalogue {
     pub(crate) source_review: Arc<crate::validator_inventory_review::QualifiedSourceReview>,
     pub(crate) checker_prerequisites:
         Arc<crate::bootstrap_validator_approval::CheckedPureCheckerClosure>,
-    #[cfg(test)]
     pub(crate) behavior_checkers:
         crate::bootstrap_validator_approval::CheckedPureBehaviorCheckerClosure,
     pub(crate) catalogue_checkers:
@@ -1348,7 +1347,6 @@ impl InstalledMontyCatalogue {
             case_unready,
             confirmation_io: Arc::new(crate::review_work_confirmation::ConfirmationIo::default()),
             checker_prerequisites: pure_checkers.clone(),
-            #[cfg(test)]
             behavior_checkers,
             catalogue_checkers,
             source_review: Arc::new(

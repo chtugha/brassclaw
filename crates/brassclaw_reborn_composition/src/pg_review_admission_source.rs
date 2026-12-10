@@ -246,23 +246,32 @@ impl InternalRecipeSource for ReviewAdmissionSource {
         selected: &InspectedRetainedProgram,
         execution: &RetainedRecipeExecution,
     ) -> Result<(), PortFailure> {
-        let (checks, _) = ValidatorReceiptSubject {
+        let receipt_subject = ValidatorReceiptSubject {
             subject: &self.prepared.subject,
             selection: &self.prepared.selection,
             inspected: &self.prepared.inspected,
             coverage: &self.prepared.coverage,
             limits: validator_input_capture::limits(self.input_capture().preparation()),
+        };
+        let (checks, _) = match self
+            .prepared
+            .phase_original()
+            .and_then(|p| p.inputs().pure())
+        {
+            Some(original) => {
+                receipt_subject.observe_original(original.inputs(), receipt, selected, execution)
+            }
+            None => receipt_subject.observe(
+                if self.prepared.phase_original().is_some() {
+                    ValidatorReceiptProfile::QualifiedCatalogue
+                } else {
+                    ValidatorReceiptProfile::Structural
+                },
+                receipt,
+                selected,
+                execution,
+            ),
         }
-        .observe(
-            if self.prepared.phase_original().is_some() {
-                ValidatorReceiptProfile::QualifiedCatalogue
-            } else {
-                ValidatorReceiptProfile::Structural
-            },
-            receipt,
-            selected,
-            execution,
-        )
         .map_err(failure)?;
 
         // Step 5: persist structural workflow-review evidence. WorkflowReview::structural
@@ -348,10 +357,12 @@ impl InternalRecipeSource for ReviewAdmissionSource {
 
 /// Shared original-subject/receipt authentication. The profile selects the
 /// existing wire grammar, never permissions, Q1 or terminal settlement.
+#[derive(Clone, Copy)]
 pub(crate) enum ValidatorReceiptProfile {
     Structural,
     Inventory,
     QualifiedCatalogue,
+    QualifiedPure,
 }
 pub(crate) struct ValidatorReceiptSubject<'a> {
     pub(crate) subject: &'a RetainedValidatorSubject,
@@ -364,6 +375,43 @@ impl ValidatorReceiptSubject<'_> {
     pub(crate) fn observe(
         self,
         profile: ValidatorReceiptProfile,
+        receipt: &str,
+        selected: &InspectedRetainedProgram,
+        execution: &RetainedRecipeExecution,
+    ) -> Result<
+        (
+            brassclaw_engine::memory::retained_validator::ObservedSubjectValidatorChecks,
+            BTreeMap<String, Value>,
+        ),
+        &'static str,
+    > {
+        self.observe_checked(profile, None, receipt, selected, execution)
+    }
+    pub(crate) fn observe_original(
+        self,
+        inputs: &Value,
+        receipt: &str,
+        selected: &InspectedRetainedProgram,
+        execution: &RetainedRecipeExecution,
+    ) -> Result<
+        (
+            brassclaw_engine::memory::retained_validator::ObservedSubjectValidatorChecks,
+            BTreeMap<String, Value>,
+        ),
+        &'static str,
+    > {
+        self.observe_checked(
+            ValidatorReceiptProfile::QualifiedPure,
+            Some(inputs),
+            receipt,
+            selected,
+            execution,
+        )
+    }
+    fn observe_checked(
+        self,
+        profile: ValidatorReceiptProfile,
+        original_inputs: Option<&Value>,
         receipt: &str,
         selected: &InspectedRetainedProgram,
         execution: &RetainedRecipeExecution,
@@ -388,16 +436,31 @@ impl ValidatorReceiptSubject<'_> {
             self.coverage,
             self.limits,
         )?;
-        let checks = self
-            .coverage
-            .observe_subject(
+        let checks = match (profile, original_inputs) {
+            (ValidatorReceiptProfile::QualifiedPure, Some(inputs)) => {
+                self.coverage.observe_original_subject(
+                    brassclaw_engine::memory::retained_validator::OriginalValidatorInputView {
+                        subject: self.subject,
+                        inputs,
+                    },
+                    self.selection,
+                    execution,
+                    &results,
+                    self.limits,
+                )
+            }
+            (ValidatorReceiptProfile::QualifiedPure, None) | (_, Some(_)) => {
+                return Err("validator_original_input_scope_differs");
+            }
+            (_, None) => self.coverage.observe_subject(
                 self.subject,
                 self.selection,
                 execution,
                 &results,
                 self.limits,
-            )
-            .map_err(|_| "validator_receipt_observation_failed")?;
+            ),
+        }
+        .map_err(|_| "validator_receipt_observation_failed")?;
         Ok((checks, results))
     }
 }
@@ -505,15 +568,17 @@ pub(crate) fn recorded_receipt_results(
         ValidatorReceiptProfile::Structural => {
             serde_json::from_str(receipt).map_err(|_| "validator_receipt_parse_failed")?
         }
-        ValidatorReceiptProfile::Inventory | ValidatorReceiptProfile::QualifiedCatalogue => {
+        ValidatorReceiptProfile::Inventory
+        | ValidatorReceiptProfile::QualifiedCatalogue
+        | ValidatorReceiptProfile::QualifiedPure => {
             brassclaw_skills::value_contract::strict_json(receipt, limits)
                 .map_err(|_| "validator_receipt_parse_failed")?
         }
     };
     let expected_format = match profile {
-        ValidatorReceiptProfile::Structural | ValidatorReceiptProfile::QualifiedCatalogue => {
-            "validator-structural-receipt/1"
-        }
+        ValidatorReceiptProfile::Structural
+        | ValidatorReceiptProfile::QualifiedCatalogue
+        | ValidatorReceiptProfile::QualifiedPure => "validator-structural-receipt/1",
         ValidatorReceiptProfile::Inventory => "validator-step-results/1",
     };
     if value["format"] != expected_format {
@@ -525,7 +590,9 @@ pub(crate) fn recorded_receipt_results(
         .ok_or("validator_receipt_results_missing")?;
     if matches!(
         profile,
-        ValidatorReceiptProfile::Inventory | ValidatorReceiptProfile::QualifiedCatalogue
+        ValidatorReceiptProfile::Inventory
+            | ValidatorReceiptProfile::QualifiedCatalogue
+            | ValidatorReceiptProfile::QualifiedPure
     ) && (value.as_object().is_none_or(|object| object.len() != 2)
         || values.len() != expected.len()
         || expected.iter().any(|step| !values.contains_key(*step)))

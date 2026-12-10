@@ -209,7 +209,11 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
                 AND (NOT EXISTS(SELECT 1 FROM reborn_component_review_work_confirmations c WHERE c.submission_id=r.submission_id)
                     OR EXISTS(SELECT 1 FROM reborn_component_review_submissions s
                         JOIN reborn_component_review_queue_requests q USING(submission_id)
-                        WHERE s.submission_id=r.submission_id AND s.subject_bytes::jsonb->'candidate'->>'class_code'='23'
+                        WHERE s.submission_id=r.submission_id
+                            AND (s.subject_bytes::jsonb->'candidate'->>'class_code'='23'
+                                OR (s.subject_bytes::jsonb->'candidate'->>'class_code'='22'
+                                    AND (s.subject_bytes::jsonb->'function_partner' IS NULL
+                                        OR s.subject_bytes::jsonb->'function_partner'='null'::jsonb)))
                             AND cardinality(q.queue_ids)=1 AND NOT EXISTS(
                                 SELECT 1 FROM reborn_component_review_phase_qualifications p
                                 WHERE p.submission_id=r.submission_id AND p.phase='q1')))
@@ -235,7 +239,7 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
             // custody, so the reconciler's outer deadline does not need to cover it.
             enum Action {
                 PrepareOriginal,
-                PrepareCatalogueQ1,
+                PrepareQualifiedQ1,
                 ConfirmDelivery(PrivateExecutionContext),
                 None,
             }
@@ -256,6 +260,9 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
                     .query_opt(
                         "SELECT s.subject_bytes::jsonb->'candidate'->>'class_code'='23'
                         AND cardinality(q.queue_ids)=1,
+                    s.subject_bytes::jsonb->'candidate'->>'class_code'='22'
+                        AND (s.subject_bytes::jsonb->'function_partner' IS NULL OR s.subject_bytes::jsonb->'function_partner'='null'::jsonb)
+                        AND cardinality(q.queue_ids)=1,
                     NOT EXISTS(SELECT 1 FROM reborn_component_review_phase_qualifications p
                         WHERE p.submission_id=s.submission_id AND p.phase='q1')
                     FROM reborn_component_review_submissions s
@@ -265,15 +272,15 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
                     )
                     .await
                     .map_err(|_| unavailable())?;
-                let (metadata, needs_binding) = metadata.map_or((false, false), |row| {
-                    (row.get::<_, bool>(0), row.get::<_, bool>(1))
+                let (metadata, pure, needs_binding) = metadata.map_or((false, false, false), |row| {
+                    (row.get::<_, bool>(0), row.get::<_, bool>(1), row.get::<_, bool>(2))
                 });
                 let action = if metadata && view.work_id.is_none() {
                     // A new queued metadata subject has no Python Source
                     // prerequisite. Keep any historical selection unchanged;
                     // do not manufacture a shallow structural Source Work.
                     if needs_binding {
-                        Action::PrepareCatalogueQ1
+                        Action::PrepareQualifiedQ1
                     } else {
                         Action::None
                     }
@@ -322,7 +329,7 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
                                 Action::None
                             }
                         }
-                        _ if metadata && needs_binding => Action::PrepareCatalogueQ1,
+                        _ if needs_binding && (metadata || (pure && view.confirmation_checksum.is_some())) => Action::PrepareQualifiedQ1,
                         _ => Action::None,
                     }
                 };
@@ -352,7 +359,7 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
             // Phase 2: execute outside the read-only deadline. prepare_private_validator
             // owns its write-tx deadline and TransactionClient custody internally.
             let action_result = match action {
-                Action::PrepareCatalogueQ1 => self
+                Action::PrepareQualifiedQ1 => self
                     .catalogue
                     .prepare_catalogue_q1(id)
                     .await

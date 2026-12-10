@@ -1,13 +1,13 @@
 //! Full Catalogue Q1 consumes its genuine native post-Factory delivery and
 //! exact positive checking-profile original. No passive record can issue this.
 use super::*;
-use crate::catalogue_review_preparation::{QualifiedCataloguePhaseOriginal, read_phase_original};
+use crate::catalogue_review_preparation::{QualifiedValidatorPhaseOriginal, read_phase_original};
 use std::sync::Arc;
 
 const PHASE_CONFIRMATION_INSERT: &str = "INSERT INTO reborn_component_review_phase_confirmations(submission_id,phase,work_id,delivery_checksum,confirmation_bytes,checksum) VALUES($1,'q1',$2,$3,$4,$5)";
 
-pub(crate) struct CompleteCatalogueQ1 {
-    original: Arc<QualifiedCataloguePhaseOriginal>,
+pub(crate) struct CompleteValidatorQ1 {
+    original: Arc<QualifiedValidatorPhaseOriginal>,
     delivery: crate::pg_monty_admission::DeliveredPrivateCompletion,
     queues: Vec<Uuid>,
     succeeded: bool,
@@ -16,7 +16,10 @@ pub(crate) struct CompleteCatalogueQ1 {
     bytes: String,
     checksum: [u8; 32],
 }
-impl CompleteCatalogueQ1 {
+impl CompleteValidatorQ1 {
+    pub(crate) fn class_code(&self) -> i32 {
+        self.original.inputs().class_code()
+    }
     pub(crate) fn subject(
         &self,
     ) -> Arc<brassclaw_skills::review_submission_store::RetainedValidatorSubject> {
@@ -36,7 +39,7 @@ async fn prepare_phase(
     tx: &Transaction<'_>,
     id: Uuid,
     owner: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
-) -> Result<Option<CompleteCatalogueQ1>, AgentLoopDriverError> {
+) -> Result<Option<CompleteValidatorQ1>, AgentLoopDriverError> {
     let Some(original) = read_phase_original(tx, id, owner)
         .await
         .map_err(|_| invalid())?
@@ -83,7 +86,7 @@ async fn prepare_phase(
         binding.require_subject(&subject).map_err(|_| invalid())?;
         bindings.push(json!({"queue_id":queue_id,"checksum":binding.checksum()}));
     }
-    let record = json!({"format":"component-review-phase-confirmation/1","scope":"qualified-catalogue-q1",
+    let record = json!({"format":"component-review-phase-confirmation/1","scope":original.inputs().confirmation_scope(),
         "submission_id":id,"subject_checksum":subject.subject_checksum(),"phase":"q1",
         "work_id":original.work_id(),"run_id":delivery.original().request().run_id().as_uuid(),
         "delivery_checksum":delivery.checksum(),"phase_selection_checksum":hex::encode(original.selection_checksum()),
@@ -114,7 +117,7 @@ async fn prepare_phase(
         return Err(invalid());
     }
     let checksum = Sha256::digest(bytes.as_bytes()).into();
-    Ok(Some(CompleteCatalogueQ1 {
+    Ok(Some(CompleteValidatorQ1 {
         original,
         delivery,
         queues: ids,
@@ -127,7 +130,7 @@ async fn prepare_phase(
 }
 async fn read_exact(
     tx: &Transaction<'_>,
-    proof: &CompleteCatalogueQ1,
+    proof: &CompleteValidatorQ1,
 ) -> Result<bool, AgentLoopDriverError> {
     let id = proof.subject().submission_id();
     let Some(row)=tx.query_opt("SELECT octet_length(confirmation_bytes),checksum FROM reborn_component_review_phase_confirmations WHERE submission_id=$1 AND phase='q1'",
@@ -192,7 +195,7 @@ pub(super) async fn exchange_in_transaction(
             )
             .await
             .map_err(|_| invalid())?;
-        crate::validation_queue::ValidationQueueStore::record_catalogue_q1_in_transaction(
+        crate::validation_queue::ValidationQueueStore::record_phase_q1_in_transaction(
             tx, &scope, &candidate, &proof,
         )
         .await

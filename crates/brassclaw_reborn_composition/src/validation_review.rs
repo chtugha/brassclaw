@@ -389,18 +389,18 @@ impl ValidationQueueStore {
     /// authenticates the positive checking-profile original. No boolean supplied
     /// by an API caller, preparer or structural observation can enter this path.
     #[cfg(feature = "skills-db")]
-    pub(crate) async fn record_catalogue_q1_in_transaction(
+    pub(crate) async fn record_phase_q1_in_transaction(
         tx: &tokio_postgres::Transaction<'_>,
         scope: &ComponentScope,
         review: &Q1Candidate,
-        completed: &crate::review_work_confirmation::CompleteCatalogueQ1,
+        completed: &crate::review_work_confirmation::CompleteValidatorQ1,
     ) -> Result<(), ValidationQueueError> {
         let component_id = review.component_id;
         let original = review.original()?;
         original
             .require_subject(&completed.subject())
             .map_err(|error| map_original_store(error, component_id))?;
-        if review.class_code != 23
+        if i32::from(review.class_code) != completed.class_code()
             || !completed.contains_queue(original.queue_id())
             || completed.succeeded() != completed.errors().is_empty()
         {

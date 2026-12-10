@@ -15,7 +15,7 @@ use brassclaw_turns::{
     },
 };
 
-pub(crate) struct QualifiedCataloguePhaseOriginal {
+pub(crate) struct QualifiedValidatorPhaseOriginal {
     binding: Box<CheckedPreparation>,
     selected: Arc<RetainedValidatorSelection>,
     preparation: PreparationCapture,
@@ -26,7 +26,13 @@ pub(crate) struct QualifiedCataloguePhaseOriginal {
     qualification_checksum: [u8; 32],
     worker_checksum: [u8; 32],
 }
-impl QualifiedCataloguePhaseOriginal {
+impl QualifiedValidatorPhaseOriginal {
+    pub(crate) fn inputs(&self) -> &profiles::PhaseInputs {
+        &self.binding.inputs
+    }
+    pub(crate) fn input_references(&self) -> Option<&serde_json::Value> {
+        self.binding.binding.original_pure_inputs.as_ref()
+    }
     pub(crate) fn subject(&self) -> Arc<RetainedValidatorSubject> {
         self.binding.subject.clone()
     }
@@ -144,7 +150,7 @@ pub(crate) async fn read_phase_original(
     tx: &Transaction<'_>,
     id: Uuid,
     owner: &InstalledMontyCatalogue,
-) -> Result<Option<Arc<QualifiedCataloguePhaseOriginal>>, RebornBuildError> {
+) -> Result<Option<Arc<QualifiedValidatorPhaseOriginal>>, RebornBuildError> {
     crate::bootstrap_evidence::require_coherent(tx).await?;
     let Some(selected) =
         selection::read_phase_in_transaction(tx, id, ReviewSelectionPhase::Q1, REVISION_LIMITS)
@@ -195,7 +201,7 @@ pub(crate) async fn read_phase_original(
     let selection_checksum = decode_checksum(&binding.binding.selection_checksum)?;
     let qualification_checksum = decode_checksum(&binding.checksum)?;
     let subject_checksum = decode_checksum(binding.subject.subject_checksum())?;
-    Ok(Some(Arc::new(QualifiedCataloguePhaseOriginal {
+    Ok(Some(Arc::new(QualifiedValidatorPhaseOriginal {
         binding,
         selected: Arc::new(selected),
         preparation,

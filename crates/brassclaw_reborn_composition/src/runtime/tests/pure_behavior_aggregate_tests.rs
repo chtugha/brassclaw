@@ -25,7 +25,10 @@ fn candidate(id: Uuid, strings: bool, escaped: bool) -> String {
         "private_functions":{},"constants":[],"imports":[],"dependencies":[],"default_export":"produce"}}}).to_string()
 }
 
-async fn set_limits(runtime: &RebornRuntime, limits: brassclaw_host_api::MontyExecutionLimits) {
+pub(super) async fn set_limits(
+    runtime: &RebornRuntime,
+    limits: brassclaw_host_api::MontyExecutionLimits,
+) {
     let store = runtime.webui_monty_settings_store();
     let before = store.get("default", "default").await.unwrap();
     let update = serde_json::from_value(json!({

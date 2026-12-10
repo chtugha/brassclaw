@@ -56,20 +56,26 @@ pub(crate) async fn inspect(
         crate::catalogue_review_preparation::read_with_phase(tx, &saved, catalogue).await?;
     let projected = match binding {
         ReadBinding::Missing => None,
-        ReadBinding::Unsupported { checksum, profile } => Some((
+        ReadBinding::Unsupported {
+            checksum,
+            profile,
+            scope,
+        } => Some((
             ReviewPhaseQualificationStatus::UnsupportedOriginalProfile,
             checksum,
             profile,
+            scope,
         )),
         ReadBinding::Checked(original) => Some((
             ReviewPhaseQualificationStatus::CheckedPreparation,
             original.checksum().to_owned(),
             original.profile().clone(),
+            original.scope(),
         )),
     };
-    if let Some((status, binding_checksum, profile)) = projected {
+    if let Some((status, binding_checksum, profile, scope)) = projected {
         view.qualification_binding = Some(ReviewPhaseQualificationView {
-            scope: "catalogue-q1-preparation-binding".into(),
+            scope: scope.into(),
             status,
             binding_checksum,
             profile: ReviewQualificationReference {
@@ -133,6 +139,57 @@ pub(crate) async fn inspect(
             }
         }
         view.work = Some(work);
+    }
+    if let Some(program) = catalogue.behavior_checkers.profile_program() {
+        let selection = program
+            .inputs()
+            .instruction()
+            .retained_selection()
+            .map_err(invalid)?;
+        if saved.validator_bytes() == selection.exact_bytes()
+            && let Some(profile) = catalogue
+                .behavior_checkers
+                .qualified_profile(tx, &catalogue.worker_image, saved.validator_bytes())
+                .await?
+        {
+            // Decode only the already authenticated closed profile. This is a
+            // read-only projection, never a descriptor-to-authority conversion.
+            let descriptor: serde_json::Value =
+                serde_json::from_str(profile.descriptor()).map_err(invalid)?;
+            let proofs =
+                |key: &str| -> Result<Vec<ReviewQualificationReference>, RebornBuildError> {
+                    descriptor[key]
+                        .as_array()
+                        .ok_or_else(|| invalid("Pure profile proof group missing"))?
+                        .iter()
+                        .map(|value| {
+                            let proof: SourceProofReference =
+                                serde_json::from_value(value.clone()).map_err(invalid)?;
+                            Ok(ReviewQualificationReference {
+                                id: proof.id.to_string(),
+                                checksum: proof.checksum,
+                            })
+                        })
+                        .collect()
+                };
+            let mut workflows = proofs("literal_workflow")?;
+            workflows.extend(proofs("original_workflow")?);
+            view.checker_prerequisite = Some(ReviewCheckerPrerequisiteView {
+                scope: "pure-behavior-checking-only".into(),
+                validator_selection_checksum: checksum(selection.exact_bytes()),
+                worker_checksum: hex::encode(catalogue.worker_image.checksum()),
+                workflow_origin: if descriptor["literal_origin"] == "provisioning"
+                    && descriptor["original_origin"] == "provisioning"
+                {
+                    ReviewQualificationOrigin::Provisioning
+                } else {
+                    ReviewQualificationOrigin::NativeDevelopment
+                },
+                checking_functions: proofs("checking_functions")?,
+                checking_workflows: workflows,
+            });
+            return Ok(Some(view));
+        }
     }
     let Some(checked) = catalogue
         .catalogue_checkers

@@ -34,6 +34,44 @@ fn identifier(value: &str) -> Result<Uuid, RecipeStoreError> {
     Ok(id)
 }
 impl InstalledMontyCatalogue {
+    /// The unique immutable V228 plan and all its actual Case/Factory originals
+    /// are read in this caller's coherent metadata snapshot. Missing Source,
+    /// plan or settlements defer Q1; none can be supplied as caller data.
+    pub(crate) async fn complete_pure_inputs_in_transaction(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        submission: Uuid,
+    ) -> Result<Option<std::sync::Arc<OriginalInputs>>, crate::RebornBuildError> {
+        use crate::bootstrap_reply_validation::invalid;
+        crate::bootstrap_evidence::require_coherent(tx).await?;
+        let Some(row) = tx
+            .query_opt(
+                "SELECT plan_id FROM reborn_pure_behavior_plans WHERE submission_id=$1",
+                &[&submission],
+            )
+            .await
+            .map_err(invalid)?
+        else {
+            return Ok(None);
+        };
+        let context = self.pure_case_context(tx, submission).await?;
+        let Some(source) = self
+            .source_review
+            .read_positive_original(tx, submission, &context)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let plan = CheckedPureBehaviorPlan::read(tx, &source, row.get(0))
+            .await?
+            .ok_or_else(|| invalid("unique original Pure plan disappeared"))?;
+        Ok(
+            originals::read(tx, source, plan, self.source_review.clone())
+                .await?
+                .complete_inputs()?
+                .map(std::sync::Arc::new),
+        )
+    }
     pub(crate) async fn prepare_pure_behavior_plan(
         &self,
         submission: &str,

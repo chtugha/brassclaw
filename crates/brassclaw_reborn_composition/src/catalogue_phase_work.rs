@@ -3,7 +3,7 @@
 use super::*;
 use crate::bootstrap_reply_validation::invalid;
 use crate::{
-    catalogue_review_preparation::{QualifiedCataloguePhaseOriginal, read_phase_original},
+    catalogue_review_preparation::{QualifiedValidatorPhaseOriginal, read_phase_original},
     pg_review_admission_source::{PreparedValidatorReview, ValidatorInputCapture},
     private_work_definition::{
         DefinitionCapture, DomainCapture, PrivateWorkDefinition, checksum, decode_checksum,
@@ -180,7 +180,7 @@ impl InstalledMontyCatalogue {
     /// Running/settled tasks keep their original after later queue transitions.
     pub(crate) async fn read_catalogue_phase_work(
         &self,
-        original: &QualifiedCataloguePhaseOriginal,
+        original: &QualifiedValidatorPhaseOriginal,
     ) -> Result<Option<PrivateWorkState>, RebornBuildError> {
         let exchange = MetadataExchange::new(
             self,
@@ -210,7 +210,7 @@ impl InstalledMontyCatalogue {
     pub(crate) async fn read_catalogue_phase_work_in_transaction(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
-        original: &QualifiedCataloguePhaseOriginal,
+        original: &QualifiedValidatorPhaseOriginal,
     ) -> Result<Option<PrivateWorkState>, RebornBuildError> {
         crate::bootstrap_evidence::require_coherent(tx).await?;
         let context = original

@@ -19,7 +19,7 @@ mod catalogue_phase;
 #[cfg(test)]
 pub(crate) use catalogue_phase::confirm_catalogue_phase_using_write_pool;
 pub(crate) use catalogue_phase::{
-    CompleteCatalogueQ1, confirm_catalogue_phase, read_catalogue_phase,
+    CompleteValidatorQ1, confirm_catalogue_phase, read_catalogue_phase,
 };
 
 fn invalid() -> AgentLoopDriverError {
