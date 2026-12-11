@@ -409,6 +409,10 @@ pub struct ComponentReviewSubmissionView {
     /// Exact original facts for human review, never human evidence or approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_review: Option<ComponentHumanReviewView>,
+    /// Strict original decision readback. This decision did not publish a
+    /// catalogue generation; the contained approval ID is not dispatch authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_decision: Option<ComponentReviewDecisionReceipt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -451,6 +455,48 @@ pub struct ComponentHumanReviewView {
     /// SHA-256 with the component-human-review/1 domain, over review_bytes.
     pub review_checksum: String,
     pub gates: ComponentHumanReviewGates,
+}
+
+/// Supplied only by the authenticated review facade after operator-route auth.
+/// No JSON constructor/serialization or public actor constructor: component
+/// management/model ports cannot turn a posted human marker into this context.
+pub struct ComponentHumanReviewer {
+    caller: crate::WebUiAuthenticatedCaller,
+}
+impl ComponentHumanReviewer {
+    pub(crate) fn authenticated(caller: crate::WebUiAuthenticatedCaller) -> Self {
+        Self { caller }
+    }
+    pub fn caller(&self) -> &crate::WebUiAuthenticatedCaller {
+        &self.caller
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentReviewDecision {
+    Approve,
+    Reject,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentReviewDecisionRequest {
+    pub decision_id: String,
+    pub review_checksum: String,
+    pub decision: ComponentReviewDecision,
+    pub semantic_review: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentReviewDecisionReceipt {
+    pub decision_id: String,
+    pub submission_id: String,
+    pub decision: ComponentReviewDecision,
+    pub review_checksum: String,
+    pub approval_id: Option<String>,
+    pub catalogue_activated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -981,6 +1027,20 @@ pub trait RecipeStore: Send + Sync {
     ) -> Result<ComponentReviewSubmissionView, RecipeStoreError> {
         Err(RecipeStoreError::Unavailable(
             "immutable review submissions are unavailable".into(),
+        ))
+    }
+
+    /// One original-submission decision surface. The store dispatches from the
+    /// sealed subject/profile; request data cannot select human/S provenance.
+    async fn decide_component_review(
+        &self,
+        _reviewer: ComponentHumanReviewer,
+        _submission_id: &str,
+        _request: ComponentReviewDecisionRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<ComponentReviewDecisionReceipt, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "exact original human review decision owner unavailable".into(),
         ))
     }
 

@@ -96,6 +96,349 @@ async fn actual_counts(runtime: &RebornRuntime) -> (i64, i64, i64) {
     (row.get(0), row.get(1), row.get(2))
 }
 
+/// Genuine Source/plan/Case/Factory/full-Q1 followed by an authenticated
+/// product decision. No fixture manufactures state 2 or a positive Q1 record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_original_pure_human_decisions_are_atomic_and_restore_without_replay() {
+    use brassclaw_pg::test_support::{AckBoundary, AckCutRule, AckCutTransport};
+    use brassclaw_product_workflow::{
+        ComponentReviewDecision as Decision, ComponentReviewDecisionRequest,
+    };
+    use secrecy::ExposeSecret;
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _database = rig.lock_db().await;
+    let home = tempfile::tempdir().unwrap();
+    let runtime = start(&rig, home.path()).await;
+    let api = product_api(&runtime);
+    let mut originals = Vec::new();
+    for (key, action, superseded) in [
+        ("matching", Decision::Approve, false),
+        ("matching", Decision::Reject, false),
+        ("wrong-expectation", Decision::Approve, false),
+        ("matching", Decision::Approve, true),
+    ] {
+        eprintln!("original Pure human decision {key} {action:?}");
+        let (id, component, plan_request) = queued(&runtime, key).await;
+        let pending = api
+            .get_component_review_submission(caller(&runtime), &id.to_string())
+            .await
+            .unwrap()
+            .human_review
+            .unwrap();
+        let mut request = ComponentReviewDecisionRequest {
+            decision_id: Uuid::new_v4().to_string(),
+            review_checksum: pending.review_checksum,
+            decision: action,
+            semantic_review: if action == Decision::Approve {
+                "Controlled review fixture: inclusive(inputs) returns inputs['value'] <= 5, with integer value defaulting to 5 and a boolean result. The exact body and original plan have no Tool effects or additional public exports. This test note exercises retention, not a real human semantic judgment.".into()
+            } else {
+                "Controlled rejection fixture for inclusive(inputs) and its value <= 5 behavior; revise the component and submit a new original. This test note exercises retention, not a real human semantic judgment.".into()
+            },
+        };
+        assert!(
+            api.decide_component_review(caller(&runtime), &id.to_string(), request.clone(), None)
+                .await
+                .is_err(),
+            "Source or pending Cases cannot replace full Q1"
+        );
+        let plan = api
+            .submit_pure_behavior_plan(caller(&runtime), plan_request, None)
+            .await
+            .unwrap();
+        api.admit_pure_behavior_plan_cases(caller(&runtime), &plan.plan_id)
+            .await
+            .unwrap();
+        let q1 = confirmation(&runtime, id).await;
+        if key == "wrong-expectation" {
+            assert_eq!(q1["q1_qualified"], false);
+            let failed = api
+                .get_component_review_submission(caller(&runtime), &id.to_string())
+                .await
+                .unwrap()
+                .human_review
+                .unwrap();
+            request.review_checksum = failed.review_checksum;
+            assert!(
+                api.decide_component_review(caller(&runtime), &id.to_string(), request, None)
+                    .await
+                    .is_err()
+            );
+            let row=rig.pool.get().await.unwrap().query_one("SELECT (SELECT count(*) FROM reborn_component_human_decisions WHERE submission_id=$1),(SELECT count(*) FROM reborn_component_own_approvals WHERE submission_id=$1),state,counter FROM reborn_validation_queue WHERE component_id=$2",&[&id,&component]).await.unwrap();
+            assert_eq!(
+                (
+                    row.get::<_, i64>(0),
+                    row.get::<_, i64>(1),
+                    row.get::<_, i16>(2),
+                    row.get::<_, i32>(3)
+                ),
+                (0, 0, 1, 0)
+            );
+            continue;
+        }
+        assert_eq!(q1["q1_qualified"], true);
+        // A displayed pre-Q1 view remains stale even after genuine full Q1.
+        assert!(
+            api.decide_component_review(caller(&runtime), &id.to_string(), request.clone(), None)
+                .await
+                .is_err()
+        );
+        let view = api
+            .get_component_review_submission(caller(&runtime), &id.to_string())
+            .await
+            .unwrap()
+            .human_review
+            .unwrap();
+        assert!(view.gates.q2_decision_supported);
+        request.review_checksum = view.review_checksum;
+        let mut other = caller(&runtime);
+        other.project_id = Some(brassclaw_host_api::ProjectId::new("foreign-pure-review").unwrap());
+        assert!(
+            api.decide_component_review(other, &id.to_string(), request.clone(), None)
+                .await
+                .is_err()
+        );
+        for empty in [" ", "\u{2003}"] {
+            let mut changed = request.clone();
+            changed.semantic_review = empty.into();
+            assert!(
+                api.decide_component_review(caller(&runtime), &id.to_string(), changed, None)
+                    .await
+                    .is_err()
+            );
+        }
+
+        let before = actual_counts(&runtime).await;
+        if superseded {
+            // Allocate an actual immutable successor through the revision
+            // owner. The old exact positive Q1 cannot approve an older head.
+            let mut client = rig.pool.get().await.unwrap();
+            let tx = client
+                .build_transaction()
+                .isolation_level(IsolationLevel::RepeatableRead)
+                .start()
+                .await
+                .unwrap();
+            let original = brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_in_transaction(&tx, id)
+                .await.unwrap().unwrap();
+            let draft = original
+                .snapshot
+                .revisions()
+                .get(&component)
+                .unwrap()
+                .draft();
+            let successor =
+                brassclaw_skills::revision_store::PgComponentRevisionStore::stage_in_transaction(
+                    &tx,
+                    draft,
+                    original.candidate.version,
+                )
+                .await
+                .unwrap();
+            assert_eq!(successor.version, original.candidate.version + 1);
+            tx.commit().await.unwrap();
+            drop(client);
+            assert!(
+                api.decide_component_review(caller(&runtime), &id.to_string(), request, None)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(actual_counts(&runtime).await, before);
+            let row = rig.pool.get().await.unwrap().query_one(
+                "SELECT (SELECT count(*) FROM reborn_component_human_decisions WHERE submission_id=$1),(SELECT count(*) FROM reborn_component_own_approvals WHERE submission_id=$1),state,counter FROM reborn_validation_queue WHERE component_id=$2",
+                &[&id,&component],
+            ).await.unwrap();
+            assert_eq!(
+                (
+                    row.get::<_, i64>(0),
+                    row.get::<_, i64>(1),
+                    row.get::<_, i16>(2),
+                    row.get::<_, i32>(3)
+                ),
+                (0, 0, 2, 0)
+            );
+            continue;
+        }
+        if action == Decision::Approve {
+            // Genuine SQL failure after the human row INSERT must roll it back
+            // together with own approval and the mutable legacy projection.
+            rig.pool.get().await.unwrap().batch_execute(&format!("ALTER TABLE reborn_component_own_approvals ADD CONSTRAINT refuse_human_fixture CHECK(component_id<>'{component}'::uuid) NOT VALID")).await.unwrap();
+            assert!(
+                api.decide_component_review(
+                    caller(&runtime),
+                    &id.to_string(),
+                    request.clone(),
+                    None
+                )
+                .await
+                .is_err()
+            );
+            let row=rig.pool.get().await.unwrap().query_one("SELECT (SELECT count(*) FROM reborn_component_human_decisions WHERE submission_id=$1),(SELECT count(*) FROM reborn_component_own_approvals WHERE submission_id=$1),q.state,q.counter,c.validation_status FROM reborn_validation_queue q JOIN reborn_python_code c ON c.id=q.component_id WHERE c.id=$2",&[&id,&component]).await.unwrap();
+            assert_eq!(
+                (
+                    row.get::<_, i64>(0),
+                    row.get::<_, i64>(1),
+                    row.get::<_, i16>(2),
+                    row.get::<_, i32>(3),
+                    row.get::<_, String>(4)
+                ),
+                (0, 0, 2, 0, "pending".into())
+            );
+            rig.pool.get().await.unwrap().batch_execute("ALTER TABLE reborn_component_own_approvals DROP CONSTRAINT refuse_human_fixture").await.unwrap();
+        }
+        // Cut the actual PostgreSQL COMMIT acknowledgement after the exact
+        // human-decision INSERT. No production reply-loss seam or fake result.
+        let wire = AckCutTransport::start(
+            rig.url.expose_secret(),
+            vec![AckCutRule::after_bind(
+                1,
+                vec![
+                    Uuid::parse_str(&request.decision_id)
+                        .unwrap()
+                        .as_bytes()
+                        .to_vec(),
+                    b"component-human-decision/1".to_vec(),
+                ],
+                vec![],
+                AckBoundary::Commit,
+            )],
+        )
+        .await
+        .unwrap();
+        let wire_api = brassclaw_product_workflow::RebornServices::new(
+            runtime.webui_thread_service(),
+            runtime.webui_turn_coordinator(),
+        )
+        .with_recipe_store(Arc::new(
+            crate::pg_recipe_store::PgRecipeStoreFacade::new(
+                wire.pool.clone(),
+                runtime.thread_scope.tenant_id.as_str(),
+                runtime.thread_scope.agent_id.as_str(),
+            )
+            .with_catalogue(runtime.installed_catalogue.clone()),
+        ));
+        let mut reviewer = caller(&runtime);
+        reviewer.user_id = brassclaw_host_api::UserId::new("pure-human-reviewer").unwrap();
+        wire.arm(1).unwrap();
+        let result = wire_api
+            .decide_component_review(reviewer.clone(), &id.to_string(), request.clone(), None)
+            .await;
+        assert_eq!(wire.cut_count(), 1);
+        drop(wire_api);
+        wire.shutdown().await.unwrap();
+        let accepted = result.unwrap();
+        assert_eq!(accepted.decision, action);
+        assert_eq!(accepted.approval_id.is_some(), action == Decision::Approve);
+        assert!(!accepted.catalogue_activated);
+        assert!(
+            api.decide_component_review(caller(&runtime), &id.to_string(), request.clone(), None)
+                .await
+                .is_err(),
+            "an original author cannot impersonate the distinct human reviewer on retry"
+        );
+        assert_eq!(
+            actual_counts(&runtime).await,
+            before,
+            "decision/readback never executes Cases or Q1 again and never writes legacy closure approval"
+        );
+        let retry = api
+            .decide_component_review(reviewer.clone(), &id.to_string(), request.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&retry).unwrap(),
+            serde_json::to_value(&accepted).unwrap()
+        );
+        let row=rig.pool.get().await.unwrap().query_one("SELECT (SELECT count(*) FROM reborn_component_human_decisions WHERE submission_id=$1),(SELECT count(*) FROM reborn_component_own_approvals WHERE submission_id=$1),(SELECT count(*) FROM reborn_component_graduation_receipts WHERE component_id=$2),(SELECT state FROM reborn_validation_queue WHERE component_id=$2),(SELECT counter FROM reborn_validation_queue WHERE component_id=$2),validation_status FROM reborn_python_code WHERE id=$2",&[&id,&component]).await.unwrap();
+        assert_eq!(row.get::<_, i64>(0), 1);
+        assert_eq!(row.get::<_, i64>(1), i64::from(action == Decision::Approve));
+        assert_eq!(row.get::<_, i64>(2), i64::from(action == Decision::Approve));
+        assert_eq!(
+            row.get::<_, Option<i16>>(3),
+            if action == Decision::Approve {
+                None
+            } else {
+                Some(3)
+            }
+        );
+        assert_eq!(
+            row.get::<_, Option<i32>>(4),
+            if action == Decision::Approve {
+                None
+            } else {
+                Some(1)
+            }
+        );
+        assert_eq!(
+            row.get::<_, String>(5),
+            if action == Decision::Approve {
+                "validated"
+            } else {
+                "pending"
+            }
+        );
+        let mut changed = request.clone();
+        changed.semantic_review.push_str(" changed");
+        assert!(
+            api.decide_component_review(reviewer.clone(), &id.to_string(), changed, None)
+                .await
+                .is_err()
+        );
+        let mut changed = request.clone();
+        changed.decision_id = Uuid::new_v4().to_string();
+        assert!(
+            api.decide_component_review(reviewer.clone(), &id.to_string(), changed, None)
+                .await
+                .is_err(),
+            "one terminal human decision per original"
+        );
+        let historical = api
+            .get_component_review_submission(caller(&runtime), &id.to_string())
+            .await
+            .unwrap();
+        assert_eq!(
+            historical.receipt.review_status,
+            if action == Decision::Approve {
+                "human_approved"
+            } else {
+                "human_rejected"
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(historical.human_decision.unwrap()).unwrap(),
+            serde_json::to_value(&accepted).unwrap()
+        );
+        assert!(!historical.human_review.unwrap().gates.q2_decision_supported);
+        originals.push((
+            id,
+            reviewer,
+            request,
+            serde_json::to_value(accepted).unwrap(),
+        ));
+    }
+    let counts = actual_counts(&runtime).await;
+    runtime.shutdown().await.unwrap();
+    drop(api);
+    let runtime = start(&rig, home.path()).await;
+    let api = product_api(&runtime);
+    for (id, reviewer, request, expected) in originals {
+        let historical = api
+            .get_component_review_submission(caller(&runtime), &id.to_string())
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(historical.human_decision.unwrap()).unwrap(),
+            expected
+        );
+        let restored = api
+            .decide_component_review(reviewer, &id.to_string(), request, None)
+            .await
+            .unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), expected);
+    }
+    assert_eq!(actual_counts(&runtime).await, counts);
+    runtime.shutdown().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_queued_pure_q1_uses_actual_originals_and_restores_both_verdicts_without_replay() {
     let rig = crate::runtime::test_pg::pg_rig().await;
@@ -303,7 +646,7 @@ async fn native_queued_pure_q1_uses_actual_originals_and_restores_both_verdicts_
                 Queue::Q1PendingExact
             }
         );
-        assert!(!human.gates.q2_decision_supported);
+        assert_eq!(human.gates.q2_decision_supported, passed);
         assert!(!human.gates.current_base_checked);
         assert!(human.gates.semantic_review_required);
         let exact: Value = serde_json::from_str(&human.review_bytes).unwrap();

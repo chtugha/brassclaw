@@ -27,6 +27,10 @@ pub(crate) struct QualifiedValidatorPhaseOriginal {
     worker_checksum: [u8; 32],
 }
 impl QualifiedValidatorPhaseOriginal {
+    /// Original component scope, independent of the later human reviewer.
+    pub(crate) fn review_scope(&self) -> &ComponentScope {
+        &self.scope
+    }
     pub(crate) fn inputs(&self) -> &profiles::PhaseInputs {
         &self.binding.inputs
     }

@@ -114,6 +114,9 @@ pub const WEBUI_V2_PATTERN_GET_COMPONENT_REVISION_HEAD: &str =
 pub const WEBUI_V2_ROUTE_SUBMIT_COMPONENT_REVIEW: &str = "webui.v2.submit_component_review";
 pub const WEBUI_V2_ROUTE_GET_COMPONENT_REVIEW_SUBMISSION: &str =
     "webui.v2.get_component_review_submission";
+pub const WEBUI_V2_ROUTE_DECIDE_COMPONENT_REVIEW: &str = "webui.v2.decide_component_review";
+pub const WEBUI_V2_PATTERN_DECIDE_COMPONENT_REVIEW: &str =
+    "/api/webchat/v2/component-review-submissions/{submission_id}/decision";
 pub const WEBUI_V2_PATTERN_SUBMIT_COMPONENT_REVIEW: &str =
     "/api/webchat/v2/component-review-submissions";
 pub const WEBUI_V2_PATTERN_GET_COMPONENT_REVIEW_SUBMISSION: &str =
@@ -578,6 +581,7 @@ pub fn webui_v2_routes() -> Vec<IngressRouteDescriptor> {
         get_pure_behavior_plan_descriptor(),
         admit_pure_behavior_plan_cases_descriptor(),
         get_component_review_submission_descriptor(),
+        decide_component_review_descriptor(),
         get_component_revision_head_descriptor(),
         reject_component_descriptor(),
         send_component_to_revision_descriptor(),
@@ -1000,6 +1004,7 @@ pub fn is_webui_v2_operator_route_id(route_id: &str) -> bool {
                 | WEBUI_V2_ROUTE_ADMIT_PURE_BEHAVIOR_PLAN_CASES
                 | WEBUI_V2_ROUTE_SUBMIT_COMPONENT_REVIEW
                 | WEBUI_V2_ROUTE_GET_COMPONENT_REVIEW_SUBMISSION
+                | WEBUI_V2_ROUTE_DECIDE_COMPONENT_REVIEW
                 | WEBUI_V2_ROUTE_GET_COMPONENT_REVISION_HEAD
         )
 }
@@ -1095,6 +1100,20 @@ fn get_component_review_submission_descriptor() -> IngressRouteDescriptor {
             AuditTraceClass::UserAction,
             AllowedEffectPath::ProjectionOnly,
             StreamingMode::None,
+        ),
+    )
+}
+
+fn decide_component_review_descriptor() -> IngressRouteDescriptor {
+    descriptor(
+        WEBUI_V2_ROUTE_DECIDE_COMPONENT_REVIEW,
+        NetworkMethod::Post,
+        WEBUI_V2_PATTERN_DECIDE_COMPONENT_REVIEW,
+        mutation_policy(
+            BodyLimitPolicy::ComponentPreparation,
+            mutation_rate_limit(),
+            AuditTraceClass::UserAction,
+            AllowedEffectPath::ProductWorkflow,
         ),
     )
 }

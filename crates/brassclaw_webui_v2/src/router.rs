@@ -633,6 +633,11 @@ pub fn webui_v2_router_with_options(state: WebUiV2State, options: WebUiV2RouteOp
                 get(handlers::get_component_review_submission),
             )
             .route(
+                crate::descriptors::WEBUI_V2_PATTERN_DECIDE_COMPONENT_REVIEW,
+                post(handlers::decide_component_review)
+                    .layer(axum::extract::DefaultBodyLimit::disable()),
+            )
+            .route(
                 WEBUI_V2_PATTERN_PREPARE_ASSOCIATION_REVIEW,
                 post(handlers::prepare_association_review),
             )

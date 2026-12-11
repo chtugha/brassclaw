@@ -1405,6 +1405,16 @@ pub trait RebornServicesApi: Send + Sync {
         Err(recipe_store_unavailable())
     }
 
+    async fn decide_component_review(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _submission_id: &str,
+        _request: crate::recipes::ComponentReviewDecisionRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::recipes::ComponentReviewDecisionReceipt, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
     async fn prepare_component_deployment(
         &self,
         _caller: WebUiAuthenticatedCaller,
@@ -4866,6 +4876,26 @@ impl RebornServicesApi for RebornServices {
             .as_ref()
             .ok_or_else(recipe_store_unavailable)?
             .get_component_review_submission(submission_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn decide_component_review(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        submission_id: &str,
+        request: crate::recipes::ComponentReviewDecisionRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::recipes::ComponentReviewDecisionReceipt, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .decide_component_review(
+                crate::recipes::ComponentHumanReviewer::authenticated(caller),
+                submission_id,
+                request,
+                preparation,
+            )
             .await
             .map_err(map_recipe_store_error)
     }

@@ -1423,6 +1423,26 @@ pub(crate) async fn get_component_review_submission(
     ))
 }
 
+pub(crate) async fn decide_component_review(
+    State(state): State<WebUiV2State>,
+    Extension(caller): Extension<WebUiAuthenticatedCaller>,
+    Path(submission_id): Path<String>,
+    preparation: Option<Extension<brassclaw_host_api::task_preparation::RetainedPreparation>>,
+    PreparedJson(request): PreparedJson<brassclaw_product_workflow::ComponentReviewDecisionRequest>,
+) -> Result<Json<brassclaw_product_workflow::ComponentReviewDecisionReceipt>, WebUiV2HttpError> {
+    Ok(Json(
+        state
+            .services()
+            .decide_component_review(
+                caller,
+                &submission_id,
+                request,
+                preparation.map(|Extension(p)| p),
+            )
+            .await?,
+    ))
+}
+
 pub(crate) async fn prepare_component_deployment(
     State(state): State<WebUiV2State>,
     Extension(caller): Extension<WebUiAuthenticatedCaller>,

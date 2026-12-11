@@ -101,6 +101,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::IsolationLevel;
 use uuid::Uuid;
 
+#[path = "pure_own_decision.rs"]
+mod own_decision;
+#[path = "pure_own_interface.rs"]
+mod own_interface;
+pub(crate) use own_decision::decide as decide_original_pure;
+pub(crate) use own_decision::inspect as inspect_original_pure_decision;
+
 #[derive(Debug, thiserror::Error)]
 pub enum PureApprovalError {
     #[error("pure component approval: {0}")]

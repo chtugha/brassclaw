@@ -256,3 +256,20 @@ unchanged own-function/literal-W and Catalogue consumers passed in R648. Each
 owned temporary PostgreSQL/runtime instance ended orderly. The initial new
 case's fixed one-export test-helper assumption was corrected and repeated;
 it is not counted as a pass. See [the scoped complete-profile receipt](../validation/2026-12-10-pure-complete-checking-profile.md).
+
+
+## Exact standalone Pure human decisions — bounded API acceptance
+
+The original-decision/own-record portion of item 5 is accepted in the
+[scoped decision receipt](../validation/2026-12-11-pure-original-human-decisions.md).
+It uses genuine complete positive Q1, the exact displayed view, authenticated
+reviewer and original queue/candidate checks. Human/own retention and existing
+queue graduation/rejection share the physical transaction. Actual COMMIT-ACK
+loss for both actions, SQL rollback, a superseded allocation head, idempotent
+readback and restart pass; controlled fixture notes are not real human semantic
+approval. Old `/1` and S evidence retain their original meaning.
+
+Item 5 remains open for its opaque B1-APP authority handoff and connected B2
+readers/publication. A stored approval ID or parsed selection pin supplies no
+execution authority. Full Pure successor/installed upgrade acceptance and B3
+presentation/client binding remain open; this packet does not close any Bob plan.

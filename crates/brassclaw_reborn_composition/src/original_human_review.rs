@@ -142,13 +142,67 @@ pub(crate) async fn inspect(
     } else {
         Queue::Changed
     };
+    let decision_supported = supported
+        && owner.is_some()
+        && status == Status::QualifiedQ1Passed
+        && queue == Queue::Q2PendingExact;
     let gates = ComponentHumanReviewGates {
         status,
         queue,
         current_base_checked: false,
         semantic_review_required: true,
-        q2_decision_supported: false,
+        q2_decision_supported: decision_supported,
     };
+    encode_original_view(retained, subject, inputs, phase, confirmation, &gates)
+}
+
+/// Reconstruct the complete immutable view for an actual successful Pure Q1.
+/// Gates must come from the closed decision owner's checked original; neither
+/// posted JSON nor this view grants human/own approval. No current queue read.
+pub(crate) fn qualified_view(
+    retained: &RetainedReviewSubmission,
+    proof: &CompleteValidatorQ1,
+    gates: &ComponentHumanReviewGates,
+) -> Result<ComponentHumanReviewView, RebornBuildError> {
+    let phase = proof.original();
+    let subject = proof.subject();
+    if !proof.succeeded()
+        || proof.class_code() != 22
+        || subject.is_function_review()
+        || subject.submission_id() != retained.id
+        || subject.subject_checksum() != retained.checksum
+        || subject.candidate() != retained.candidate
+        || gates.status != Status::QualifiedQ1Passed
+        || gates.queue != Queue::Q2PendingExact
+        || gates.current_base_checked
+        || !gates.semantic_review_required
+        || !gates.q2_decision_supported
+    {
+        return Err(invalid("original Pure human review gates differ"));
+    }
+    let inputs = phase
+        .inputs()
+        .pure()
+        .ok_or_else(|| invalid("original Pure inputs missing"))?;
+    encode_original_view(
+        retained,
+        &subject,
+        Some(inputs),
+        Some(phase),
+        Some(proof),
+        gates,
+    )
+}
+
+fn encode_original_view(
+    retained: &RetainedReviewSubmission,
+    subject: &brassclaw_skills::review_submission_store::RetainedValidatorSubject,
+    inputs: Option<&crate::pure_behavior_review::OriginalInputs>,
+    phase: Option<&QualifiedValidatorPhaseOriginal>,
+    confirmation: Option<&CompleteValidatorQ1>,
+    gates: &ComponentHumanReviewGates,
+) -> Result<ComponentHumanReviewView, RebornBuildError> {
+    let limits = revision_limits(retained.preparation.as_ref()).map_err(invalid)?;
     let selection = phase.map(QualifiedValidatorPhaseOriginal::selection);
     let preparation = phase.map(QualifiedValidatorPhaseOriginal::preparation);
     let envelope = Envelope {
@@ -162,7 +216,7 @@ pub(crate) async fn inspect(
         phase_preparation_bytes: preparation.as_ref().map(|p| p.bytes()),
         qualification_binding_bytes: phase.map(QualifiedValidatorPhaseOriginal::binding_bytes),
         phase_confirmation_bytes: confirmation.map(CompleteValidatorQ1::bytes),
-        gates: &gates,
+        gates,
     };
     // Respect all participating original captures rather than adopting today's
     // settings or silently raising a cap for the larger human-review envelope.

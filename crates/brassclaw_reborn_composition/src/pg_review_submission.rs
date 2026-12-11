@@ -775,7 +775,7 @@ async fn get_inner(
     #[cfg(all(test, feature = "skills-db"))]
     crate::pg_review_submission_io::projection_phase("work_inspection", None);
     #[cfg(feature = "skills-db")]
-    let (work, human_review) = {
+    let (work, human_review, human_decision) = {
         let mut view = crate::review_work_reconciliation::inspect_with_source(
             &tx,
             id,
@@ -807,18 +807,34 @@ async fn get_inner(
         .map_err(|_| {
             RecipeStoreError::Unavailable("original human review view unavailable".into())
         })?;
+        let decision = crate::pg_pure_component_approval::inspect_original_pure_decision(
+            &tx,
+            &retained,
+            catalogue,
+            inspected.confirmation.as_ref(),
+        )
+        .await?;
+        if let Some(decision) = &decision {
+            retained_receipt.review_status = match decision.decision {
+                brassclaw_product_workflow::ComponentReviewDecision::Approve => "human_approved",
+                brassclaw_product_workflow::ComponentReviewDecision::Reject => "human_rejected",
+            }
+            .into();
+        }
         view.phase_preparation = inspected.view;
         view.q1_qualified = view
             .phase_preparation
             .as_ref()
             .and_then(|phase| phase.work.as_ref())
             .is_some_and(|work| work.q1_qualified);
-        (Some(view), Some(human_review))
+        (Some(view), Some(human_review), decision)
     };
     #[cfg(not(feature = "skills-db"))]
     let work = None;
     #[cfg(not(feature = "skills-db"))]
     let human_review = None;
+    #[cfg(not(feature = "skills-db"))]
+    let human_decision = None;
     #[cfg(all(test, feature = "skills-db"))]
     crate::pg_review_submission_io::projection_phase("snapshot_commit", None);
     tx.commit().await.map_err(|error| {
@@ -844,6 +860,7 @@ async fn get_inner(
         review_selection_bytes,
         work,
         human_review,
+        human_decision,
     })
 }
 
