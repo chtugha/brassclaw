@@ -4,6 +4,16 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-12 — bounded borrowed selection encoding
+
+The existing passive `/3` builder checks complete shared data bounds and encoded
+bytes before allocating output, retaining borrowed base values and exact canonical
+bytes. Its metadata `to_value` uses the same private wire rules. Seventeen real
+contract cases, Skills/Engine strict lint and 33 architecture cases pass; see the
+[serializer receipt](validation/2026-12-12-borrowed-selection-encoding.md).
+No ordinary `/3` producer, approval authority or publication is enabled. Complete
+B1/B2/B3 gates remain open.
+
 ## 2026-12-12 — original-bound authored Pure successors
 
 The existing queued-authoring owner now accepts explicitly based standalone

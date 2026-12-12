@@ -134,15 +134,18 @@ needing new own-function/pure/qualification references. Use an explicitly new
 selection format version, with an explicit compatible reader of old `/1`.
 Do not create a second persistent BuildInstruction or manifest store.
 
-**Prepared-work audit follow-up — serializer allocation, existing B2-02 owner:**
-before connecting any ordinary `/3` producer, repair
-`brassclaw_skills::retained_selection_contract::build_v3_bytes`. It currently
-clones the complete borrowed base into a new `Value` before checking the new
-bounds; a smaller new policy must not first duplicate a larger original graph.
-Current repository callers of this builder are passive contract tests, not an
-ordinary production writer; general `/3` publication/execution stays closed.
-This is remaining B2-02 implementation, not a reason to introduce another codec,
-resource monitor, quota or workflow service.
+**Scoped serializer repair accepted — 2026-12-12, existing B2-02 owner:**
+`brassclaw_skills::retained_selection_contract::build_v3_bytes` now borrows the
+base and typed approval maps through private canonical wire adapters shared with
+their passive `to_value` methods. The supported parser profile, shared aggregate
+data bounds and complete encoded byte count are checked before fallible bounded
+output allocation, followed by one strict version decode. No complete source
+tree is cloned before admission. Seventeen real contract cases, Skills/Engine
+all-target strict lint and 33 architecture cases pass; see the
+[scoped serializer receipt](docs/validation/2026-12-12-borrowed-selection-encoding.md).
+The following requirements remain binding for future producers. This closes the
+prepared serializer allocation gap only; ordinary `/3` publication/execution and
+the complete B2-02 producer/reader cutover remain open.
 
 Use the existing canonical serialization owner and shared bounded/counting JSON
 helpers. Validate the supplied supported parser profile first. Count/bound the

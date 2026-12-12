@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 use uuid::Uuid;
 
+#[path = "retained_selection_wire.rs"]
+mod wire;
+
 use crate::{
     association_contract::ComponentRevisionRef,
     component_revision::RetainedComponentSnapshot,
@@ -108,12 +111,7 @@ impl OwnApprovalReference {
 
     /// Serialize to canonical JSON for embedding in a `/3` document.
     pub fn to_value(&self) -> Value {
-        serde_json::json!({
-            "root": native_ref_value(self.root),
-            "approval_id": self.approval_id,
-            "approval_checksum": hex_encode(&self.approval_checksum),
-            "subject_checksum": hex_encode(&self.subject_checksum),
-        })
+        serde_json::to_value(self).expect("passive own-reference wire fields are JSON")
     }
 
     fn from_object(
@@ -178,18 +176,7 @@ impl FunctionalOccurrencePin {
 
     /// Serialize to canonical JSON for embedding in a `/3` document.
     pub fn to_value(&self) -> Value {
-        let approvals: serde_json::Map<String, Value> = self
-            .own_approvals
-            .iter()
-            .map(|(k, v)| (k.clone(), v.to_value()))
-            .collect();
-        serde_json::json!({
-            "profile": self.profile.as_str(),
-            "implementation": native_ref_value(self.implementation),
-            "export": self.export,
-            "interface_checksum": hex_encode(&self.interface_checksum),
-            "own_approvals": Value::Object(approvals),
-        })
+        serde_json::to_value(self).expect("passive occurrence wire fields are JSON")
     }
 
     fn from_object(obj: &serde_json::Map<String, Value>) -> Result<Self, SelectionContractError> {
@@ -620,8 +607,8 @@ fn require_functional_roots(pin: &FunctionalOccurrencePin) -> Result<(), Selecti
     Ok(())
 }
 
-/// Serialize through the established canonical Value owner, then parse once
-/// under the caller's captured limits. No new global quota or byte-domain change.
+/// Bound the complete borrowed canonical carrier before allocating output,
+/// then parse once under the captured profile. No quota or byte-domain change.
 pub fn build_v3_bytes(
     base_fields: BaseFields<'_>,
     association_approvals: &BTreeMap<String, Value>,
@@ -629,40 +616,13 @@ pub fn build_v3_bytes(
     model_input_binding: Option<&Value>,
     limits: ContractLimits,
 ) -> Result<(String, [u8; 32]), SelectionContractError> {
-    let mut obj = serde_json::Map::new();
-    for key in BASE_FIELDS {
-        obj.insert(
-            (*key).to_owned(),
-            base_fields
-                .get(key)
-                .ok_or(SelectionContractError::Invalid)?
-                .clone(),
-        );
-    }
-    obj.insert("format".into(), Value::String(FORMAT_V3.into()));
-    if !association_approvals.is_empty() {
-        obj.insert(
-            "association_approvals".into(),
-            serde_json::json!(association_approvals),
-        );
-    }
-    obj.insert(
-        "functional_approvals".into(),
-        Value::Object(
-            functional_approvals
-                .iter()
-                .map(|(k, v)| (k.clone(), v.to_value()))
-                .collect(),
-        ),
-    );
-    if let Some(binding) = model_input_binding {
-        obj.insert("model_input_binding".into(), binding.clone());
-    }
-    let value = Value::Object(obj);
-    crate::value_contract::validate_data_bounds(&value, limits)
-        .map_err(|_| SelectionContractError::Capacity)?;
-    let bytes = value.to_string();
-    drop(value); // release the new document tree before its validation decode
+    let bytes = wire::encode(
+        base_fields,
+        association_approvals,
+        functional_approvals,
+        model_input_binding,
+        limits,
+    )?;
     let parsed = parse_selection_version(&bytes, limits)?;
     Ok((bytes, parsed.selection().checksum()))
 }
@@ -855,10 +815,6 @@ fn base_component_ref(v: &Value) -> Result<ComponentRevisionRef, SelectionContra
         checksum: parse_sha256_hex_str(&v["checksum"])?,
     })
 }
-fn native_ref_value(reference: ComponentRevisionRef) -> Value {
-    serde_json::json!({"uuid":reference.uuid,"class_code":reference.class_code,"version":reference.version,"checksum":reference.checksum})
-}
-
 // ---------------------------------------------------------------------------
 // Shared internal helpers
 // ---------------------------------------------------------------------------

@@ -22,6 +22,9 @@ fn revision(
 fn hex_ref(r: ComponentRevisionRef) -> Value {
     json!({"uuid":r.uuid,"class_code":r.class_code,"version":r.version,"checksum":hex_encode(&r.checksum)})
 }
+fn native_ref_value(reference: ComponentRevisionRef) -> Value {
+    json!({"uuid":reference.uuid,"class_code":reference.class_code,"version":reference.version,"checksum":reference.checksum})
+}
 fn fixture() -> (Value, RetainedComponentSnapshot) {
     fixture_with_options(false, true)
 }
@@ -474,6 +477,159 @@ fn captured_limits_apply_on_first_parse_and_builder_without_legacy_quota() {
                 reduced
             ),
             Err(SelectionContractError::Capacity)
+        ));
+    }
+}
+
+#[test]
+fn borrowed_writer_preserves_escaped_bytes_and_exact_aggregate_bounds() {
+    use crate::value_contract::validate_data_bounds;
+    let (mut original, _) = v3_fixture();
+    original["input_layout"]["steps"]["0:1"]["value"] =
+        json!({"kind":"constant","value":"\"\\\nÜ".repeat(8192)});
+    // Both optional carriers participate in the complete budget. These remain
+    // passive wire fixtures, not authenticated usage/model selections.
+    for optional in [false, true] {
+        let mut original = original.clone();
+        if optional {
+            original["association_approvals"] = json!({"0:2":{
+                "approval_id":Uuid::from_u128(8),"checksum":"d".repeat(64)}});
+            original["model_input_binding"] = json!({
+                "format":"recipe-model-input-selection/1","binding":{"selection":"default"}});
+        }
+        let expected = original.to_string();
+        let limits = ContractLimits {
+            max_bytes: expected.len(),
+            ..REVISION_LIMITS
+        };
+        let SelectionVersion::V3(parsed) = parse_selection_version(&expected, limits).unwrap()
+        else {
+            panic!("expected /3");
+        };
+        let build = |limits| {
+            build_v3_bytes(
+                parsed.base(),
+                parsed.association_approvals(),
+                parsed.functional_approvals(),
+                parsed.model_input_binding(),
+                limits,
+            )
+        };
+        let (actual, digest) = build(limits).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(digest, sha256_of(expected.as_bytes()));
+        for max_bytes in [expected.len() - 1, expected.len() / 4] {
+            assert!(matches!(
+                build(ContractLimits {
+                    max_bytes,
+                    ..limits
+                }),
+                Err(SelectionContractError::Capacity)
+            ));
+        }
+        // Compare the borrowed writer's complete node/depth accounting against
+        // the existing Value owner on the actual serialized document, including
+        // every key, UUID string and native checksum-array element.
+        let minimum = |mut upper: usize, admits: &dyn Fn(usize) -> bool| {
+            let mut lower = 1;
+            assert!(admits(upper));
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2;
+                if admits(middle) {
+                    upper = middle;
+                } else {
+                    lower = middle + 1;
+                }
+            }
+            lower
+        };
+        let nodes = minimum(limits.max_nodes, &|max_nodes| {
+            validate_data_bounds(
+                &original,
+                ContractLimits {
+                    max_nodes,
+                    ..limits
+                },
+            )
+            .is_ok()
+        });
+        let depth = minimum(limits.max_depth, &|max_depth| {
+            validate_data_bounds(
+                &original,
+                ContractLimits {
+                    max_depth,
+                    ..limits
+                },
+            )
+            .is_ok()
+        });
+        for exact in [
+            ContractLimits {
+                max_nodes: nodes,
+                ..limits
+            },
+            ContractLimits {
+                max_depth: depth,
+                ..limits
+            },
+        ] {
+            assert_eq!(build(exact).unwrap().0, expected);
+        }
+        for reduced in [
+            ContractLimits {
+                max_nodes: nodes - 1,
+                ..limits
+            },
+            ContractLimits {
+                max_depth: depth - 1,
+                ..limits
+            },
+        ] {
+            assert!(matches!(
+                build(reduced),
+                Err(SelectionContractError::Capacity)
+            ));
+        }
+    }
+}
+
+#[test]
+fn borrowed_writer_rejects_unsupported_parser_profiles() {
+    let (value, _) = v3_fixture();
+    let SelectionVersion::V3(parsed) = parse(&value).unwrap() else {
+        panic!("expected /3");
+    };
+    for limits in [
+        ContractLimits {
+            max_depth: 0,
+            ..REVISION_LIMITS
+        },
+        ContractLimits {
+            max_depth: 65,
+            ..REVISION_LIMITS
+        },
+        ContractLimits {
+            max_depth: usize::MAX,
+            ..REVISION_LIMITS
+        },
+        ContractLimits {
+            max_nodes: 0,
+            ..REVISION_LIMITS
+        },
+        ContractLimits {
+            max_bytes: 0,
+            ..REVISION_LIMITS
+        },
+    ] {
+        assert!(matches!(
+            build_v3_bytes(
+                parsed.base(),
+                parsed.association_approvals(),
+                parsed.functional_approvals(),
+                None,
+                limits
+            ),
+            Err(SelectionContractError::Invalid)
         ));
     }
 }
