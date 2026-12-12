@@ -180,6 +180,10 @@ impl ReviewSubmissionDraft {
     pub fn candidate(&self) -> ComponentRevisionRef {
         self.reference
     }
+    /// Exact author-selected lineage base, not approval or a current live head.
+    pub fn base(&self) -> Option<ComponentRevisionRef> {
+        self.base
+    }
     pub fn candidate_document(&self) -> &serde_json::Value {
         self.candidate.document()
     }

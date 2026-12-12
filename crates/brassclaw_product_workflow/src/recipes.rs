@@ -281,8 +281,10 @@ pub struct SubmitComponentReviewRequest {
     /// IDs are selectors only; the host verifies the complete candidate and scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue_ids: Vec<String>,
-    /// Create the supported legacy projection in this explicitly selected project.
-    /// Tenant/actor/agent remain host-derived; candidate bytes remain original.
+    /// Create a queue operation in this explicitly selected project. Supported
+    /// class-22 standalone successors of authored projections use an explicit
+    /// base/allocation head and preserve the validated live row until Q2; others retain
+    /// their supported new-component scope. Tenant/actor/agent are host-derived.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create_queue_project: Option<String>,
     pub submission_id: String,

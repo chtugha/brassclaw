@@ -4,6 +4,19 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-12 — original-bound authored Pure successors
+
+The existing queued-authoring owner now accepts explicitly based standalone
+class-22 successors of validated authored projections without a system checksum
+marker. It preserves live bytes until the same complete native Q1 and exact
+human decision owner approves the proposal; rejection keeps the old projection.
+Full candidate/base agreement, original retry, scope and allocation checks reuse
+the existing queue/revision owners. Actual authoring and Q2 COMMIT-ACK cuts,
+SQL apply rollback, old/new originals and restart pass, as does the first-revision
+regression; see the [scoped upgrade receipt](validation/2026-12-12-pure-authored-upgrade.md).
+Shipped override handling, broader profiles/dependency compatibility, B2
+publication/ordinary task consumption, B3 and whole Bob gates remain open.
+
 ## 2026-12-12 — exact Pure own-approval reference resolution
 
 B1 now resolves a passive own-approval selection entry by exact ID through its

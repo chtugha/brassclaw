@@ -294,6 +294,14 @@ async fn submit_inner(
     )
     .map_err(|error| revision_parse_error(error, "candidate"))?;
     let base = request.base.as_ref().map(reference).transpose()?;
+    if request.create_queue_project.is_some()
+        && base.is_some()
+        && request.expected_previous_version.is_none()
+    {
+        return Err(RecipeStoreError::Invalid(
+            "queued successor requires its explicit observed allocation head".into(),
+        ));
+    }
     let dependencies = request
         .dependencies
         .iter()

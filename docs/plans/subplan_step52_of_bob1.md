@@ -289,5 +289,16 @@ compares complete root and digests and returns transaction-bound facts. Native
 ID-only lookup refuses seven valid-shape false references and restores the old
 approval after newer allocation/restart without requalification. B2's actual
 occurrence/export/compatibility, batch consumption, carriage and coherent
-publication remain required. Genuine installed Pure successor authoring/approval
-is still open; allocation alone does not provide it.
+publication remain required. Broader installed Pure upgrade support remains
+open; allocation alone does not provide successor authoring/approval.
+
+The first genuine original-bound authored-successor path is now accepted in the
+[authored upgrade receipt](../validation/2026-12-12-pure-authored-upgrade.md).
+It uses the actual existing queue producer, exact base/observed allocation head,
+Source/plan/Cases/Factory/full Q1 and human owner. It preserves live validated
+bytes until approval, retains them on rejection and restores both old and new
+originals without requalification. Real authoring/Q2 COMMIT-ACK cuts and SQL apply
+rollback pass. This covers the supported name/description/content overlay of
+normal authored projections, not shipped checksum/override handling, arbitrary
+legacy-column changes, nonempty successor graphs or B2 active-generation/task
+publication. Item 5 and all whole Bob gates remain open.

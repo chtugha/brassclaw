@@ -3,6 +3,9 @@
 use super::*;
 use tokio_postgres::IsolationLevel;
 
+#[path = "pure_upgrade_review_tests.rs"]
+mod upgrade_tests;
+
 async fn queued(runtime: &RebornRuntime, key: &str) -> (Uuid, Uuid, SubmitPureBehaviorPlanRequest) {
     let component = Uuid::new_v4();
     let fixture =
