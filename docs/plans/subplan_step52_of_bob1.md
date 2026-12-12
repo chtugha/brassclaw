@@ -273,3 +273,11 @@ Item 5 remains open for its opaque B1-APP authority handoff and connected B2
 readers/publication. A stored approval ID or parsed selection pin supplies no
 execution authority. Full Pure successor/installed upgrade acceptance and B3
 presentation/client binding remain open; this packet does not close any Bob plan.
+
+The original-fact capability portion is now accepted in the
+[transaction-bound reference receipt](../validation/2026-12-12-pure-own-verified-reference.md).
+Existing GET/retry consume the same strict reader's opaque result; only approval
+contains exact own-review facts. Native readback verifies those facts before and
+after restart without re-execution. B2 still requires its exact approval-ID
+resolver, compatibility/carriage and coherent publication; this does not close
+item 5 or any whole Bob gate.

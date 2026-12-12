@@ -4,6 +4,18 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-12 — transaction-bound Pure own-review facts
+
+The same strict original reader now supplies an opaque verified decision and,
+for approval only, a transaction-bound own-review reference with exact root,
+public interface/exports, original context and human/native-Q1 provenance.
+Historical GET/retry project their DTO from that checked result. Strict lint,
+three units and the real native decision/ACK/freshness/restart fixture pass; see
+the [scoped reference receipt](validation/2026-12-12-pure-own-verified-reference.md),
+including the separately failed R711 final-notification delivery. B2 approval-ID
+resolution, compatibility/carriage/publication, full Pure upgrades, other review
+classes, B3 and all whole hosted/Bob gates remain open.
+
 ## 2026-12-11 — exact standalone Pure human-decision API
 
 The existing owner accepts authenticated exact-view approve/reject decisions for

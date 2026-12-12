@@ -123,6 +123,104 @@ struct OwnApproval<'a> {
     catalogue_activated: bool,
 }
 
+/// Immutable own-review facts verified by this owner in the caller's exact
+/// transaction. No JSON constructor, Clone, or execution/publication permission.
+/// Original context is provenance; compatibility of a later task graph belongs
+/// to the catalogue owner and does not reapprove these dependencies.
+pub struct VerifiedPureOwnApproval<'checked, 'connection> {
+    transaction: &'checked Transaction<'connection>,
+    root: ComponentRevisionRef,
+    approval_id: Uuid,
+    approval_checksum: [u8; 32],
+    subject_checksum: [u8; 32],
+    submission_id: Uuid,
+    decision_id: Uuid,
+    decision_checksum: [u8; 32],
+    phase_confirmation_checksum: [u8; 32],
+    phase_qualification_checksum: [u8; 32],
+    context: Vec<ComponentRevisionRef>,
+    interface: PublicInterface,
+}
+impl<'connection> VerifiedPureOwnApproval<'_, 'connection> {
+    pub fn root(&self) -> ComponentRevisionRef {
+        self.root
+    }
+    pub fn approval_id(&self) -> Uuid {
+        self.approval_id
+    }
+    pub fn approval_checksum(&self) -> [u8; 32] {
+        self.approval_checksum
+    }
+    pub fn subject_checksum(&self) -> [u8; 32] {
+        self.subject_checksum
+    }
+    pub fn submission_id(&self) -> Uuid {
+        self.submission_id
+    }
+    pub fn decision_id(&self) -> Uuid {
+        self.decision_id
+    }
+    pub fn decision_checksum(&self) -> [u8; 32] {
+        self.decision_checksum
+    }
+    pub fn phase_confirmation_checksum(&self) -> [u8; 32] {
+        self.phase_confirmation_checksum
+    }
+    pub fn phase_qualification_checksum(&self) -> [u8; 32] {
+        self.phase_qualification_checksum
+    }
+    pub fn original_context(&self) -> &[ComponentRevisionRef] {
+        &self.context
+    }
+    pub fn interface_bytes(&self) -> &str {
+        self.interface.bytes()
+    }
+    pub fn interface_checksum(&self) -> [u8; 32] {
+        self.interface.checksum()
+    }
+    pub fn exports(&self) -> impl Iterator<Item = &str> {
+        self.interface.export_names()
+    }
+    pub fn profile(&self) -> brassclaw_skills::retained_selection_contract::ApprovalProfile {
+        brassclaw_skills::retained_selection_contract::ApprovalProfile::PureOwn
+    }
+    pub fn record_profile(&self) -> &'static str {
+        "standalone-pure/1"
+    }
+    pub fn validation_mode(&self) -> brassclaw_skills::association_contract::ValidationMode {
+        brassclaw_skills::association_contract::ValidationMode::Authored
+    }
+    /// A caller must consume this fact in the same consistent metadata snapshot.
+    /// This does not acknowledge COMMIT or open an independent transaction.
+    pub fn belongs_to(&self, transaction: &Transaction<'connection>) -> bool {
+        std::ptr::eq(self.transaction, transaction)
+    }
+}
+
+/// The same checked original used by historical GET and exact decision retry.
+/// Only an approved original contains an own reference; a rejected decision
+/// remains useful history without acquiring approval authority.
+pub struct VerifiedComponentDecision<'checked, 'connection> {
+    receipt: ComponentReviewDecisionReceipt,
+    own: Option<VerifiedPureOwnApproval<'checked, 'connection>>,
+}
+impl<'checked, 'connection> VerifiedComponentDecision<'checked, 'connection> {
+    pub fn receipt(&self) -> &ComponentReviewDecisionReceipt {
+        &self.receipt
+    }
+    pub fn own_approval(&self) -> Option<&VerifiedPureOwnApproval<'checked, 'connection>> {
+        self.own.as_ref()
+    }
+    fn into_receipt(self) -> ComponentReviewDecisionReceipt {
+        self.receipt
+    }
+}
+
+struct OwnRecord {
+    bytes: String,
+    interface: PublicInterface,
+}
+
 fn encode(value: &impl Serialize, limits: ContractLimits) -> Result<String, Error> {
     let bytes = crate::pure_case_evidence::encode_original(
         value,
@@ -144,13 +242,13 @@ fn limits(
         max_bytes: a.max_bytes.min(b.max_bytes),
     })
 }
-fn own_bytes(
+fn own_record(
     retained: &RetainedReviewSubmission,
     proof: &CompleteValidatorQ1,
     decision: &HumanDecision<'_>,
     decision_checksum: &str,
     limits: ContractLimits,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<OwnRecord>, Error> {
     let Some(approval_id) = decision.approval_id else {
         return Ok(None);
     };
@@ -165,7 +263,7 @@ fn own_bytes(
         .draft();
     let interface = PublicInterface::from_draft(draft).map_err(|_| invalid())?;
     let original = strict_json(&retained.subject_bytes, limits).map_err(|_| invalid())?;
-    encode(
+    let bytes = encode(
         &OwnApproval {
             format: "component-own-approval/1",
             profile: "standalone-pure/1",
@@ -184,8 +282,8 @@ fn own_bytes(
             catalogue_activated: false,
         },
         limits,
-    )
-    .map(Some)
+    )?;
+    Ok(Some(OwnRecord { bytes, interface }))
 }
 fn receipt(decision: &HumanDecision<'_>) -> ComponentReviewDecisionReceipt {
     ComponentReviewDecisionReceipt {
@@ -220,15 +318,15 @@ async fn full_q1(
 /// Verify an immutable committed decision before consulting current queue,
 /// allocation head or execution settings. Unknown-COMMIT recovery never repeats
 /// Q1, graduation, a rejection counter or version allocation.
-async fn read_original(
-    tx: &Transaction<'_>,
+async fn read_original<'checked, 'connection>(
+    tx: &'checked Transaction<'connection>,
     id: Uuid,
     decision_id: Uuid,
     expected: Option<(&WebUiAuthenticatedCaller, &ComponentReviewDecisionRequest)>,
     owner: &InstalledMontyCatalogue,
     prepared: Option<&CompleteValidatorQ1>,
     retained: Option<&RetainedReviewSubmission>,
-) -> Result<Option<ComponentReviewDecisionReceipt>, Error> {
+) -> Result<Option<VerifiedComponentDecision<'checked, 'connection>>, Error> {
     let Some(header) = tx.query_opt(
         "SELECT submission_id,octet_length(decision_bytes),checksum,approval_id FROM reborn_component_human_decisions WHERE decision_id=$1",
         &[&decision_id],
@@ -312,28 +410,65 @@ async fn read_original(
     if saved.review_bytes != view.review_bytes || saved.review_checksum != view.review_checksum {
         return Err(conflict());
     }
-    let own = own_bytes(retained, proof, &saved, &header.get::<_, String>(2), limits)?;
-    match (saved.approval_id,own) {
-        (Some(approval_id),Some(expected)) => {
+    let own = own_record(retained, proof, &saved, &header.get::<_, String>(2), limits)?;
+    let own = match (saved.approval_id, own) {
+        (Some(approval_id), Some(expected)) => {
             let size: i32 = tx.query_opt("SELECT octet_length(approval_bytes) FROM reborn_component_own_approvals WHERE approval_id=$1", &[&approval_id])
                 .await.map_err(unavailable)?.ok_or_else(conflict)?.get(0);
             let size = usize::try_from(size).map_err(|_| invalid())?;
-            let frame = wire_capacity::binary_data_row_bytes(&[Some(size),Some(64),Some(16),Some(16),Some(16),Some(8)]);
+            let frame = wire_capacity::binary_data_row_bytes(&[
+                Some(size),
+                Some(64),
+                Some(16),
+                Some(16),
+                Some(16),
+                Some(8),
+            ]);
             require_read_capacity(size, frame, original_preparation)?;
             require_read_capacity(size, frame, &preparation)?;
             let actual=tx.query_opt("SELECT approval_bytes,checksum,decision_id,submission_id,component_id,candidate_version FROM reborn_component_own_approvals WHERE approval_id=$1",&[&approval_id]).await.map_err(unavailable)?.ok_or_else(conflict)?;
-            if actual.get::<_,String>(0)!=expected || actual.get::<_,String>(1)!=hash(&expected)
-                || actual.get::<_,Uuid>(2)!=decision_id || actual.get::<_,Uuid>(3)!=id
-                || actual.get::<_,Uuid>(4)!=retained.candidate.uuid
-                || u64::try_from(actual.get::<_,i64>(5)).ok()!=Some(retained.candidate.version)
-            {return Err(conflict());}
+            if actual.get::<_, String>(0) != expected.bytes
+                || actual.get::<_, String>(1) != hash(&expected.bytes)
+                || actual.get::<_, Uuid>(2) != decision_id
+                || actual.get::<_, Uuid>(3) != id
+                || actual.get::<_, Uuid>(4) != retained.candidate.uuid
+                || u64::try_from(actual.get::<_, i64>(5)).ok() != Some(retained.candidate.version)
+            {
+                return Err(conflict());
+            }
+            let mut context = Vec::new();
+            context
+                .try_reserve_exact(retained.dependencies.len())
+                .map_err(|_| invalid())?;
+            context.extend_from_slice(&retained.dependencies);
+            let mut subject_checksum = [0; 32];
+            hex::decode_to_slice(&retained.checksum, &mut subject_checksum)
+                .map_err(|_| invalid())?;
+            Some(VerifiedPureOwnApproval {
+                transaction: tx,
+                root: retained.candidate,
+                approval_id,
+                approval_checksum: Sha256::digest(expected.bytes.as_bytes()).into(),
+                subject_checksum,
+                submission_id: retained.id,
+                decision_id,
+                decision_checksum: Sha256::digest(bytes.as_bytes()).into(),
+                phase_confirmation_checksum: proof.checksum(),
+                phase_qualification_checksum: proof.original().binding_checksum(),
+                context,
+                interface: expected.interface,
+            })
         }
-        (None,None) => {
+        (None, None) => {
             if tx.query_one("SELECT EXISTS(SELECT 1 FROM reborn_component_own_approvals WHERE submission_id=$1)",&[&id]).await.map_err(unavailable)?.get::<_,bool>(0) {return Err(conflict());}
+            None
         }
         _ => return Err(invalid()),
-    }
-    Ok(Some(receipt(&saved)))
+    };
+    Ok(Some(VerifiedComponentDecision {
+        receipt: receipt(&saved),
+        own,
+    }))
 }
 
 /// Historical original readback for the existing operator getter, sharing the
@@ -345,6 +480,22 @@ pub(crate) async fn inspect(
     owner: Option<&InstalledMontyCatalogue>,
     prepared: Option<&CompleteValidatorQ1>,
 ) -> Result<Option<ComponentReviewDecisionReceipt>, Error> {
+    Ok(
+        super::inspect_verified_original_pure_decision(tx, retained, owner, prepared)
+            .await?
+            .map(VerifiedComponentDecision::into_receipt),
+    )
+}
+
+/// One B1-owned strict reader for B2's checker and the existing DTO projection.
+/// The returned reference cannot leave this transaction or be manufactured from
+/// a receipt/selection pin; all native evidence is verified in read_original.
+pub(crate) async fn inspect_verified<'checked, 'connection>(
+    tx: &'checked Transaction<'connection>,
+    retained: &RetainedReviewSubmission,
+    owner: Option<&InstalledMontyCatalogue>,
+    prepared: Option<&CompleteValidatorQ1>,
+) -> Result<Option<VerifiedComponentDecision<'checked, 'connection>>, Error> {
     let id = retained.id;
     let Some(row) = tx
         .query_opt(
@@ -446,7 +597,7 @@ async fn write(
     };
     let bytes = encode(&decision, limits)?;
     let checksum = hash(&bytes);
-    let own = own_bytes(&retained, &proof, &decision, &checksum, limits)?;
+    let own = own_record(&retained, &proof, &decision, &checksum, limits)?;
     let decision_frame = wire_capacity::unnamed_typed_request_bytes(
         INSERT_DECISION.len(),
         &[16, 16, approval_id.map_or(0, |_| 16), bytes.len(), 64],
@@ -454,10 +605,10 @@ async fn write(
     .ok_or_else(invalid)?;
     let own_frame = own
         .as_ref()
-        .map(|bytes| {
+        .map(|record| {
             wire_capacity::unnamed_typed_request_bytes(
                 INSERT_OWN.len(),
-                &[16, 16, 16, 16, 8, bytes.len(), 64],
+                &[16, 16, 16, 16, 8, record.bytes.len(), 64],
             )
             .ok_or_else(invalid)
         })
@@ -480,7 +631,8 @@ async fn write(
     )
     .await
     .map_err(unavailable)?;
-    if let (Some(approval_id), Some(bytes)) = (approval_id, own) {
+    if let (Some(approval_id), Some(record)) = (approval_id, own) {
+        let bytes = record.bytes;
         let version = i64::try_from(retained.candidate.version).map_err(|_| invalid())?;
         tx.execute(
             INSERT_OWN,
@@ -563,7 +715,7 @@ impl Exchange<'_> {
             )
             .await?
             {
-                Some(receipt) => Some(receipt),
+                Some(verified) => Some(verified.into_receipt()),
                 None if write_new => Some(write(&tx, self).await?),
                 None => None,
             };

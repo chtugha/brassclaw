@@ -25,6 +25,7 @@ pub(super) enum InterfaceError {
 pub(super) struct PublicInterface {
     bytes: String,
     checksum: [u8; 32],
+    exports: BTreeMap<String, ExportDeclaration>,
 }
 impl PublicInterface {
     pub(super) fn from_draft(draft: &ComponentRevisionDraft) -> Result<Self, InterfaceError> {
@@ -65,13 +66,20 @@ impl PublicInterface {
         .map_err(|_| InterfaceError::Capacity)?;
         strict_json(&bytes, limits).map_err(|_| InterfaceError::Capacity)?;
         let checksum = Sha256::digest(bytes.as_bytes()).into();
-        Ok(Self { bytes, checksum })
+        Ok(Self {
+            bytes,
+            checksum,
+            exports: preload.exports,
+        })
     }
     pub(super) fn bytes(&self) -> &str {
         &self.bytes
     }
     pub(super) fn checksum(&self) -> [u8; 32] {
         self.checksum
+    }
+    pub(super) fn export_names(&self) -> impl Iterator<Item = &str> {
+        self.exports.keys().map(String::as_str)
     }
 }
 

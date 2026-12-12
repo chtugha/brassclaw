@@ -96,6 +96,99 @@ async fn actual_counts(runtime: &RebornRuntime) -> (i64, i64, i64) {
     (row.get(0), row.get(1), row.get(2))
 }
 
+/// Consume the actual B1 reference in one repeatable-read metadata transaction.
+/// Stored JSON is comparison data here; only the existing strict reader creates
+/// the opaque value. This does not publish or execute a new task graph.
+async fn assert_verified_original(
+    runtime: &RebornRuntime,
+    id: Uuid,
+    expected: &brassclaw_product_workflow::ComponentReviewDecisionReceipt,
+) {
+    use sha2::Digest;
+    let mut client = runtime.installed_catalogue.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    let retained =
+        brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_in_transaction(
+            &tx, id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let verified = crate::pg_pure_component_approval::inspect_verified_original_pure_decision(
+        &tx,
+        &retained,
+        Some(&runtime.installed_catalogue),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(verified.receipt()).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+    match (expected.approval_id.as_deref(), verified.own_approval()) {
+        (Some(id), Some(own)) => {
+            let id = Uuid::parse_str(id).unwrap();
+            assert!(own.belongs_to(&tx));
+            assert_eq!(own.approval_id(), id);
+            assert_eq!(own.root(), retained.candidate);
+            assert_eq!(own.submission_id(), retained.id);
+            assert_eq!(own.decision_id().to_string(), expected.decision_id);
+            assert_eq!(hex::encode(own.subject_checksum()), retained.checksum);
+            assert_eq!(own.original_context(), retained.dependencies.as_slice());
+            assert_eq!(
+                own.profile(),
+                brassclaw_skills::retained_selection_contract::ApprovalProfile::PureOwn
+            );
+            assert_eq!(own.record_profile(), "standalone-pure/1");
+            assert_eq!(
+                own.validation_mode(),
+                brassclaw_skills::association_contract::ValidationMode::Authored
+            );
+            assert_eq!(own.exports().collect::<Vec<_>>(), vec!["inclusive"]);
+            let stored: String = tx.query_one("SELECT approval_bytes FROM reborn_component_own_approvals WHERE approval_id=$1", &[&id]).await.unwrap().get(0);
+            assert_eq!(
+                own.approval_checksum(),
+                <[u8; 32]>::from(sha2::Sha256::digest(stored.as_bytes()))
+            );
+            let stored: Value = serde_json::from_str(&stored).unwrap();
+            assert_eq!(stored["interface_bytes"], own.interface_bytes());
+            assert_eq!(
+                stored["interface_checksum"],
+                hex::encode(own.interface_checksum())
+            );
+            assert_eq!(
+                own.interface_checksum(),
+                <[u8; 32]>::from(sha2::Sha256::digest(own.interface_bytes().as_bytes()))
+            );
+            assert_eq!(
+                stored["decision_checksum"],
+                hex::encode(own.decision_checksum())
+            );
+            assert_eq!(
+                stored["phase_confirmation_checksum"],
+                hex::encode(own.phase_confirmation_checksum())
+            );
+            assert_eq!(
+                stored["phase_qualification_checksum"],
+                hex::encode(own.phase_qualification_checksum())
+            );
+        }
+        (None, None) => {}
+        _ => panic!("a rejection or receipt cannot construct an own approval"),
+    }
+    // Drop the borrowed proof before closing its actual metadata snapshot.
+    drop(verified);
+    tx.commit().await.unwrap();
+}
+
 /// Genuine Source/plan/Case/Factory/full-Q1 followed by an authenticated
 /// product decision. No fixture manufactures state 2 or a positive Q1 record.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -329,6 +422,7 @@ async fn native_original_pure_human_decisions_are_atomic_and_restore_without_rep
         assert_eq!(accepted.decision, action);
         assert_eq!(accepted.approval_id.is_some(), action == Decision::Approve);
         assert!(!accepted.catalogue_activated);
+        assert_verified_original(&runtime, id, &accepted).await;
         assert!(
             api.decide_component_review(caller(&runtime), &id.to_string(), request.clone(), None)
                 .await
@@ -433,6 +527,7 @@ async fn native_original_pure_human_decisions_are_atomic_and_restore_without_rep
             .decide_component_review(reviewer, &id.to_string(), request, None)
             .await
             .unwrap();
+        assert_verified_original(&runtime, id, &restored).await;
         assert_eq!(serde_json::to_value(restored).unwrap(), expected);
     }
     assert_eq!(actual_counts(&runtime).await, counts);
