@@ -278,6 +278,16 @@ The original-fact capability portion is now accepted in the
 [transaction-bound reference receipt](../validation/2026-12-12-pure-own-verified-reference.md).
 Existing GET/retry consume the same strict reader's opaque result; only approval
 contains exact own-review facts. Native readback verifies those facts before and
-after restart without re-execution. B2 still requires its exact approval-ID
-resolver, compatibility/carriage and coherent publication; this does not close
+after restart without re-execution. B2 still requires checked compatibility,
+retained carriage and coherent publication; this does not close
 item 5 or any whole Bob gate.
+
+The exact-ID original resolver is now accepted in the
+[scoped resolver receipt](../validation/2026-12-12-pure-own-reference-resolution.md).
+It consumes passive B2 metadata through the same B1 native-Q1/human/own verifier,
+compares complete root and digests and returns transaction-bound facts. Native
+ID-only lookup refuses seven valid-shape false references and restores the old
+approval after newer allocation/restart without requalification. B2's actual
+occurrence/export/compatibility, batch consumption, carriage and coherent
+publication remain required. Genuine installed Pure successor authoring/approval
+is still open; allocation alone does not provide it.

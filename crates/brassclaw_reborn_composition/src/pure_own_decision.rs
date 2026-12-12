@@ -12,6 +12,7 @@ use brassclaw_product_workflow::{
 use brassclaw_skills::{
     association_contract::ComponentRevisionRef,
     component_revision::revision_limits,
+    retained_selection_contract::OwnApprovalReference,
     review_submission_store::{PgReviewSubmissionStore, RetainedReviewSubmission},
     value_contract::{ContractLimits, strict_json},
 };
@@ -499,7 +500,7 @@ pub(crate) async fn inspect_verified<'checked, 'connection>(
     let id = retained.id;
     let Some(row) = tx
         .query_opt(
-            "SELECT decision_id FROM reborn_component_human_decisions WHERE submission_id=$1",
+            "SELECT d.decision_id,d.approval_id,a.checksum FROM reborn_component_human_decisions d LEFT JOIN reborn_component_own_approvals a ON a.approval_id=d.approval_id WHERE d.submission_id=$1",
             &[&id],
         )
         .await
@@ -508,7 +509,65 @@ pub(crate) async fn inspect_verified<'checked, 'connection>(
         return Ok(None);
     };
     let owner = owner.ok_or_else(|| unavailable("original decision owner unavailable"))?;
+    if let Some(approval_id) = row.get::<_, Option<Uuid>>(1) {
+        // These are untrusted index selectors, not approval. The resolver below
+        // authenticates the exact full original through the same strict core.
+        let checksum = row.get::<_, Option<String>>(2).ok_or_else(conflict)?;
+        let reference = OwnApprovalReference::from_value(
+            retained.candidate.uuid,
+            &serde_json::json!({"root":retained.candidate,"approval_id":approval_id,
+                "approval_checksum":checksum,"subject_checksum":retained.checksum}),
+        )
+        .map_err(|_| invalid())?;
+        return super::resolve_original_pure_own_reference(
+            tx,
+            &reference,
+            owner,
+            Some(retained),
+            prepared,
+        )
+        .await
+        .map(Some);
+    }
     read_original(tx, id, row.get(0), None, owner, prepared, Some(retained)).await
+}
+
+/// Resolve an exact passive B2 reference into this owner's checked original.
+/// Metadata equality is only the final comparison: the same native Q1/human/
+/// own-record verifier must succeed first. Missing or foreign records fail
+/// closed; no current queue/head, write, requalification or fallback is used.
+/// Optional caller facts reuse the existing GET's already checked snapshot.
+pub(crate) async fn resolve_reference<'checked, 'connection>(
+    tx: &'checked Transaction<'connection>,
+    wanted: &OwnApprovalReference,
+    owner: &InstalledMontyCatalogue,
+    retained: Option<&RetainedReviewSubmission>,
+    prepared: Option<&CompleteValidatorQ1>,
+) -> Result<VerifiedComponentDecision<'checked, 'connection>, Error> {
+    if wanted.root().class_code != 22 {
+        return Err(conflict());
+    }
+    let row = tx.query_opt(
+        "SELECT submission_id,decision_id,component_id,candidate_version FROM reborn_component_own_approvals WHERE approval_id=$1",
+        &[&wanted.approval_id()],
+    ).await.map_err(unavailable)?.ok_or_else(conflict)?;
+    if row.get::<_, Uuid>(2) != wanted.root().uuid
+        || u64::try_from(row.get::<_, i64>(3)).ok() != Some(wanted.root().version)
+    {
+        return Err(conflict());
+    }
+    let verified = read_original(tx, row.get(0), row.get(1), None, owner, prepared, retained)
+        .await?
+        .ok_or_else(conflict)?;
+    let own = verified.own_approval().ok_or_else(conflict)?;
+    if own.root() != wanted.root()
+        || own.approval_id() != wanted.approval_id()
+        || own.approval_checksum() != wanted.approval_checksum()
+        || own.subject_checksum() != wanted.subject_checksum()
+    {
+        return Err(conflict());
+    }
+    Ok(verified)
 }
 
 const INSERT_DECISION: &str = "INSERT INTO reborn_component_human_decisions(decision_id,submission_id,approval_id,decision_bytes,checksum) VALUES($1,$2,$3,$4,$5)";

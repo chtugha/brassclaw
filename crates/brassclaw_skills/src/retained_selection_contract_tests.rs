@@ -87,6 +87,46 @@ fn v3_fixture_with_invocations(explicit: bool) -> (Value, RetainedComponentSnaps
             "approval_checksum":"b".repeat(64),"subject_checksum":"c".repeat(64)}}}});
     (value, snapshot)
 }
+
+#[test]
+fn standalone_own_reference_uses_the_same_closed_passive_v3_contract() {
+    let (value, _) = v3_fixture();
+    let key = Uuid::from_u128(1);
+    let entry = &value["functional_approvals"]["0:1"]["own_approvals"][key.to_string()];
+    let reference = OwnApprovalReference::from_value(key, entry).unwrap();
+    let SelectionVersion::V3(document) = parse(&value).unwrap() else {
+        panic!("expected /3");
+    };
+    assert_eq!(
+        &reference,
+        &document.functional_approvals()["0:1"].own_approvals()[&key.to_string()]
+    );
+    assert_eq!(reference.to_value(), *entry);
+    assert!(OwnApprovalReference::from_value(Uuid::from_u128(99), entry).is_err());
+    for (path, replacement) in [
+        ("/approval_id", json!(Uuid::nil())),
+        ("/root/version", json!(0)),
+        ("/root/checksum", json!("a".repeat(64))),
+        ("/approval_checksum", json!("B".repeat(64))),
+        ("/subject_checksum", Value::Null),
+    ] {
+        let mut wrong = entry.clone();
+        *wrong.pointer_mut(path).unwrap() = replacement;
+        assert!(
+            OwnApprovalReference::from_value(key, &wrong).is_err(),
+            "{path}"
+        );
+    }
+    let mut wrong = entry.clone();
+    wrong["approved"] = json!(true);
+    assert!(OwnApprovalReference::from_value(key, &wrong).is_err());
+    assert!(OwnApprovalReference::from_value(key, &Value::Null).is_err());
+    // Unknown but well-formed IDs remain metadata. Only the approval owner
+    // can authenticate them; this codec performs no catalogue lookup.
+    let mut unknown = entry.clone();
+    unknown["approval_id"] = json!(Uuid::from_u128(99));
+    assert!(OwnApprovalReference::from_value(key, &unknown).is_ok());
+}
 fn parse(value: &Value) -> Result<SelectionVersion, SelectionContractError> {
     parse_selection_version(&value.to_string(), REVISION_LIMITS)
 }

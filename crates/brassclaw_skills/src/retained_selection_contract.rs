@@ -72,7 +72,8 @@ impl ApprovalProfile {
 // Validated record types (private fields, public accessors)
 // ---------------------------------------------------------------------------
 
-/// Validated per-root approval reference inside a `FunctionalOccurrencePin`.
+/// Structurally checked per-root reference inside a `FunctionalOccurrencePin`.
+/// Parsing this metadata never verifies or grants the referenced approval.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnApprovalReference {
     root: ComponentRevisionRef,
@@ -82,6 +83,16 @@ pub struct OwnApprovalReference {
 }
 
 impl OwnApprovalReference {
+    /// Parse one UUID-keyed selection entry through the same closed metadata
+    /// contract as the complete `/3` document. The approval owner must still
+    /// authenticate its original records; this value contains no authority.
+    pub fn from_value(key_uuid: Uuid, value: &Value) -> Result<Self, SelectionContractError> {
+        Self::from_object(
+            value.as_object().ok_or(SelectionContractError::Invalid)?,
+            key_uuid,
+        )
+    }
+
     pub fn root(&self) -> ComponentRevisionRef {
         self.root
     }
@@ -218,8 +229,7 @@ impl FunctionalOccurrencePin {
                 .ok()
                 .filter(|id| !id.is_nil() && id.to_string() == *key)
                 .ok_or(SelectionContractError::Invalid)?;
-            let entry_obj = entry.as_object().ok_or(SelectionContractError::Invalid)?;
-            let approval = OwnApprovalReference::from_object(entry_obj, key_uuid)?;
+            let approval = OwnApprovalReference::from_value(key_uuid, entry)?;
             if own_approvals.insert(key.clone(), approval).is_some() {
                 return Err(SelectionContractError::Invalid);
             }

@@ -111,6 +111,7 @@ mod own_interface;
 pub(crate) use own_decision::decide as decide_original_pure;
 pub(crate) use own_decision::inspect as inspect_original_pure_decision;
 pub(crate) use own_decision::inspect_verified as inspect_verified_original_pure_decision;
+pub(crate) use own_decision::resolve_reference as resolve_original_pure_own_reference;
 pub use own_decision::{VerifiedComponentDecision, VerifiedPureOwnApproval};
 
 #[derive(Debug, thiserror::Error)]

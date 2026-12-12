@@ -135,6 +135,7 @@ async fn assert_verified_original(
     );
     match (expected.approval_id.as_deref(), verified.own_approval()) {
         (Some(id), Some(own)) => {
+            use brassclaw_skills::retained_selection_contract::OwnApprovalReference;
             let id = Uuid::parse_str(id).unwrap();
             assert!(own.belongs_to(&tx));
             assert_eq!(own.approval_id(), id);
@@ -180,6 +181,66 @@ async fn assert_verified_original(
                 stored["phase_qualification_checksum"],
                 hex::encode(own.phase_qualification_checksum())
             );
+            // Resolve by the passive selection entry alone, without supplying
+            // the GET's already loaded subject or native proof. The B1 owner
+            // must read and authenticate the exact retained originals itself.
+            let entry = json!({"root":own.root(),"approval_id":own.approval_id(),
+                "approval_checksum":hex::encode(own.approval_checksum()),
+                "subject_checksum":hex::encode(own.subject_checksum())});
+            let wanted = OwnApprovalReference::from_value(own.root().uuid, &entry).unwrap();
+            let resolved = crate::pg_pure_component_approval::resolve_original_pure_own_reference(
+                &tx,
+                &wanted,
+                &runtime.installed_catalogue,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                serde_json::to_value(resolved.receipt()).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+            let exact = resolved.own_approval().unwrap();
+            assert!(exact.belongs_to(&tx));
+            assert_eq!(exact.root(), own.root());
+            assert_eq!(exact.interface_bytes(), own.interface_bytes());
+            assert_eq!(exact.original_context(), own.original_context());
+            drop(resolved);
+            // Every changed pin is structurally valid, yet none identifies
+            // this approval. A passive parser must not mint checked authority.
+            let mut checksum = own.root().checksum;
+            checksum[0] ^= 1;
+            let mut approval_checksum = own.approval_checksum();
+            approval_checksum[0] ^= 1;
+            let mut subject_checksum = own.subject_checksum();
+            subject_checksum[0] ^= 1;
+            for (path, replacement) in [
+                ("/root/uuid", json!(Uuid::new_v4())),
+                ("/root/version", json!(own.root().version + 1)),
+                ("/root/class_code", json!(21)),
+                ("/root/checksum", json!(checksum)),
+                ("/approval_id", json!(Uuid::new_v4())),
+                ("/approval_checksum", json!(hex::encode(approval_checksum))),
+                ("/subject_checksum", json!(hex::encode(subject_checksum))),
+            ] {
+                let mut wrong = entry.clone();
+                *wrong.pointer_mut(path).unwrap() = replacement;
+                let key = serde_json::from_value(wrong["root"]["uuid"].clone()).unwrap();
+                let wrong = OwnApprovalReference::from_value(key, &wrong).unwrap();
+                assert!(
+                    crate::pg_pure_component_approval::resolve_original_pure_own_reference(
+                        &tx,
+                        &wrong,
+                        &runtime.installed_catalogue,
+                        None,
+                        None,
+                    )
+                    .await
+                    .is_err(),
+                    "changed {path} cannot resolve an exact own approval"
+                );
+            }
         }
         (None, None) => {}
         _ => panic!("a rejection or receipt cannot construct an own approval"),
@@ -423,6 +484,29 @@ async fn native_original_pure_human_decisions_are_atomic_and_restore_without_rep
         assert_eq!(accepted.approval_id.is_some(), action == Decision::Approve);
         assert!(!accepted.catalogue_activated);
         assert_verified_original(&runtime, id, &accepted).await;
+        if action == Decision::Approve {
+            // A later allocation does not erase the approved original. Exact
+            // retry below and reference resolution after restart must keep it.
+            let mut client = rig.pool.get().await.unwrap();
+            let tx = client
+                .build_transaction()
+                .isolation_level(IsolationLevel::RepeatableRead)
+                .start()
+                .await
+                .unwrap();
+            let original = brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_in_transaction(&tx, id)
+                .await.unwrap().unwrap();
+            let successor =
+                brassclaw_skills::revision_store::PgComponentRevisionStore::stage_in_transaction(
+                    &tx,
+                    original.snapshot.revisions()[&component].draft(),
+                    original.candidate.version,
+                )
+                .await
+                .unwrap();
+            assert_eq!(successor.version, original.candidate.version + 1);
+            tx.commit().await.unwrap();
+        }
         assert!(
             api.decide_component_review(caller(&runtime), &id.to_string(), request.clone(), None)
                 .await
