@@ -45,6 +45,16 @@ async def open_thread(browser, base, thread):
 
 
 @pytest.fixture
+async def brassclaw_server(managed_gateway_server):
+    """Keep each SSE scenario independent of prior callers' opening budget.
+
+    Reuse the real managed product fixture with unchanged production rate and
+    concurrency limits; the browser page fixture resolves this same gateway.
+    """
+    yield managed_gateway_server.base_url
+
+
+@pytest.fixture
 async def stream_fault_page(browser, brassclaw_server):
     async with gateway_stream_relay(brassclaw_server) as relay:
         context = await browser.new_context()
