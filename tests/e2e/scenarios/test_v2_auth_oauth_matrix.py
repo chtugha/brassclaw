@@ -1,5 +1,9 @@
 """Unified v2 auth/OAuth E2E matrix.
 
+Current scope: the provider-denial case below uses the mounted product-auth
+routes, original callback scope and redacted account listing. The remaining
+legacy WASM/MCP/REPL flows have separate, unmigrated execution assumptions.
+
 Exercises the public gateway against an isolated ENGINE_V2 instance and
 verifies the hosted OAuth flow across:
 
@@ -1471,19 +1475,64 @@ async def _assert_callback_failed(response: httpx.Response) -> None:
     assert "failed" in body or "error" in body or "expired" in body, response.text[:500]
 
 
-async def test_wasm_tool_oauth_provider_error_leaves_extension_unauthed(auth_matrix_server):
-    server = auth_matrix_server
-    auth_url = await _wasm_tool_auth_url(server)
+async def test_current_oauth_denial_preserves_pending_original_until_valid_state(
+    brassclaw_server, mock_llm_server,
+):
+    """Foreign state cannot retire a real pending flow or publish an account."""
+    import secrets
+    from datetime import timedelta
+    from uuid import UUID, uuid4
 
-    response = await _run_provider_error_callback(server["base_url"], auth_url)
-    await _assert_callback_failed(response)
+    base = brassclaw_server
+    opaque = secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(32)
+    session = str(uuid4())
+    counter = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    counter.raise_for_status()
+    response = await api_post(base, "/api/reborn/product-auth/oauth/start", json={
+        "provider": "notion", "authorization_url": "https://api.notion.com/v1/oauth/authorize",
+        "opaque_state": opaque, "pkce_verifier": verifier,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat(),
+        "session_id": session,
+    })
+    response.raise_for_status()
+    original = response.json()
+    assert UUID(original["flow_id"]).int != 0
+    assert original["status"] == "awaiting_user"
+    assert original["continuation"] == {"type": "setup_only"}
+    assert original["callback_scope"]["session_id"] == session
+    assert opaque not in response.text and verifier not in response.text
+    scope = original["callback_scope"]
+    account_query = {"provider": "notion", "invocation_id": scope["invocation_id"],
+                     "session_id": session, "limit": 50}
+    accounts = await api_post(base, "/api/reborn/product-auth/accounts/list", json=account_query)
+    accounts.raise_for_status()
+    assert accounts.json()["accounts"] == [] and not accounts.json().get("next_cursor")
 
-    extension = await _wait_for_extension(server["base_url"], "gmail")
-    assert extension["authenticated"] is False, extension
-    readiness = await _wait_for_extension_readiness(server["base_url"], "gmail")
-    assert readiness["phase"] == "needs_auth", readiness
-    assert readiness["authenticated"] is False, readiness
-    assert readiness["active"] is False, readiness
+    path = f"{base}/api/reborn/product-auth/oauth/callback/{original['flow_id']}"
+    query = {key: value for key, value in scope.items() if value is not None}
+    query.update({"state": opaque, "error": "access_denied"})
+    # These are actual public callbacks, without a fabricated browser gate or
+    # Authorization header. Scope comes from the original authenticated setup.
+    async with httpx.AsyncClient(headers={"Accept": "application/json"}, timeout=15) as client:
+        foreign = await client.get(path, params={**query, "state": "foreign-" + opaque})
+        assert foreign.status_code == 403, foreign.text
+        assert foreign.json()["code"] == "cross_scope_denied"
+        denied = await client.get(path, params=query)
+        assert denied.status_code == 400, denied.text
+        assert denied.json()["code"] == "provider_denied"
+        replay = await client.get(path, params=query)
+        assert replay.status_code == 409, replay.text
+        assert replay.json()["code"] == "flow_already_terminal"
+    for rejected in (foreign, denied, replay):
+        assert not rejected.json()["retryable"]
+        assert all(secret not in rejected.text for secret in (opaque, verifier, "access_denied"))
+    after = await api_post(base, "/api/reborn/product-auth/accounts/list", json=account_query)
+    after.raise_for_status()
+    assert after.json() == accounts.json()
+    observed = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    observed.raise_for_status()
+    assert observed.json()["count"] == counter.json()["count"]
 
 
 async def test_wasm_tool_oauth_exchange_failure_leaves_extension_unauthed(
