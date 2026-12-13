@@ -22,6 +22,24 @@ relay, and restart keeps the browser subscription open while stopping the server
 Raw SSE cases parse complete frames, including their opaque cursor, and correlate
 completed projections with the actual run and durable timeline.
 
+Current Auth coverage also exercises protected Manual-token references and
+original-conflict rejection, standalone OAuth setup, Google setup originals
+across restart, same-user thread isolation and nonempty chat/provider-request
+secrecy. The retained Auth starter now uses the current gateway process owner;
+an actual invalid-host CLI invocation verifies immediate failure diagnostics.
+See the [startup receipt](../../docs/validation/2026-12-13-pr3-auth-startup-owner.md)
+and the [OAuth history scope](../../docs/validation/2026-12-13-pr3-current-oauth-history.md).
+These cases do not establish the old guided chat-auth retry or external-provider
+token exchange workflows.
+
+The Engine group's shell and visibility modules now use current contracts:
+actual Chromium Automations navigation/readback with Missions/Routines hidden,
+one persisted conversation for distinct completed run IDs, and real deep links
+that render each original thread's own correlated transcript. See the
+[shell](../../docs/validation/2026-12-13-pr3-current-activity-shell.md) and
+[thread visibility](../../docs/validation/2026-12-13-pr3-current-thread-visibility.md)
+receipts. Retired v1 engine-thread synthesis is not restored.
+
 Other scenario groups below still include historical UI, engine and database
 assumptions. Their presence in the required CI matrix is not evidence that they
 have been migrated or passed. No required matrix group is removed by this repair.
@@ -106,6 +124,11 @@ For the current inventory of E2E skips/xfails and the policy for keeping browser
 lifecycle tests deterministic, see [`E2E_DEBT.md`](./E2E_DEBT.md).
 
 ## Mocking API responses with `page.route()`
+
+The examples below describe isolated historical UI tests. Intercepted responses
+or injected state do not establish a working backend, authorization, persistence
+or end-to-end acceptance. Current gateway acceptance above uses the real product
+routes, database and rendered UI without these substitutions.
 
 For tabs that depend on external data (extensions, jobs, memory, routines), use
 Playwright's `page.route()` to intercept the browser's HTTP requests to the
