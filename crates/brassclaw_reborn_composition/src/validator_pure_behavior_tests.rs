@@ -1,5 +1,7 @@
 //! Actual retained definition inspection and native execution of the reusable
 //! comparison function. Fixture data here does not authenticate case provenance.
+#![cfg(all(test, feature = "skills-db"))]
+
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use brassclaw_engine::{

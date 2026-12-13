@@ -4626,6 +4626,9 @@ mod tests {
     // Retained validator Q1 tests use private Work through the existing Worker
     // and the common global driver lifecycle.
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    #[path = "catalogue_phase_work_tests.rs"]
+    mod catalogue_phase_work_tests;
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
     #[path = "original_pure_case_tests.rs"]
     mod original_pure_case_tests;
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
@@ -4655,9 +4658,6 @@ mod tests {
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
     #[path = "validator_catalogue_work_admission_tests.rs"]
     mod validator_catalogue_work_admission_tests;
-    #[cfg(all(feature = "postgres", feature = "skills-db"))]
-    #[path = "catalogue_phase_work_tests.rs"]
-    mod catalogue_phase_work_tests;
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
     #[path = "validator_pc_body_tests.rs"]
     mod validator_pc_body_tests;

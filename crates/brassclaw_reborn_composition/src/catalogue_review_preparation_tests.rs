@@ -1,5 +1,7 @@
 //! Actual queue authoring, closed qualification and immutable preparation.
 //! Preparation deliberately creates neither Source Work nor a candidate verdict.
+#![cfg(test)]
+
 use super::*;
 use brassclaw_engine::memory::retrieval_source::ComponentScope;
 use brassclaw_product_workflow::{

@@ -275,10 +275,7 @@ impl Original {
     ) -> Result<bool, RebornBuildError> {
         self.retained.matches(validator_bytes, worker)
     }
-    pub(crate) async fn verify(
-        &self,
-        tx: &Transaction<'_>,
-    ) -> Result<(), RebornBuildError> {
+    pub(crate) async fn verify(&self, tx: &Transaction<'_>) -> Result<(), RebornBuildError> {
         self.retained.verify(tx).await
     }
     #[cfg(test)]

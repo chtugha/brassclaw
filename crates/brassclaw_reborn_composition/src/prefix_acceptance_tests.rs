@@ -1,6 +1,8 @@
 //! Real storage, contained tokenizer and ordinary task-role caller regression.
 //! Synthetic reference/WordLevel model + loopback Chat protocol peer, never an
 //! expert-model/cache/deployment acceptance or installation approval bypass.
+#![cfg(test)]
+
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use brassclaw_host_api::{CapabilityId, InvocationId, ResourceScope};

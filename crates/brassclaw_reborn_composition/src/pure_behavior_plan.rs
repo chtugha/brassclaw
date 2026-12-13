@@ -40,6 +40,7 @@ struct Original {
 pub(crate) struct CheckedPureBehaviorPlan {
     original: Original,
     id: Uuid,
+    submission: Uuid,
     bytes: String,
     checksum: [u8; 32],
     preparation: PreparationCapture,
@@ -196,6 +197,7 @@ impl CheckedPureBehaviorPlan {
         Ok(Self {
             original,
             id,
+            submission: source.subject().submission_id(),
             checksum: checksum(&bytes),
             bytes,
             preparation,
@@ -205,8 +207,7 @@ impl CheckedPureBehaviorPlan {
         self.id
     }
     pub(super) fn submission(&self) -> Uuid {
-        // capture/read require the canonical ID, retained as typed data in Source.
-        Uuid::parse_str(&self.original.request.submission_id).expect("checked original submission")
+        self.submission
     }
     pub(super) fn bytes(&self) -> &str {
         &self.bytes

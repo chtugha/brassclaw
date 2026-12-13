@@ -1,6 +1,8 @@
 //! Actual selected five-step retained checking Recipe. Fixture data here is
 //! deliberately not an authenticated plan or candidate approval. The separate
 //! original-plan PG consumer supplies genuine originals to the same helper.
+#![cfg(all(test, feature = "skills-db"))]
+
 use super::{observation_exchange, observation_runtime};
 use brassclaw_engine::{
     executor::{

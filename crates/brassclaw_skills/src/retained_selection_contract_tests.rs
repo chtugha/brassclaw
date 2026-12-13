@@ -104,7 +104,7 @@ fn standalone_own_reference_uses_the_same_closed_passive_v3_contract() {
         &reference,
         &document.functional_approvals()["0:1"].own_approvals()[&key.to_string()]
     );
-    assert_eq!(reference.to_value(), *entry);
+    assert_eq!(reference.to_value().unwrap(), *entry);
     assert!(OwnApprovalReference::from_value(Uuid::from_u128(99), entry).is_err());
     for (path, replacement) in [
         ("/approval_id", json!(Uuid::nil())),

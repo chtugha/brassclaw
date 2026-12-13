@@ -89,10 +89,20 @@ pub(crate) async fn resolve_references<'checked, 'connection>(
             {
                 return Err(conflict());
             }
-            let verified =
-                read_original(tx, row.get(1), row.get(2), None, owner, prepared, retained)
-                    .await?
-                    .ok_or_else(conflict)?;
+            // The complete native original verifier has a large async frame.
+            // Keep each sequential verification behind one pointer so the
+            // batch/GET callers do not multiply its compiler layout depth.
+            let verified = Box::pin(read_original(
+                tx,
+                row.get(1),
+                row.get(2),
+                None,
+                owner,
+                prepared,
+                retained,
+            ))
+            .await?
+            .ok_or_else(conflict)?;
             let own = verified.own_approval().ok_or_else(conflict)?;
             if own.root() != wanted.root()
                 || own.approval_id() != id

@@ -76,7 +76,7 @@ async fn assert_original_batch(runtime: &RebornRuntime, originals: &[Original]) 
         ("approval_id", json!(Uuid::new_v4())),
         ("subject_checksum", json!(hex::encode(different_subject))),
     ] {
-        let mut wrong = first.to_value();
+        let mut wrong = first.to_value().unwrap();
         wrong[field] = replacement;
         let wrong = OwnApprovalReference::from_value(first.root().uuid, &wrong).unwrap();
         let mut mixed = entries.clone();

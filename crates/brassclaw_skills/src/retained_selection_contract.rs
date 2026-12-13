@@ -110,8 +110,8 @@ impl OwnApprovalReference {
     }
 
     /// Serialize to canonical JSON for embedding in a `/3` document.
-    pub fn to_value(&self) -> Value {
-        serde_json::to_value(self).expect("passive own-reference wire fields are JSON")
+    pub fn to_value(&self) -> Result<Value, SelectionContractError> {
+        serde_json::to_value(self).map_err(|_| SelectionContractError::Invalid)
     }
 
     fn from_object(
@@ -175,8 +175,8 @@ impl FunctionalOccurrencePin {
     }
 
     /// Serialize to canonical JSON for embedding in a `/3` document.
-    pub fn to_value(&self) -> Value {
-        serde_json::to_value(self).expect("passive occurrence wire fields are JSON")
+    pub fn to_value(&self) -> Result<Value, SelectionContractError> {
+        serde_json::to_value(self).map_err(|_| SelectionContractError::Invalid)
     }
 
     fn from_object(obj: &serde_json::Map<String, Value>) -> Result<Self, SelectionContractError> {
