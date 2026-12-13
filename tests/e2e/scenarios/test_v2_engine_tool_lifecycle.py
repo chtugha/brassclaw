@@ -28,7 +28,15 @@ import pytest
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from helpers import api_get, api_post, AUTH_TOKEN, wait_for_ready
+from helpers import (
+    AUTH_TOKEN,
+    api_get,
+    api_post,
+    create_v2_thread,
+    send_v2_message,
+    wait_for_ready,
+    wait_v2_final_reply,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -281,20 +289,33 @@ class TestV2EngineSingleTool:
         assert tool_calls[0]["name"] == "time"
         assert tool_calls[0]["has_result"] is True
 
-    async def test_text_only(self, v2_tool_server):
-        """Non-tool message completes through v2 without tool calls."""
-        thread_id = await _create_thread(v2_tool_server)
-        await _send(v2_tool_server, thread_id, "What is 2+2?")
+    async def test_text_only(self, brassclaw_server, mock_llm_server):
+        """Current global execution persists the actual model's plain-text reply.
 
-        history = await _wait_for_response(
-            v2_tool_server,
-            thread_id,
-            expect_substring="4",
-            timeout=20,
+        The synthetic provider returns text for this input. This case does not
+        establish the neighboring legacy CodeAct tool-dispatch contracts.
+        """
+        prompt = "What is 2+2?"
+        thread_id = await create_v2_thread(brassclaw_server)
+        run_id = await send_v2_message(brassclaw_server, thread_id, prompt)
+        reply = await wait_v2_final_reply(
+            brassclaw_server, thread_id, prompt, run_id=run_id,
         )
-
-        response = history["turns"][-1]["response"]
-        assert "4" in response
+        assert reply["content"] == "The answer is 4."
+        request = await api_get(mock_llm_server, "/__mock/last_chat_request")
+        assert request.status_code == 200, request.text
+        assert any(message.get("role") == "user" and prompt in str(message.get("content"))
+                   for message in request.json()["messages"])
+        timeline = await api_get(brassclaw_server, f"/api/webchat/v2/threads/{thread_id}/timeline")
+        assert timeline.status_code == 200, timeline.text
+        history = timeline.json()
+        assert history["thread"]["thread_id"] == thread_id
+        assert not history.get("next_cursor")
+        assert len(history["messages"]) == 2
+        assert [message["content"] for message in history["messages"]
+                if message["kind"] == "user"] == [prompt]
+        assert [message for message in history["messages"]
+                if message["kind"] == "assistant"] == [reply]
 
 
 # ---------------------------------------------------------------------------
