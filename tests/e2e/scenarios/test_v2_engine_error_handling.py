@@ -1,5 +1,10 @@
 """E2E test: v2 engine error handling and safety limits.
 
+Current scope: the typed intent-text case uses the ordinary global Monty path,
+one observed model request and a correlated timeline. It does not interpret
+prose as a Tool call or add the historical Rust nudge loop described below.
+The legacy max-iterations case remains unmigrated and unaccepted.
+
 Tests the orchestrator's handling of edge cases that protect against runaway
 execution and guide the LLM back on track:
 
@@ -33,11 +38,18 @@ import pytest
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from helpers import api_get, api_post, AUTH_TOKEN, wait_for_ready
+from helpers import (
+    AUTH_TOKEN,
+    api_get,
+    api_post,
+    create_v2_thread,
+    send_v2_message,
+    wait_for_ready,
+    wait_v2_final_reply,
+)
 
-# Re-enabled — these pin the orchestrator's max-iterations and tool-
-# intent-nudge safety paths, which protect runaway mission and routine
-# threads from burning the LLM budget.
+# The old iteration fixture below remains separate from the current typed-text
+# case. A canned sentence mentioning a limit is not resource-limit evidence.
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -290,50 +302,36 @@ class TestV2EngineMaxIterations:
         )
 
 
-class TestV2EngineToolIntentNudge:
-    """Verify the orchestrator nudges the LLM when it expresses tool intent
-    without actually calling a tool, and that the nudge leads to completion."""
+class TestCurrentToolIntentText:
+    """The current Monty root returns typed assistant text without a Rust nudge loop."""
 
-    async def test_tool_intent_nudge(self, v2_error_server):
-        """Send "search intent" → LLM responds with text expressing intent
-        ("Let me search for that information now.") but no tool call →
-        orchestrator sends nudge → LLM sees nudge ("You expressed intent...")
-        and responds with "I found the information you requested." →
-        thread completes with "found" in the response."""
-        # Create a fresh thread
-        thread_r = await api_post(
-            v2_error_server, "/api/chat/thread/new", timeout=15,
-        )
-        assert thread_r.status_code == 200
-        thread_id = thread_r.json()["id"]
-
-        # Send the trigger message
-        send_r = await api_post(
-            v2_error_server,
-            "/api/chat/send",
-            json={
-                "content": "search intent",
-                "thread_id": thread_id,
-            },
-            timeout=30,
-        )
-        assert send_r.status_code in (200, 202)
-
-        # The orchestrator should detect the tool intent in the first LLM
-        # response, send a nudge, and the mock LLM will respond to the nudge
-        # with "I found the information you requested."
-        history = await _wait_for_response(
-            v2_error_server,
-            thread_id,
-            timeout=45,
-            expect_substring="found",
-        )
-
-        # Verify the final response contains the expected content
-        all_responses = " ".join(
-            t.get("response", "") for t in history.get("turns", [])
-        ).lower()
-        assert "found" in all_responses, (
-            f"Expected response to contain 'found' after nudge recovery, got: "
-            f"{all_responses[:500]}"
-        )
+    async def test_plain_intent_text_finishes_without_implicit_tool_dispatch(
+        self, brassclaw_server, mock_llm_server,
+    ):
+        """Prose intent is not an executable call or evidence that a search ran."""
+        before = await api_get(mock_llm_server, "/__mock/chat_request_count")
+        assert before.status_code == 200, before.text
+        initial_count = before.json()["count"]
+        thread_id = await create_v2_thread(brassclaw_server)
+        prompt = "search intent"
+        run_id = await send_v2_message(brassclaw_server, thread_id, prompt)
+        reply = await wait_v2_final_reply(brassclaw_server, thread_id, prompt, run_id=run_id)
+        assert reply["content"] == "Let me search for that information now."
+        after = await api_get(mock_llm_server, "/__mock/chat_request_count")
+        assert after.status_code == 200, after.text
+        assert after.json()["count"] == initial_count + 1
+        request = await api_get(mock_llm_server, "/__mock/last_chat_request")
+        assert request.status_code == 200, request.text
+        messages = request.json()["messages"]
+        assert any(message.get("role") == "user" and prompt in str(message.get("content"))
+                   for message in messages)
+        assert not any(message.get("role") == "tool" or message.get("tool_calls")
+                       for message in messages)
+        history = await api_get(brassclaw_server, f"/api/webchat/v2/threads/{thread_id}/timeline")
+        assert history.status_code == 200, history.text
+        timeline = history.json()
+        assert timeline["thread"]["thread_id"] == thread_id
+        assert not timeline.get("next_cursor")
+        assert [message["kind"] for message in timeline["messages"]] == ["user", "assistant"]
+        assert timeline["messages"][-1] == reply
+        assert all(not message.get("tool_result_ref") for message in timeline["messages"])
