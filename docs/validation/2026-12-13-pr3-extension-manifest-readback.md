@@ -175,3 +175,14 @@ The normal Features matrix now includes this case without removing its existing
 Extension/OAuth cases. This result preserves user-reusable ownership; it does not
 certify automatic Extension-owned credential cleanup, retired hosted MCP/WASM
 behavior, arbitrary historical manifest restoration or cross-worker upgrades.
+
+## Complete PR production panic guard
+
+Before committing the Extension packet, the unchanged production panic guard
+checked the exact reviewed staged tree `ff26d9ecf7192de7afcf17aa9e7d26c3475b354f`
+against actual PR merge-base `86ee91b341ae1f735510bc73bd4f12c0cd0313c8`:
+passed, exit zero. The resulting Extension commit has that exact tree. Log
+SHA-256 `1899e03f7b44a251b1062c30fbdd06887504727ff03c07ad2cb22d14a9e2d284`;
+receipt `target/validation/pr3-extension-panic-r827/result.json`. Later narrative
+validation records change no Rust input, so this full-PR guard result remains
+applicable. No panic guard or suppression policy changed.
