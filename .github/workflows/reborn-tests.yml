@@ -606,12 +606,15 @@ jobs:
             read -r -a feature_flags <<< "$feature_flag_text"
           fi
 
-          # CLI smoke cases each own an entire PostgreSQL/Monty instance.
-          # Serialize those cases on the shared runner instead of saturating
-          # its CPUs and invalidating the application's real I/O deadlines.
-          if [ "${{ matrix.package }}" = brassclaw_reborn_cli ]; then
-            export RUST_TEST_THREADS=1
-          fi
+          # CLI and Composition cases own PostgreSQL/Monty instances, including
+          # native qualification workers. Run one case at a time on the shared
+          # runner so unrelated fixtures cannot consume each other's real I/O
+          # deadlines. Keep every test and its production limits unchanged.
+          case "${{ matrix.package }}" in
+            brassclaw_reborn_cli|brassclaw_reborn_composition)
+              export RUST_TEST_THREADS=1
+              ;;
+          esac
 
           cargo test --locked -p "${{ matrix.package }}" "${feature_flags[@]}" --all-targets -- --nocapture
 
