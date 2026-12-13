@@ -1,251 +1,86 @@
-"""E2E regression: engine threads stay out of chat sidebar while history works.
+"""Current thread/run separation and correct-thread deep-link readback.
 
-Covers the intended split between the chat sidebar and engine APIs:
-
-- A foreground engine thread spawned by `/api/chat/send` must remain
-  discoverable via `/api/engine/threads`, but it must *not* surface as an
-  `engine` entry inside `/api/chat/threads`.
-- `/api/chat/history?thread_id=<engine-thread-id>` must still synthesize the
-  transcript for callers that explicitly deep-link to that engine thread id.
-
-The staging regression merged engine foreground threads into the normal chat
-sidebar, which made ordinary prompts look like separate `ENGINE`
-conversations. This fixture keeps that bug from coming back while preserving
-explicit engine-thread history access.
+The retired v1 engine-thread synthesis APIs are not the current contract.
+Ordinary v2 runs stay attached to their explicit persisted chat thread.
 """
 
-import asyncio
-import os
-import signal
-import socket
-import sys
-import tempfile
-from pathlib import Path
+from uuid import uuid4
 
-import pytest
+from playwright.async_api import expect
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from helpers import AUTH_TOKEN, api_get, api_post, wait_for_ready
-
-ROOT = Path(__file__).resolve().parent.parent.parent.parent
-_V2_VIS_DB_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-v2-visibility-e2e-")
-_V2_VIS_HOME_TMPDIR = tempfile.TemporaryDirectory(
-    prefix="brassclaw-v2-visibility-e2e-home-"
-)
+from helpers import api_get, create_v2_thread, send_v2_message, wait_v2_final_reply
 
 
-def _forward_coverage_env(env: dict):
-    for key in os.environ:
-        if key.startswith(
-            ("CARGO_LLVM_COV", "LLVM_", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL")
-        ):
-            env[key] = os.environ[key]
+async def _chat_thread_ids(base_url):
+    ids = set()
+    cursors = set()
+    params = {"limit": 50}
+    for _ in range(20):
+        response = await api_get(base_url, "/api/webchat/v2/threads", params=params)
+        assert response.status_code == 200, response.text
+        listing = response.json()
+        for thread in listing["threads"]:
+            assert thread["thread_id"] not in ids, listing
+            ids.add(thread["thread_id"])
+        cursor = listing.get("next_cursor")
+        if cursor is None:
+            return ids
+        assert cursor not in cursors, listing
+        cursors.add(cursor)
+        params["cursor"] = cursor
+    raise AssertionError("Owned test threads exceeded the bounded listing")
 
 
-async def _stop_process(proc, sig=signal.SIGINT, timeout=5):
-    try:
-        proc.send_signal(sig)
-    except ProcessLookupError:
-        return
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-
-
-@pytest.fixture(scope="module")
-async def v2_visibility_server(brassclaw_binary, mock_llm_server):
-    """Start a dedicated brassclaw instance with ENGINE_V2=true."""
-    home_dir = _V2_VIS_HOME_TMPDIR.name
-    os.makedirs(os.path.join(home_dir, ".brassclaw"), exist_ok=True)
-
-    socks = []
-    for _ in range(2):
-        sk = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sk.bind(("127.0.0.1", 0))
-        socks.append(sk)
-    gateway_port = socks[0].getsockname()[1]
-    http_port = socks[1].getsockname()[1]
-    for sk in socks:
-        sk.close()
-
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": home_dir,
-        "BRASSCLAW_BASE_DIR": os.path.join(home_dir, ".brassclaw"),
-        "RUST_LOG": "brassclaw=info",
-        "RUST_BACKTRACE": "1",
-        "ENGINE_V2": "true",
-        "GATEWAY_ENABLED": "true",
-        "GATEWAY_HOST": "127.0.0.1",
-        "GATEWAY_PORT": str(gateway_port),
-        "GATEWAY_AUTH_TOKEN": AUTH_TOKEN,
-        "BRASSCLAW_REBORN_WEBUI_TOKEN": AUTH_TOKEN,
-        "GATEWAY_USER_ID": "e2e-v2-visibility-tester",
-        "BRASSCLAW_REBORN_WEBUI_USER_ID": "e2e-v2-visibility-tester",
-        "HTTP_HOST": "127.0.0.1",
-        "HTTP_PORT": str(http_port),
-        "CLI_ENABLED": "false",
-        "LLM_BACKEND": "openai_compatible",
-        "LLM_BASE_URL": mock_llm_server,
-        # Dummy key: mock LLM ignores it, but openai_compatible config requires auth.
-        "LLM_API_KEY": "mock-api-key",
-        "LLM_MODEL": "mock-model",
-        "DATABASE_BACKEND": "libsql",
-        "LIBSQL_PATH": os.path.join(
-            _V2_VIS_DB_TMPDIR.name, "v2-visibility-e2e.db"
-        ),
-        "SANDBOX_ENABLED": "false",
-        "SKILLS_ENABLED": "false",
-        "ROUTINES_ENABLED": "false",
-        "HEARTBEAT_ENABLED": "false",
-        "EMBEDDING_ENABLED": "false",
-        "WASM_ENABLED": "false",
-        "ONBOARD_COMPLETED": "true",
-    }
-    _forward_coverage_env(env)
-
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary,
-        "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
-
-    base_url = f"http://127.0.0.1:{gateway_port}"
-    try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
-        yield base_url
-    except TimeoutError:
-        if proc.returncode is None:
-            await _stop_process(proc, timeout=2)
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(
-                    proc.stderr.read(8192), timeout=2
-                )
-            except asyncio.TimeoutError:
-                pass
-        pytest.fail(
-            f"v2 visibility server failed to start on {gateway_port}.\n"
-            f"stderr: {stderr_bytes.decode('utf-8', errors='replace')}"
-        )
-    finally:
-        if proc.returncode is None:
-            await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await _stop_process(proc, sig=signal.SIGTERM, timeout=5)
-
-
-async def _wait_for_assistant_response(
-    base_url: str, thread_id: str, *, timeout: float = 45.0
-) -> list:
-    """Poll history until the most recent turn has an assistant response."""
-    for _ in range(int(timeout * 2)):
-        r = await api_get(
-            base_url, f"/api/chat/history?thread_id={thread_id}", timeout=15
-        )
-        r.raise_for_status()
-        turns = r.json().get("turns", [])
-        if turns and (turns[-1].get("response") or "").strip():
-            return turns
-        await asyncio.sleep(0.5)
-    raise AssertionError(
-        f"Timed out waiting for assistant response in thread {thread_id}"
-    )
-
-
-async def _chat_sidebar_threads(base_url: str) -> list[dict]:
-    r = await api_get(base_url, "/api/chat/threads", timeout=15)
-    r.raise_for_status()
-    return r.json().get("threads", [])
-
-
-async def _engine_threads(base_url: str) -> list[dict]:
-    r = await api_get(base_url, "/api/engine/threads", timeout=15)
-    r.raise_for_status()
-    return r.json().get("threads", [])
+async def _publish(base_url, thread_id, marker):
+    prompt = "publish literal reply " + marker
+    run = await send_v2_message(base_url, thread_id, prompt)
+    reply = await wait_v2_final_reply(base_url, thread_id, prompt, run_id=run)
+    assert reply["content"] == marker, reply
+    return run
 
 
 class TestV2ThreadVisibility:
-    async def test_engine_thread_stays_out_of_chat_sidebar(
-        self, v2_visibility_server
+    async def test_current_runs_do_not_create_extra_sidebar_threads(self, brassclaw_server):
+        """Two completed runs add exactly one explicit conversation to the list."""
+        base = brassclaw_server
+        baseline = await _chat_thread_ids(base)
+        thread = await create_v2_thread(base)
+        first = await _publish(base, thread, "visibility-first-" + uuid4().hex)
+        second = await _publish(base, thread, "visibility-second-" + uuid4().hex)
+        assert first != second
+        assert thread not in (first, second)
+        listed = await _chat_thread_ids(base)
+        assert listed == baseline | {thread}
+        assert first not in listed and second not in listed
+
+    async def test_current_deep_links_keep_the_original_thread_transcript(
+        self, brassclaw_server, page,
     ):
-        """Assistant sends still spawn engine threads, but those execution
-        threads must stay out of the normal chat sidebar.
-        """
-        base = v2_visibility_server
-
-        baseline_engine_ids = {t["id"] for t in await _engine_threads(base)}
-
-        send_r = await api_post(
-            base,
-            "/api/chat/send",
-            json={"content": "hello"},
-            timeout=30,
-        )
-        assert send_r.status_code in (200, 202), send_r.text
-
-        engine_thread = None
-        for _ in range(60):
-            engine_threads = await _engine_threads(base)
-            new_threads = [t for t in engine_threads if t["id"] not in baseline_engine_ids]
-            if new_threads:
-                engine_thread = new_threads[0]
-                break
-            await asyncio.sleep(0.5)
-
-        assert engine_thread is not None, "engine thread never materialized"
-
-        sidebar_threads = await _chat_sidebar_threads(base)
-        assert all(t.get("channel") != "engine" for t in sidebar_threads), (
-            "chat sidebar must not show engine execution threads as normal "
-            f"conversations, got {sidebar_threads}"
-        )
-        assert all(t.get("id") != engine_thread["id"] for t in sidebar_threads), (
-            "the newly spawned engine thread must stay discoverable via the "
-            "/api/engine/threads surface, not /api/chat/threads"
-        )
-
-    async def test_history_synthesizes_messages_for_deep_linked_engine_thread(
-        self, v2_visibility_server
-    ):
-        """Deep-linking by engine thread id must return the transcript even
-        though the v1 conversation table has no row under that id.
-        """
-        base = v2_visibility_server
-
-        baseline_engine_ids = {t["id"] for t in await _engine_threads(base)}
-
-        await api_post(
-            base,
-            "/api/chat/send",
-            json={"content": "hello"},
-            timeout=30,
-        )
-
-        engine_thread_id = None
-        for _ in range(60):
-            engine_threads = await _engine_threads(base)
-            new_threads = [t for t in engine_threads if t["id"] not in baseline_engine_ids]
-            if new_threads:
-                engine_thread_id = new_threads[0]["id"]
-                break
-            await asyncio.sleep(0.5)
-
-        assert engine_thread_id is not None, "engine thread never materialized"
-
-        turns = await _wait_for_assistant_response(
-            base, engine_thread_id, timeout=45
-        )
-        assert turns, "engine-thread deep link must return synthesized history"
-        last = turns[-1]
-        assert (last.get("user_input") or "").lower().strip() == "hello"
-        response = (last.get("response") or "").lower()
-        assert "hello" in response or "help" in response, (
-            f"expected canned greeting, got {last.get('response')!r}"
-        )
+        """Real Chromium switches completed original timelines without mixing."""
+        base = brassclaw_server
+        originals = []
+        for _ in range(2):
+            thread = await create_v2_thread(base)
+            marker = "deep-link-original-" + uuid4().hex
+            run = await _publish(base, thread, marker)
+            originals.append((thread, marker, run))
+        assert originals[0][0] != originals[1][0]
+        assert originals[0][2] != originals[1][2]
+        for index, (thread, marker, run) in enumerate(originals):
+            response = await api_get(base, f"/api/webchat/v2/threads/{thread}/timeline")
+            assert response.status_code == 200, response.text
+            timeline = response.json()
+            assert timeline["thread"]["thread_id"] == thread
+            assistant = [message for message in timeline["messages"]
+                         if message["kind"] == "assistant"]
+            assert len(assistant) == 1, assistant
+            assert assistant[0]["turn_run_id"] == run
+            assert assistant[0]["status"] == "finalized"
+            assert assistant[0]["content"] == marker
+            await page.goto(f"{base}/chat/{thread}")
+            await expect(page).to_have_url(f"{base}/chat/{thread}")
+            await expect(page.locator("textarea")).to_be_visible()
+            rendered = page.locator("main .markdown-body")
+            await expect(rendered).to_have_count(1)
+            await expect(rendered).to_have_text(marker)
+            await expect(page.locator("main")).not_to_contain_text(originals[1-index][1])
