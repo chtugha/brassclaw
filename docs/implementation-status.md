@@ -4,6 +4,17 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-13 — exact Pure own-reference batch resolution
+
+The existing B1 owner resolves repeated exact references through a shared batch
+reader, reused by the single-original GET delegate. It deduplicates identical
+IDs/references, refuses conflicting or missing references and authenticates each
+distinct original through the same native-Q1/human/own verifier. Genuine approved
+old/new revisions, restart and the existing single-decision/ACK regression pass;
+see the [scoped batch receipt](validation/2026-12-13-pure-own-reference-batches.md).
+This is an internal reader prerequisite. Actual B2 occurrence/export/compatibility,
+general carriage/publication, other B1 profiles and B3 remain open.
+
 ## 2026-12-12 — bounded borrowed selection encoding
 
 The existing passive `/3` builder checks complete shared data bounds and encoded

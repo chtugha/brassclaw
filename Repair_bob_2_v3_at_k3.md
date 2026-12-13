@@ -360,6 +360,15 @@ passed in the [current scoped repair record](docs/validation/2026-11-03-bob-repa
 Final twelve-package strict lint passes. The general own-approval producer and
 successor carriage below are still required; do not recreate the removed UUID-only helper.
 
+**Scoped B1 batch prerequisite accepted — 2026-12-13:** the same B1 native
+original verifier now reads deduplicated exact approval indexes in finite SQL
+batches, authenticating each distinct original once. Existing single GET delegates
+to that core. Actual old/new approved revisions of one UUID remain distinct;
+missing/conflicting references fail and restart reuses originals without Q1/Case
+execution. See the [batch receipt](docs/validation/2026-12-13-pure-own-reference-batches.md).
+This covers the original-reader prerequisite of item 7, not its integration into
+the catalogue's occurrence/dependency checker. Complete B2-03 remains open.
+
 1. Keep the removed UUID-only `load_independently_qualified` absent. Extend the
    current exact shared occurrence checker with B1's genuinely verified general
    profile, supplying actual selected revision/export references. Load exact root

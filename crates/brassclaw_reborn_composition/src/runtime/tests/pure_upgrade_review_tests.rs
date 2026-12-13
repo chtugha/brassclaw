@@ -6,6 +6,114 @@ use brassclaw_product_workflow::{
     ComponentRevisionSelection, PureBehaviorCase, SubmitComponentReviewRequest,
 };
 
+type Original = (
+    Uuid,
+    ComponentReviewDecisionReceipt,
+    Option<SubmitComponentReviewRequest>,
+);
+
+/// Genuine old/new approved originals from the workflow below. The same UUID
+/// can have distinct exact historical approvals; a batch never chooses latest.
+async fn assert_original_batch(runtime: &RebornRuntime, originals: &[Original]) {
+    use brassclaw_skills::retained_selection_contract::OwnApprovalReference;
+    let before = actual_counts(runtime).await;
+    let mut client = runtime.installed_catalogue.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    let mut entries = Vec::new();
+    for (_, receipt, _) in originals {
+        let Some(id) = receipt.approval_id.as_deref() else {
+            continue;
+        };
+        let id = Uuid::parse_str(id).unwrap();
+        // These are only passive request selectors. The actual B1 resolver
+        // must independently authenticate every original, without supplied Q1.
+        let row = tx.query_one("SELECT approval_bytes,checksum FROM reborn_component_own_approvals WHERE approval_id=$1", &[&id]).await.unwrap();
+        let value: Value = serde_json::from_str(&row.get::<_, String>(0)).unwrap();
+        let entry = json!({"root":value["root"],"approval_id":id,
+            "approval_checksum":row.get::<_,String>(1),
+            "subject_checksum":value["subject_checksum"]});
+        let root = serde_json::from_value(entry["root"]["uuid"].clone()).unwrap();
+        entries.push(OwnApprovalReference::from_value(root, &entry).unwrap());
+    }
+    assert_eq!(entries.len(), 3, "two approved v1s and one approved v2");
+    assert!(entries.iter().enumerate().any(|(i, a)| {
+        entries[i + 1..]
+            .iter()
+            .any(|b| a.root().uuid == b.root().uuid && a.root().version != b.root().version)
+    }));
+    let mut repeated = entries.clone();
+    repeated.reverse();
+    repeated.extend(entries.clone());
+    let checked = crate::pg_pure_component_approval::resolve_original_pure_own_references(
+        &tx,
+        &repeated,
+        &runtime.installed_catalogue,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(checked.len(), entries.len());
+    for expected in &entries {
+        let own = checked[&expected.approval_id()].own_approval().unwrap();
+        assert!(own.belongs_to(&tx));
+        assert_eq!(own.root(), expected.root());
+        assert_eq!(own.approval_checksum(), expected.approval_checksum());
+        assert_eq!(own.subject_checksum(), expected.subject_checksum());
+        assert_eq!(own.exports().collect::<Vec<_>>(), vec!["inclusive"]);
+    }
+    drop(checked);
+    let first = &entries[0];
+    let mut different_subject = first.subject_checksum();
+    different_subject[0] ^= 1;
+    for (field, replacement) in [
+        ("approval_id", json!(Uuid::new_v4())),
+        ("subject_checksum", json!(hex::encode(different_subject))),
+    ] {
+        let mut wrong = first.to_value();
+        wrong[field] = replacement;
+        let wrong = OwnApprovalReference::from_value(first.root().uuid, &wrong).unwrap();
+        let mut mixed = entries.clone();
+        mixed.push(wrong);
+        assert!(
+            crate::pg_pure_component_approval::resolve_original_pure_own_references(
+                &tx,
+                &mixed,
+                &runtime.installed_catalogue,
+                None,
+                None,
+            )
+            .await
+            .is_err(),
+            "missing or conflicting {field} refuses the entire batch"
+        );
+    }
+    assert!(
+        crate::pg_pure_component_approval::resolve_original_pure_own_references(
+            &tx,
+            &[],
+            &runtime.installed_catalogue,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        actual_counts(runtime).await,
+        before,
+        "batch reads never execute Q1/Cases"
+    );
+}
+
 fn with_pool(
     runtime: &RebornRuntime,
     pool: Arc<brassclaw_pg::PgPool>,
@@ -87,11 +195,7 @@ async fn native_original_pure_upgrades_preserve_live_and_approved_originals() {
     let home = tempfile::tempdir().unwrap();
     let runtime = start(&rig, home.path()).await;
     let api = product_api(&runtime);
-    let mut originals: Vec<(
-        Uuid,
-        ComponentReviewDecisionReceipt,
-        Option<SubmitComponentReviewRequest>,
-    )> = Vec::new();
+    let mut originals: Vec<Original> = Vec::new();
     for action in [
         ComponentReviewDecision::Approve,
         ComponentReviewDecision::Reject,
@@ -344,10 +448,12 @@ async fn native_original_pure_upgrades_preserve_live_and_approved_originals() {
         originals.push((first, first_receipt, None));
         originals.push((successor, accepted, Some(request)));
     }
+    assert_original_batch(&runtime, &originals).await;
     let before = actual_counts(&runtime).await;
     runtime.shutdown().await.unwrap();
     drop(api);
     let runtime = start(&rig, home.path()).await;
+    assert_original_batch(&runtime, &originals).await;
     for (id, receipt, request) in originals {
         assert_verified_original(&runtime, id, &receipt).await;
         if let Some(request) = request {

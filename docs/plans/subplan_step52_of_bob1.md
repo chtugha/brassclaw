@@ -302,3 +302,12 @@ rollback pass. This covers the supported name/description/content overlay of
 normal authored projections, not shipped checksum/override handling, arbitrary
 legacy-column changes, nonempty successor graphs or B2 active-generation/task
 publication. Item 5 and all whole Bob gates remain open.
+
+The exact original-reader batch prerequisite is accepted in the
+[batch receipt](../validation/2026-12-13-pure-own-reference-batches.md).
+Single GET and batch consumption share one internal resolver. Repeated exact
+references reuse checked original facts; distinct old/new revisions retain their
+own IDs. Genuine three-original native cases, conflicting/missing requests and
+restart pass alongside the single-original/ACK regression. B2 still owns actual
+selected occurrence/export coverage, dependency compatibility, retained carriage
+and coherent publication. This does not close item 5 or any whole Bob gate.
