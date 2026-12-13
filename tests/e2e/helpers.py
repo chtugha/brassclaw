@@ -634,11 +634,14 @@ async def _start_engine_v2_server(
     label: str,
     env_overrides: dict[str, str] | None = None,
 ) -> AsyncIterator[str]:
-    """Start an ENGINE_V2 brassclaw process and yield its base URL.
+    """Start the current product for retained auth scenarios.
 
-    Centralises the subprocess-lifecycle boilerplate shared across all three
-    v2 auth E2E server fixtures.
+    Historical scenario settings are context, not evidence that their removed
+    APIs or Skill-directory loader are supported by the current product.
     """
+    # These owners import helpers themselves; resolve them after module loading.
+    from gateway_model_fixture import configure_mock_model
+    from gateway_process import start_gateway, stop_gateway, wait_gateway_ready
     env: dict[str, str] = {
         **_ENGINE_V2_BASE_ENV,
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -655,26 +658,17 @@ async def _start_engine_v2_server(
         env.update(env_overrides)
     _forward_coverage_env(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-        env=env,
-    )
+    proc = await start_gateway(brassclaw_binary, env, port)
     base_url = f"http://127.0.0.1:{port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        try:
+            await wait_gateway_ready(proc, base_url, timeout=60)
+        except (TimeoutError, RuntimeError) as error:
+            pytest.fail(f"{label} failed to start on port {port}: {error}")
+        await configure_mock_model(base_url, mock_llm_server)
         yield base_url
-    except TimeoutError:
-        if proc.returncode is None:
-            await stop_process(proc, timeout=2)
-        pytest.fail(f"{label} failed to start on port {port}")
     finally:
-        if proc.returncode is None:
-            await stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await stop_process(proc, sig=signal.SIGTERM, timeout=5)
+        await stop_gateway(proc)
 
 
 # Current WebChat v2 helpers return the actual correlated MessageRecord DTO.

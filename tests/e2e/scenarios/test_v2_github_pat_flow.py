@@ -357,11 +357,32 @@ class TestGitHubPatFlow:
 class TestGitHubPatWireShape:
     """Current protected setup-only receipt; legacy guided cases remain separate."""
 
-    async def test_product_auth_manual_token_submit_returns_credential_ref(self, brassclaw_server):
+    async def test_invalid_gateway_host_reports_actual_cli_exit(
+        self, brassclaw_binary, mock_llm_server, tmp_path,
+    ):
+        """A rejected CLI argument must preserve its cause without a 60s poll."""
+        async with asyncio.timeout(10):
+            with pytest.raises(pytest.fail.Exception) as failure:
+                async with _start_engine_v2_server(
+                    brassclaw_binary, mock_llm_server=mock_llm_server,
+                    port=_reserve_loopback_port(), home_dir=str(tmp_path),
+                    db_path=str(tmp_path / "unused.db"), user_id="e2e-invalid-host",
+                    label="invalid-host-witness",
+                    env_overrides={"GATEWAY_HOST": "not-an-ip-address"},
+                ):
+                    pytest.fail("The invalid CLI host must never become ready")
+        diagnostic = str(failure.value)
+        assert "invalid-host-witness" in diagnostic
+        assert "Gateway exited before readiness (code=2)" in diagnostic
+        assert "invalid value 'not-an-ip-address'" in diagnostic
+        assert "Complete log:" in diagnostic
+        assert not list(tmp_path.rglob("postmaster.pid"))
+
+    async def test_product_auth_manual_token_submit_returns_credential_ref(self, v2_pat_server):
         """Protected current setup-only flow must return a real opaque reference."""
         from uuid import UUID, uuid4
 
-        base = brassclaw_server
+        base = v2_pat_server
         path = "/api/reborn/product-auth/manual-token"
         original = {
             "identity": {"interaction_id": str(uuid4()), "flow_id": str(uuid4())},
