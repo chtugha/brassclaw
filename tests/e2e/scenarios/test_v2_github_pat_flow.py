@@ -278,47 +278,44 @@ class TestGitHubPatFlow:
 
 
 class TestGitHubPatWireShape:
-    """Verify the auth_required SSE wire shape carries the new #4112 fields."""
+    """Current protected setup-only receipt; legacy guided cases remain separate."""
 
-    async def test_product_auth_manual_token_submit_returns_credential_ref(self, v2_pat_server):
-        """The manual-token submit endpoint returns a credential_ref (not the raw token)."""
-        # Seed a real gate by triggering an auth flow.
-        r = await api_post(v2_pat_server, "/api/chat/thread/new", timeout=15)
-        thread_id = r.json()["id"]
-        await _send_message(v2_pat_server, thread_id, "list github issues in owner/repo")
-        gate = await wait_for_pending_auth_gate(v2_pat_server, thread_id)
+    async def test_product_auth_manual_token_submit_returns_credential_ref(self, brassclaw_server):
+        """Protected current setup-only flow must return a real opaque reference."""
+        from uuid import UUID, uuid4
 
-        auth_url = gate.get("auth_url")
-        gate_ref = gate.get("request_id", "")
-
-        # Skip this assertion if the route isn't wired to the Reborn product-auth path.
-        submit_r = await api_post(
-            v2_pat_server,
-            "/api/reborn/product-auth/manual-token/submit",
-            json={
-                "provider": "github",
-                "account_label": "GitHub PAT",
-                "token": FAKE_PAT,
-                "run_id": gate.get("run_id", "11111111-1111-1111-1111-111111111111"),
-                "gate_ref": gate_ref or "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-            },
-            timeout=15,
-        )
-        if submit_r.status_code == 404:
-            pytest.skip(
-                "Reborn product-auth routes not mounted in this binary "
-                "(need webui-v2-beta feature or Reborn binary)"
-            )
-        if submit_r.status_code in (400, 422):
-            # Route mounted but gate not found (expected for dummy IDs).
-            return
-
-        assert submit_r.status_code == 200, f"unexpected: {submit_r.text[:200]}"
-        body = submit_r.json()
-        assert "credential_ref" in body, f"expected credential_ref in: {body}"
-        # The credential_ref must NOT be the raw PAT.
-        assert body["credential_ref"] != FAKE_PAT
-        assert FAKE_PAT not in json.dumps(body), "raw PAT must not appear in submit response"
+        base = brassclaw_server
+        path = "/api/reborn/product-auth/manual-token"
+        original = {
+            "identity": {"interaction_id": str(uuid4()), "flow_id": str(uuid4())},
+            "invocation_id": str(uuid4()),
+        }
+        response = await api_post(base, path + "/setup", json={
+            **original, "provider": "github", "account_label": "Current GitHub PAT fixture",
+        })
+        assert response.status_code == 200, response.text
+        setup = response.json()
+        assert setup["identity"] == original["identity"]
+        assert setup["invocation_id"] == original["invocation_id"]
+        response = await api_post(base, path + "/secret-submit", json={**original, "token": FAKE_PAT})
+        assert response.status_code == 200, response.text
+        submitted = response.json()
+        reference = submitted["credential_ref"]
+        assert UUID(reference).int != 0
+        assert submitted["identity"] == original["identity"]
+        assert submitted["invocation_id"] == original["invocation_id"]
+        assert FAKE_PAT not in json.dumps(submitted)
+        # Continue with references only. This SetupOnly flow claims no chat
+        # resume, Tool invocation or provider API call.
+        response = await api_post(base, path + "/continue", json=original)
+        assert response.status_code == 200, response.text
+        continued = response.json()
+        assert continued["credential_ref"] == reference
+        assert continued["identity"] == original["identity"]
+        assert FAKE_PAT not in json.dumps(continued)
+        response = await api_post(base, path + "/continue", json={**original, "token": FAKE_PAT})
+        assert response.status_code == 400, "Reference-only continuation must reject raw secret fields"
+        assert FAKE_PAT not in response.text
 
 
 # ---------------------------------------------------------------------------
