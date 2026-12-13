@@ -16,6 +16,7 @@ state, and token-exchange failure.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import os
 import pty
@@ -81,30 +82,6 @@ async def _stop_process(proc, sig=signal.SIGINT, timeout=5):
         proc.kill()
         await proc.wait()
     await _drain_pipes()
-
-
-async def _drain_stream_to_file(stream, path):
-    """Drain an asyncio subprocess stream to a file in a background task.
-
-    Without an active drainer, ``asyncio.create_subprocess_exec(stdout=PIPE,
-    stderr=PIPE)`` deadlocks under sustained log output: the kernel pipe
-    buffer fills (64 KiB on Linux, 16-64 KiB on macOS depending on tuning)
-    and the child blocks on its next stdout/stderr write. For brassclaw
-    with ``RUST_LOG=brassclaw=info`` and an SSE-driven test that pumps
-    requests, that translates into the gateway freezing mid-request and
-    SSE events never arriving — exactly the failure mode of
-    test_wasm_tool_first_chat_auth_attempt_emits_auth_url. Mirrors the
-    sync threading.Thread version in scripts/live_canary/common.py.
-    """
-    try:
-        with open(path, "ab", buffering=0) as fh:
-            while True:
-                chunk = await stream.readline()
-                if not chunk:
-                    return
-                fh.write(chunk)
-    except Exception:
-        pass
 
 
 async def _start_mock_google_api():
@@ -288,26 +265,6 @@ async def _seed_mock_llm_api_url(mock_llm_server: str, mock_api_url: str) -> Non
     response.raise_for_status()
 
 
-async def _pin_mock_llm_settings(base_url: str, mock_llm_server: str) -> None:
-    headers = {"Authorization": f"Bearer {AUTH_TOKEN}"}
-    writes = [
-        ("llm_backend", "openai_compatible"),
-        ("openai_compatible_base_url", mock_llm_server),
-        ("selected_model", "mock-model"),
-    ]
-    async with httpx.AsyncClient() as client:
-        for key, value in writes:
-            response = await client.put(
-                f"{base_url}/api/settings/{key}",
-                headers=headers,
-                json={"value": value},
-                timeout=15,
-            )
-            assert response.status_code in (200, 201, 204), (
-                f"failed to pin {key}: {response.status_code} {response.text[:300]}"
-            )
-
-
 async def _set_tool_permission(
     base_url: str, tool_name: str, state: str
 ) -> None:
@@ -346,11 +303,15 @@ async def _start_auth_matrix_server(
     existing_paths: dict | None = None,
     auto_approve_tools: bool = True,
 ):
+    from gateway_model_fixture import configure_mock_model
+    from gateway_process import (GatewayTestDirectory, gateway_log_paths,
+                                 start_gateway, stop_gateway, wait_gateway_ready)
+
     if existing_paths is None:
-        db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-auth-matrix-db-")
-        home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-auth-matrix-home-")
-        tools_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-auth-matrix-tools-")
-        channels_tmpdir = tempfile.TemporaryDirectory(
+        db_tmpdir = GatewayTestDirectory(prefix="brassclaw-auth-matrix-db-")
+        home_tmpdir = GatewayTestDirectory(prefix="brassclaw-auth-matrix-home-")
+        tools_tmpdir = GatewayTestDirectory(prefix="brassclaw-auth-matrix-tools-")
+        channels_tmpdir = GatewayTestDirectory(
             prefix="brassclaw-auth-matrix-channels-"
         )
         db_path = os.path.join(db_tmpdir.name, "auth-matrix.db")
@@ -380,7 +341,6 @@ async def _start_auth_matrix_server(
             "HOME": home_dir,
             "BRASSCLAW_BASE_DIR": os.path.join(home_dir, ".brassclaw"),
             "BRASSCLAW_OWNER_ID": TEST_USER_ID,
-            "RUST_LOG": "brassclaw=info",
             "RUST_BACKTRACE": "1",
             "ENGINE_V2": "true",
             "HTTP_ALLOW_LOCALHOST": "true",
@@ -410,18 +370,13 @@ async def _start_auth_matrix_server(
             "WASM_TOOLS_DIR": tools_dir,
             "WASM_CHANNELS_DIR": channels_dir,
             "ONBOARD_COMPLETED": "true",
-            # Auto-approve administrative tools so the chat-driven install
-            # path (`tool_install` from chat in #3533) runs without a human
-            # approval prompt. Authentication gates remain active. Tests
-            # that exercise the explicit approval path opt out of this via
-            # the `auto_approve_tools=False` fixture parameter.
+            # Retained legacy scenario input; this flag does not certify
+            # operation-approval gates or override current global Tool policy.
             "AGENT_AUTO_APPROVE_TOOLS": "true" if auto_approve_tools else "false",
             "BRASSCLAW_OAUTH_CALLBACK_URL": "https://oauth.test.example/oauth/callback",
             "BRASSCLAW_OAUTH_EXCHANGE_URL": exchange_url,
-            # The exchange proxy runs on 127.0.0.1 in tests; the SSRF guard
-            # for OAuth refresh refuses loopback by default. The env var is
-            # cfg(any(test, debug_assertions))-gated so it's a no-op in
-            # release builds, matching src/auth/mod.rs::validate_oauth_proxy_url.
+            # Historical proxy/remap inputs remain for unmigrated consumers.
+            # Current startup does not establish that the old proxy is wired.
             "BRASSCLAW_OAUTH_PROXY_ALLOW_LOOPBACK": "1",
             "GOOGLE_OAUTH_CLIENT_ID": "hosted-google-client-id",
             "BRASSCLAW_TEST_HTTP_REMAP": (
@@ -436,33 +391,26 @@ async def _start_auth_matrix_server(
         }
         _forward_coverage_env(env)
 
-        proc = await asyncio.create_subprocess_exec(
-            brassclaw_binary,
-            "--no-onboard",
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-
-        # Drain stdout/stderr to a temp log file so the kernel pipe buffer
-        # never fills. Without this, brassclaw's RUST_LOG=info output
-        # eventually blocks on stdout writes and the SSE event loop
-        # freezes mid-request. See _drain_stream_to_file's docstring.
-        # Log path lives outside home_dir so it survives tmpdir cleanup
-        # and can be inspected post-test for debugging.
-        log_path = os.environ.get(
-            "BRASSCLAW_AUTH_MATRIX_LOG", "/tmp/brassclaw-auth-matrix-gateway.log"
-        )
-        drain_tasks = [
-            asyncio.create_task(_drain_stream_to_file(proc.stdout, log_path)),
-            asyncio.create_task(_drain_stream_to_file(proc.stderr, log_path)),
-        ]
+        proc = await start_gateway(brassclaw_binary, env, gateway_port)
 
         base_url = f"http://127.0.0.1:{gateway_port}"
         try:
-            await wait_for_ready(f"{base_url}/api/health", timeout=60)
-            await _pin_mock_llm_settings(base_url, mock_llm_server)
+            await wait_gateway_ready(proc, base_url, timeout=60)
+            if existing_paths is None:
+                await configure_mock_model(base_url, mock_llm_server)
+            snapshot = await api_get(base_url, "/api/webchat/v2/llm/providers")
+            snapshot.raise_for_status()
+            snapshot = snapshot.json()
+            model_fixture = {
+                "provider": next(row for row in snapshot["providers"]
+                                 if row["id"] == "gateway-smoke-mock"),
+                "active": snapshot["active"],
+                "selection_ref": snapshot["role_selection_refs"]["kohai"],
+            }
+            if existing_paths is not None:
+                assert model_fixture == existing_paths["model_fixture"], (
+                    "Restart must retain the original test provider/selection; do not rewrite it"
+                )
             await _seed_mock_llm_api_url(mock_llm_server, mock_api_url)
             return {
                 "base_url": base_url,
@@ -476,15 +424,15 @@ async def _start_auth_matrix_server(
                 "tools_dir": tools_dir,
                 "channels_dir": channels_dir,
                 "proc": proc,
-                "drain_tasks": drain_tasks,
-                "log_path": log_path,
+                "log_paths": tuple(map(str, gateway_log_paths(proc))),
+                "auto_approve_tools": auto_approve_tools,
+                "model_fixture": model_fixture,
                 "tmpdirs": tmpdirs,
             }
-        except Exception:
-            if proc.returncode is None:
-                await _stop_process(proc, timeout=2)
+        except BaseException:
+            await stop_gateway(proc)
             raise
-    except Exception:
+    except BaseException:
         for tmpdir in [db_tmpdir, home_tmpdir, tools_tmpdir, channels_tmpdir]:
             if tmpdir is not None:
                 tmpdir.cleanup()
@@ -492,20 +440,9 @@ async def _start_auth_matrix_server(
 
 
 async def _shutdown_auth_matrix_server(server: dict, *, cleanup: bool = True) -> None:
-    proc = server["proc"]
-    if proc.returncode is None:
-        await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-        if proc.returncode is None:
-            await _stop_process(proc, timeout=2)
-    # Cancel the stdout/stderr drainer tasks once the process is dead;
-    # they'll naturally exit on their next readline() returning empty,
-    # but cancelling guarantees no leaked tasks across test boundaries.
-    for task in server.get("drain_tasks", []):
-        task.cancel()
-        try:
-            await task
-        except (asyncio.CancelledError, Exception):
-            pass
+    from gateway_process import stop_gateway
+
+    await stop_gateway(server["proc"])
     if cleanup:
         for tmpdir in server["tmpdirs"]:
             tmpdir.cleanup()
@@ -518,12 +455,14 @@ async def _restart_auth_matrix_server(server: dict) -> dict:
         server["mock_llm_url"],
         server["mock_api_url"],
         exchange_url=server["exchange_url"],
+        auto_approve_tools=server["auto_approve_tools"],
         existing_paths={
             "db_path": server["db_path"],
             "home_dir": server["home_dir"],
             "tools_dir": server["tools_dir"],
             "channels_dir": server["channels_dir"],
             "tmpdirs": server["tmpdirs"],
+            "model_fixture": server["model_fixture"],
         },
     )
 
@@ -640,36 +579,36 @@ async def _shutdown_auth_matrix_repl(repl: dict) -> None:
         tmpdir.cleanup()
 
 
-@pytest.fixture
-async def auth_matrix_server(brassclaw_binary, mock_llm_server):
+@asynccontextmanager
+async def _matrix_server_fixture(brassclaw_binary, mock_llm_server, *, exchange_url,
+                                 auto_approve_tools=True):
     mock_api = await _start_mock_google_api()
-    server = await _start_auth_matrix_server(
-        brassclaw_binary,
-        mock_llm_server,
-        mock_api["base_url"],
-        exchange_url=mock_llm_server,
-    )
+    server = None
     try:
+        server = await _start_auth_matrix_server(
+            brassclaw_binary, mock_llm_server, mock_api["base_url"],
+            exchange_url=exchange_url, auto_approve_tools=auto_approve_tools,
+        )
         yield server
     finally:
-        await _shutdown_auth_matrix_server(server)
+        if server is not None:
+            # An unsettled product prevents dependent resource cleanup.
+            await _shutdown_auth_matrix_server(server)
         await mock_api["runner"].cleanup()
+
+
+@pytest.fixture
+async def auth_matrix_server(brassclaw_binary, mock_llm_server):
+    async with _matrix_server_fixture(brassclaw_binary, mock_llm_server,
+                                      exchange_url=mock_llm_server) as server:
+        yield server
 
 
 @pytest.fixture
 async def auth_matrix_exchange_failure_server(brassclaw_binary, mock_llm_server):
-    mock_api = await _start_mock_google_api()
-    server = await _start_auth_matrix_server(
-        brassclaw_binary,
-        mock_llm_server,
-        mock_api["base_url"],
-        exchange_url="http://127.0.0.1:1",
-    )
-    try:
+    async with _matrix_server_fixture(brassclaw_binary, mock_llm_server,
+                                      exchange_url="http://127.0.0.1:1") as server:
         yield server
-    finally:
-        await _shutdown_auth_matrix_server(server)
-        await mock_api["runner"].cleanup()
 
 
 @pytest.fixture
@@ -689,25 +628,11 @@ async def auth_matrix_repl(brassclaw_binary, mock_llm_server):
 
 @pytest.fixture
 async def auth_matrix_server_no_auto_approve(brassclaw_binary, mock_llm_server):
-    """Sibling of `auth_matrix_server` that disables tool auto-approve.
-
-    Used by `test_chat_install_approval_then_auth_card` so the explicit
-    approval gate for `tool_install` actually fires through to the
-    user-facing approval card.
-    """
-    mock_api = await _start_mock_google_api()
-    server = await _start_auth_matrix_server(
-        brassclaw_binary,
-        mock_llm_server,
-        mock_api["base_url"],
-        exchange_url=mock_llm_server,
-        auto_approve_tools=False,
-    )
-    try:
+    """Preserve the historical opt-out input; current Tool policy is independent."""
+    async with _matrix_server_fixture(brassclaw_binary, mock_llm_server,
+                                      exchange_url=mock_llm_server,
+                                      auto_approve_tools=False) as server:
         yield server
-    finally:
-        await _shutdown_auth_matrix_server(server)
-        await mock_api["runner"].cleanup()
 
 
 @pytest.fixture
@@ -1473,6 +1398,76 @@ async def _assert_callback_failed(response: httpx.Response) -> None:
     assert response.status_code == 200, response.text[:400]
     body = response.text.lower()
     assert "failed" in body or "error" in body or "expired" in body, response.text[:500]
+
+
+async def test_current_matrix_fixture_restart_preserves_setup_original(
+    auth_matrix_server_no_auto_approve, mock_llm_server,
+):
+    """The actual matrix starter retains its PG original through acknowledged restart."""
+    import secrets
+    from datetime import timedelta
+    from uuid import uuid4
+    from helpers import (create_v2_thread, send_v2_message,
+                         wait_v2_completed_projection, wait_v2_final_reply)
+
+    server = auth_matrix_server_no_auto_approve
+    assert server["auto_approve_tools"] is False
+    state = secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(32)
+    started = await api_post(server["base_url"], "/api/reborn/product-auth/oauth/start", json={
+        "provider": "matrix-restart-" + uuid4().hex,
+        "authorization_url": "https://oauth-fixture.invalid/authorize",
+        "opaque_state": state, "pkce_verifier": verifier,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat(),
+        "session_id": str(uuid4()),
+    })
+    started.raise_for_status()
+    original = started.json()
+    assert original["status"] == "awaiting_user"
+    assert state not in started.text and verifier not in started.text
+    process = server["proc"]
+    old_logs = server["log_paths"]
+    home = server["home_dir"]
+    model_fixture = server["model_fixture"]
+    restarted = await _restart_auth_matrix_server(server)
+    server.clear()
+    server.update(restarted)
+    assert process.returncode == 0 and server["proc"].pid != process.pid
+    assert server["home_dir"] == home and server["auto_approve_tools"] is False
+    assert server["model_fixture"] == model_fixture
+    assert set(server["log_paths"]).isdisjoint(old_logs)
+    assert all(Path(path).is_file() for path in (*old_logs, *server["log_paths"]))
+    status = await api_get(server["base_url"], "/api/settings/monty-vm/status")
+    status.raise_for_status()
+    assert isinstance(status.json(), dict)
+    query = {key: value for key, value in original["callback_scope"].items()
+             if value is not None}
+    query.update({"state": state, "error": "access_denied"})
+    path = f"{server['base_url']}/api/reborn/product-auth/oauth/callback/{original['flow_id']}"
+    async with httpx.AsyncClient(headers={"Accept": "application/json"}, timeout=15) as client:
+        denied = await client.get(path, params=query)
+        assert denied.status_code == 400, denied.text
+        assert denied.json()["code"] == "provider_denied"
+        replay = await client.get(path, params=query)
+        assert replay.status_code == 409, replay.text
+        assert replay.json()["code"] == "flow_already_terminal"
+    assert all(value not in denied.text + replay.text for value in (state, verifier))
+    # Read-only selection equality is not live Prefix/client uptake. Execute
+    # one real No-Match model request after restart and observe its final stream.
+    count = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    count.raise_for_status()
+    thread = await create_v2_thread(server["base_url"])
+    prompt = "transport witness " + uuid4().hex
+    async with sse_stream(server["base_url"], f"/api/webchat/v2/threads/{thread}/events") as stream:
+        assert stream.status == 200
+        assert stream.headers.get("Content-Type", "").startswith("text/event-stream")
+        run = await send_v2_message(server["base_url"], thread, prompt)
+        reply = await wait_v2_final_reply(server["base_url"], thread, prompt, run_id=run)
+        assert reply["content"] == "I understand your request."
+        await wait_v2_completed_projection(stream, run)
+    observed = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    observed.raise_for_status()
+    assert observed.json()["count"] == count.json()["count"] + 1
 
 
 async def test_current_oauth_denial_preserves_pending_original_until_valid_state(

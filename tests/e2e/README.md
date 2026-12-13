@@ -31,6 +31,12 @@ See the [startup receipt](../../docs/validation/2026-12-13-pr3-auth-startup-owne
 and the [OAuth history scope](../../docs/validation/2026-12-13-pr3-current-oauth-history.md).
 These cases do not establish the old guided chat-auth retry or external-provider
 token exchange workflows.
+The retained OAuth matrix gateway starter also reuses current process/model
+owners. Its restart preserves the original provider selection and PostgreSQL
+setup flow; a real reply and thread SSE completion verify post-restart serving.
+See the [matrix fixture receipt](../../docs/validation/2026-12-14-pr3-auth-matrix-process-owner.md).
+The remaining matrix scenario assertions and separate legacy PTY starter remain
+unchanged; successful startup does not certify their old APIs or workflows.
 
 The Engine group's shell and visibility modules now use current contracts:
 actual Chromium Automations navigation/readback with Missions/Routines hidden,
