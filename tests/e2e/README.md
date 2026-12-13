@@ -39,6 +39,15 @@ that render each original thread's own correlated transcript. See the
 [shell](../../docs/validation/2026-12-13-pr3-current-activity-shell.md) and
 [thread visibility](../../docs/validation/2026-12-13-pr3-current-thread-visibility.md)
 receipts. Retired v1 engine-thread synthesis is not restored.
+The lifecycle, approval and error modules also use current contracts: qualified
+typed reply workflows and independent task history; global Tool Deny enforced
+at actual dispatch and after gateway restart; and failed-run custody when a
+model proposes an unadvertised Tool. See the
+[Recipe lifecycle](../../docs/validation/2026-12-13-pr3-current-recipe-lifecycle.md),
+[policy dispatch](../../docs/validation/2026-12-13-pr3-current-policy-dispatch.md)
+and [model-output rejection](../../docs/validation/2026-12-13-pr3-current-model-output-rejection.md)
+receipts. Raw Echo/Time exposure, operation-approval cards and the retired
+CodeAct iteration loop are outside this acceptance scope.
 The current Extension lifecycle module also verifies an actual gateway/PG
 restart: Gmail retains its enabled intent and never-enabled Calendar remains
 Installed/inactive with original package metadata; see the
@@ -105,11 +114,11 @@ Then Playwright drives a headless Chromium browser against the gateway, making D
 |------|--------------|
 | `test_connection.py` | Auth, tab navigation, connection status |
 | `test_chat.py` | Send message, SSE streaming, response rendering |
-| `test_skills.py` | ClawHub search, skill install/remove |
-| `test_tool_approval.py` | Tool approval overlay (approve, deny, always, params toggle) |
+| `test_skills.py` | Actual read-only installed Skill catalogue, original details and keyboard navigation |
+| `test_tool_approval.py` | Global Tool allow/block and exact result limits, current policy revisions and ordinary chat words |
 | `test_sse_reconnect.py` | SSE reconnection handling, keepalive comments, restart recovery, stale reconnect IDs, and connection-limit coverage |
 | `test_html_injection.py` | HTML injection security |
-| `test_extensions.py` | Extensions tab: install, remove, configure, OAuth, auth card, activate |
+| `test_extensions.py` | Isolated Extension UI states using route fixtures and historical API shapes |
 
 ## Adding new scenarios
 
