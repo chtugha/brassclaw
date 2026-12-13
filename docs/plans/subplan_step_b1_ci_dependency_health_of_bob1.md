@@ -158,6 +158,46 @@ qualified by this investigation. Complete steps 3–4 before source conversion.
 
 ## Connected implementation steps
 
+### Serialization patch selection — 2026-12-13, scoped native checks passed
+
+The PR's `bd64e6f` cargo-deny job
+[151098661752](https://github.com/chtugha/brassclaw/actions/runs/49119884221/job/151098661752)
+also reports serde_json 1.0.151 advisories
+[RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html),
+[0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and
+[0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html), plus yanked
+serde/core/derive 1.0.229 and pin-project-lite 0.2.17. Preserve this failure;
+the temporal migration below remains independently required.
+
+Selected published non-yanked patches, verified through crates.io metadata and
+archive checksums before source conversion:
+
+| Package | Version | SHA-256 | MSRV |
+| --- | --- | --- | --- |
+| serde | 1.0.230 | `8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9` | 1.71 |
+| serde_core | 1.0.230 | `10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28` | 1.71 |
+| serde_derive | 1.0.230 | `b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e` | 1.71 |
+| serde_json | 1.0.157 | `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc` | 1.71 |
+| pin-project-lite | 0.2.19 | `f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe` | 1.37 |
+
+These satisfy the workspace MSRV. Keep serde's existing derive and JSON's
+existing production features. The JSON preserve_order feature adds its foldhash
+0.2 dependency; inspect the resolved edge rather than allowing unrelated package
+upgrades. Test-only raw_value exercises rejection of invalid borrowed RawValue
+maps and nested private RawValue input; it does not change runtime admission.
+Also exercise non-ASCII boolean-key errors, existing deep shared JSON cleanup,
+canonical timestamp/wire fixtures and affected architecture boundaries. Never
+execute the undefined-behavior reproducer against the vulnerable old version.
+
+Update the current application lock precisely under the existing Cargo lock;
+inventory independent historical test locks separately and preserve their
+comparison provenance. Local contract execution and immutable remote compilation
+must use the reviewed new graph. Actual rebuilt worker bytes receive a new
+identity; ordinary codec tests do not establish old-worker upgrade restoration.
+The existing retained-worker prerequisite in step 6 remains open. No advisory
+ignore, safety-check change or green-CI/installed-uptake claim follows from this
+selection. Record observed acceptance separately after execution.
+
 1. Preserve the original CI result, job URL, dependency versions and advisory
    texts. Inspect direct declarations, enabled optional features and all reverse
    dependency paths from Cargo metadata only after the current serial build ends.
@@ -211,7 +251,7 @@ qualified by this investigation. Complete steps 3–4 before source conversion.
    persistence, auth-expiry, lease/cancellation, resource-period, scheduling/DST,
    event replay, retained-original and Monty/Python datetime cases. Reuse frozen
    old-wire fixtures for before/after semantics. Run affected strict lint and
-   `cargo deny check --all-features` against the current advisory database;
+   `cargo deny --locked --all-features check` against the current advisory database;
    no zero/skipped case or merely direct-dependency removal closes the gate.
    Requalify affected native/component artifacts through the explicit development
    owner before shipping; installed startup continues to transfer exact shipped
