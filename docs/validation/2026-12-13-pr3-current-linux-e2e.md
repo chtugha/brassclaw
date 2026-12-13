@@ -51,3 +51,37 @@ Evidence remains under `target/validation/pr3-linux-current-r880`; the dedicated
 remote export is retained for comparison. This acceptance does not turn the old
 hosted Auth/Engine group results green or establish successful external OAuth,
 raw Echo/Time exposure, arbitrary Tool execution or the full Composition suite.
+
+## Mounted OAuth callback boundary (R884)
+
+The three subsequent current callback cases also ran against that exact GitHub
+executable/worker pair on `brassclaw2`: **3 passed in 22.69 seconds**, no errors
+or skips, with the unchanged 120-second per-case deadline. They cover foreign
+state followed by legitimate denial/replay rejection, unknown original versus
+unavailable provider preparation, and original PKCE retention across foreign
+user/invocation/session callbacks. See the [scoped callback evidence](2026-12-13-pr3-current-oauth-provider-denial.md)
+for the contract and the earlier macOS observations.
+
+The new immutable export captures reviewed head
+`bfaa7a002dae7cce699be308865206e6fda9da9a`; source-archive SHA-256:
+`85f4af5c006f6042594aa82333b85c63a1799eb5512a87cc2e7768ed8b176d0e`.
+Only reviewed E2E and unembedded prose differ from compiled head `398eb70b3`.
+The existing R880 Python environment was reused read-only; its complete package
+freeze matched the original receipt before and after execution. No dependency
+installation or remote checkout mutation was needed.
+
+The new private export `/var/tmp/brassclaw-pr3-linux-oauth-scope-r884` ran all
+product/test/PostgreSQL children as the same unprivileged user with cleared
+environment and private HOME/TMP. Source bytes and program/worker checksums
+matched before/after. Orderly shutdown left no export-associated process or
+postmaster marker; test and SSH exits were zero. Existing service PIDs 878 and
+903 were still present after the run. The accepted completion notification was
+received and its Screen socket ended.
+
+Test-log SHA-256:
+`9d148d6c8afea4a0b1ce5475e440800952b1478f541a26adf198af9da4e44e85`.
+Read-back evidence-archive SHA-256:
+`4ce07ab71295a74612266cca1daa6d6ba8bc85960435d741c35c8c078a55a748`.
+Complete evidence remains under `target/validation/pr3-linux-oauth-scope-r884`;
+the remote export is retained. These are three additional selected cases,
+not a repeated full matrix or successful external token-issuer acceptance.
