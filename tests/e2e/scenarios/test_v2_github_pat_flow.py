@@ -44,9 +44,12 @@ from helpers import (
     _start_engine_v2_server,
     api_get,
     api_post,
+    create_v2_thread,
+    send_v2_message,
     stop_process,
     wait_for_pending_auth_gate,
     wait_for_ready,
+    wait_v2_final_reply,
 )
 from fixtures.mock_bearer_api import start_mock_bearer_api
 
@@ -224,30 +227,59 @@ class TestGitHubPatFlow:
         )
         assert r.status_code != 405, "405 means the route is not mounted"
 
-    async def test_pat_never_in_history(self, v2_pat_server):
-        """The raw PAT must never appear in the chat history response."""
-        r = await api_post(v2_pat_server, "/api/chat/thread/new", timeout=15)
-        assert r.status_code == 200
-        thread_id = r.json()["id"]
+    async def test_pat_never_in_history(self, brassclaw_server):
+        """Actual thread-bound protected setup never publishes its token to history.
 
-        await _send_message(v2_pat_server, thread_id, "list github issues in owner/repo")
-        await wait_for_pending_auth_gate(v2_pat_server, thread_id)
+        SetupOnly is separate from the surrounding real chat turns. This case
+        claims no GitHub Recipe, auth-gate resume or provider dispatch.
+        """
+        from uuid import UUID, uuid4
 
-        # Submit the PAT via the legacy gate resolve endpoint (V1 path).
-        history_r = await api_get(
-            v2_pat_server, f"/api/chat/history?thread_id={thread_id}", timeout=15
-        )
-        gate = history_r.json().get("pending_gate", {})
-        request_id = gate.get("request_id", "")
-        if request_id:
-            await _resolve_auth_gate(v2_pat_server, thread_id, request_id, FAKE_PAT)
+        base = brassclaw_server
+        thread_id = await create_v2_thread(base)
+        before = "History before protected credential setup"
+        before_run = await send_v2_message(base, thread_id, before)
+        await wait_v2_final_reply(base, thread_id, before, run_id=before_run)
 
-        # Wait a moment then check all history text.
-        await asyncio.sleep(2.0)
-        history_r2 = await api_get(
-            v2_pat_server, f"/api/chat/history?thread_id={thread_id}", timeout=15
-        )
-        history_text = json.dumps(history_r2.json())
+        # Match the real leak pattern explicitly; the older shared fixture has
+        # an internal underscore that does not satisfy its classic PAT branch.
+        token = "ghp_" + "e2esecret" + "x" * 28
+        assert _GITHUB_PAT_RE.fullmatch(token) is not None
+        original = {
+            "identity": {"interaction_id": str(uuid4()), "flow_id": str(uuid4())},
+            "invocation_id": str(uuid4()),
+            "thread_id": thread_id,
+        }
+        path = "/api/reborn/product-auth/manual-token"
+        response = await api_post(base, path + "/setup", json={
+            **original, "provider": "github", "account_label": "History isolation fixture",
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["identity"] == original["identity"]
+        response = await api_post(base, path + "/secret-submit", json={**original, "token": token})
+        assert response.status_code == 200, response.text
+        submitted = response.json()
+        assert UUID(submitted["credential_ref"]).int != 0
+        assert submitted["identity"] == original["identity"]
+        assert token not in response.text
+        response = await api_post(base, path + "/continue", json=original)
+        assert response.status_code == 200, response.text
+        assert response.json()["credential_ref"] == submitted["credential_ref"]
+        assert token not in response.text
+
+        after = "History after protected credential setup"
+        after_run = await send_v2_message(base, thread_id, after)
+        await wait_v2_final_reply(base, thread_id, after, run_id=after_run)
+        history = await api_get(base, f"/api/webchat/v2/threads/{thread_id}/timeline")
+        assert history.status_code == 200, history.text
+        timeline = history.json()
+        assert timeline["thread"]["thread_id"] == thread_id
+        assert [m["content"] for m in timeline["messages"] if m["kind"] == "user"] == [before, after]
+        for run in (before_run, after_run):
+            assert any(m["kind"] == "assistant" and m["status"] == "finalized"
+                       and m["turn_run_id"] == run for m in timeline["messages"])
+        history_text = json.dumps(timeline)
+        assert token not in history_text
         _assert_no_pat_in_text(history_text, context="chat history JSON")
 
     async def test_mock_api_receives_bearer_after_auth(self, v2_pat_server, mock_bearer):
