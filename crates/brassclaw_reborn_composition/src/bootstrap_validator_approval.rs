@@ -179,6 +179,15 @@ struct Admission {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PythonFailureStart {
+    request: Uuid,
+    context: brassclaw_monty_host::process::RecipeContextId,
+    source_checksum: String,
+    input_checksum: String,
+    aliases_empty: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StepFact {
     id: String,
     input_checksum: String,
@@ -187,6 +196,9 @@ struct StepFact {
     max_nodes: usize,
     max_bytes: usize,
     python_failure_command: Option<String>,
+    // Existing immediate-Start /1 observations retain their exact shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    python_failure_start: Option<PythonFailureStart>,
     python_diagnostic: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]

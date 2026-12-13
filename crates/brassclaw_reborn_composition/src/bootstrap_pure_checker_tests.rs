@@ -1388,3 +1388,174 @@ async fn native_pure_fixture_transport_rejects_non_json_returns_before_encoding(
     assert!(inputs.bind(&json!({"value":null})).is_err());
     assert!(inputs.bind(&json!({"value":true})).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_python_stop_after_control_yield_keeps_actual_start_origin() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _database = rig.lock_db().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let home = tempfile::tempdir().unwrap();
+    let runtime = crate::build_reborn_runtime(crate::RebornRuntimeInput::from_services(
+        rig.build_input("yielded-python-stop-native", home.path())
+            .with_runtime_policy(crate::local_dev_runtime_policy().unwrap()),
+    ))
+    .await
+    .unwrap();
+    let catalogue = &runtime.installed_catalogue;
+    let base = SessionInput {
+        pool: rig.pool.clone(),
+        worker: catalogue.worker_image.clone(),
+        root: catalogue.root_definition.clone(),
+        executor: catalogue.startup_executor.clone(),
+        preparation: catalogue.capture_task_preparation().await.unwrap(),
+        storage: catalogue.resource_store_settings.clone(),
+        application_checksum: hex::encode(catalogue._image.checksum()),
+    };
+    // Use the real private fixture owner and native worker. Bounded pure work
+    // must actually cross a scheduler yield before its exact expected exception.
+    let id = Uuid::new_v4();
+    let encoder = brassclaw_skills::pure_case_components::drafts()
+        .unwrap()
+        .into_iter()
+        .find(|d| d.uuid() == brassclaw_skills::pure_case_components::encoder_id())
+        .unwrap();
+    let mut definition: Value = serde_json::from_str(encoder.exact_bytes()).unwrap();
+    definition["uuid"] = json!(id);
+    definition["document"]["content"] = json!(
+        "def encode_original_pure_case_receipt(inputs):\n    import json\n    count = 0\n    for i in range(2000000):\n        count += 1\n    raise ValueError('expected native yielded stop')\n"
+    );
+    let draft = ComponentRevisionDraft::from_json(&definition.to_string()).unwrap();
+    let suite = fixtures::Suite {
+        runtime_input: None,
+        variant: "yielded_stop".into(),
+        steps: vec![fixtures::FixtureStep {
+            id: "0:1".into(),
+            component: id,
+            export: "encode_original_pure_case_receipt".into(),
+            constants: json!({"case_outcome_json":"original typed fixture input"}),
+            results: BTreeMap::new(),
+        }],
+        expected_receipt: None,
+        python_stop: true,
+        expected_python_line: Some("ValueError: expected native yielded stop".into()),
+    };
+    let recipe = fixtures::recipe_at(Uuid::new_v4(), id, std::slice::from_ref(&suite)).unwrap();
+    let contexts = qualify_specs(
+        base,
+        vec![Spec {
+            candidate: draft.clone(),
+            recipe,
+            suites: vec![suite],
+            dependencies: vec![],
+            profile: Some(Arc::new(Profile {
+                scope: Scope::Instrument,
+                subject: id,
+                drafts: BTreeMap::from([(id, draft)]),
+                expected: BTreeMap::from([("yielded_stop".into(), BTreeMap::new())]),
+                prerequisites: vec![],
+                native_inputs: vec![],
+                pure_original: None,
+            })),
+        }],
+    )
+    .await
+    .unwrap();
+    let context = &contexts[0];
+    let suite = &context.claim.suites[0];
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .read_only(true)
+        .start()
+        .await
+        .unwrap();
+    let (_, original) = context
+        .read::<Observed>(&tx, context.id("yielded_stop:observed"), "behavior", false)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(client);
+    context.verify_observed(suite, &original).unwrap();
+    assert!(
+        matches!(
+            serde_json::from_str::<WorkerCommand>(
+                original.steps[0].python_failure_command.as_ref().unwrap()
+            )
+            .unwrap(),
+            WorkerCommand::Recipe {
+                command: RecipeCommand::ResumeControl { .. }
+            }
+        ),
+        "this native regression must actually fail on a control resume"
+    );
+    assert!(original.steps[0].python_failure_start.is_some());
+    for field in [
+        "missing", "context", "source", "inputs", "aliases", "request",
+    ] {
+        let mut altered = original.clone();
+        if field == "missing" {
+            altered.steps[0].python_failure_start = None;
+        } else {
+            let start = altered.steps[0].python_failure_start.as_mut().unwrap();
+            match field {
+                "context" => start.context = serde_json::from_value(json!(Uuid::new_v4())).unwrap(),
+                "source" => start.source_checksum = "00".repeat(32),
+                "inputs" => start.input_checksum = "00".repeat(32),
+                "aliases" => start.aliases_empty = false,
+                "request" => start.request = Uuid::nil(),
+                _ => unreachable!(),
+            }
+        }
+        assert!(
+            context.verify_observed(suite, &altered).is_err(),
+            "foreign or absent original Start evidence must fail: {field}"
+        );
+    }
+    // Matching forged observation fingerprints still cannot replace the
+    // exact original typed fixture inputs checked by the workflow reader.
+    let mut altered = original.clone();
+    altered.steps[0].input_checksum = "00".repeat(32);
+    altered.steps[0]
+        .python_failure_start
+        .as_mut()
+        .unwrap()
+        .input_checksum = "00".repeat(32);
+    assert!(context.verify_observed(suite, &altered).is_err());
+    let mut altered = original.clone();
+    altered.steps[0].python_diagnostic = Some("NameError: unrelated failure".into());
+    assert!(context.verify_observed(suite, &altered).is_err());
+    let mut altered = original.clone();
+    altered.steps[0].python_failure_command = Some(
+        serde_json::to_string(&WorkerCommand::Recipe {
+            command: RecipeCommand::Preload {
+                context: original.steps[0]
+                    .python_failure_start
+                    .as_ref()
+                    .unwrap()
+                    .context,
+                definitions: vec![],
+            },
+        })
+        .unwrap(),
+    );
+    assert!(
+        context.verify_observed(suite, &altered).is_err(),
+        "preload is not invocation"
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[test]
+fn historical_immediate_python_stop_observation_keeps_its_shape() {
+    // Serialization compatibility only; this does not fabricate native evidence.
+    let original = json!({
+        "id":"0:1", "input_checksum":"01".repeat(32), "result_checksum":null,
+        "max_depth":10, "max_nodes":100, "max_bytes":1000,
+        "python_failure_command":"original Start bytes", "python_diagnostic":"ValueError: original"
+    });
+    let fact: StepFact = serde_json::from_value(original.clone()).unwrap();
+    assert!(fact.python_failure_start.is_none());
+    assert_eq!(serde_json::to_value(fact).unwrap(), original);
+}
