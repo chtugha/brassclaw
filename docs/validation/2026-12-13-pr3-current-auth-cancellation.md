@@ -57,3 +57,27 @@ does not certify guided chat-auth retry, HTTP token injection, the legacy
 pending-gate file, OAuth exchange, an approval card or the full historical Auth
 matrix. The remaining Google legacy scenario's stale cross-reference was
 corrected; its behavior and assertions remain unchanged.
+
+## Actual Linux CI artifact (R887)
+
+Both cases then passed together on the designated `brassclaw2` Linux x86_64
+host: **2 passed in 61.80 seconds**, no errors/skips, unchanged 120-second case
+deadline. This uses the actual root compatibility executable and worker from
+GitHub build job 151215376682, with the [exact R880 artifact identities](2026-12-13-pr3-current-linux-e2e.md).
+The immutable source export captures `96099e4e78bd9bb4831aa1d68a119435c3c7aed3`,
+archive SHA-256 `3b7610b17877d42fbeeda26cae05a2627533c9f9ebb75223f1e604c051dfc6eb`.
+Only reviewed E2E and unembedded prose differ from compiled head `398eb70b3`.
+
+The existing R880 Python environment's full freeze and captured source/program
+hashes matched before/after. Product/test/PostgreSQL children ran as the existing
+unprivileged user in a new private export with cleared environment and private
+HOME/TMP. Orderly shutdown left no export-associated process or postmaster;
+test and SSH exits were zero. Notification was accepted and received, and the
+Screen socket ended. The existing remote checkout and services were untouched.
+
+Test-log SHA-256:
+`d1c2036da65e244111e6a02b5628371876695bcaf25c84c29fd28d7360b0b3c6`.
+Read-back evidence-archive SHA-256:
+`3b4b911b43609f39229e57fdf23db2c2a113724410b7b30f4a7a8cb41d933cfb`.
+Evidence: `target/validation/pr3-linux-auth-cancel-r887`; retained remote export:
+`/var/tmp/brassclaw-pr3-linux-auth-cancel-r887`. The scope limits above remain.
