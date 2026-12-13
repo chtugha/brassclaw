@@ -1,6 +1,6 @@
 """Unified v2 auth/OAuth E2E matrix.
 
-Current scope: the provider-denial case below uses the mounted product-auth
+Current scope: the callback boundary cases below use the mounted product-auth
 routes, original callback scope and redacted account listing. The remaining
 legacy WASM/MCP/REPL flows have separate, unmigrated execution assumptions.
 
@@ -1535,23 +1535,67 @@ async def test_current_oauth_denial_preserves_pending_original_until_valid_state
     assert observed.json()["count"] == counter.json()["count"]
 
 
-async def test_wasm_tool_oauth_exchange_failure_leaves_extension_unauthed(
-    auth_matrix_exchange_failure_server,
+async def test_current_oauth_unavailable_provider_preserves_original_without_publication(
+    brassclaw_server, mock_llm_server,
 ):
-    server = auth_matrix_exchange_failure_server
-    auth_url = await _wasm_tool_auth_url(server)
+    """Unknown original and unavailable backend are distinct pre-effect failures."""
+    import secrets
+    from datetime import timedelta
+    from uuid import uuid4
 
-    response = await _complete_callback(
-        server["base_url"], auth_url, code="mock_auth_code"
-    )
-    await _assert_callback_failed(response)
-
-    extension = await _wait_for_extension(server["base_url"], "gmail")
-    assert extension["authenticated"] is False, extension
-    readiness = await _wait_for_extension_readiness(server["base_url"], "gmail")
-    assert readiness["phase"] == "needs_auth", readiness
-    assert readiness["authenticated"] is False, readiness
-    assert readiness["active"] is False, readiness
+    base = brassclaw_server
+    provider = "unconfigured-" + uuid4().hex
+    opaque = secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(32)
+    code = "private-code-" + secrets.token_urlsafe(24)
+    session = str(uuid4())
+    count = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    count.raise_for_status()
+    response = await api_post(base, "/api/reborn/product-auth/oauth/start", json={
+        "provider": provider, "authorization_url": "https://oauth-fixture.invalid/authorize",
+        "opaque_state": opaque, "pkce_verifier": verifier,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat(),
+        "session_id": session,
+    })
+    response.raise_for_status()
+    original = response.json()
+    assert original["provider"] == provider and original["status"] == "awaiting_user"
+    assert original["continuation"] == {"type": "setup_only"}
+    scope = original["callback_scope"]
+    assert scope["session_id"] == session
+    assert opaque not in response.text and verifier not in response.text
+    account_query = {"provider": provider, "invocation_id": scope["invocation_id"],
+                     "session_id": session, "limit": 50}
+    before = await api_post(base, "/api/reborn/product-auth/accounts/list", json=account_query)
+    before.raise_for_status()
+    assert before.json()["accounts"] == [] and not before.json().get("next_cursor")
+    public_scope = {key: value for key, value in scope.items() if value is not None}
+    query = {**public_scope, "state": opaque, "provider": provider,
+             "account_label": "Unavailable provider fixture", "code": code}
+    path = f"{base}/api/reborn/product-auth/oauth/callback"
+    async with httpx.AsyncClient(headers={"Accept": "application/json"}, timeout=15) as client:
+        unknown = await client.get(f"{path}/{uuid4()}", params=query)
+        assert unknown.status_code == 404, unknown.text
+        assert unknown.json()["code"] == "unknown_or_expired_flow"
+        assert not unknown.json()["retryable"]
+        unavailable = await client.get(f"{path}/{original['flow_id']}", params=query)
+        assert unavailable.status_code == 503, unavailable.text
+        assert unavailable.json()["code"] == "backend_unavailable"
+        assert unavailable.json()["retryable"]
+        # A missing composed client is rejected before callback Dispatch. The
+        # same pending original can still receive a legitimate terminal denial.
+        denied = await client.get(f"{path}/{original['flow_id']}",
+                                  params={**public_scope, "state": opaque, "error": "access_denied"})
+        assert denied.status_code == 400, denied.text
+        assert denied.json()["code"] == "provider_denied"
+    for rejected in (unknown, unavailable, denied):
+        assert all(secret not in rejected.text for secret in (opaque, verifier, code, "access_denied"))
+    after = await api_post(base, "/api/reborn/product-auth/accounts/list", json=account_query)
+    after.raise_for_status()
+    assert after.json() == before.json()
+    observed = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    observed.raise_for_status()
+    assert observed.json()["count"] == count.json()["count"]
 
 
 async def test_wasm_tool_oauth_roundtrip(auth_matrix_server):

@@ -37,3 +37,27 @@ performed. This establishes callback state/terminal custody and account
 nonpublication, not PKCE cache retention, successful OAuth exchange, WASM/MCP
 dispatch, extension readiness, chat resumption or the full historical Auth matrix.
 No production owner or required CI group changed.
+
+## Unavailable provider boundary (R882)
+
+The second migrated matrix case uses a unique unconfigured provider in a real
+standalone flow. An authorized callback for an unknown original returns 404
+`unknown_or_expired_flow`; the known original reaches provider preparation and
+returns retryable 503 `backend_unavailable`. The same original still accepts
+its legitimate terminal denial as 400 `provider_denied`. No account is published,
+the model-request count stays unchanged, and raw state, verifier, authorization
+code and provider error text remain absent from responses. This tests the
+pre-dispatch missing-client boundary, not a token issuer's exchange failure.
+
+R882: **1 passed in 33.60 seconds**, with the unchanged 120-second case deadline.
+Reviewed HEAD: `89f7753f60a1c78208a74dd9f690dbe6ace5c900` plus the second
+matrix edit; module SHA-256:
+`b9e763f2126cf7d43742489baed8221ebb696d11a9245b6fb4945a4fb931a1cb`.
+Log SHA-256:
+`4050202228c7cc2fc2a39c549e2c85e2b3f45c434e1c2e8395995d71386b3084`.
+The same verified R873 product and exact seven noncompiled differences were
+checked before/after. Orderly shutdown left no invocation-group process or
+postmaster; exit was zero without signal/error, notification was accepted and
+received, and the Screen socket ended. Complete evidence remains under
+`target/validation/pr3-current-oauth-unavailable-r882`. R881's earlier exact-byte
+receipt above retains its original source identity and scope.
