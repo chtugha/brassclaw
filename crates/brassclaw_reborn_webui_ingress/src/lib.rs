@@ -29,6 +29,7 @@ pub mod mcp_listener_spawner;
 mod oidc;
 mod session;
 mod signed_session_login;
+mod stream_shutdown;
 
 #[cfg(any(test, feature = "dev-in-memory-session"))]
 pub use auth::EmailUserDirectory;
@@ -107,6 +108,9 @@ pub async fn serve_webui_v2(opts: RebornWebuiServeOptions) -> Result<(), RebornW
         bound_addr_tx,
     } = opts;
 
+    let (streams_shutdown_tx, streams_shutdown_rx) = tokio::sync::watch::channel(false);
+    let router = stream_shutdown::close_on_shutdown(router, streams_shutdown_rx);
+
     let listener = TcpListener::bind(addr)
         .await
         .map_err(|source| RebornWebuiServeError::Bind { addr, source })?;
@@ -134,6 +138,10 @@ pub async fn serve_webui_v2(opts: RebornWebuiServeOptions) -> Result<(), RebornW
         // as "shutdown requested" so the serve loop returns
         // cleanly rather than running forever.
         let _ = shutdown.await;
+        // Long-lived SSE responses are read-only subscriptions. End their
+        // bodies so graceful HTTP draining can finish while ordinary requests
+        // retain their normal completion and runtime/effect custody.
+        let _ = streams_shutdown_tx.send(true);
         tracing::info!(
             target = "brassclaw::reborn::webui_ingress",
             "WebChat v2 graceful shutdown signal received",

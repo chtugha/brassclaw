@@ -2,12 +2,11 @@
 
 This is intentionally small. The Rust Reborn gate proves the host/runtime
 architecture. This Playwright/API smoke test proves the reborn-main branch still
-boots an isolated ENGINE_V2 gateway, serves the browser shell, persists a normal
+boots an isolated current gateway, serves the browser shell, persists a normal
 chat turn, and completes a simple tool-capable turn without duplicate terminal
 assistant responses.
 """
 
-import asyncio
 import os
 import socket
 from pathlib import Path
@@ -18,7 +17,8 @@ from playwright.async_api import expect
 from gateway_process import (
     GatewayTestDirectory, gateway_diagnostics, start_gateway, stop_gateway, wait_gateway_ready,
 )
-from helpers import AUTH_TOKEN, SEL, api_get, api_post
+from helpers import (AUTH_TOKEN, api_get, create_v2_thread, send_v2_message, wait_v2_final_reply)
+from gateway_model_fixture import configure_mock_model
 
 def _find_free_port() -> int:
     """Ask the OS for an available loopback port.
@@ -42,11 +42,9 @@ def _forward_coverage_env(env: dict[str, str]) -> None:
 
 @pytest.fixture(scope="module")
 async def reborn_gateway_server(brassclaw_binary, mock_llm_server):
-    """Start an isolated gateway configured for the Reborn/V2 product shell."""
+    """Start an isolated gateway configured through the current provider API."""
     home_resources = GatewayTestDirectory(prefix="brassclaw-reborn-gateway-home-")
-    db_resources = GatewayTestDirectory(prefix="brassclaw-reborn-gateway-db-")
     home_dir = Path(home_resources.name)
-    db_dir = Path(db_resources.name)
     base_dir = home_dir / ".brassclaw"
     base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -57,40 +55,17 @@ async def reborn_gateway_server(brassclaw_binary, mock_llm_server):
 
     for attempt in range(1, 4):
         gateway_port = _find_free_port()
-        http_port = _find_free_port()
         last_gateway_port = gateway_port
 
+        # Provider/model/prefix settings are persisted through the real API below.
+        # The owned helper initializes its dedicated PostgreSQL cluster.
         env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": str(home_dir),
-            "BRASSCLAW_BASE_DIR": str(base_dir),
-            "RUST_LOG": "brassclaw=info",
-            "RUST_BACKTRACE": "1",
-            "ENGINE_V2": "true",
-            "AGENT_AUTO_APPROVE_TOOLS": "true",
-            "GATEWAY_ENABLED": "true",
-            "GATEWAY_HOST": "127.0.0.1",
-            "GATEWAY_PORT": str(gateway_port),
-            "GATEWAY_AUTH_TOKEN": AUTH_TOKEN,
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home_dir),
+            "BRASSCLAW_BASE_DIR": str(base_dir), "RUST_LOG": "brassclaw=info",
+            "RUST_BACKTRACE": "1", "GATEWAY_HOST": "127.0.0.1", "GATEWAY_PORT": str(gateway_port),
             "BRASSCLAW_REBORN_WEBUI_TOKEN": AUTH_TOKEN,
-            "GATEWAY_USER_ID": "reborn-gateway-e2e-user",
             "BRASSCLAW_REBORN_WEBUI_USER_ID": "reborn-gateway-e2e-user",
-            "HTTP_HOST": "127.0.0.1",
-            "HTTP_PORT": str(http_port),
-            "CLI_ENABLED": "false",
-            "LLM_BACKEND": "openai_compatible",
-            "LLM_BASE_URL": mock_llm_server,
-            "LLM_API_KEY": "mock-api-key",
-            "LLM_MODEL": "mock-model",
-            "DATABASE_BACKEND": "libsql",
-            "LIBSQL_PATH": str(db_dir / "reborn-gateway-e2e.db"),
-            "SANDBOX_ENABLED": "false",
-            "SKILLS_ENABLED": "false",
-            "ROUTINES_ENABLED": "false",
-            "HEARTBEAT_ENABLED": "false",
-            "EMBEDDING_ENABLED": "false",
-            "WASM_ENABLED": "false",
-            "ONBOARD_COMPLETED": "true",
+            "BRASSCLAW_EMBEDDED_PG_LISTEN_ADDRESSES": "127.0.0.1",
         }
         _forward_coverage_env(env)
 
@@ -113,12 +88,12 @@ async def reborn_gateway_server(brassclaw_binary, mock_llm_server):
         )
 
     try:
+        await configure_mock_model(base_url, mock_llm_server)
         yield base_url
     finally:
         if proc is not None and proc.returncode is None:
             await stop_gateway(proc)
         home_resources.cleanup()
-        db_resources.cleanup()
 
 
 @pytest.fixture
@@ -126,106 +101,63 @@ async def reborn_gateway_page(reborn_gateway_server, browser):
     context = await browser.new_context(viewport={"width": 1280, "height": 720})
     page = await context.new_page()
     await page.goto(f"{reborn_gateway_server}/?token={AUTH_TOKEN}")
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=15000)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=10000,
-    )
-    yield page
-    await context.close()
+    try:
+        await expect(page.locator('a[href="/chat"]')).to_be_visible(timeout=15000)
+        await expect(page.locator("textarea")).to_be_visible()
+        yield page
+    finally:
+        await context.close()
 
 
-async def _create_thread(base_url: str) -> str:
-    response = await api_post(base_url, "/api/chat/thread/new", timeout=15)
-    response.raise_for_status()
-    return response.json()["id"]
-
-
-async def _send_message(base_url: str, thread_id: str, content: str) -> None:
-    response = await api_post(
-        base_url,
-        "/api/chat/send",
-        json={"content": content, "thread_id": thread_id},
-        timeout=30,
-    )
-    assert response.status_code in (200, 202), response.text
-
-
-async def _wait_for_terminal_turn(
-    base_url: str,
-    thread_id: str,
-    expected_user_input: str,
-    *,
-    timeout: float = 45.0,
-) -> dict:
-    last_history = {}
-    for _ in range(int(timeout * 2)):
-        response = await api_get(
-            base_url,
-            f"/api/chat/history?thread_id={thread_id}",
-            timeout=15,
-        )
-        response.raise_for_status()
-        history = response.json()
-        last_history = history
-        turns = history.get("turns", [])
-        matching_turns = [
-            turn
-            for turn in turns
-            if expected_user_input in (turn.get("user_input") or "")
-        ]
-        if matching_turns and (matching_turns[-1].get("response") or "").strip():
-            return matching_turns[-1]
-        await asyncio.sleep(0.5)
-
-    raise AssertionError(
-        f"Timed out waiting for terminal turn containing {expected_user_input!r}. "
-        f"Last history: {last_history}"
-    )
-
-
-async def test_reborn_gateway_loads_engine_v2_shell(reborn_gateway_page):
-    """The isolated Reborn smoke gateway should boot the ENGINE_V2 shell."""
-    chat_tab = reborn_gateway_page.locator(SEL["tab_button"].format(tab="chat"))
-    missions_tab = reborn_gateway_page.locator(SEL["tab_button"].format(tab="missions"))
-    routines_tab = reborn_gateway_page.locator(SEL["tab_button"].format(tab="routines"))
-
-    await expect(chat_tab).to_be_visible()
-    await expect(missions_tab).to_be_visible()
-    await expect(routines_tab).to_be_hidden()
+async def test_reborn_gateway_loads_current_shell(reborn_gateway_page):
+    """The real product serves the current React shell and supported navigation."""
+    for route in ("chat", "automations", "extensions/installed", "settings/inference"):
+        await expect(reborn_gateway_page.locator(f'a[href="/{route}"]')).to_be_visible()
+    for route in ("missions", "routines"):
+        await expect(reborn_gateway_page.locator(f'a[href="/{route}"]')).to_have_count(0)
 
 
 async def test_reborn_gateway_persists_text_and_tool_turns_without_duplicate_response(
-    reborn_gateway_server,
+    reborn_gateway_server, mock_llm_server,
 ):
-    """A text turn and an auto-approved tool turn should each produce one terminal response."""
-    thread_id = await _create_thread(reborn_gateway_server)
+    """A model turn and a selected Tool Recipe each produce one terminal response."""
+    thread_id = await create_v2_thread(reborn_gateway_server)
 
     text_prompt = "reborn gateway smoke: what is 2+2?"
-    await _send_message(reborn_gateway_server, thread_id, text_prompt)
-    text_turn = await _wait_for_terminal_turn(reborn_gateway_server, thread_id, text_prompt)
-    assert "4" in text_turn.get("response", "")
+    text_run = await send_v2_message(reborn_gateway_server, thread_id, text_prompt)
+    text_turn = await wait_v2_final_reply(
+        reborn_gateway_server, thread_id, text_prompt, run_id=text_run,
+    )
+    assert "4" in (text_turn["content"] or "")
 
-    tool_prompt = "echo reborn gateway smoke tool result"
-    await _send_message(reborn_gateway_server, thread_id, tool_prompt)
-    tool_turn = await _wait_for_terminal_turn(reborn_gateway_server, thread_id, tool_prompt)
-    assert "reborn gateway smoke tool result" in tool_turn.get("response", "").lower()
-
-    tool_calls = tool_turn.get("tool_calls", [])
-    assert tool_calls, f"Expected persisted tool call metadata, got: {tool_turn}"
-    assert any(call.get("name") == "echo" and call.get("has_result") for call in tool_calls)
+    # The current approved ordinary Recipe calls the real host.post_reply Tool.
+    # The legacy model-side echo/tool_calls DTO is not the current public API.
+    before_tool = await api_get(mock_llm_server, "/__mock/last_chat_request", timeout=10)
+    before_tool.raise_for_status()
+    model_request = before_tool.json()
+    assert model_request, "The unmatched text turn must reach the actual mock transport"
+    literal = "reborn gateway smoke tool result ü {{data}}"
+    tool_prompt = f"publish literal reply {literal}"
+    tool_run = await send_v2_message(reborn_gateway_server, thread_id, tool_prompt)
+    tool_turn = await wait_v2_final_reply(
+        reborn_gateway_server, thread_id, tool_prompt, run_id=tool_run,
+    )
+    assert tool_turn["content"] == literal
+    after_tool = await api_get(mock_llm_server, "/__mock/last_chat_request", timeout=10)
+    after_tool.raise_for_status()
+    assert after_tool.json() == model_request, "Matched Tool Recipe must execute without a new model call"
 
     history_response = await api_get(
         reborn_gateway_server,
-        f"/api/chat/history?thread_id={thread_id}",
+        f"/api/webchat/v2/threads/{thread_id}/timeline",
         timeout=15,
     )
     history_response.raise_for_status()
     matching_tool_turns = [
         turn
-        for turn in history_response.json().get("turns", [])
-        if tool_prompt in (turn.get("user_input") or "")
-        and (turn.get("response") or "").strip()
+        for turn in history_response.json()["messages"]
+        if turn["turn_run_id"] == tool_run and turn["kind"] == "assistant"
+        and turn["status"] == "finalized"
     ]
     assert len(matching_tool_turns) == 1, (
         "Expected one terminal assistant response for the tool prompt, got "

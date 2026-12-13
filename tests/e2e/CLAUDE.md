@@ -2,6 +2,19 @@
 
 # BrassClaw E2E Tests
 
+> **Current gateway fixture correction — 2026-12-13:** See the
+> [current acceptance scope](README.md#current-gateway-acceptance-2026-12-13).
+> Default `brassclaw_server` and `managed_gateway_server` configure their synthetic
+> model/Prefix pair through the actual operator APIs. `page` waits for the current
+> React chat navigation and composer; an idle new chat has no event subscription.
+> Connection/chat/current-delivery/SSE/HTML/CSP/smoke cases use real v2 submissions,
+> correlated timelines and event streams, without fabricated legacy globals.
+> The historical environment, selectors, attachment/extraction, operation-approval
+> and libSQL fixture notes below do not describe these migrated paths. Unmigrated
+> feature/engine/auth/resource scenarios remain required and are not certified by
+> this scoped repair. Synthetic provider qualification is transport test evidence,
+> not real-model or full-v3 acceptance.
+
 > **Current status — 2026-10-22:** use [the combined implementation and ownership
 > index](../../docs/implementation-status.md) for implemented boundaries, applicable validation and remaining
 > work. Earlier dated source observations below are historical where superseded;

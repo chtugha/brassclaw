@@ -1383,6 +1383,9 @@ mod native_secret_reference_tests;
 mod native_bounded_record_tests;
 
 #[cfg(all(test, feature = "skills-db"))]
+mod native_event_scope_tests;
+
+#[cfg(all(test, feature = "skills-db"))]
 #[path = "native_entry_delete_tests.rs"]
 mod native_entry_delete_tests;
 

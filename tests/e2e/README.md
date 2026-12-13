@@ -2,6 +2,30 @@
 
 Browser-level end-to-end tests for the BrassClaw web gateway using Python + Playwright.
 
+## Current gateway acceptance (2026-12-13)
+
+The connection, chat, current-chat delivery, SSE, HTML-injection, CSP and gateway
+smoke scenarios use the actual React application and `/api/webchat/v2/threads`
+submission/timeline/event routes. They create real messages through the product;
+they do not restore removed `addMessage`, `connectSSE` or approval globals.
+`gateway_model_fixture.py` configures the synthetic provider and qualifies its
+synthetic Prefix pair through the supported operator APIs. This establishes
+deterministic test transport, not real-model quality or general pair qualification.
+The current standalone product owns its temporary PostgreSQL instance; the build
+feature named `libsql` does not select a legacy test database for this path.
+
+Chat requests currently carry text only. Attachment cases verify explicit refusal
+without an upload or empty turn; they do not claim file extraction. Clipboard
+cases distinguish raw per-message Markdown from selected rendered plain text.
+Reconnect cases cut actual loopback TCP connections using the owned transparent
+relay, and restart keeps the browser subscription open while stopping the server.
+Raw SSE cases parse complete frames, including their opaque cursor, and correlate
+completed projections with the actual run and durable timeline.
+
+Other scenario groups below still include historical UI, engine and database
+assumptions. Their presence in the required CI matrix is not evidence that they
+have been migrated or passed. No required matrix group is removed by this repair.
+
 ## Prerequisites
 
 - Python 3.11+

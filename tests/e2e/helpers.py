@@ -674,3 +674,90 @@ async def _start_engine_v2_server(
             await stop_process(proc, sig=signal.SIGINT, timeout=10)
             if proc.returncode is None:
                 await stop_process(proc, sig=signal.SIGTERM, timeout=5)
+
+
+# Current WebChat v2 helpers return the actual correlated MessageRecord DTO.
+async def create_v2_thread(base_url: str) -> str:
+    response = await api_post(
+        base_url, "/api/webchat/v2/threads",
+        json={"client_action_id": str(uuid.uuid4())}, timeout=15,
+    )
+    response.raise_for_status()
+    return response.json()["thread"]["thread_id"]
+
+
+async def send_v2_message(base_url: str, thread_id: str, content: str) -> str:
+    response = await api_post(
+        base_url,
+        f"/api/webchat/v2/threads/{thread_id}/messages",
+        json={"content": content, "client_action_id": str(uuid.uuid4())},
+        timeout=30,
+    )
+    assert response.status_code in (200, 202), response.text
+    result = response.json()
+    assert result["outcome"] == "submitted", result
+    assert result["thread_id"] == thread_id, result
+    return result["run_id"]
+
+
+async def wait_v2_final_reply(
+    base_url: str,
+    thread_id: str,
+    expected_user_input: str,
+    *,
+    run_id: str,
+    timeout: float = 45.0,
+) -> dict:
+    last_history = {}
+    for _ in range(int(timeout * 2)):
+        response = await api_get(
+            base_url,
+            f"/api/webchat/v2/threads/{thread_id}/timeline",
+            timeout=15,
+        )
+        response.raise_for_status()
+        history = response.json()
+        last_history = history
+        assert history["thread"]["thread_id"] == thread_id, history
+        messages = history["messages"]
+        matching = [message for message in messages
+                    if message["kind"] == "assistant"
+                    and message["turn_run_id"] == run_id
+                    and message["status"] == "finalized"]
+        if matching:
+            assert len(matching) == 1, matching
+            assert any(message["kind"] == "user" and message["content"] == expected_user_input
+                       for message in messages), messages
+            return matching[0]
+        await asyncio.sleep(0.5)
+
+    raise AssertionError(
+        f"Timed out waiting for terminal turn containing {expected_user_input!r}. "
+        f"Last history: {last_history}"
+    )
+
+
+async def submit_v2_ui_message(page, base_url, prompt, expected):
+    import re
+    from playwright.async_api import expect
+
+    async with page.expect_response(
+        lambda response: response.request.method == "POST"
+        and re.search(r"/api/webchat/v2/threads/[^/]+/messages$", response.url),
+        timeout=30000,
+    ) as submitted:
+        await page.locator("textarea").fill(prompt)
+        await page.locator("textarea").press("Enter")
+    response = await submitted.value
+    assert response.status in (200, 202), await response.text()
+    result = await response.json()
+    assert result["outcome"] == "submitted", result
+    message = await wait_v2_final_reply(
+        base_url, result["thread_id"], prompt, run_id=result["run_id"],
+    )
+    assert expected in message["content"], message
+    # No reload or API injection: the active view must receive its own reply.
+    await expect(page.locator("main .markdown-body").last).to_contain_text(
+        expected, timeout=15000,
+    )
+    return result

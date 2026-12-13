@@ -18,6 +18,8 @@ from typing import Any
 import httpx
 import pytest
 
+from gateway_model_fixture import configure_mock_model
+
 from gateway_process import (
     GatewayTestDirectory, gateway_diagnostics, is_gateway_process, start_gateway,
     stop_gateway, wait_gateway_ready,
@@ -460,6 +462,7 @@ async def brassclaw_server(
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
         await wait_gateway_ready(proc, f"{base_url}", timeout=60)
+        await configure_mock_model(base_url, mock_llm_server)
         yield base_url
     except TimeoutError:
         # Dump stderr so CI logs show why the server failed to start
@@ -891,6 +894,7 @@ async def managed_gateway_server(
             label="managed gateway server",
         )
         await server.start()
+        await configure_mock_model(server.base_url, mock_llm_server)
         yield server
     finally:
         if server is not None:
@@ -1062,34 +1066,21 @@ async def browser():
 
 @pytest.fixture
 async def page(brassclaw_server, browser):
-    """Fresh Playwright browser context + page, navigated to the gateway with auth."""
+    """Fresh authenticated current React page; idle chats need no SSE connection."""
     context = await browser.new_context(viewport={"width": 1280, "height": 720})
     pg = await context.new_page()
-    await _open_authed_gateway_page(pg, brassclaw_server, wait_for_sse=True)
-    yield pg
-    await context.close()
-
-
-async def _open_authed_gateway_page(pg, base_url: str, *, wait_for_sse: bool = False) -> None:
-    """Navigate to an authed gateway page, retrying one flaky first-load auth race."""
-    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-
-    url = f"{base_url}/?token={AUTH_TOKEN}"
-    await pg.goto(url)
     try:
-        await pg.wait_for_selector("#auth-screen", state="hidden", timeout=15000)
-    except PlaywrightTimeoutError:
-        await pg.goto(url)
-        await pg.wait_for_selector("#auth-screen", state="hidden", timeout=15000)
+        await _open_authed_gateway_page(pg, brassclaw_server)
+        yield pg
+    finally:
+        await context.close()
 
-    if not wait_for_sse:
-        return
 
-    # Wait for SSE connection (onopen sets sseHasConnectedBefore = true)
-    await pg.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=10000,
-    )
+async def _open_authed_gateway_page(pg, base_url: str) -> None:
+    from playwright.async_api import expect
+    await pg.goto(f"{base_url}/?token={AUTH_TOKEN}")
+    await expect(pg.locator('a[href="/chat"]')).to_be_visible(timeout=15000)
+    await expect(pg.locator("textarea")).to_be_visible()
 
 
 @pytest.fixture

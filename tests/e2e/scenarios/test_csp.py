@@ -5,7 +5,8 @@ break the gateway JS.  This test catches regressions like adding
 inline onclick handlers while a script-src CSP is active.
 """
 
-from helpers import SEL
+import re
+from playwright.async_api import expect
 
 
 async def test_no_csp_violations_on_load(page):
@@ -74,26 +75,13 @@ async def test_no_js_errors_on_page_load(page):
 
 
 async def test_buttons_still_functional_after_csp_migration(page):
-    """Core buttons must still be wired up via addEventListener."""
-    # Verify that key buttons have click handlers attached (not inline)
-    # by checking that clicking them doesn't throw and they exist in the DOM
-    button_ids = [
-        'send-btn',
-        'thread-new-btn',
-        'thread-toggle-btn',
-        'restart-btn',
-        'memory-edit-btn',
-        'logs-pause-btn',
-        'logs-clear-btn',
-    ]
-
-    for btn_id in button_ids:
-        exists = await page.evaluate(
-            "id => document.getElementById(id) !== null", btn_id
-        )
-        assert exists, f"Button #{btn_id} not found in DOM"
-
-    # Verify the assistant thread div is clickable (has no onclick but
-    # should be handled by delegation or direct addEventListener)
-    assistant_el = page.locator(SEL["chat_input"])
-    await assistant_el.wait_for(state="visible", timeout=5000)
+    """Current React controls work under the real product CSP."""
+    initial = await page.locator("html").get_attribute("data-theme")
+    theme = page.locator('button[title="Dark theme"], button[title="Light theme"]')
+    await theme.click()
+    await expect(page.locator("html")).to_have_attribute("data-theme", "light" if initial == "dark" else "dark")
+    await page.get_by_role("button", name="New", exact=True).click()
+    await expect(page.locator("textarea")).to_be_visible()
+    await page.locator('a[href="/settings/inference"]').click()
+    await expect(page).to_have_url(re.compile(r"/settings/inference$"))
+    await expect(page.locator("main")).to_be_visible()
