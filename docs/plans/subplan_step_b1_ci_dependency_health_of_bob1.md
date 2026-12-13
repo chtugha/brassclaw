@@ -94,6 +94,15 @@ inspection is `/private/tmp/brassclaw-temporal-source-review-20261129/`.
   Add a real first-party dispatch regression for UTC and named-zone formatting;
   do not hide the panic with `catch_unwind`, a fabricated result or a new Tool.
 
+The additional relaxed Timestamp JSON baseline is locally accepted on
+2026-12-13: eleven fixed original/canonical pairs and eight rejected strings,
+with actual public-type round trips and strict host-API lint. It captures
+unpadded/whitespace/UTC forms, offset variants, excess fraction handling and an
+offset leap second that a strict RFC 3339 replacement would not preserve.
+See [the exact receipt](../validation/2026-12-13-pr3-relaxed-timestamp-wire.md).
+These examples extend the compatibility baseline; they neither implement the
+maintained representation nor close the advisory or retained-worker gate.
+
 These are implementation prerequisites and findings, not a completed temporal
 replacement or evidence that any successor worker/dump is compatible.
 
