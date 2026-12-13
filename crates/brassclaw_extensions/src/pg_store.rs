@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use brassclaw_host_api::HostPortCatalog;
 use brassclaw_pg::PgPool;
 use serde_json::Value;
-use tokio_postgres::GenericClient;
+use tokio_postgres::{GenericClient, Row};
 
 use crate::installations::{
     ExtensionActivationState, ExtensionHealthSnapshot, ExtensionInstallation,
@@ -50,9 +50,21 @@ fn activation_str(state: ExtensionActivationState) -> &'static str {
     }
 }
 
-fn installation_from_value(
-    payload: Value,
-) -> Result<ExtensionInstallation, ExtensionInstallationError> {
+fn installation_from_row(row: Row) -> Result<ExtensionInstallation, ExtensionInstallationError> {
+    let mut payload: Value = row.get("config");
+    // Activation writes and enabled filtering use the dedicated column. Older
+    // payloads still contain the state captured at installation, so reading
+    // that copy would silently lose an activation/disable across restart.
+    let fields =
+        payload
+            .as_object_mut()
+            .ok_or_else(|| ExtensionInstallationError::InvalidInstallation {
+                reason: "installation payload is not an object".into(),
+            })?;
+    fields.insert(
+        "activation_state".into(),
+        Value::String(row.get("activation_state")),
+    );
     serde_json::from_value(payload).map_err(map_json)
 }
 
@@ -254,16 +266,14 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let rows = client
             .query(
-                "SELECT config FROM brassclaw_extensions \
+                "SELECT config, activation_state FROM brassclaw_extensions \
                  WHERE tenant_id = $1 AND removed_at IS NULL \
                  ORDER BY updated_at DESC, id",
                 &[&self.tenant_id],
             )
             .await
             .map_err(map_pg)?;
-        rows.into_iter()
-            .map(|r| installation_from_value(r.get(0)))
-            .collect()
+        rows.into_iter().map(installation_from_row).collect()
     }
 
     async fn list_enabled_installations(
@@ -272,7 +282,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let rows = client
             .query(
-                "SELECT config FROM brassclaw_extensions \
+                "SELECT config, activation_state FROM brassclaw_extensions \
                  WHERE tenant_id = $1 AND activation_state = 'enabled' \
                    AND removed_at IS NULL \
                  ORDER BY updated_at DESC, id",
@@ -280,9 +290,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
             )
             .await
             .map_err(map_pg)?;
-        rows.into_iter()
-            .map(|r| installation_from_value(r.get(0)))
-            .collect()
+        rows.into_iter().map(installation_from_row).collect()
     }
 
     async fn get_installation(
@@ -292,7 +300,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let row = client
             .query_opt(
-                "SELECT config FROM brassclaw_extensions \
+                "SELECT config, activation_state FROM brassclaw_extensions \
                  WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL",
                 &[&installation_id.as_str(), &self.tenant_id],
             )
@@ -300,7 +308,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
             .map_err(map_pg)?;
         match row {
             None => Ok(None),
-            Some(r) => Ok(Some(installation_from_value(r.get(0))?)),
+            Some(r) => Ok(Some(installation_from_row(r)?)),
         }
     }
 
@@ -319,7 +327,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
     ) -> Result<(), ExtensionInstallationError> {
         let state_str = activation_str(state);
         let client = self.pool.get().await.map_err(map_pool)?;
-        client
+        let changed = client
             .execute(
                 "UPDATE brassclaw_extensions \
                  SET activation_state = $1, updated_at = now() \
@@ -328,6 +336,11 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
             )
             .await
             .map_err(map_pg)?;
+        if changed != 1 {
+            return Err(ExtensionInstallationError::InstallationNotFound {
+                installation_id: installation_id.clone(),
+            });
+        }
         Ok(())
     }
 

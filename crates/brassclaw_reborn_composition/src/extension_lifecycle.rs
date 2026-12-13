@@ -1222,6 +1222,179 @@ mod tests {
 
     #[cfg(feature = "postgres")]
     #[tokio::test]
+    async fn native_pg_activation_readback_restores_actual_enabled_package() {
+        use brassclaw_extensions::PgExtensionInstallationStore;
+
+        let database = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        let (_dir, _root, mut port, registry, _) =
+            extension_management_port_fixture_with_catalog_and_service(
+                AvailableExtensionCatalog::from_first_party_assets().unwrap(),
+                ExtensionLifecycleService::new(ExtensionRegistry::new()),
+            );
+        let originals = port
+            .catalog
+            .search("")
+            .map(prepare_manifest)
+            .map(|result| result.map(|(record, _)| record))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let store = Arc::new(
+            PgExtensionInstallationStore::new(database.pool.clone(), "activation-owner")
+                .with_canonical_manifests(originals.clone()),
+        );
+        Arc::get_mut(&mut port).unwrap().installation_store = store.clone();
+        let facade = crate::lifecycle::RebornLocalLifecycleFacade::new()
+            .with_extension_management(port.clone());
+        let package_ref =
+            LifecyclePackageRef::new(LifecyclePackageKind::Extension, "gmail").unwrap();
+        let id = ExtensionInstallationId::new("gmail").unwrap();
+        facade
+            .execute(
+                lifecycle_surface_context(),
+                LifecycleProductAction::ExtensionInstall {
+                    package_ref: package_ref.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        let original = store.get_installation(&id).await.unwrap().unwrap();
+        assert_eq!(
+            original.activation_state(),
+            ExtensionActivationState::Installed
+        );
+        let activated = facade
+            .execute(
+                lifecycle_surface_context(),
+                LifecycleProductAction::ExtensionActivate {
+                    package_ref: package_ref.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(activated.phase, LifecyclePhase::Active);
+        assert!(
+            registry
+                .snapshot()
+                .get_extension(original.extension_id())
+                .is_some()
+        );
+
+        // The preexisting SQL writer leaves the original payload copy intact.
+        // Reopening must use the current column, including on already installed
+        // databases; no seed rewrite or migration may manufacture activation.
+        let client = database.pool.get().await.unwrap();
+        let row = client.query_one(
+            "SELECT activation_state, config->>'activation_state' FROM brassclaw_extensions WHERE id=$1 AND tenant_id=$2",
+            &[&id.as_str(), &"activation-owner"],
+        ).await.unwrap();
+        assert_eq!(row.get::<_, String>(0), "enabled");
+        assert_eq!(row.get::<_, String>(1), "installed");
+        drop(client);
+        let reopened: Arc<dyn ExtensionInstallationStore> = Arc::new(
+            PgExtensionInstallationStore::new(database.pool.clone(), "activation-owner")
+                .with_canonical_manifests(originals),
+        );
+        let actual = reopened.get_installation(&id).await.unwrap().unwrap();
+        assert_eq!(actual.activation_state(), ExtensionActivationState::Enabled);
+        assert_eq!(actual.manifest_ref(), original.manifest_ref());
+        assert_eq!(actual.health(), original.health());
+        assert_eq!(actual.credential_bindings(), original.credential_bindings());
+        assert_eq!(
+            reopened.list_installations().await.unwrap(),
+            vec![actual.clone()]
+        );
+        assert_eq!(
+            reopened.list_enabled_installations().await.unwrap(),
+            vec![actual]
+        );
+        assert_eq!(
+            facade
+                .project_package(lifecycle_surface_context(), package_ref)
+                .await
+                .unwrap()
+                .phase,
+            LifecyclePhase::Active,
+        );
+
+        for state in [
+            ExtensionActivationState::Enabled,
+            ExtensionActivationState::Disabled,
+        ] {
+            reopened.set_activation_state(&id, state).await.unwrap();
+            let lifecycle = Arc::new(Mutex::new(ExtensionLifecycleService::new(
+                ExtensionRegistry::new(),
+            )));
+            let fresh_registry = Arc::new(SharedExtensionRegistry::new(ExtensionRegistry::new()));
+            let publisher = test_active_extension_publisher(
+                fresh_registry.clone(),
+                test_extension_trust_policy(),
+            );
+            restore_extension_lifecycle_state(
+                &port.catalog,
+                &port.filesystem,
+                &reopened,
+                &lifecycle,
+                &publisher,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                reopened
+                    .get_installation(&id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .activation_state(),
+                state
+            );
+            assert_eq!(
+                fresh_registry
+                    .snapshot()
+                    .get_extension(original.extension_id())
+                    .is_some(),
+                state == ExtensionActivationState::Enabled
+            );
+            assert_eq!(
+                reopened.list_enabled_installations().await.unwrap().len(),
+                usize::from(state == ExtensionActivationState::Enabled)
+            );
+        }
+        let foreign = PgExtensionInstallationStore::new(database.pool.clone(), "foreign-owner");
+        assert!(
+            foreign
+                .set_activation_state(&id, ExtensionActivationState::Enabled)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            reopened
+                .get_installation(&id)
+                .await
+                .unwrap()
+                .unwrap()
+                .activation_state(),
+            ExtensionActivationState::Disabled
+        );
+        let missing = ExtensionInstallationId::new("missing-installation").unwrap();
+        assert!(
+            reopened
+                .set_activation_state(&missing, ExtensionActivationState::Enabled)
+                .await
+                .is_err()
+        );
+        reopened.delete_installation(&id).await.unwrap();
+        assert!(
+            reopened
+                .set_activation_state(&id, ExtensionActivationState::Enabled)
+                .await
+                .is_err()
+        );
+        assert!(reopened.get_installation(&id).await.unwrap().is_none());
+        assert!(reopened.list_installations().await.unwrap().is_empty());
+    }
+
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
     async fn native_pg_reinstall_restores_only_same_identity_and_pair_is_atomic() {
         use brassclaw_extensions::PgExtensionInstallationStore;
 
