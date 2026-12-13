@@ -1,31 +1,97 @@
 name: "PR: Classify (Size, Risk, Contributor)"
 
+# Same-repository changes can label immediately. Fork PRs use a trusted
+# default-branch workflow_run after the read-only regression workflow starts.
+# Write jobs use trusted base scripts/configuration, never a PR checkout or artifact.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: ["Regression Test Check"]
+    types: [requested]
 
 permissions:
   contents: read
-  pull-requests: write
-  issues: read           # needed for search/issues API (contributor count)
 
 concurrency:
-  group: pr-classify-${{ github.event.pull_request.number }}
+  group: pr-classify-source-${{ github.event.pull_request.number || github.event.workflow_run.id }}
   cancel-in-progress: true
 
 jobs:
-  classify:
+  select:
+    if: >
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.select.outputs.prs }}
     steps:
-      - name: Checkout base branch
+      - name: Select current pull requests
+        id: select
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          import json, os, re, subprocess
+          def require(condition):
+              if not condition:
+                  raise ValueError("Invalid label event")
+          repo = os.environ["REPO"]
+          require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo))
+          with open(os.environ["GITHUB_EVENT_PATH"]) as stream:
+              event = json.load(stream)
+          require(event["repository"]["full_name"] == repo)
+          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+              pr = event["pull_request"]
+              require(pr["base"]["repo"]["full_name"] == repo)
+              require(pr["head"]["repo"]["full_name"] == repo)
+              numbers = [event["number"]]
+          else:
+              require(os.environ["GITHUB_EVENT_NAME"] == "workflow_run")
+              run = event["workflow_run"]
+              require(run["event"] == "pull_request")
+              sha = run["head_sha"]
+              require(re.fullmatch(r"[0-9a-f]{40}", sha))
+              pages = json.loads(subprocess.check_output([
+                  "gh", "api", f"repos/{repo}/commits/{sha}/pulls", "--paginate", "--slurp"
+              ], text=True))
+              require(isinstance(pages, list) and all(isinstance(page, list) for page in pages))
+              numbers = sorted({pr["number"] for page in pages for pr in page
+                                if pr["state"] == "open" and pr["head"]["sha"] == sha
+                                and pr["base"]["repo"]["full_name"] == repo})
+          require(all(type(number) is int and number > 0 for number in numbers))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+              stream.write("prs=" + json.dumps(numbers) + "\n")
+
+  classify:
+    needs: select
+    if: needs.select.outputs.prs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    strategy:
+      matrix:
+        pr: ${{ fromJSON(needs.select.outputs.prs) }}
+    concurrency:
+      group: pr-classify-target-${{ matrix.pr }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout trusted base
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
-
       - name: Classify PR
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.pr }}
           REPO: ${{ github.repository }}
         run: bash .github/scripts/pr-labeler.sh

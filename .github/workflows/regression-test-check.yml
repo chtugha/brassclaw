@@ -30,6 +30,7 @@ jobs:
       - name: Check regression detection itself
         run: |
           python3 scripts/check_no_panics.py --self-test
+          python3 .github/scripts/test-label-workflow-selector.py -v
           python3 -m unittest discover -s tests/ci -p test_regression_test_changes.py -v
 
       - name: Check for regression tests
