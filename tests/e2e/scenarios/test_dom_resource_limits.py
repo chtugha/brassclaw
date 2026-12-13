@@ -6,17 +6,28 @@ access to the complete durable transcript. This does not claim a hard cap on
 user-requested older pages or historical job-map behavior.
 """
 
+import asyncio
+
 from playwright.async_api import expect
 
 from helpers import (
-    api_get, create_v2_thread, send_v2_message, submit_v2_ui_message,
-    wait_v2_final_reply,
+    api_get, create_v2_thread, send_v2_message, sse_stream, submit_v2_ui_message,
+    wait_v2_final_reply, wait_v2_completed_projection,
 )
 
 
-async def publish(base, thread, text):
+async def publish(base, thread, text, completion_stream=None):
     prompt = f"publish literal reply {text}"
     run = await send_v2_message(base, thread, prompt)
+    # A finalized reply is persisted before run completion. Wait for this
+    # exact run's durable terminal projection before preparing the next turn;
+    # retrying a deferred-busy submission would duplicate accepted input.
+    if completion_stream is not None:
+        await wait_v2_completed_projection(completion_stream, run)
+    else:
+        async with sse_stream(base, f"/api/webchat/v2/threads/{thread}/events") as response:
+            assert response.status == 200, await response.text()
+            await wait_v2_completed_projection(response, run)
     record = await wait_v2_final_reply(base, thread, prompt, run_id=run)
     assert record["content"] == text, record
 
@@ -54,8 +65,13 @@ async def open_thread(page, base, thread):
 async def test_history_window_bounds_live_refresh_without_losing_older_messages(page, brassclaw_server):
     thread = await create_v2_thread(brassclaw_server)
     replies = [f"resource original {index:03d}" for index in range(31)]
-    for text in replies:
-        await publish(brassclaw_server, thread, text)
+    # One real subscription observes the whole sequential preparation. Opening
+    # a new SSE request for every row would exceed the normal connection-open
+    # rate budget rather than test history paging.
+    async with sse_stream(brassclaw_server, f"/api/webchat/v2/threads/{thread}/events", timeout=100) as stream:
+        assert stream.status == 200, await stream.text()
+        for text in replies:
+            await publish(brassclaw_server, thread, text, completion_stream=stream)
     records = await all_messages(brassclaw_server, thread)
     assert len(records) == 62
     initial = await timeline(brassclaw_server, thread)
@@ -169,3 +185,47 @@ async def test_visibility_cycles_release_streams_without_interval_leaks(page, br
         await one_open_stream(page)
         assert await page.evaluate("window.__ownedResourceObservation.intervals.size") <= baseline
         await expect(page.locator("main .markdown-body")).to_have_text("resource visibility original")
+
+
+async def test_delayed_history_response_cannot_cross_a_thread_switch(page, brassclaw_server):
+    threads = [await create_v2_thread(brassclaw_server) for _ in range(2)]
+    texts = ["delayed original thread", "current selected thread"]
+    for thread, text in zip(threads, texts):
+        await publish(brassclaw_server, thread, text)
+    response = await api_get(brassclaw_server, "/api/webchat/v2/threads")
+    response.raise_for_status()
+    label = next(row.get("title") or f"Thread {row['thread_id'][:8]}"
+                 for row in response.json()["threads"] if row["thread_id"] == threads[1])
+    received, release = asyncio.Event(), asyncio.Event()
+    held = False
+
+    async def delay_original(route):
+        nonlocal held
+        if held:
+            await route.continue_()
+            return
+        held = True
+        # Forward to the actual service and retain its unmodified response.
+        # Only delivery timing is controlled; no transcript is fabricated.
+        original = await route.fetch()
+        received.set()
+        await release.wait()
+        await route.fulfill(response=original)
+
+    pattern = f"**/api/webchat/v2/threads/{threads[0]}/timeline*"
+    await page.route(pattern, delay_original)
+    try:
+        await open_thread(page, brassclaw_server, threads[0])
+        await asyncio.wait_for(received.wait(), 15)
+        await page.get_by_role("button", name=label, exact=True).click()
+        await expect(page.locator("main .markdown-body")).to_have_text(texts[1])
+        async with page.expect_response(lambda response: f"/threads/{threads[0]}/timeline" in response.url):
+            release.set()
+        # Let the old fetch promise and React's state work settle before
+        # checking that its real response cannot replace the selected history.
+        await page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        await expect(page.locator("main .markdown-body")).to_have_text(texts[1])
+        await expect(page.get_by_text(texts[0], exact=True)).to_have_count(0)
+    finally:
+        release.set()
+        await page.unroute(pattern, delay_original)

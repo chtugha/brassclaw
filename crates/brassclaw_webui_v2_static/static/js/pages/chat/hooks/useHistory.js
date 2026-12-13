@@ -7,25 +7,35 @@ const PAGE_SIZE = 50;
 export function useHistory(threadId, options = {}) {
   const { getPendingMessages, setPendingMessages } = options;
   const [state, setState] = React.useState({
+    threadId,
     messages: [],
     nextCursor: null,
     isLoading: false,
   });
-  // Synchronous reentrancy guard — `isLoading` in state is async so
-  // it can't gate overlapping calls (scroll-to-load + onRunCompleted
-  // refetch can fire in the same tick). The ref flips before the
-  // first await and clears in `finally` so a thrown timeline call
-  // doesn't permanently wedge the next load.
-  const loadingRef = React.useRef(false);
+  // Each selection owns its requests, even when navigating A -> B -> A.
+  // A late response or finally from an older selection must not write into
+  // the current thread or release its in-flight guard.
+  const ownerRef = React.useRef(null);
+  if (!ownerRef.current || ownerRef.current.threadId !== threadId) {
+    ownerRef.current = { threadId, active: true, loading: false, refresh: false };
+  }
+  const owner = ownerRef.current;
+  const isCurrent = () => ownerRef.current === owner && owner.active;
 
   const loadHistory = React.useCallback(
-    async (cursor) => {
+    async function load(cursor) {
+      if (!isCurrent()) return;
       if (!threadId) {
-        setState({ messages: [], nextCursor: null, isLoading: false });
+        setState({ threadId, messages: [], nextCursor: null, isLoading: false });
         return;
       }
-      if (loadingRef.current) return;
-      loadingRef.current = true;
+      if (owner.loading) {
+        // A terminal event during a page load needs a fresh latest window
+        // after that load; dropping it can leave the final reply invisible.
+        if (!cursor) owner.refresh = true;
+        return;
+      }
+      owner.loading = true;
       setState((s) => ({ ...s, isLoading: true }));
       try {
         const data = await fetchTimeline({
@@ -33,6 +43,7 @@ export function useHistory(threadId, options = {}) {
           limit: PAGE_SIZE,
           cursor,
         });
+        if (!isCurrent()) return;
 
         const pendingMessages = cursor ? [] : getPendingMessages?.() || [];
         const renderable = messagesFromTimeline(data.messages || [], pendingMessages);
@@ -46,43 +57,59 @@ export function useHistory(threadId, options = {}) {
             ? mergePage(renderable, prev.messages)
             : renderable;
           return {
+            threadId,
             messages: merged,
             nextCursor: data.next_cursor || null,
             isLoading: false,
           };
         });
       } catch (err) {
+        if (!isCurrent()) return;
         setState((s) => ({ ...s, isLoading: false }));
         // Stay loud — surface to the SPA error boundary rather than
         // silently masking timeline outages.
         console.error("Failed to load timeline:", err);
       } finally {
-        loadingRef.current = false;
+        owner.loading = false;
+        if (isCurrent() && owner.refresh) {
+          owner.refresh = false;
+          await load();
+        }
       }
     },
-    [threadId, getPendingMessages, setPendingMessages],
+    [owner, getPendingMessages, setPendingMessages],
   );
 
   React.useEffect(() => {
+    owner.active = true;
     setState({
+      threadId,
       messages: [],
       nextCursor: null,
       isLoading: Boolean(threadId),
     });
     if (threadId) loadHistory();
-  }, [threadId, loadHistory]);
+    return () => { owner.active = false; };
+  }, [owner, loadHistory]);
+
+  const visible = state.threadId === threadId
+    ? state
+    : { messages: [], nextCursor: null, isLoading: Boolean(threadId) };
 
   return {
-    messages: state.messages,
-    hasMore: Boolean(state.nextCursor),
-    nextCursor: state.nextCursor,
-    isLoading: state.isLoading,
+    messages: visible.messages,
+    hasMore: Boolean(visible.nextCursor),
+    nextCursor: visible.nextCursor,
+    isLoading: visible.isLoading,
     loadHistory,
     setMessages: (updater) =>
-      setState((s) => ({
-        ...s,
-        messages: typeof updater === "function" ? updater(s.messages) : updater,
-      })),
+      isCurrent() && setState((s) => {
+        const current = s.threadId === threadId ? s : {
+          threadId, messages: [], nextCursor: null, isLoading: Boolean(threadId),
+        };
+        return { ...current, messages: typeof updater === "function"
+          ? updater(current.messages) : updater };
+      }),
   };
 }
 

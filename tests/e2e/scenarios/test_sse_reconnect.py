@@ -15,6 +15,7 @@ from gateway_stream_relay import gateway_stream_relay
 from helpers import (
     AUTH_TOKEN, api_get, create_v2_thread, send_v2_message, sse_stream,
     submit_v2_ui_message, wait_for_sse_comment, wait_v2_final_reply,
+    wait_v2_completed_projection as completed_frame,
 )
 
 
@@ -29,37 +30,6 @@ async def published(base, text):
     message = await wait_v2_final_reply(base, thread, prompt, run_id=run)
     assert message["content"] == text, message
     return thread, run
-
-
-async def completed_frame(response, run):
-    """Retain the actual cursor of a correlated completed run projection.
-
-    Ordinary serve publishes metadata run status; transcript text is read from
-    timeline. A schema variant alone does not mean this caller emits it.
-    """
-    cursor = None
-    data = []
-    async with asyncio.timeout(30):
-        while True:
-            line = await response.content.readline()
-            assert line, "SSE closed before the correlated completed run"
-            line = line.decode().rstrip("\r\n")
-            if line.startswith("id:"):
-                cursor = line[3:].strip()
-            elif line.startswith("data:"):
-                data.append(line[5:].lstrip(" "))
-            elif line == "" and data:
-                # Field order is unspecified: Axum can write data before id.
-                # Dispatch only after the blank line terminating the event.
-                frame = json.loads("\n".join(data))
-                data = []
-                assert "error" not in frame, frame
-                if frame.get("type") in ("projection_snapshot", "projection_update"):
-                    for item in frame["state"]["items"]:
-                        status = item.get("run_status", {})
-                        if status.get("run_id") == run and status.get("status") == "completed":
-                            assert cursor, frame
-                            return cursor, frame
 
 
 async def open_thread(browser, base, thread):

@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import re
 import signal
@@ -761,3 +762,34 @@ async def submit_v2_ui_message(page, base_url, prompt, expected):
         expected, timeout=15000,
     )
     return result
+
+
+async def wait_v2_completed_projection(response, run):
+    """Retain the actual cursor of a correlated completed run projection.
+
+    Ordinary serve publishes metadata run status; transcript text is read from
+    timeline. A schema variant alone does not mean this caller emits it.
+    """
+    cursor = None
+    data = []
+    async with asyncio.timeout(30):
+        while True:
+            line = await response.content.readline()
+            assert line, "SSE closed before the correlated completed run"
+            line = line.decode().rstrip("\r\n")
+            if line.startswith("id:"):
+                cursor = line[3:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].lstrip(" "))
+            elif line == "" and data:
+                # Field order is unspecified: Axum can write data before id.
+                # Dispatch only after the blank line terminating the event.
+                frame = json.loads("\n".join(data))
+                data = []
+                assert "error" not in frame, frame
+                if frame.get("type") in ("projection_snapshot", "projection_update"):
+                    for item in frame["state"]["items"]:
+                        status = item.get("run_status", {})
+                        if status.get("run_id") == run and status.get("status") == "completed":
+                            assert cursor, frame
+                            return cursor, frame

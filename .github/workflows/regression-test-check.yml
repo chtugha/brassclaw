@@ -33,6 +33,9 @@ jobs:
           python3 .github/scripts/test-label-workflow-selector.py -v
           python3 -m unittest discover -s tests/ci -p test_regression_test_changes.py -v
 
+      - name: Check chat request and history ownership
+        run: node --test crates/brassclaw_webui_v2_static/static/js/pages/chat/lib/*.test.mjs
+
       - name: Check for regression tests
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
