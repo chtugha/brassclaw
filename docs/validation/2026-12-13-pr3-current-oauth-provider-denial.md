@@ -61,3 +61,31 @@ postmaster; exit was zero without signal/error, notification was accepted and
 received, and the Screen socket ended. Complete evidence remains under
 `target/validation/pr3-current-oauth-unavailable-r882`. R881's earlier exact-byte
 receipt above retains its original source identity and scope.
+
+## Foreign scope preserves the original verifier (R883)
+
+A separate actual callback case substitutes a foreign user, invocation and
+session in turn. Each request receives nonretryable 403 `cross_scope_denied`.
+After each rejection, an authorized callback still loads the original PKCE
+verifier and reaches missing-client preparation (retryable 503
+`backend_unavailable`). This distinguishes verifier retention from merely
+accepting a denial, which does not need PKCE. The original then accepts its
+legitimate denial; replay is rejected as terminal. Redacted accounts and the
+model-request count remain unchanged, and responses contain no raw secrets.
+
+R883 passed its one case under the unchanged 120-second deadline. Reviewed HEAD
+was `acb34639c9f31a72f388765fb47adf4d90928e65` plus this added matrix case;
+module SHA-256:
+`106362148acd14d2f31c8e6bc5bc2daf1c1e048245fd49bc51103b7251e71359`.
+Log SHA-256:
+`f2879a1e655190b1a5dc308d015d01e8111d5c457121a0386f769871bdb5db2e`.
+The same R873 product and seven exact noncompiled differences were checked
+before/after. The runner took 40.10 seconds including its artifact/source checks.
+Orderly shutdown left no invocation-group process or postmaster. Exit was zero
+without signal/error; notification was accepted and received, and the Screen
+socket ended. Evidence: `target/validation/pr3-current-oauth-scope-r883`.
+
+This establishes in-process original-verifier retention through the actual
+mounted routes. It does not establish cold PKCE recovery, successful issuer
+exchange, external OAuth, WASM/MCP execution or the historical REPL workflow.
+The earlier two accepted case bodies and all remaining matrix cases stay intact.

@@ -1598,6 +1598,78 @@ async def test_current_oauth_unavailable_provider_preserves_original_without_pub
     assert observed.json()["count"] == count.json()["count"]
 
 
+async def test_current_oauth_foreign_scope_cannot_consume_original_verifier(
+    brassclaw_server, mock_llm_server,
+):
+    """Rejected callback scope must preserve PKCE, not just pending status."""
+    import secrets
+    from datetime import timedelta
+    from uuid import uuid4
+
+    base = brassclaw_server
+    provider = "scope-fixture-" + uuid4().hex
+    opaque = secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(32)
+    code = "private-code-" + secrets.token_urlsafe(24)
+    session = str(uuid4())
+    count = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    count.raise_for_status()
+    started = await api_post(base, "/api/reborn/product-auth/oauth/start", json={
+        "provider": provider, "authorization_url": "https://oauth-fixture.invalid/authorize",
+        "opaque_state": opaque, "pkce_verifier": verifier,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat(),
+        "session_id": session,
+    })
+    started.raise_for_status()
+    original = started.json()
+    assert original["status"] == "awaiting_user"
+    assert opaque not in started.text and verifier not in started.text
+    scope = {key: value for key, value in original["callback_scope"].items()
+             if value is not None}
+    assert scope["session_id"] == session
+    accounts_query = {"provider": provider, "invocation_id": scope["invocation_id"],
+                      "session_id": session, "limit": 50}
+    before = await api_post(base, "/api/reborn/product-auth/accounts/list", json=accounts_query)
+    before.raise_for_status()
+    assert before.json()["accounts"] == [] and not before.json().get("next_cursor")
+    path = f"{base}/api/reborn/product-auth/oauth/callback/{original['flow_id']}"
+    rejected = []
+    async with httpx.AsyncClient(headers={"Accept": "application/json"}, timeout=15) as client:
+        for field in ("user_id", "invocation_id", "session_id"):
+            foreign = await client.get(path, params={
+                **scope, field: str(uuid4()), "state": opaque, "error": "access_denied",
+            })
+            assert foreign.status_code == 403, (field, foreign.text)
+            assert foreign.json()["code"] == "cross_scope_denied"
+            assert not foreign.json()["retryable"]
+            rejected.append(foreign)
+            # Authorized preparation needs the original cached PKCE verifier.
+            # A missing composed provider fails later, before token dispatch.
+            # Merely accepting a denial would not establish PKCE retention.
+            preserved = await client.get(path, params={
+                **scope, "state": opaque, "provider": provider,
+                "account_label": "Scope isolation fixture", "code": code,
+            })
+            assert preserved.status_code == 503, (field, preserved.text)
+            assert preserved.json()["code"] == "backend_unavailable"
+            assert preserved.json()["retryable"]
+            rejected.append(preserved)
+        denied = await client.get(path, params={**scope, "state": opaque, "error": "access_denied"})
+        assert denied.status_code == 400, denied.text
+        assert denied.json()["code"] == "provider_denied"
+        replay = await client.get(path, params={**scope, "state": opaque, "error": "access_denied"})
+        assert replay.status_code == 409, replay.text
+        assert replay.json()["code"] == "flow_already_terminal"
+    for response in (*rejected, denied, replay):
+        assert all(secret not in response.text for secret in (opaque, verifier, code, "access_denied"))
+    after = await api_post(base, "/api/reborn/product-auth/accounts/list", json=accounts_query)
+    after.raise_for_status()
+    assert after.json() == before.json()
+    observed = await api_get(mock_llm_server, "/__mock/chat_request_count")
+    observed.raise_for_status()
+    assert observed.json()["count"] == count.json()["count"]
+
+
 async def test_wasm_tool_oauth_roundtrip(auth_matrix_server):
     server = auth_matrix_server
     auth_url = await _wasm_tool_auth_url(server)
