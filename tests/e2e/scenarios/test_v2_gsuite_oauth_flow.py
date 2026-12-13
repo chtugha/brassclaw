@@ -163,40 +163,75 @@ async def v2_gsuite_server(brassclaw_binary, mock_llm_server, mock_idp, mock_goo
 class TestGSuiteOAuthWireShape:
     """Verify oauth_url challenge fields on the auth_required SSE event."""
 
-    async def test_oauth_start_route_is_reachable(self, v2_gsuite_server):
-        """POST /api/reborn/product-auth/oauth/start is mounted."""
-        import secrets
-        import hashlib
-        import base64
+    async def test_oauth_start_route_is_reachable(self, managed_gateway_server):
+        """Actual Google setup survives restart with its original client/PKCE URL.
 
-        verifier = secrets.token_urlsafe(32)
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode()).digest()
-        ).rstrip(b"=").decode()
-        state = secrets.token_urlsafe(16)
+        This exercises setup and original readback, not Google token exchange,
+        Gmail dispatch, browser authorization or chat continuation.
+        """
+        from datetime import datetime, timedelta, timezone
+        from urllib.parse import parse_qs
+        from uuid import uuid4
 
-        r = await api_post(
-            v2_gsuite_server,
-            "/api/reborn/product-auth/oauth/start",
-            json={
-                "provider": "google",
-                "authorization_url": "https://accounts.google.com/o/oauth2/auth?scope=email",
-                "opaque_state": state,
-                "pkce_verifier": verifier,
-                "expires_at": "2030-01-01T00:00:00Z",
-            },
-            timeout=15,
-        )
-        if r.status_code == 404:
-            pytest.skip(
-                "Reborn product-auth routes not mounted; "
-                "need webui-v2-beta feature or Reborn binary"
-            )
-        # Route is mounted: 200, 400 (invalid body), or 422 are all acceptable.
-        assert r.status_code != 405, "405 means the route is not mounted"
-        assert r.status_code in (200, 400, 422), (
-            f"unexpected status {r.status_code}: {r.text[:200]}"
-        )
+        server = managed_gateway_server
+        # Configure only this owned process through the current host contract.
+        # No issuer endpoint override or external authorization request is used.
+        await server.stop()
+        redirect = server.base_url + "/api/reborn/product-auth/oauth/google/callback"
+        original_secret = "e2e-original-private-google-client"
+        server.env.update({
+            "BRASSCLAW_REBORN_GOOGLE_CLIENT_ID": "e2e-original-google-client",
+            "BRASSCLAW_REBORN_GOOGLE_CLIENT_SECRET": original_secret,
+            "BRASSCLAW_REBORN_GOOGLE_OAUTH_REDIRECT_URI": redirect,
+        })
+        await server.start()
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=120)
+        request = {
+            "flow_id": str(uuid4()),
+            "invocation_id": str(uuid4()),
+            "account_label": "Current Google setup fixture",
+            "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+            "expires_at": expiry.isoformat(),
+        }
+        path = "/api/reborn/product-auth/oauth/google/start"
+        response = await api_post(server.base_url, path, json=request)
+        assert response.status_code == 200, response.text
+        original = response.json()
+        assert original["flow_id"] == request["flow_id"]
+        assert original["callback_scope"]["invocation_id"] == request["invocation_id"]
+        assert original["provider"] == "google"
+        assert original["status"] == "awaiting_user"
+        assert original["continuation"] == {"type": "setup_only"}
+        assert original["terminal"] is False and original["expired"] is False
+        assert datetime.fromisoformat(original["expires_at"].replace("Z", "+00:00")) == expiry
+        url = urlparse(original["authorization_url"])
+        assert url.scheme == "https" and url.hostname == "accounts.google.com"
+        query = parse_qs(url.query)
+        assert query["client_id"] == ["e2e-original-google-client"]
+        assert query["redirect_uri"] == [redirect]
+        assert query["scope"] == request["scopes"]
+        assert query["code_challenge_method"] == ["S256"]
+        assert len(query["code_challenge"][0]) == 43
+        assert query["state"][0]
+        assert original_secret not in response.text
+
+        repeated = await api_post(server.base_url, path, json=request)
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json() == original
+
+        # The same immutable original must survive an actual process restart;
+        # today's configured client cannot replace its original client or PKCE.
+        replacement_secret = "e2e-replacement-private-google-client"
+        server.env.update({
+            "BRASSCLAW_REBORN_GOOGLE_CLIENT_ID": "e2e-replacement-google-client",
+            "BRASSCLAW_REBORN_GOOGLE_CLIENT_SECRET": replacement_secret,
+        })
+        await server.restart()
+        recovered = await api_post(server.base_url, path, json=request)
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json() == original
+        assert original_secret not in recovered.text
+        assert replacement_secret not in recovered.text
 
     async def test_pending_auth_gate_appears_for_gmail_capability(self, v2_gsuite_server):
         """When Gmail capability is invoked without OAuth, an auth gate appears."""
