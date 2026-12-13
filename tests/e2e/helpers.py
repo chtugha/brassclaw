@@ -764,12 +764,18 @@ async def wait_v2_completed_projection(response, run):
     Ordinary serve publishes metadata run status; transcript text is read from
     timeline. A schema variant alone does not mean this caller emits it.
     """
+    return await wait_v2_run_projection(response, run, status="completed")
+
+
+async def wait_v2_run_projection(response, run, *, status):
+    """Read an actual correlated terminal metadata projection and its cursor."""
+    assert status in {"completed", "failed", "cancelled", "killed"}, status
     cursor = None
     data = []
     async with asyncio.timeout(30):
         while True:
             line = await response.content.readline()
-            assert line, "SSE closed before the correlated completed run"
+            assert line, f"SSE closed before the correlated {status} run"
             line = line.decode().rstrip("\r\n")
             if line.startswith("id:"):
                 cursor = line[3:].strip()
@@ -783,7 +789,7 @@ async def wait_v2_completed_projection(response, run):
                 assert "error" not in frame, frame
                 if frame.get("type") in ("projection_snapshot", "projection_update"):
                     for item in frame["state"]["items"]:
-                        status = item.get("run_status", {})
-                        if status.get("run_id") == run and status.get("status") == "completed":
+                        projected = item.get("run_status", {})
+                        if projected.get("run_id") == run and projected.get("status") == status:
                             assert cursor, frame
                             return cursor, frame
