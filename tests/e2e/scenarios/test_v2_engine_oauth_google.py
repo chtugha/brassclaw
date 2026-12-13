@@ -588,10 +588,9 @@ async def test_oauth_cancel_during_paste_flow(v2_google_server):
     # "Cancelled." turn because the chat-history endpoint can present
     # the original auth prompt and the cancel response within the same
     # turn slot depending on the channel adapter — that's the gateway's
-    # presentation contract, not a test invariant. The cancel SEMANTICS
-    # are pinned by `test_v2_engine_auth_cancel::TestV2EngineAuthCancel::
-    # test_cancel_during_auth` and `test_cancel_then_empty_same_thread`,
-    # so this test only needs to assert the cancel HTTP call doesn't error.
+    # historical presentation contract, not a current test invariant. The
+    # migrated test_v2_engine_auth_cancel module checks the protected retained
+    # Manual-token owner; it does not certify this legacy chat-gate workflow.
     cancel_resp = await api_post(
         server,
         "/api/chat/send",

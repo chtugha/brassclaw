@@ -48,6 +48,11 @@ model proposes an unadvertised Tool. See the
 and [model-output rejection](../../docs/validation/2026-12-13-pr3-current-model-output-rejection.md)
 receipts. Raw Echo/Time exposure, operation-approval cards and the retired
 CodeAct iteration loop are outside this acceptance scope.
+The Auth-cancel module now checks actual per-extension Manual-token originals:
+cancellation survives a whole gateway restart, late submission/continuation
+cannot revive it, and blank/null rejection preserves a distinct pending original
+that later completes. See the [cancellation receipt](../../docs/validation/2026-12-13-pr3-current-auth-cancellation.md).
+This does not establish the old guided chat-auth gate or HTTP token injection.
 The current Extension lifecycle module also verifies an actual gateway/PG
 restart: Gmail retains its enabled intent and never-enabled Calendar remains
 Installed/inactive with original package metadata; see the
