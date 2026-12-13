@@ -204,28 +204,73 @@ class TestGitHubPatFlow:
         resume = gate.get("resume_kind") or {}
         assert "github" in str(resume).lower() or "auth" in str(gate.get("gate_name", "")).lower()
 
-    async def test_manual_token_submit_endpoint_reachable(self, v2_pat_server):
-        """POST /api/reborn/product-auth/manual-token/submit is mounted and returns 200."""
-        r = await api_post(
-            v2_pat_server,
-            "/api/reborn/product-auth/manual-token/submit",
-            json={
-                "provider": "github",
-                "account_label": "GitHub PAT",
-                "token": FAKE_PAT,
-                "run_id": "11111111-1111-1111-1111-111111111111",
-                "gate_ref": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-                "thread_id": "test-thread",
-            },
-            timeout=15,
-        )
-        # Either 200 (gate found) or 404/400 (gate not found for dummy ids) —
-        # both prove the route is mounted. A 404 on the route itself would be
-        # a 404 at the *router* level, not the handler.
-        assert r.status_code in (200, 400, 404, 422), (
-            f"unexpected status {r.status_code}: {r.text[:200]}"
-        )
-        assert r.status_code != 405, "405 means the route is not mounted"
+    async def test_combined_submit_cannot_rebind_setup_only_original(self, brassclaw_server):
+        """Conflicting submit preserves the actual original and publishes no account.
+
+        The synthetic gate references deliberately contradict an existing
+        SetupOnly flow. This does not claim successful chat-gate resumption.
+        """
+        from uuid import UUID, uuid4
+
+        base = brassclaw_server
+        path = "/api/reborn/product-auth/manual-token"
+        original = {
+            "identity": {"interaction_id": str(uuid4()), "flow_id": str(uuid4())},
+            "invocation_id": str(uuid4()),
+        }
+        setup_request = {
+            **original, "provider": "github", "account_label": "Original custody fixture",
+        }
+        response = await api_post(base, path + "/setup", json=setup_request)
+        assert response.status_code == 200, response.text
+        setup = response.json()
+        assert setup["identity"] == original["identity"]
+        assert setup["invocation_id"] == original["invocation_id"]
+        assert setup["status"] == "awaiting_user"
+
+        async def accounts():
+            response = await api_post(base, "/api/reborn/product-auth/accounts/list", json={
+                "invocation_id": original["invocation_id"], "provider": "github", "limit": 100,
+            })
+            assert response.status_code == 200, response.text
+            page = response.json()
+            assert not page.get("next_cursor"), "Fixture account baseline must fit one page"
+            assert FAKE_PAT not in response.text
+            return {account["id"]: account for account in page["accounts"]}
+
+        before = await accounts()
+        response = await api_post(base, path + "/submit", json={
+            **setup_request, "token": FAKE_PAT,
+            "run_id": str(uuid4()), "gate_ref": str(uuid4()),
+        })
+        assert response.status_code == 409, response.text
+        assert response.json()["conflict"] is True
+        assert response.json()["retryable"] is False
+        assert FAKE_PAT not in response.text
+        assert await accounts() == before
+        response = await api_post(base, path + "/setup", json=setup_request)
+        assert response.status_code == 200, response.text
+        assert response.json() == setup, "Conflicting continuation must preserve the whole original"
+
+        response = await api_post(base, path + "/secret-submit", json={**original, "token": FAKE_PAT})
+        assert response.status_code == 200, response.text
+        submitted = response.json()
+        reference = submitted["credential_ref"]
+        assert UUID(reference).int != 0 and reference not in before
+        assert submitted["identity"] == original["identity"]
+        assert submitted["continuation"] == {"type": "setup_only"}
+        assert FAKE_PAT not in response.text
+        response = await api_post(base, path + "/continue", json=original)
+        assert response.status_code == 200, response.text
+        assert response.json() == submitted
+        assert FAKE_PAT not in response.text
+        after = await accounts()
+        assert set(after) == set(before) | {reference}
+        assert {key: after[key] for key in before} == before
+        assert after[reference]["provider"] == "github"
+        assert after[reference]["label"] == setup_request["account_label"]
+        assert after[reference]["status"] == "configured"
+        assert after[reference]["secret_handle_count"] == 1
 
     async def test_pat_never_in_history(self, brassclaw_server):
         """Actual thread-bound protected setup never publishes its token to history.
