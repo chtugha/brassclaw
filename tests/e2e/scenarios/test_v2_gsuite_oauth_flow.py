@@ -39,6 +39,7 @@ from helpers import (
     _start_engine_v2_server,
     api_get,
     api_post,
+    create_v2_thread,
     stop_process,
     wait_for_pending_auth_gate,
     wait_for_ready,
@@ -156,6 +157,22 @@ async def v2_gsuite_server(brassclaw_binary, mock_llm_server, mock_idp, mock_goo
         yield base_url
 
 
+@pytest.fixture
+async def current_google_setup_server(managed_gateway_server):
+    """Configure only the owned current gateway; no issuer endpoint override."""
+    server = managed_gateway_server
+    await server.stop()
+    server.env.update({
+        "BRASSCLAW_REBORN_GOOGLE_CLIENT_ID": "e2e-original-google-client",
+        "BRASSCLAW_REBORN_GOOGLE_CLIENT_SECRET": "e2e-original-private-google-client",
+        "BRASSCLAW_REBORN_GOOGLE_OAUTH_REDIRECT_URI": (
+            server.base_url + "/api/reborn/product-auth/oauth/google/callback"
+        ),
+    })
+    await server.start()
+    yield server
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -163,7 +180,7 @@ async def v2_gsuite_server(brassclaw_binary, mock_llm_server, mock_idp, mock_goo
 class TestGSuiteOAuthWireShape:
     """Verify oauth_url challenge fields on the auth_required SSE event."""
 
-    async def test_oauth_start_route_is_reachable(self, managed_gateway_server):
+    async def test_oauth_start_route_is_reachable(self, current_google_setup_server):
         """Actual Google setup survives restart with its original client/PKCE URL.
 
         This exercises setup and original readback, not Google token exchange,
@@ -173,18 +190,9 @@ class TestGSuiteOAuthWireShape:
         from urllib.parse import parse_qs
         from uuid import uuid4
 
-        server = managed_gateway_server
-        # Configure only this owned process through the current host contract.
-        # No issuer endpoint override or external authorization request is used.
-        await server.stop()
+        server = current_google_setup_server
         redirect = server.base_url + "/api/reborn/product-auth/oauth/google/callback"
         original_secret = "e2e-original-private-google-client"
-        server.env.update({
-            "BRASSCLAW_REBORN_GOOGLE_CLIENT_ID": "e2e-original-google-client",
-            "BRASSCLAW_REBORN_GOOGLE_CLIENT_SECRET": original_secret,
-            "BRASSCLAW_REBORN_GOOGLE_OAUTH_REDIRECT_URI": redirect,
-        })
-        await server.start()
         expiry = datetime.now(timezone.utc) + timedelta(seconds=120)
         request = {
             "flow_id": str(uuid4()),
@@ -412,42 +420,49 @@ class TestGSuiteOAuthWireShape:
             f"(first 500): {history_text[:500]}"
         )
 
-    async def test_per_thread_auth_isolation(self, v2_gsuite_server):
-        """Concurrent threads for the same user get independent auth gates.
+    async def test_per_thread_auth_isolation(self, current_google_setup_server):
+        """Current original OAuth flows are isolated between actual chat threads.
 
-        This verifies per-thread isolation: two threads belonging to the
-        same user each receive their own ``request_id`` so resolving one
-        gate does not accidentally resume the other thread.
-
-        Cross-user (multi-tenant) isolation is out of scope for this fixture
-        because the server is started with a single GATEWAY_USER_ID.
+        Both flows belong to the same authenticated user. This tests exact
+        setup ownership/readback, not chat-gate resolution or cross-user scope.
         """
-        # Thread A
-        r_a = await api_post(v2_gsuite_server, "/api/chat/thread/new", timeout=15)
-        thread_a = r_a.json()["id"]
-        await api_post(
-            v2_gsuite_server,
-            "/api/chat/send",
-            json={"content": "list my gmail", "thread_id": thread_a},
-            timeout=15,
-        )
-        gate_a = await wait_for_pending_auth_gate(v2_gsuite_server, thread_a)
+        from datetime import datetime, timedelta, timezone
+        from uuid import uuid4
 
-        # Thread B — same user, different thread; gate must be independent.
-        r_b = await api_post(v2_gsuite_server, "/api/chat/thread/new", timeout=15)
-        thread_b = r_b.json()["id"]
-        await api_post(
-            v2_gsuite_server,
-            "/api/chat/send",
-            json={"content": "list my gmail", "thread_id": thread_b},
-            timeout=15,
-        )
-        gate_b = await wait_for_pending_auth_gate(v2_gsuite_server, thread_b)
-
-        # Each thread must have its own distinct gate request_id.
-        assert gate_a["request_id"] != gate_b["request_id"], (
-            "concurrent threads must have independent auth gates"
-        )
+        base = current_google_setup_server.base_url
+        threads = [await create_v2_thread(base), await create_v2_thread(base)]
+        assert threads[0] != threads[1]
+        expiry = (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat()
+        path = "/api/reborn/product-auth/oauth/google/start"
+        requests, originals = [], []
+        for thread_id in threads:
+            request = {
+                "flow_id": str(uuid4()), "invocation_id": str(uuid4()),
+                "thread_id": thread_id, "account_label": "Thread isolation fixture",
+                "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+                "expires_at": expiry,
+            }
+            response = await api_post(base, path, json=request)
+            assert response.status_code == 200, response.text
+            original = response.json()
+            assert original["flow_id"] == request["flow_id"]
+            assert original["callback_scope"]["invocation_id"] == request["invocation_id"]
+            assert original["callback_scope"]["thread_id"] == thread_id
+            assert original["status"] == "awaiting_user"
+            assert original["continuation"] == {"type": "setup_only"}
+            assert original["authorization_url"]
+            requests.append(request)
+            originals.append(original)
+        assert originals[0]["flow_id"] != originals[1]["flow_id"]
+        assert originals[0]["authorization_url"] != originals[1]["authorization_url"]
+        for index, request in enumerate(requests):
+            foreign = {**request, "thread_id": threads[1 - index]}
+            denied = await api_post(base, path, json=foreign)
+            assert denied.status_code == 403, denied.text
+            assert originals[index]["authorization_url"] not in denied.text
+            recovered = await api_post(base, path, json=request)
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json() == originals[index]
 
 
 # ---------------------------------------------------------------------------
