@@ -39,6 +39,11 @@ that render each original thread's own correlated transcript. See the
 [shell](../../docs/validation/2026-12-13-pr3-current-activity-shell.md) and
 [thread visibility](../../docs/validation/2026-12-13-pr3-current-thread-visibility.md)
 receipts. Retired v1 engine-thread synthesis is not restored.
+The current Extension lifecycle module also verifies an actual gateway/PG
+restart: Gmail retains its enabled intent and never-enabled Calendar remains
+Installed/inactive with original package metadata; see the
+[restart receipt](../../docs/validation/2026-12-13-pr3-current-activation-product-restart.md).
+This readback test does not execute a provider capability or credential cleanup.
 
 Other scenario groups below still include historical UI, engine and database
 assumptions. Their presence in the required CI matrix is not evidence that they
