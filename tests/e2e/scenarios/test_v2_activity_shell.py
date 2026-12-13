@@ -1,78 +1,45 @@
-"""Playwright coverage for the v2 activity shell."""
+"""Current React shell and actual scoped Automations navigation.
 
-import pytest
+Missions/Routines pages still lack current backend contracts and remain hidden.
+These shell cases do not establish mission execution or legacy approval flows.
+"""
+
+from urllib.parse import urlparse
+
 from playwright.async_api import expect
 
-from helpers import AUTH_TOKEN, SEL, api_post
-
-from .test_v2_engine_approval_flow import _wait_for_approval, v2_approval_server
+from helpers import api_get
 
 
-@pytest.fixture
-async def v2_approval_page(v2_approval_server, browser):
-    """Fresh Playwright page bound to the v2 approval server fixture."""
-    context = await browser.new_context(viewport={"width": 1280, "height": 720})
-    page = await context.new_page()
-    await page.goto(f"{v2_approval_server}/?token={AUTH_TOKEN}")
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=15000)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=10000,
-    )
-    yield page
-    await context.close()
+async def test_current_shell_hides_unimplemented_routines_and_missions(page):
+    """Advertise the implemented Automations page, keeping stub routes hidden."""
+    await expect(page.locator('a[href="/chat"]').first).to_be_visible()
+    await expect(page.locator('a[href="/routines"]')).to_have_count(0)
+    await expect(page.locator('a[href="/missions"]')).to_have_count(0)
+    await expect(page.locator('a[href="/automations"]')).to_be_visible()
 
 
-async def test_v2_hides_routines_tab(v2_approval_page):
-    """The legacy Routines tab should not be shown when ENGINE_V2 is enabled."""
-    routines_tab = v2_approval_page.locator(SEL["tab_button"].format(tab="routines"))
-    missions_tab = v2_approval_page.locator(SEL["tab_button"].format(tab="missions"))
-    await expect(routines_tab).to_be_hidden()
-    await expect(missions_tab).to_be_visible()
-
-
-async def test_v2_missions_tab_replaces_removed_activity_strip(
-    v2_approval_server,
-    v2_approval_page,
+async def test_current_automations_use_scoped_backend_without_legacy_activity_strip(
+    brassclaw_server, page,
 ):
-    """Background v2 work should be accessed via the Missions tab, not a pill strip."""
-    thread_r = await api_post(v2_approval_server, "/api/chat/thread/new", timeout=15)
-    thread_r.raise_for_status()
-    thread_id = thread_r.json()["id"]
+    """The real page reads the protected bounded API; no DOM/API substitution."""
+    baseline = await api_get(brassclaw_server, "/api/webchat/v2/automations?limit=50")
+    assert baseline.status_code == 200, baseline.text
+    original = baseline.json()
+    assert isinstance(original["automations"], list)
+    assert original["automations"] == []  # This dedicated test instance has no schedules.
 
-    send_r = await api_post(
-        v2_approval_server,
-        "/api/chat/send",
-        json={"content": "make approval post active-shell", "thread_id": thread_id},
-        timeout=30,
-    )
-    send_r.raise_for_status()
-    await _wait_for_approval(v2_approval_server, thread_id)
-
-    await expect(v2_approval_page.locator(SEL["active_work_strip"])).to_have_count(0)
-
-    missions_tab = v2_approval_page.locator(SEL["tab_button"].format(tab="missions"))
-    missions_panel = v2_approval_page.locator(SEL["tab_panel"].format(tab="missions"))
-    summary = v2_approval_page.locator(SEL["missions_summary"])
-
-    async with v2_approval_page.expect_response(
+    async with page.expect_response(
         lambda response: response.request.method == "GET"
-        and response.url.endswith("/api/engine/missions/summary")
-    ) as missions_summary_response:
-        await missions_tab.click()
-
-    response = await missions_summary_response.value
-    assert response.ok, f"missions summary request failed: {response.status} {response.url}"
-
-    await missions_panel.wait_for(state="visible", timeout=5000)
-    await v2_approval_page.wait_for_function(
-        "selector => {"
-        "  const el = document.querySelector(selector);"
-        "  return !!el && el.textContent.trim().length > 0;"
-        "}",
-        arg=SEL["missions_summary"],
-        timeout=5000,
-    )
-    await expect(summary).to_be_visible()
+        and urlparse(response.url).path == "/api/webchat/v2/automations"
+    ) as listing:
+        await page.locator('a[href="/automations"]').click()
+    response = await listing.value
+    assert response.status == 200, f"{response.status} {response.url}"
+    assert await response.json() == original
+    await expect(page).to_have_url(brassclaw_server + "/automations")
+    await expect(page.get_by_role("heading", name="Automations", exact=True).first).to_be_visible()
+    await expect(page.get_by_text("No scheduled automations yet.", exact=True)).to_be_visible()
+    await expect(page.locator("#active-work-strip")).to_have_count(0)
 
 
