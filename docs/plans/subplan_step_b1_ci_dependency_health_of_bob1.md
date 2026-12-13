@@ -124,6 +124,17 @@ The initial bounded source inventory identifies 383 matching Rust/manifest files
 under crates/src/tests. Include standalone manifests and the vendored VM too;
 this count is navigation, never a completeness or runtime limit.
 
+Registry/advisory recheck on **2026-12-13**: the [Chrono registry](https://crates.io/api/v1/crates/chrono)
+now lists non-yanked `0.4.46`, released on December 10, with MSRV 1.62. Its
+[active advisory](https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/chrono/RUSTSEC-2026-0543.md)
+still covers every version and lists no patched version. The
+[Chrono-TZ registry](https://crates.io/api/v1/crates/chrono-tz) still lists
+`0.10.4`, and its [active advisory](https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/chrono-tz/RUSTSEC-2026-0555.md)
+also lists no patched version. A Chrono patch bump alone therefore does not close
+this dependency gate. No lockfile update or advisory exemption follows from this
+read-only recheck. Observations are retained in
+`target/validation/pr3-temporal-metadata-recheck-20261213.json`.
+
 ### Investigation checkpoints, not a selected replacement
 
 The retained source/lockfile inventory is
