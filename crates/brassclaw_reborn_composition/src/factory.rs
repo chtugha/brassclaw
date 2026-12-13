@@ -1075,13 +1075,22 @@ async fn build_local_dev(
     .map_err(|error| RebornBuildError::InvalidConfig {
         reason: format!("available extension catalog could not be loaded: {error}"),
     })?;
-    available_extensions.extend(
+    let first_party_extensions =
         AvailableExtensionCatalog::from_first_party_assets().map_err(|error| {
             RebornBuildError::InvalidConfig {
                 reason: format!("first-party extension catalog could not be loaded: {error}"),
             }
-        })?,
-    );
+        })?;
+    #[cfg(feature = "postgres")]
+    let canonical_manifests = first_party_extensions
+        .search("")
+        .map(crate::extension_lifecycle::prepare_manifest)
+        .map(|result| result.map(|(record, _)| record))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| RebornBuildError::InvalidConfig {
+            reason: format!("canonical extension manifests could not be prepared: {error}"),
+        })?;
+    available_extensions.extend(first_party_extensions);
     let extension_filesystem: Arc<dyn RootFilesystem> = filesystem.clone();
     // On the hybrid serve path (LocalDev + PG pool), use PgExtensionInstallationStore
     // so extension install records survive process restart.
@@ -1091,10 +1100,13 @@ async fn build_local_dev(
         pg_pool.as_ref()
     {
         let effective_tenant_id = tenant_id.as_deref().unwrap_or("reborn-cli");
-        Arc::new(brassclaw_extensions::PgExtensionInstallationStore::new(
-            Arc::clone(pool),
-            effective_tenant_id,
-        ))
+        Arc::new(
+            brassclaw_extensions::PgExtensionInstallationStore::new(
+                Arc::clone(pool),
+                effective_tenant_id,
+            )
+            .with_canonical_manifests(canonical_manifests),
+        )
     } else {
         Arc::new(
             FilesystemExtensionInstallationStore::load(extension_filesystem.clone())

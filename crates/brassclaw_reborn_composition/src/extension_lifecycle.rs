@@ -603,7 +603,10 @@ impl RebornLocalExtensionManagementPort {
                     restore_error,
                 ));
             }
-            if let Err(restore_error) = self.restore_installation(&installation).await {
+            if let Err(restore_error) = self
+                .restore_installation_records(manifest, installation)
+                .await
+            {
                 return Err(compensation_failure(
                     "extension remove failed to delete manifest and installation restore failed",
                     original_error,
@@ -812,27 +815,13 @@ impl RebornLocalExtensionManagementPort {
         Ok(())
     }
 
-    async fn restore_installation(
-        &self,
-        installation: &ExtensionInstallation,
-    ) -> Result<(), ProductWorkflowError> {
-        self.installation_store
-            .upsert_installation(installation.clone())
-            .await
-            .map_err(map_extension_installation_error)
-    }
-
     async fn restore_installation_records(
         &self,
         manifest: ExtensionManifestRecord,
         installation: ExtensionInstallation,
     ) -> Result<(), ProductWorkflowError> {
         self.installation_store
-            .upsert_manifest(manifest)
-            .await
-            .map_err(map_extension_installation_error)?;
-        self.installation_store
-            .upsert_installation(installation)
+            .upsert_manifest_and_installation(manifest, installation)
             .await
             .map_err(map_extension_installation_error)
     }
@@ -852,30 +841,10 @@ impl RebornLocalExtensionManagementPort {
         &self,
         plan: ExtensionInstallPlan,
     ) -> Result<(), ProductWorkflowError> {
-        let extension_id = plan.installation.extension_id().clone();
-        if let Err(error) = self
-            .installation_store
-            .upsert_manifest(plan.manifest_record)
+        self.installation_store
+            .upsert_manifest_and_installation(plan.manifest_record, plan.installation)
             .await
-        {
-            return Err(map_extension_installation_error(error));
-        }
-        if let Err(error) = self
-            .installation_store
-            .upsert_installation(plan.installation)
-            .await
-        {
-            // Best-effort compensating rollback: delete the manifest written earlier.
-            if let Err(e) = self.installation_store.delete_manifest(&extension_id).await {
-                tracing::debug!(
-                    extension_id = %extension_id,
-                    error = %e,
-                    "extension_lifecycle: compensating manifest delete failed; orphaned manifest may remain"
-                );
-            }
-            return Err(map_extension_installation_error(error));
-        }
-        Ok(())
+            .map_err(map_extension_installation_error)
     }
 
     async fn delete_materialized_extension_files(
@@ -910,6 +879,27 @@ struct ExtensionInstallPlan {
 fn prepare_install(
     available: &AvailableExtensionPackage,
 ) -> Result<ExtensionInstallPlan, ProductWorkflowError> {
+    let (manifest_record, manifest_hash) = prepare_manifest(available)?;
+    let installation_id = ExtensionInstallationId::new(available.package.id.as_str().to_string())
+        .map_err(map_extension_installation_error)?;
+    let installation = ExtensionInstallation::new(
+        installation_id,
+        available.package.id.clone(),
+        ExtensionActivationState::Installed,
+        ExtensionManifestRef::new(available.package.id.clone(), Some(manifest_hash)),
+        Vec::new(),
+        chrono::Utc::now(),
+    )
+    .map_err(map_extension_installation_error)?;
+    Ok(ExtensionInstallPlan {
+        manifest_record,
+        installation,
+    })
+}
+
+pub(crate) fn prepare_manifest(
+    available: &AvailableExtensionPackage,
+) -> Result<(ExtensionManifestRecord, ManifestHash), ProductWorkflowError> {
     let manifest_hash = available_manifest_hash(available)?;
     let host_ports = brassclaw_host_runtime::default_host_port_catalog().map_err(|error| {
         ProductWorkflowError::InvalidBindingRequest {
@@ -930,21 +920,7 @@ fn prepare_install(
         &contracts,
     )
     .map_err(map_extension_installation_error)?;
-    let installation_id = ExtensionInstallationId::new(available.package.id.as_str().to_string())
-        .map_err(map_extension_installation_error)?;
-    let installation = ExtensionInstallation::new(
-        installation_id,
-        available.package.id.clone(),
-        ExtensionActivationState::Installed,
-        ExtensionManifestRef::new(available.package.id.clone(), Some(manifest_hash)),
-        Vec::new(),
-        chrono::Utc::now(),
-    )
-    .map_err(map_extension_installation_error)?;
-    Ok(ExtensionInstallPlan {
-        manifest_record,
-        installation,
-    })
+    Ok((manifest_record, manifest_hash))
 }
 
 /// Build an [`ExtensionInstallPlan`] that carries the new manifest hash from `available`
@@ -1146,6 +1122,243 @@ mod tests {
         LifecycleProductSurfaceContext, LifecycleReadinessBlocker,
     };
     use brassclaw_trust::{HostTrustPolicy, InvalidationBus, TrustPolicy};
+
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn native_pg_packaged_manifest_keeps_exact_validation_and_hash() {
+        use brassclaw_extensions::PgExtensionInstallationStore;
+
+        let database = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        let catalog = AvailableExtensionCatalog::from_first_party_assets().unwrap();
+        let originals = catalog
+            .search("")
+            .map(prepare_manifest)
+            .map(|result| result.map(|(record, _)| record))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(originals.len(), 5);
+        let store =
+            PgExtensionInstallationStore::new(database.pool.clone(), "canonical-round-trip")
+                .with_canonical_manifests(originals.clone());
+        for original in &originals {
+            store.upsert_manifest(original.clone()).await.unwrap();
+        }
+        let reopened =
+            PgExtensionInstallationStore::new(database.pool.clone(), "canonical-round-trip")
+                .with_canonical_manifests(originals.clone());
+        let listed = reopened.list_manifests().await.unwrap();
+        assert_eq!(listed.len(), originals.len());
+        let untrusted =
+            PgExtensionInstallationStore::new(database.pool.clone(), "canonical-round-trip");
+        for original in &originals {
+            assert_eq!(
+                reopened
+                    .get_manifest(original.extension_id())
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(original)
+            );
+            assert!(listed.contains(original));
+            // The database row alone cannot claim packaged provenance.
+            assert!(
+                untrusted
+                    .get_manifest(original.extension_id())
+                    .await
+                    .is_err()
+            );
+        }
+        let original = &originals[0];
+        let changed = format!("{}\n# installed edit\n", original.raw_toml());
+        let client = database.pool.get().await.unwrap();
+        assert_eq!(client.execute(
+            "UPDATE brassclaw_extension_manifests SET manifest=$3 WHERE tenant_id=$1 AND name=$2",
+            &[&"canonical-round-trip", &original.extension_id().as_str(), &changed],
+        ).await.unwrap(), 1);
+        assert!(
+            reopened
+                .get_manifest(original.extension_id())
+                .await
+                .is_err()
+        );
+        assert_eq!(client.execute(
+            "UPDATE brassclaw_extension_manifests SET manifest=$3 WHERE tenant_id=$1 AND name=$2",
+            &[&"canonical-round-trip", &original.extension_id().as_str(), &original.raw_toml()],
+        ).await.unwrap(), 1);
+        assert_eq!(
+            reopened
+                .get_manifest(original.extension_id())
+                .await
+                .unwrap()
+                .as_ref(),
+            Some(original)
+        );
+        assert_eq!(client.execute(
+            "UPDATE brassclaw_extension_manifests SET version='forged-version' WHERE tenant_id=$1 AND name=$2",
+            &[&"canonical-round-trip", &original.extension_id().as_str()],
+        ).await.unwrap(), 1);
+        assert!(
+            reopened
+                .get_manifest(original.extension_id())
+                .await
+                .is_err()
+        );
+        assert_eq!(client.execute(
+            "UPDATE brassclaw_extension_manifests SET version=$3 WHERE tenant_id=$1 AND name=$2",
+            &[&"canonical-round-trip", &original.extension_id().as_str(), &original.manifest().version],
+        ).await.unwrap(), 1);
+        // Exact bytes must also belong to the requested stored identity.
+        assert_eq!(client.execute(
+            "UPDATE brassclaw_extension_manifests SET name='forged-key' WHERE tenant_id=$1 AND name=$2",
+            &[&"canonical-round-trip", &original.extension_id().as_str()],
+        ).await.unwrap(), 1);
+        assert!(
+            reopened
+                .get_manifest(&ExtensionId::new("forged-key").unwrap())
+                .await
+                .is_err()
+        );
+    }
+
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn native_pg_reinstall_restores_only_same_identity_and_pair_is_atomic() {
+        use brassclaw_extensions::PgExtensionInstallationStore;
+
+        let database = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        let catalog = AvailableExtensionCatalog::from_first_party_assets().unwrap();
+        let mut packages = catalog.search("");
+        let original = prepare_install(packages.next().unwrap()).unwrap();
+        let other = prepare_install(packages.next().unwrap()).unwrap();
+        let records = vec![
+            original.manifest_record.clone(),
+            other.manifest_record.clone(),
+        ];
+        let store = PgExtensionInstallationStore::new(database.pool.clone(), "reinstall-owner")
+            .with_canonical_manifests(records.clone());
+        let id = original.installation.installation_id();
+        store
+            .upsert_manifest_and_installation(
+                original.manifest_record.clone(),
+                original.installation.clone(),
+            )
+            .await
+            .unwrap();
+        store.delete_installation(id).await.unwrap();
+        store
+            .delete_manifest(original.manifest_record.extension_id())
+            .await
+            .unwrap();
+        assert!(store.get_installation(id).await.unwrap().is_none());
+        // A delayed ordinary update must fail, not silently succeed or revive.
+        assert!(
+            store
+                .upsert_installation(original.installation.clone())
+                .await
+                .is_err()
+        );
+        assert!(store.get_installation(id).await.unwrap().is_none());
+        store
+            .upsert_manifest_and_installation(
+                original.manifest_record.clone(),
+                original.installation.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_installation(id).await.unwrap(),
+            Some(original.installation.clone())
+        );
+        assert_eq!(
+            store
+                .get_manifest(original.manifest_record.extension_id())
+                .await
+                .unwrap(),
+            Some(original.manifest_record.clone())
+        );
+        assert_eq!(store.list_installations().await.unwrap().len(), 1);
+        // Globally unique installation IDs cannot be taken by another tenant.
+        let foreign = PgExtensionInstallationStore::new(database.pool.clone(), "another-tenant")
+            .with_canonical_manifests(records);
+        assert!(
+            foreign
+                .upsert_installation(original.installation.clone())
+                .await
+                .is_err()
+        );
+        assert!(
+            foreign
+                .upsert_manifest_and_installation(
+                    original.manifest_record.clone(),
+                    original.installation.clone(),
+                )
+                .await
+                .is_err()
+        );
+        assert!(foreign.list_manifests().await.unwrap().is_empty());
+        assert!(foreign.list_installations().await.unwrap().is_empty());
+        // Nor may a different extension replace the same owner's ID. The
+        // earlier manifest write must roll back when that collision is rejected.
+        let conflict = ExtensionInstallation::new(
+            id.clone(),
+            other.installation.extension_id().clone(),
+            ExtensionActivationState::Installed,
+            other.installation.manifest_ref().clone(),
+            Vec::new(),
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        assert!(store.upsert_installation(conflict.clone()).await.is_err());
+        assert!(
+            store
+                .upsert_manifest_and_installation(other.manifest_record.clone(), conflict)
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .get_manifest(other.manifest_record.extension_id())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            store.get_installation(id).await.unwrap(),
+            Some(original.installation.clone())
+        );
+        // Pair validation precedes persistence, including an otherwise valid ID.
+        assert!(
+            store
+                .upsert_manifest_and_installation(
+                    other.manifest_record.clone(),
+                    original.installation.clone(),
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .get_manifest(other.manifest_record.extension_id())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let client = database.pool.get().await.unwrap();
+        let row = client.query_one(
+            "SELECT removed_at IS NULL, version FROM brassclaw_extensions WHERE id=$1 AND tenant_id=$2",
+            &[&id.as_str(), &"reinstall-owner"],
+        ).await.unwrap();
+        assert!(row.get::<_, bool>(0));
+        assert_eq!(
+            row.get::<_, String>(1),
+            original
+                .installation
+                .manifest_ref()
+                .manifest_hash()
+                .unwrap()
+                .as_str()
+        );
+    }
 
     #[tokio::test]
     async fn extension_lifecycle_installs_activates_and_removes_catalog_package() {

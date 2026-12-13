@@ -3,6 +3,8 @@
 //! Stores manifests in `brassclaw_extension_manifests` (V010) as raw TOML
 //! (since `ExtensionManifestRecord` is not directly serializable) and
 //! installations in `brassclaw_extensions` as JSONB.
+//! Exact packaged bytes may reuse constructor-supplied validated records;
+//! all other persisted TOML retains InstalledLocal validation.
 //!
 //! Activation state: `installed`, `disabled`, `enabled`.
 //! `delete_installation` soft-deletes (sets `removed_at = now()`).
@@ -13,11 +15,12 @@ use async_trait::async_trait;
 use brassclaw_host_api::HostPortCatalog;
 use brassclaw_pg::PgPool;
 use serde_json::Value;
+use tokio_postgres::GenericClient;
 
 use crate::installations::{
     ExtensionActivationState, ExtensionHealthSnapshot, ExtensionInstallation,
     ExtensionInstallationError, ExtensionInstallationId, ExtensionInstallationStore,
-    ExtensionManifestRecord,
+    ExtensionManifestRecord, validate_installation_against_one_manifest,
 };
 use crate::{ExtensionId, ManifestSource};
 
@@ -47,23 +50,85 @@ fn activation_str(state: ExtensionActivationState) -> &'static str {
     }
 }
 
-fn manifest_from_raw_toml(
-    raw: String,
-) -> Result<ExtensionManifestRecord, ExtensionInstallationError> {
-    let catalog = HostPortCatalog::empty();
-    ExtensionManifestRecord::from_toml(raw, ManifestSource::InstalledLocal, &catalog, None)
-}
-
 fn installation_from_value(
     payload: Value,
 ) -> Result<ExtensionInstallation, ExtensionInstallationError> {
     serde_json::from_value(payload).map_err(map_json)
 }
 
+async fn write_manifest(
+    client: &(impl GenericClient + Sync),
+    tenant_id: &str,
+    manifest: &ExtensionManifestRecord,
+) -> Result<(), ExtensionInstallationError> {
+    client
+        .execute(
+            "INSERT INTO brassclaw_extension_manifests \
+         (tenant_id, name, version, manifest) VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (tenant_id, name, version) DO UPDATE \
+         SET manifest = excluded.manifest, updated_at = now()",
+            &[
+                &tenant_id,
+                &manifest.extension_id().as_str(),
+                &manifest.manifest().version,
+                &manifest.raw_toml(),
+            ],
+        )
+        .await
+        .map_err(map_pg)?;
+    Ok(())
+}
+
+async fn write_installation(
+    client: &(impl GenericClient + Sync),
+    tenant_id: &str,
+    installation: &ExtensionInstallation,
+    restore_removed: bool,
+) -> Result<(), ExtensionInstallationError> {
+    let payload = serde_json::to_value(installation).map_err(map_json)?;
+    let activation = activation_str(installation.activation_state());
+    let version = installation
+        .manifest_ref()
+        .manifest_hash()
+        .map(|hash| hash.as_str())
+        .unwrap_or_default();
+    let affected = client
+        .execute(
+            "INSERT INTO brassclaw_extensions \
+         (id, tenant_id, user_id, name, version, activation_state, config) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6) \
+         ON CONFLICT (id) DO UPDATE \
+         SET activation_state = excluded.activation_state, \
+             version = excluded.version, config = excluded.config, \
+             removed_at = NULL, updated_at = now() \
+         WHERE brassclaw_extensions.tenant_id = excluded.tenant_id \
+           AND brassclaw_extensions.name = excluded.name \
+           AND (brassclaw_extensions.removed_at IS NULL OR $7)",
+            &[
+                &installation.installation_id().as_str(),
+                &tenant_id,
+                &installation.extension_id().as_str(),
+                &version,
+                &activation,
+                &payload,
+                &restore_removed,
+            ],
+        )
+        .await
+        .map_err(map_pg)?;
+    if affected != 1 {
+        return Err(ExtensionInstallationError::InvalidInstallation {
+            reason: "installation write rejected for removed or conflicting identity".into(),
+        });
+    }
+    Ok(())
+}
+
 /// Postgres-backed [`ExtensionInstallationStore`].
 pub struct PgExtensionInstallationStore {
     pool: Arc<PgPool>,
     tenant_id: String,
+    canonical_manifests: Vec<ExtensionManifestRecord>,
 }
 
 impl PgExtensionInstallationStore {
@@ -71,7 +136,31 @@ impl PgExtensionInstallationStore {
         Self {
             pool,
             tenant_id: tenant_id.into(),
+            canonical_manifests: Vec::new(),
         }
+    }
+
+    /// Supply records from the host's canonical packaged constructors. Only
+    /// exact original TOML bytes can reuse that validation and manifest hash.
+    /// Database labels and writes never add records to this trusted context.
+    pub fn with_canonical_manifests(mut self, manifests: Vec<ExtensionManifestRecord>) -> Self {
+        self.canonical_manifests = manifests;
+        self
+    }
+
+    fn manifest_from_raw_toml(
+        &self,
+        raw: String,
+    ) -> Result<ExtensionManifestRecord, ExtensionInstallationError> {
+        if let Some(original) = self
+            .canonical_manifests
+            .iter()
+            .find(|record| record.raw_toml() == raw)
+        {
+            return Ok(original.clone());
+        }
+        let catalog = HostPortCatalog::empty();
+        ExtensionManifestRecord::from_toml(raw, ManifestSource::InstalledLocal, &catalog, None)
     }
 }
 
@@ -83,7 +172,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let rows = client
             .query(
-                "SELECT manifest FROM brassclaw_extension_manifests \
+                "SELECT manifest, name, version FROM brassclaw_extension_manifests \
                  WHERE tenant_id = $1 ORDER BY name, version",
                 &[&self.tenant_id],
             )
@@ -92,7 +181,14 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let mut records = Vec::new();
         for row in rows {
             let raw_toml: String = row.get(0);
-            if let Ok(r) = manifest_from_raw_toml(raw_toml) {
+            if let Ok(r) = self.manifest_from_raw_toml(raw_toml) {
+                let name: String = row.get(1);
+                let version: String = row.get(2);
+                if r.extension_id().as_str() != name || r.manifest().version != version {
+                    return Err(ExtensionInstallationError::InvalidInstallation {
+                        reason: "stored extension manifest identity does not match its key".into(),
+                    });
+                }
                 records.push(r);
             }
         }
@@ -106,7 +202,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let row = client
             .query_opt(
-                "SELECT manifest FROM brassclaw_extension_manifests \
+                "SELECT manifest, version FROM brassclaw_extension_manifests \
                  WHERE tenant_id = $1 AND name = $2 \
                  ORDER BY version DESC LIMIT 1",
                 &[&self.tenant_id, &extension_id.as_str()],
@@ -117,7 +213,14 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
             None => Ok(None),
             Some(r) => {
                 let raw_toml: String = r.get(0);
-                Ok(Some(manifest_from_raw_toml(raw_toml)?))
+                let record = self.manifest_from_raw_toml(raw_toml)?;
+                let version: String = r.get(1);
+                if record.extension_id() != extension_id || record.manifest().version != version {
+                    return Err(ExtensionInstallationError::InvalidInstallation {
+                        reason: "stored extension manifest identity does not match its key".into(),
+                    });
+                }
+                Ok(Some(record))
             }
         }
     }
@@ -126,22 +229,8 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         &self,
         manifest: ExtensionManifestRecord,
     ) -> Result<(), ExtensionInstallationError> {
-        let extension_id = manifest.extension_id().as_str().to_string();
-        let version = manifest.manifest().version.clone();
-        let raw_toml = manifest.raw_toml().to_string();
         let client = self.pool.get().await.map_err(map_pool)?;
-        client
-            .execute(
-                "INSERT INTO brassclaw_extension_manifests \
-                 (tenant_id, name, version, manifest) \
-                 VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT (tenant_id, name, version) DO UPDATE \
-                 SET manifest = excluded.manifest, updated_at = now()",
-                &[&self.tenant_id, &extension_id, &version, &raw_toml],
-            )
-            .await
-            .map_err(map_pg)?;
-        Ok(())
+        write_manifest(&**client, &self.tenant_id, &manifest).await
     }
 
     async fn upsert_manifest_and_installation(
@@ -149,8 +238,14 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         manifest: ExtensionManifestRecord,
         installation: ExtensionInstallation,
     ) -> Result<(), ExtensionInstallationError> {
-        self.upsert_manifest(manifest).await?;
-        self.upsert_installation(installation).await
+        validate_installation_against_one_manifest(&manifest, &installation)?;
+        let mut client = self.pool.get().await.map_err(map_pool)?;
+        let transaction = client.transaction().await.map_err(map_pg)?;
+        write_manifest(&*transaction, &self.tenant_id, &manifest).await?;
+        // Explicit install/restore may revive this same tenant/extension only.
+        // Failure rolls back the manifest as well, including identity conflicts.
+        write_installation(&*transaction, &self.tenant_id, &installation, true).await?;
+        transaction.commit().await.map_err(map_pg)
     }
 
     async fn list_installations(
@@ -213,37 +308,8 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         &self,
         installation: ExtensionInstallation,
     ) -> Result<(), ExtensionInstallationError> {
-        let payload = serde_json::to_value(&installation).map_err(map_json)?;
-        let activation = activation_str(installation.activation_state());
-        let extension_id = installation.extension_id().as_str().to_string();
-        let version = installation
-            .manifest_ref()
-            .manifest_hash()
-            .map(|h| h.as_str().to_string())
-            .unwrap_or_default();
         let client = self.pool.get().await.map_err(map_pool)?;
-        client
-            .execute(
-                "INSERT INTO brassclaw_extensions \
-                 (id, tenant_id, user_id, name, version, activation_state, config) \
-                 VALUES ($1, $2, $2, $3, $4, $5, $6) \
-                 ON CONFLICT (id) DO UPDATE \
-                 SET activation_state = excluded.activation_state, \
-                     config = excluded.config, \
-                     updated_at = now() \
-                 WHERE brassclaw_extensions.removed_at IS NULL",
-                &[
-                    &installation.installation_id().as_str(),
-                    &self.tenant_id,
-                    &extension_id,
-                    &version,
-                    &activation,
-                    &payload,
-                ],
-            )
-            .await
-            .map_err(map_pg)?;
-        Ok(())
+        write_installation(&**client, &self.tenant_id, &installation, false).await
     }
 
     async fn set_activation_state(

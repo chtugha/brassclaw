@@ -164,6 +164,7 @@ jobs:
             files: >-
               tests/e2e/scenarios/test_skills.py
               tests/e2e/scenarios/test_tool_approval.py
+              tests/e2e/scenarios/test_current_extension_lifecycle.py
               tests/e2e/scenarios/test_extension_uninstall_cleanup.py
               tests/e2e/scenarios/test_oauth_refresh.py
           - group: v2-engine

@@ -454,6 +454,9 @@ pub trait ExtensionInstallationStore: Send + Sync {
         manifest: ExtensionManifestRecord,
     ) -> Result<(), ExtensionInstallationError>;
 
+    /// Persist a coherent pair for explicit installation, upgrade or lifecycle
+    /// restoration. This operation may restore a removed installation of the
+    /// same identity, including in stores that retain removal tombstones.
     async fn upsert_manifest_and_installation(
         &self,
         manifest: ExtensionManifestRecord,
@@ -921,7 +924,7 @@ fn validate_installation_against_manifest(
     validate_installation_against_one_manifest(manifest, installation)
 }
 
-fn validate_installation_against_one_manifest(
+pub(crate) fn validate_installation_against_one_manifest(
     manifest: &ExtensionManifestRecord,
     installation: &ExtensionInstallation,
 ) -> Result<(), ExtensionInstallationError> {
