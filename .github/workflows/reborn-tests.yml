@@ -465,6 +465,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       packages: ${{ steps.packages.outputs.packages }}
+      matrix: ${{ steps.packages.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -504,6 +505,14 @@ jobs:
           fi
 
           echo "packages=${packages}" >> "$GITHUB_OUTPUT"
+          # Full Composition exceeded the hosted six-hour limit even with
+          # sequential cases. Separate runners retain the complete inventory;
+          # each runner still executes only one native case at a time.
+          matrix="$(printf '%s\n' "${packages}" | jq -c '{include: [.[] |
+            if . == "brassclaw_reborn_composition" then
+              . as $package | range(0;4) | {package:$package, partition:., partitions:4}
+            else {package:., partition:0, partitions:1} end]}')"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           echo "Testing Reborn package crates:"
           printf '%s\n' "${packages}" | jq -r '.[] | "- " + .'
 
@@ -530,7 +539,7 @@ jobs:
           fi
 
   crate-tests:
-    name: Test ${{ matrix.package }}
+    name: Test ${{ matrix.package }}${{ matrix.partitions > 1 && format(' ({0}/{1})', matrix.partition, matrix.partitions) || '' }}
     needs: [changes, package-matrix, boundary-tests]
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
     # Match the release ABI: the retained PostgreSQL archive needs libxml2.so.2.
@@ -544,9 +553,8 @@ jobs:
       OLLAMA_BASE_URL: ""
       OPENAI_API_KEY: ""
     strategy:
-      fail-fast: true
-      matrix:
-        package: ${{ fromJSON(needs.package-matrix.outputs.packages) }}
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.package-matrix.outputs.matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -566,6 +574,10 @@ jobs:
           key: reborn-tests-${{ matrix.package }}
           save-if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.full_validation) }}
           cache-on-failure: true
+
+      - name: Verify complete Composition partition scheduling
+        if: matrix.package == 'brassclaw_reborn_composition' && matrix.partition == 0
+        run: python3 scripts/ci/test_run_composition_partition.py
 
       - name: Prepare the independent model-encoding oracle
         if: matrix.package == 'brassclaw_monty_host' || matrix.package == 'brassclaw_reborn_composition'
@@ -615,6 +627,12 @@ jobs:
               export RUST_TEST_THREADS=1
               ;;
           esac
+
+          if [ "${{ matrix.package }}" = "brassclaw_reborn_composition" ]; then
+            python3 scripts/ci/run-composition-partition.py \
+              --partition "${{ matrix.partition }}" --partitions "${{ matrix.partitions }}"
+            exit "$?"
+          fi
 
           cargo test --locked -p "${{ matrix.package }}" "${feature_flags[@]}" --all-targets -- --nocapture
 

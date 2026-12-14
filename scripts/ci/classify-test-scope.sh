@@ -86,7 +86,7 @@ is_reborn_test_path() {
   local path="$1"
   if is_embedded_path "$path"; then return 0; fi
   case "$path" in
-    docs/reborn/*|scripts/reborn-e2e-rust.sh|scripts/ci/run-reborn-root-partition.sh|tests/reborn_*|tests/support/reborn/*|tests/browser/*|tests/e2e/scenarios/test_reborn_*)
+    docs/reborn/*|scripts/reborn-e2e-rust.sh|scripts/ci/run-reborn-root-partition.sh|scripts/ci/run-composition-partition.py|scripts/ci/test_run_composition_partition.py|tests/reborn_*|tests/support/reborn/*|tests/browser/*|tests/e2e/scenarios/test_reborn_*)
       return 0
       ;;
     crates/brassclaw_architecture/*|crates/brassclaw_engine/*|tests/monty_v1_upgrade/*|tests/monty_legacy_baseline/*)
