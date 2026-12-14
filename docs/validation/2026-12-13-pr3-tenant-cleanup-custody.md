@@ -70,9 +70,16 @@ compiled the full default-profile library, but the diagnostic runner referenced
 an unpublished local base and ran zero cases. This is infrastructure failure,
 not Linux test acceptance. The
 [R981 successor](https://github.com/chtugha/brassclaw/actions/runs/49265303532)
-passed published-parent ancestry and eight exact-source-hash preflight before
-compilation; its seven-case result is pending at this receipt's creation. That
-separate diagnostic history is not merged into the PR.
+passed published-parent ancestry and eight exact-source-hash preflight, then
+compiled the complete default-profile library in 22m52s. All five affected
+PostgreSQL cleanup cases passed on Linux (4.68, 4.75, 4.44, 5.87 and 4.39 s).
+The two additional unchanged original queue/L01 cases failed their deadlines
+(10.16 and 34.40 s); this is a failed seven-case acceptance packet, not full green
+CI. All seven process groups and private PostgreSQL instances settled, with
+unchanged source and artifacts and no statement profiling. The separate
+diagnostic history is not merged into the PR. Job `151569387333` retains the
+actual program/worker and case logs in artifact `16740778732` (ZIP SHA-256
+`da62349196d7852c741d61247a8d5b7d6d7030047c18d8c4448cc06ce3088003`).
 
 ## Separate current-reader regression
 
