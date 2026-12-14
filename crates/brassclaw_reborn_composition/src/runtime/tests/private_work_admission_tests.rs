@@ -24,6 +24,9 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[path = "private_work_finish_cancel.rs"]
+mod finish_cancellation_tests;
+
 struct Reservations {
     owner: Arc<OwnedGlobalTaskFactory>,
     originals: Mutex<Vec<Arc<dyn PgPrivateClaimReservation>>>,
