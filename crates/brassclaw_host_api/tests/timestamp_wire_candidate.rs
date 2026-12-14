@@ -2,6 +2,6 @@
 extern crate self as brassclaw_host_api;
 #[path = "support/timestamp_candidate.rs"]
 mod candidate;
-pub use candidate::Timestamp;
+pub(crate) use candidate::Timestamp;
 #[path = "timestamp_wire_contract.rs"]
 mod original_contract;

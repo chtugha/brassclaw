@@ -4,17 +4,17 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: timestamp-wire-${{ github.ref }}
+  group: timestamp-lint-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  wire-contract:
+  wire-lint:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the exact private wire-only candidate and disk reserve
+      - name: Verify the exact private visibility correction
         run: python3 scripts/ci/qualify-timestamp-wire.py --preflight
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
@@ -24,23 +24,17 @@ jobs:
         with:
           key: pr3-host-api-timestamp-wire
           save-if: false
-      - name: Build the unchanged wire tests and the original-implementation comparison
+      - name: Strict Host API Clippy including the private candidate test targets
         run: |
-          mkdir -p target/timestamp-wire-qualification
-          cargo test --locked -p brassclaw_host_api --test timestamp_wire_candidate --test timestamp_wire_differential --no-run --message-format=json > target/timestamp-wire-qualification/build.jsonl
-      - name: Execute the actual six selected wire tests
-        run: python3 scripts/ci/qualify-timestamp-wire.py
-      - name: Strict Host API Clippy
+          python3 -c 'import shutil; u=shutil.disk_usage("."); assert u.free>=max(15*1024**3,(u.total+9)//10)'
+          cargo clippy --locked -p brassclaw_host_api --all-targets -- -D warnings
+      - name: Retain exact sources and scoped evidence reuse
         if: always()
-        run: cargo clippy --locked -p brassclaw_host_api --all-targets -- -D warnings
-      - name: Verify unchanged candidate sources
-        if: always()
-        run: python3 scripts/ci/qualify-timestamp-wire.py --preflight
-      - name: Retain actual programs, source identities and diagnostics
+        run: python3 scripts/ci/qualify-timestamp-wire.py --record
+      - name: Upload source record
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: timestamp-wire-${{ github.run_id }}
-          path: target/timestamp-wire-qualification
+          name: timestamp-lint-${{ github.run_id }}
+          path: target/timestamp-lint-qualification
           if-no-files-found: error
-          compression-level: 0

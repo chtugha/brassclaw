@@ -5,13 +5,13 @@ use std::{cmp::Ordering, fmt, str::FromStr};
 use time::{Date, Month, SignedDuration, Time, UtcDateTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Timestamp {
+pub(crate) struct Timestamp {
     utc: UtcDateTime,
     leap: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct TimestampError;
+pub(crate) struct TimestampError;
 impl fmt::Display for TimestampError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("invalid timestamp")
