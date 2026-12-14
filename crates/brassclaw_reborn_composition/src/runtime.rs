@@ -10497,6 +10497,14 @@ mod tests {
                             ))
                     )
                 }) {
+                    let state = runtime_turn_coordinator
+                        .get_run_state(GetRunStateRequest {
+                            scope: caller.turn_scope(created.thread.thread_id.clone()),
+                            run_id,
+                        })
+                        .await
+                        .expect("coordinated completed run state");
+                    assert_eq!(state.status, TurnStatus::Completed);
                     break stream;
                 }
                 let state = runtime_turn_coordinator
@@ -10530,6 +10538,8 @@ mod tests {
                     | ProductOutboundPayload::CapabilityDisplayPreview(_)
                     | ProductOutboundPayload::ProjectionSnapshot { .. }
                     | ProductOutboundPayload::ProjectionUpdate { .. }
+                    // A filtered runtime-only status still advances its cursor.
+                    | ProductOutboundPayload::KeepAlive
             )),
             "webui bundle should expose only projection stream events"
         );

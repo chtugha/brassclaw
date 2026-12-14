@@ -1,6 +1,86 @@
 use super::*;
 
 #[tokio::test]
+async fn coordinated_run_status_waits_for_turn_ack_after_model_completion() {
+    let tenant = TenantId::new("turn-ack-tenant").unwrap();
+    let user = UserId::new("turn-ack-user").unwrap();
+    let agent = AgentId::new("turn-ack-agent").unwrap();
+    let thread = ThreadId::new("turn-ack-thread").unwrap();
+    let invocation = InvocationId::new();
+    let run_id = TurnRunId::from_uuid(invocation.as_uuid());
+    let scope = TurnScope::new(tenant.clone(), Some(agent.clone()), None, thread.clone());
+    let log = Arc::new(InMemoryDurableEventLog::new());
+    {
+        let resource = resource_scope(&tenant, &user, &agent, &thread, invocation);
+        let capability = CapabilityId::new("loop.model").unwrap();
+        log.append(RuntimeEvent::model_started(
+            resource.clone(),
+            capability.clone(),
+        ))
+        .await
+        .unwrap();
+        log.append(RuntimeEvent::model_completed(resource, capability))
+            .await
+            .unwrap();
+    }
+    let mut cursor = None;
+    for (number, status, kind) in [
+        (1, TurnStatus::Running, TurnEventKind::RunnerClaimed),
+        (2, TurnStatus::Completed, TurnEventKind::Completed),
+    ] {
+        let mut state = turn_run_state(&scope, &user, run_id, TurnEventCursor(number));
+        state.status = status;
+        state.gate_ref = None;
+        let services = build_reborn_projection_services(
+            log.clone(),
+            ReplyTargetBindingRef::new("turn-ack-reply").unwrap(),
+            Arc::new(brassclaw_outbound::InMemoryOutboundStateStore::default()),
+        )
+        .with_turn_events(
+            Arc::new(FakeTurnEventSource {
+                events: vec![TurnLifecycleEvent {
+                    cursor: TurnEventCursor(number),
+                    scope: scope.clone(),
+                    occurred_at: Some(chrono::Utc::now()),
+                    owner_user_id: Some(user.clone()),
+                    run_id,
+                    status,
+                    kind,
+                    blocked_gate: None,
+                    sanitized_reason: None,
+                }],
+            }),
+            Arc::new(FakeTurnCoordinator { state }),
+        );
+        let events = services
+            .webui_event_stream()
+            .drain(ProjectionSubscriptionRequest {
+                actor: TurnActor::new(user.clone()),
+                scope: scope.clone(),
+                after_cursor: cursor,
+            })
+            .await
+            .unwrap();
+        if status == TurnStatus::Running {
+            assert!(contains_run_status(&events, invocation, "running"));
+            assert!(!contains_run_status(&events, invocation, "completed"));
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event.payload(), ProductOutboundPayload::KeepAlive))
+            );
+        } else {
+            assert!(contains_run_status(&events, invocation, "completed"));
+        }
+        cursor = Some(events.last().unwrap().projection_cursor().clone());
+        // Consumed runtime events and the Turn ACK retain independent cursors.
+        let decoded = parse_webui_projection_cursor(cursor.as_ref().unwrap().as_str()).unwrap();
+        assert!(decoded.runtime.is_some());
+        assert_eq!(decoded.turn.unwrap().event, TurnEventCursor(number));
+    }
+}
+
+#[tokio::test]
 async fn webui_event_stream_resumes_after_serialized_projection_cursor() {
     let tenant_id = TenantId::new("webui-events-tenant").unwrap();
     let user_id = UserId::new("webui-events-user").unwrap();

@@ -50,6 +50,7 @@ from helpers import (
     wait_for_pending_auth_gate,
     wait_for_ready,
     wait_v2_final_reply,
+    wait_v2_run_completed,
 )
 from fixtures.mock_bearer_api import start_mock_bearer_api
 
@@ -285,6 +286,7 @@ class TestGitHubPatFlow:
         before = "History before protected credential setup"
         before_run = await send_v2_message(base, thread_id, before)
         await wait_v2_final_reply(base, thread_id, before, run_id=before_run)
+        await wait_v2_run_completed(base, thread_id, before_run)
 
         # Match the real leak pattern explicitly; the older shared fixture has
         # an internal underscore that does not satisfy its classic PAT branch.
@@ -315,6 +317,7 @@ class TestGitHubPatFlow:
         after = "History after protected credential setup"
         after_run = await send_v2_message(base, thread_id, after)
         await wait_v2_final_reply(base, thread_id, after, run_id=after_run)
+        await wait_v2_run_completed(base, thread_id, after_run)
         history = await api_get(base, f"/api/webchat/v2/threads/{thread_id}/timeline")
         assert history.status_code == 200, history.text
         timeline = history.json()

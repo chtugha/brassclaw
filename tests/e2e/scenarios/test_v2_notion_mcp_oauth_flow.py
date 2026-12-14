@@ -42,6 +42,7 @@ from helpers import (
     stop_process,
     wait_for_ready,
     wait_v2_final_reply,
+    wait_v2_run_completed,
 )
 from fixtures.mock_notion_mcp import start_mock_notion_mcp
 from fixtures.mock_oauth_idp import (
@@ -408,6 +409,7 @@ class TestNotionMcpOAuthRoutes:
         before = "History before protected OAuth setup"
         before_run = await send_v2_message(base, thread_id, before)
         await wait_v2_final_reply(base, thread_id, before, run_id=before_run)
+        await wait_v2_run_completed(base, thread_id, before_run)
 
         opaque_state = secrets.token_urlsafe(24)
         verifier = secrets.token_urlsafe(32)
@@ -436,6 +438,7 @@ class TestNotionMcpOAuthRoutes:
         after = "History after protected OAuth setup"
         after_run = await send_v2_message(base, thread_id, after)
         await wait_v2_final_reply(base, thread_id, after, run_id=after_run)
+        await wait_v2_run_completed(base, thread_id, after_run)
         history_r = await api_get(base, f"/api/webchat/v2/threads/{thread_id}/timeline")
         assert history_r.status_code == 200, history_r.text
         timeline = history_r.json()

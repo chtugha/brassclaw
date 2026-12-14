@@ -45,6 +45,7 @@ from helpers import (
     wait_for_pending_auth_gate,
     wait_for_ready,
     wait_v2_final_reply,
+    wait_v2_run_completed,
 )
 from fixtures.mock_oauth_idp import (
     issue_oauth_code,
@@ -417,6 +418,7 @@ class TestGSuiteOAuthWireShape:
         before = "History before private Google setup"
         before_run = await send_v2_message(base, thread_id, before)
         await wait_v2_final_reply(base, thread_id, before, run_id=before_run)
+        await wait_v2_run_completed(base, thread_id, before_run)
 
         original = {
             "flow_id": str(uuid4()), "invocation_id": str(uuid4()),
@@ -443,6 +445,7 @@ class TestGSuiteOAuthWireShape:
         after = "History after private Google setup"
         after_run = await send_v2_message(base, thread_id, after)
         await wait_v2_final_reply(base, thread_id, after, run_id=after_run)
+        await wait_v2_run_completed(base, thread_id, after_run)
         history_r = await api_get(base, f"/api/webchat/v2/threads/{thread_id}/timeline")
         assert history_r.status_code == 200, history_r.text
         timeline = history_r.json()

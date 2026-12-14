@@ -767,6 +767,16 @@ async def wait_v2_completed_projection(response, run):
     return await wait_v2_run_projection(response, run, status="completed")
 
 
+async def wait_v2_run_completed(base_url: str, thread_id: str, run_id: str):
+    """Await the original Run ACK after a finalized reply, before resubmission."""
+    async with sse_stream(
+        base_url, path=f"/api/webchat/v2/threads/{thread_id}/events",
+    ) as response:
+        assert response.status == 200
+        assert "text/event-stream" in response.headers.get("Content-Type", "")
+        return await wait_v2_completed_projection(response, run_id)
+
+
 async def wait_v2_run_projection(response, run, *, status):
     """Read an actual correlated terminal metadata projection and its cursor."""
     assert status in {"completed", "failed", "cancelled", "killed"}, status
