@@ -3,10 +3,10 @@
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='36c5ab918768750a5572f5942490e4f6366c7377'
+BASE='96c903b842f7a4d5fa76ec2b3345b55600ce1aab'
 OUT=ROOT/'target/integration-original-diagnostic'
-ALLOWED={'.github/workflows/reborn-tests.yml', 'crates/brassclaw_reborn_composition/tests/provider_admin.rs', 'scripts/ci/qualify-provider-admin.py'}
-EXPECTED={'crates/brassclaw_reborn_composition/tests/provider_admin.rs': '1ea958b91a69d67dedf7674430f2176d666812f8ee15d6457319ddc4c86addc6'}
+ALLOWED={'crates/brassclaw_reborn_composition/tests/provider_admin.rs', 'scripts/ci/qualify-provider-admin.py'}
+EXPECTED={'crates/brassclaw_reborn_composition/tests/provider_admin.rs': '6070b5adeab0007657e8b78200526490d11803c993a8df435c3eda890ef7bac3'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines();assert set(changes)==ALLOWED,changes

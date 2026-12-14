@@ -85,6 +85,22 @@ async fn provider_admin_reads_only_database_and_retains_read_failures() {
         Err(RebornProviderAdminError::LoadRegistry { .. })
     ));
     assert!(repo.delete("alias-collision").await.unwrap());
+    // Deactivation clears role selections naming the removed provider or any
+    // alias, including this now-ambiguous alias. Never retarget it implicitly.
+    assert!(admin.status().await.unwrap().default.is_none());
+    let retained = admin.list(Some("DATABASE-ALIAS"), false).await.unwrap();
+    assert_eq!(retained.providers.len(), 1);
+    assert_eq!(retained.providers[0].id, "db-only");
+    assert!(!retained.providers[0].active);
+    save_config_key(
+        &rig.pool,
+        &tenant,
+        "llm.default.provider_id",
+        "db-only",
+        ConfigWriteContext::Operator,
+    )
+    .await
+    .unwrap();
     assert!(
         admin
             .status()
