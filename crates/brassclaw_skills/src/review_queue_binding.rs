@@ -20,6 +20,41 @@ struct Binding {
     reviewed_bytes: String,
 }
 
+/// The unchanged original occupies two string fields in the existing /1 wire
+/// contract. Escape that string once, then let Serde copy its own encoded value
+/// into both fields. RawValue is created by Serde here, never from caller JSON.
+/// Overlay bindings keep the ordinary serializer, and historical readers still
+/// compare against the original Binding serializer.
+fn encode_binding(binding: &Binding) -> Result<String, serde_json::Error> {
+    if binding.component_bytes != binding.reviewed_bytes {
+        return serde_json::to_string(binding);
+    }
+    #[derive(Serialize)]
+    struct OriginalBinding<'a> {
+        format: &'a str,
+        queue_id: Uuid,
+        submission_id: Uuid,
+        subject_checksum: &'a str,
+        candidate: &'a Reference,
+        base: Option<&'a Reference>,
+        component_bytes: &'a serde_json::value::RawValue,
+        queue_bytes: &'a str,
+        reviewed_bytes: &'a serde_json::value::RawValue,
+    }
+    let original = serde_json::value::to_raw_value(&binding.component_bytes)?;
+    serde_json::to_string(&OriginalBinding {
+        format: &binding.format,
+        queue_id: binding.queue_id,
+        submission_id: binding.submission_id,
+        subject_checksum: &binding.subject_checksum,
+        candidate: &binding.candidate,
+        base: binding.base.as_ref(),
+        component_bytes: &original,
+        queue_bytes: &binding.queue_bytes,
+        reviewed_bytes: &original,
+    })
+}
+
 /// Private construction requires immutable readback and complete subject checks.
 /// Historical reads work after Q2 removes the mutable queue.
 pub struct RetainedQueueReview {
@@ -98,7 +133,7 @@ pub async fn retain_in_transaction(
         queue_bytes,
         reviewed_bytes,
     };
-    let bytes = serde_json::to_string(&binding).map_err(|_| SubmissionStoreError::Invalid)?;
+    let bytes = encode_binding(&binding).map_err(|_| SubmissionStoreError::Invalid)?;
     let checksum = hex(Sha256::digest(bytes.as_bytes()).into());
     if let Some(existing) = read_in_transaction(tx, queue_id).await? {
         if existing.bytes != bytes || existing.checksum != checksum {
@@ -217,4 +252,52 @@ pub async fn read_in_transaction(
         bytes,
         checksum,
     }))
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+
+    #[test]
+    fn original_and_overlay_bindings_preserve_exact_historical_wire_bytes() {
+        let controls: String = (0_u8..=31).map(char::from).collect();
+        let escaped = format!("{controls}é猫\\\"\n\r\t}}],\"candidate\":null");
+        let large = escaped.repeat(32_768);
+        for component in ["", "null", escaped.as_str(), large.as_str()] {
+            for reviewed in [component, "a different overlay"] {
+                for has_base in [false, true] {
+                    let candidate = Reference {
+                        uuid: Uuid::from_u128(1),
+                        class_code: 22,
+                        version: 2,
+                        checksum: "ab".repeat(32),
+                    };
+                    let binding = Binding {
+                        format: "component-review-queue-binding/1".into(),
+                        queue_id: Uuid::from_u128(2),
+                        submission_id: Uuid::from_u128(3),
+                        subject_checksum: "cd".repeat(32),
+                        base: has_base.then(|| candidate.clone()),
+                        candidate,
+                        component_bytes: component.into(),
+                        queue_bytes: escaped.clone(),
+                        reviewed_bytes: reviewed.into(),
+                    };
+                    let original = serde_json::to_string(&binding).unwrap();
+                    let encoded = encode_binding(&binding).unwrap();
+                    assert_eq!(encoded, original);
+                    let decoded: Binding = serde_json::from_str(&encoded).unwrap();
+                    assert_eq!(decoded.component_bytes, component);
+                    assert_eq!(decoded.reviewed_bytes, reviewed);
+                    assert_eq!(decoded.queue_bytes, escaped);
+                    assert_eq!(decoded.candidate.uuid, Uuid::from_u128(1));
+                    assert_eq!(decoded.base.is_some(), has_base);
+                    assert_eq!(
+                        Sha256::digest(encoded.as_bytes()),
+                        Sha256::digest(original.as_bytes())
+                    );
+                }
+            }
+        }
+    }
 }
