@@ -5,11 +5,11 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: source-json-cache-experiment-${{ github.ref }}
+  group: source-json-profile-experiment-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   cache-experiment:
-    name: Exact archived Source originals with cached native guard values
+    name: Duration-only Source seal CPU diagnosis
     runs-on: ubuntu-24.04
     env:
       BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
@@ -29,8 +29,8 @@ jobs:
         run: |
           python3 - <<'PYVERIFY'
           import subprocess
-          expected={'.github/workflows/reborn-e2e.yml','scripts/ci/source-json-cache-experiment.py','scripts/ci/source-json-cache-candidate.sql'}
-          original='ce8a113f370ce9346d4f052a4046330a43953642'
+          expected={'.github/workflows/reborn-e2e.yml','scripts/ci/source-json-profile-experiment.py','scripts/ci/source-json-profile-candidate.sql'}
+          original='b3dd0616eaf5e0b979bda9521544aec20dd02870'
           subprocess.run(['git','merge-base','--is-ancestor',original,'HEAD'],check=True)
           assert set(subprocess.check_output(['git','diff','--name-only',original,'HEAD'],text=True).splitlines())==expected
           assert not subprocess.check_output(['git','diff','HEAD','--name-only'])
@@ -45,15 +45,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 49331104650 --repo chtugha/brassclaw --name source-json-originals-49331104650 --dir "$RUNNER_TEMP/source-json-r1078"
-      - name: Compare original native guard outcomes and run unchanged full L01
+      - name: Profile native guard stages and unchanged full L01
         env:
           PR3_SOURCE_JSON_MODE: linux
-        run: python3 scripts/ci/source-json-cache-experiment.py
-      - name: Retain native guard comparisons and actual caller diagnostics
+        run: python3 scripts/ci/source-json-profile-experiment.py
+      - name: Retain duration-only native timing and caller diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: source-json-cache-${{ github.run_id }}
-          path: target/source-json-cache-experiment
+          name: source-json-profile-${{ github.run_id }}
+          path: target/source-json-profile
           compression-level: 0
           if-no-files-found: error
