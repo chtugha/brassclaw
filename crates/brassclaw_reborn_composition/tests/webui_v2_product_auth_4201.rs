@@ -2015,7 +2015,10 @@ async fn native_manual_http_original_setup_and_reference_use_the_actual_factory_
         RuntimeProfile, SecretMode,
         runtime_policy::{ApprovalPolicy, EffectiveRuntimePolicy},
     };
-    use brassclaw_reborn_composition::{RebornBuildInput, build_reborn_services};
+    use brassclaw_reborn_composition::{
+        RebornBuildInput, RebornRuntimeIdentity, RebornRuntimeInput, build_reborn_runtime,
+        build_webui_services,
+    };
     let rig = native_manual_pg::NativePostgres::start().await;
     let home = tempfile::tempdir().unwrap();
     let input = RebornBuildInput::postgres(
@@ -2037,10 +2040,26 @@ async fn native_manual_http_original_setup_and_reference_use_the_actual_factory_
         approval_policy: ApprovalPolicy::AskDestructive,
         audit_mode: AuditMode::LocalMinimal,
     });
-    // Management does not require a model call. The real selected PostgreSQL
-    // auth/secret factory and actual protected HTTP mount are exercised here.
-    let services = build_reborn_services(input).await.unwrap();
-    let product_auth = services.product_auth.clone().unwrap();
+    // The complete runtime binds the acknowledged primitive settings used by
+    // this route. A service factory alone deliberately leaves that owner
+    // unavailable; management still requires no model call.
+    let runtime = Arc::new(
+        Box::pin(build_reborn_runtime(
+            RebornRuntimeInput::from_services(input)
+                .with_identity(RebornRuntimeIdentity {
+                    tenant_id: TENANT.into(),
+                    agent_id: AGENT.into(),
+                    source_binding_id: "native-manual-http-source".into(),
+                    reply_target_binding_id: "native-manual-http-reply".into(),
+                })
+                .with_default_project_id(ProjectId::new(PROJECT).unwrap()),
+        ))
+        .await
+        .unwrap(),
+    );
+    let bundle = build_webui_services(runtime.clone(), None).await.unwrap();
+    let product_auth = bundle.product_auth.clone().unwrap();
+    drop(bundle);
     let app = app_for_product_auth(product_auth.clone());
     let identity = ManualTokenSetupIdentity::default();
     let invocation = InvocationId::new();
@@ -2170,6 +2189,11 @@ async fn native_manual_http_original_setup_and_reference_use_the_actual_factory_
     assert_eq!(completed["status"], json!("completed"));
     assert_eq!(completed["expires_at"], first["expires_at"]);
     assert_eq!(completed["identity"], first["identity"]);
+    drop(app);
+    drop(product_auth);
+    let runtime = Arc::try_unwrap(runtime)
+        .unwrap_or_else(|_| panic!("manual-token fixture retained its runtime"));
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
