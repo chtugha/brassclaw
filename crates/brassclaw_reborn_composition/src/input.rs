@@ -166,9 +166,8 @@ pub(crate) enum RebornStorageInput {
     #[cfg(feature = "postgres")]
     Postgres {
         pool: deadpool_postgres::Pool,
-        /// Postgres connection URL. Reserved for future use (previously forwarded to
-        /// a secondary event-store pool that has since been replaced by the shared pool).
-        #[allow(dead_code)]
+        /// Exact endpoint for dedicated runtime-owned PostgreSQL listeners.
+        /// The event store continues to reuse the shared pool.
         url: brassclaw_secrets::SecretMaterial,
         /// Pre-resolved master key (takes priority over per-boot table lookup).
         #[allow(dead_code)]

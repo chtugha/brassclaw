@@ -231,6 +231,8 @@ pub struct RebornServices {
     /// `None` in local-dev until embedded PG is wired (Phase 6).
     #[cfg(feature = "postgres")]
     pub(crate) pg_pool: Option<Arc<deadpool_postgres::Pool>>,
+    #[cfg(feature = "postgres")]
+    pub(crate) doc_sync: crate::doc_sync_watcher::DocSyncOwner,
     /// Shared scoped secret store. Exposed so runtime-level features (e.g.
     /// operator LLM-key storage) can reuse the same instance product-auth uses
     /// rather than standing up a second authority.
@@ -535,6 +537,8 @@ impl RebornServices {
             local_runtime: None,
             #[cfg(feature = "postgres")]
             pg_pool: None,
+            #[cfg(feature = "postgres")]
+            doc_sync: crate::doc_sync_watcher::DocSyncOwner::unconfigured(),
             #[cfg(feature = "root-llm-provider")]
             secret_store: Arc::new(brassclaw_secrets::InMemorySecretStore::new()),
             #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
@@ -565,7 +569,10 @@ pub async fn build_reborn_services(
     // PG-backed stores for all durable state.
     #[cfg(feature = "postgres")]
     if let RebornStorageInput::Postgres {
-        pool, reborn_home, ..
+        pool,
+        url,
+        reborn_home,
+        ..
     } = &input.storage
     {
         // When a production trust policy is present alongside a runtime policy,
@@ -605,6 +612,15 @@ pub async fn build_reborn_services(
             })?;
         let mut services = build_local_dev(local_input, Some(Arc::clone(&pg_pool_arc))).await?;
         services.pg_pool = Some(Arc::clone(&pg_pool_arc));
+        services.doc_sync = crate::doc_sync_watcher::DocSyncOwner::configured(
+            url.clone(),
+            Arc::clone(&pg_pool_arc),
+            local_dev_trigger_create_hook(services.local_runtime.as_ref().ok_or_else(|| {
+                RebornBuildError::InvalidConfig {
+                    reason: "doc-sync trigger composition unavailable".into(),
+                }
+            })?),
+        );
         services.pg_token_settings_store = Some(Arc::new(
             crate::pg_token_settings_store::PgTokenSettingsStore::new(
                 Arc::clone(&pg_pool_arc),
@@ -1377,6 +1393,8 @@ async fn build_local_dev(
         // No PG pool in local-dev until embedded PG is wired (Phase 6).
         #[cfg(feature = "postgres")]
         pg_pool: None,
+        #[cfg(feature = "postgres")]
+        doc_sync: crate::doc_sync_watcher::DocSyncOwner::unconfigured(),
         #[cfg(feature = "root-llm-provider")]
         secret_store,
         #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
@@ -1508,7 +1526,7 @@ impl TriggerCreateHook for LocalRuntimeTriggerCreatorPairingHook {
     }
 }
 
-async fn pair_trigger_creator(
+pub(crate) async fn pair_trigger_creator(
     pairing: &dyn ConversationActorPairingService,
     record: &TriggerRecord,
 ) -> Result<(), TriggerError> {

@@ -984,6 +984,14 @@ impl RebornRuntime {
         self.thread_scope.tenant_id.as_str()
     }
 
+    /// Internal event triggers need an explicit runtime creator. Ownerless
+    /// infrastructure scopes cannot grant user authority to Doc-sync.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn webui_doc_sync_scope(&self) -> Option<ThreadScope> {
+        self.thread_scope.owner_user_id.as_ref()?;
+        Some(self.thread_scope.clone())
+    }
+
     /// Agent-id string for the runtime's thread scope.  Used when wiring
     /// per-scope Postgres stores (e.g. `PgMontyVmSettingsStore`).
     #[cfg(feature = "postgres")]
@@ -1640,6 +1648,11 @@ impl RebornRuntime {
     /// Awaits both tasks before returning so background state is fully
     /// drained when the runtime drops.
     pub async fn shutdown(self) -> Result<(), RebornRuntimeError> {
+        let mut failures = Vec::new();
+        #[cfg(feature = "postgres")]
+        if self.services.doc_sync.shutdown().await.is_err() {
+            failures.push("doc_sync_shutdown_failed");
+        }
         if let Some(trigger_poller) = self.trigger_poller_handle {
             trigger_poller
                 .shutdown(TRIGGER_POLLER_SHUTDOWN_TIMEOUT)
@@ -1655,7 +1668,6 @@ impl RebornRuntime {
         if let Some(projection) = self.budget_event_projection {
             projection.shutdown().await;
         }
-        let mut failures = Vec::new();
         if let Err(error) = self.worker_handle.await {
             failures.push(if error.is_panic() {
                 "worker_shutdown_panicked"
@@ -7044,7 +7056,17 @@ mod tests {
             Ok(runtime) => runtime,
             Err(_) => panic!("runtime still has outstanding owners during test shutdown"),
         };
-        runtime.shutdown().await
+        // Preserve the actual shutdown error while making native failures
+        // diagnosable through the existing payload-free owner observation.
+        let owner = runtime.global_monty_owner.ownership_check();
+        let result = runtime.shutdown().await;
+        if result.is_err() {
+            eprintln!(
+                "runtime shutdown owner facts: {}",
+                serde_json::json!({"owner": owner.test_terminal_facts()})
+            );
+        }
+        result
     }
 
     fn local_dev_runtime_policy() -> EffectiveRuntimePolicy {
