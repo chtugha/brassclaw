@@ -4,11 +4,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: prefix-completion-observation-${{ github.ref }}
+  group: prefix-completion-sequence-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   original-completion:
-    name: Observe actual retained Prefix completion and delivery acknowledgement
+    name: Observe original Prefix completion with shared-process predecessors
     runs-on: ubuntu-24.04
     env:
       BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
@@ -51,12 +51,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 49343044788 --repo chtugha/brassclaw --name source-json-checked-originals-49343044788 --dir "$RUNNER_TEMP/source-json-r1090"
-      - name: Observe the unchanged actual completion cases
-        run: python3 scripts/ci/observe-prefix-completion.py
+      - name: Observe the unchanged cases in one native Rust process
+        run: python3 scripts/ci/observe-prefix-sequence.py
       - name: Retain original case and read-only PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: prefix-completion-${{ github.run_id }}
-          path: target/prefix-completion-observation
+          name: prefix-completion-sequence-${{ github.run_id }}
+          path: target/prefix-completion-sequence
           if-no-files-found: error
