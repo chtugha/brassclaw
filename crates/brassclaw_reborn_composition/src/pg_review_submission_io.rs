@@ -104,6 +104,28 @@ struct Observation {
     author_commit_started: bool,
     commit_acknowledgement_lost: bool,
     projection: Option<Projection>,
+    native_started: Option<std::time::Instant>,
+    native_stages: Vec<(&'static str, u128)>,
+    native_stage_count: usize,
+}
+/// Passive test-only stage times. This neither performs I/O nor changes a
+/// captured deadline. Retain at most 64 markers in one observed request; the
+/// count makes a truncated diagnostic explicit.
+#[cfg(all(test, feature = "skills-db"))]
+pub(crate) fn native_stage(stage: &'static str) {
+    let _ = OBSERVATION.try_with(|observation| {
+        if let Ok(mut observed) = observation.try_lock() {
+            let start = *observed
+                .native_started
+                .get_or_insert_with(std::time::Instant::now);
+            observed.native_stage_count += 1;
+            if observed.native_stages.len() < 64 {
+                observed
+                    .native_stages
+                    .push((stage, start.elapsed().as_millis()));
+            }
+        }
+    });
 }
 #[cfg(all(test, feature = "skills-db"))]
 tokio::task_local! { static OBSERVATION: Arc<Mutex<Observation>>; }
@@ -113,6 +135,7 @@ fn facts(observation: &Arc<Mutex<Observation>>) -> serde_json::Value {
         "phase":observed.phase,"status":observed.status,"policy_revision":observed.revision,
         "first_failure":observed.first_failure,"author_commit_started":observed.author_commit_started,"commit_acknowledgement_lost":observed.commit_acknowledgement_lost,
         "projection":observed.projection.as_ref().map(Projection::facts),
+        "native_stages":observed.native_stages,"native_stage_count":observed.native_stage_count,
     })).unwrap_or_else(|_|serde_json::json!({"observation":"unavailable"}))
 }
 #[cfg(all(test, feature = "skills-db"))]

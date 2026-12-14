@@ -595,6 +595,8 @@ impl ValidationQueueStore {
         if original_ids.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(ValidationQueueError::InvalidPayload { component_id });
         }
+        #[cfg(all(test, feature = "skills-db"))]
+        crate::pg_review_submission_io::native_stage("checked_original_read_started");
         if let Some(subject) = brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_checked_in_transaction(
             tx,
             draft.submission_id(),
@@ -634,6 +636,8 @@ impl ValidationQueueStore {
                 _ => return Err(ValidationQueueError::ReviewChanged { component_id }),
             }
         }
+        #[cfg(all(test, feature = "skills-db"))]
+        crate::pg_review_submission_io::native_stage("checked_original_read_finished");
         let roots = draft
             .changed_roots()
             .map_err(|_| ValidationQueueError::InvalidPayload {
@@ -660,6 +664,8 @@ impl ValidationQueueStore {
                 &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,id]).await.map_err(map_pg)?
                 .ok_or(ValidationQueueError::NotFound{component_id:*id})?;
         }
+        #[cfg(all(test, feature = "skills-db"))]
+        crate::pg_review_submission_io::native_stage("queue_captures_started");
         let mut captures = Vec::new();
         // Standalone originals have no queue projection to compare. Do not
         // expand their complete changed documents inside the write deadline.
@@ -690,11 +696,15 @@ impl ValidationQueueStore {
             }
             captures.push(capture);
         }
+        #[cfg(all(test, feature = "skills-db"))]
+        crate::pg_review_submission_io::native_stage("queue_captures_finished");
         // Every complete projection was checked in the locked capture before
         // allocating revisions. The INSERT trigger independently repeats the
         // same SQL agreement contract against retained subject and actual rows.
         let subject=brassclaw_skills::review_submission_store::PgReviewSubmissionStore::submit_checked_in_transaction(tx,draft).await
             .map_err(|error|map_original_store(error,draft.candidate().uuid))?;
+        #[cfg(all(test, feature = "skills-db"))]
+        crate::pg_review_submission_io::native_stage("review_subject_retained");
         tx.execute("INSERT INTO reborn_component_review_queue_requests(submission_id,queue_ids,request_kind) VALUES($1,$2,$3)",
             &[&subject.subject().id,&original_ids,&request_kind]).await.map_err(map_pg)?;
         for capture in captures {
@@ -708,6 +718,8 @@ impl ValidationQueueStore {
             } else {
                 capture.reviewed.to_string()
             };
+            #[cfg(all(test, feature = "skills-db"))]
+            crate::pg_review_submission_io::native_stage("queue_binding_started");
             brassclaw_skills::review_submission_store::queue::retain_in_transaction(
                 tx,
                 subject.subject(),
@@ -719,6 +731,8 @@ impl ValidationQueueStore {
             )
             .await
             .map_err(|error| map_original_store(error, capture.component_id))?;
+            #[cfg(all(test, feature = "skills-db"))]
+            crate::pg_review_submission_io::native_stage("queue_binding_finished");
         }
         Ok(subject)
     }

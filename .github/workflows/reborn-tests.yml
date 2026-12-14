@@ -19,6 +19,21 @@ on:
         default: true
   workflow_dispatch:
     inputs:
+      single_parse_preparation:
+        description: Test actual originals with a single preparation projection
+        required: false
+        type: boolean
+        default: false
+      reuse_queue_artifact:
+        description: Private queue cache experiment with the exact archived R949 program
+        required: false
+        type: boolean
+        default: false
+      original_io_diagnostic:
+        description: Original queue regression only on the dedicated PR3 diagnostic branch
+        required: false
+        type: boolean
+        default: false
       ref:
         description: Commit SHA or ref to test
         required: false
@@ -60,6 +75,7 @@ env:
 
 jobs:
   installer:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') }}
     name: Installer (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
@@ -104,7 +120,7 @@ jobs:
   native-memory-gate:
     name: Native memory capacity (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -138,7 +154,7 @@ jobs:
   native-settings-browser:
     name: Native WebUI settings in Chromium
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     # Match the release ABI: the retained PostgreSQL archive needs libxml2.so.2.
     runs-on: ubuntu-24.04
     env:
@@ -237,7 +253,7 @@ jobs:
   monty-upgrade-gate:
     name: Monty 1.0 API and allocator isolation
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -260,7 +276,7 @@ jobs:
   monty-control-gate:
     name: Contained Monty and native admission (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -322,7 +338,7 @@ jobs:
   monty-composition-gate:
     name: Native Monty Composition (${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -370,6 +386,7 @@ jobs:
           cargo test -p brassclaw_reborn_composition --locked --features skills-db,test-support --lib model_host_compatibility:: -- --test-threads=1 --nocapture
 
   changes:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') }}
     name: Detect Reborn test scope
     runs-on: ubuntu-latest
     outputs:
@@ -463,7 +480,7 @@ jobs:
   boundary-tests:
     name: Architecture boundary tests
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -488,7 +505,7 @@ jobs:
   package-matrix:
     name: Discover Reborn package crates
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     runs-on: ubuntu-latest
     outputs:
       packages: ${{ steps.packages.outputs.packages }}
@@ -547,7 +564,7 @@ jobs:
     name: Configure matrix
     runs-on: ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     outputs:
       windows_matrix: ${{ steps.set.outputs.windows_matrix }}
     steps:
@@ -568,7 +585,7 @@ jobs:
   crate-tests:
     name: Test ${{ matrix.package }}${{ matrix.partitions > 1 && format(' ({0}/{1})', matrix.partition, matrix.partitions) || '' }}
     needs: [changes, package-matrix, boundary-tests]
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     # Match the release ABI: the retained PostgreSQL archive needs libxml2.so.2.
     runs-on: ubuntu-24.04
     # Use the hosted runner's provider limit. Compilation and the complete
@@ -682,7 +699,7 @@ jobs:
   root-reborn-parity-tests:
     name: Reborn root tests (${{ matrix.partition }})
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     # Match the release ABI: the retained PostgreSQL archive needs libxml2.so.2.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -730,10 +747,7 @@ jobs:
   heavy-integration-tests:
     name: Heavy Integration Tests
     needs: changes
-    if: >
-      needs.changes.outputs.docs_only != 'true' &&
-      needs.changes.outputs.has_reborn_tests == 'true' &&
-      (inputs.full_validation || needs.changes.outputs.has_runtime_heavy_risk == 'true')
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true' && (inputs.full_validation || needs.changes.outputs.has_runtime_heavy_risk == 'true')) }}
     # Match the release ABI: the retained PostgreSQL archive needs libxml2.so.2.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -777,7 +791,7 @@ jobs:
   windows-build:
     name: Windows Build (${{ matrix.name }})
     needs: [changes, matrix-config]
-    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true' && (inputs.full_validation)
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true' && (inputs.full_validation)) }}
     runs-on: windows-latest
     strategy:
       fail-fast: true
@@ -802,11 +816,7 @@ jobs:
   bench-compile:
     name: Benchmark Compilation
     needs: changes
-    if: >
-      needs.changes.outputs.docs_only != 'true' &&
-      needs.changes.outputs.has_reborn_tests == 'true' &&
-      (inputs.full_validation) &&
-      needs.changes.outputs.has_core_code == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true' && (inputs.full_validation) && needs.changes.outputs.has_core_code == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -827,10 +837,7 @@ jobs:
   docker-build:
     name: Docker Build
     needs: changes
-    if: >
-      needs.changes.outputs.docs_only != 'true' &&
-      needs.changes.outputs.has_reborn_tests == 'true' &&
-      (inputs.full_validation && inputs.include_docker)
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true' && (inputs.full_validation && inputs.include_docker)) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -845,10 +852,7 @@ jobs:
     name: Version Bump Check
     runs-on: ubuntu-latest
     needs: changes
-    if: >
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-      needs.changes.outputs.docs_only != 'true' &&
-      needs.changes.outputs.has_reborn_tests == 'true'
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true') }}
     permissions:
       contents: read
       pull-requests: read
@@ -919,10 +923,7 @@ jobs:
   replay-required:
     name: Replay Required
     needs: changes
-    if: >
-      needs.changes.outputs.docs_only != 'true' &&
-      needs.changes.outputs.has_reborn_tests == 'true' &&
-      (inputs.full_validation || needs.changes.outputs.has_engine_replay_risk == 'true')
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true' && (inputs.full_validation || needs.changes.outputs.has_engine_replay_risk == 'true')) }}
     uses: ./.github/workflows/replay-gate.yml
     with:
       ref: ${{ inputs.ref || github.sha }}
@@ -930,7 +931,7 @@ jobs:
   reborn-tests:
     name: Tests (Reborn)
     runs-on: ubuntu-latest
-    if: always()
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification') && (always()) }}
     needs:
       - changes
       - installer
@@ -1027,3 +1028,282 @@ jobs:
           if [[ "$event" == "pull_request" || "$event" == "merge_group" ]]; then
             require_success "version-check" "${{ needs.version-check.result }}"
           fi
+
+  original-io:
+    name: Original queue carrier regression on Linux
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && !inputs.reuse_queue_artifact && !inputs.single_parse_preparation && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification'
+    runs-on: ubuntu-24.04
+    env:
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LLM_BACKEND: ""
+      LLM_USE_CODEX_AUTH: "false"
+      OLLAMA_BASE_URL: ""
+      RUST_TEST_THREADS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the native PostgreSQL runtime ABI
+        if: runner.os == 'Linux'
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: reborn-tests-brassclaw_reborn_composition
+          save-if: false
+          cache-on-failure: true
+
+      - name: Prepare the independent model-encoding oracle
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/model-oracle-venv"
+          oracle_python="$RUNNER_TEMP/model-oracle-venv/bin/python"
+          "$oracle_python" -m pip install --upgrade pip
+          "$oracle_python" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
+          "$oracle_python" -m pip install --only-binary=:all: -r crates/brassclaw_model_encoding/tests/requirements-oracle.txt
+          python3 crates/brassclaw_model_encoding/tests/prepare_ornith_originals.py "$RUNNER_TEMP/encoding-model-originals"
+          {
+            echo "BRASSCLAW_TEST_PYTHON=$oracle_python"
+            echo "BRASSCLAW_ENCODING_MODEL_ORIGINALS=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_MODEL_ARTIFACT_ROOT=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_ENCODING_ORACLE=$GITHUB_WORKSPACE/crates/brassclaw_model_encoding/tests/huggingface_oracle.py"
+            echo "HF_HUB_OFFLINE=1"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/model-oracle-venv/bin" >> "$GITHUB_PATH"
+          "$oracle_python" -m pip freeze --all
+
+      - name: Build contained Monty worker
+        run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
+
+      - name: Compile the unchanged complete Composition library
+        shell: bash
+        run: |
+          command -v psql
+          mkdir -p target/original-io-diagnostic
+          feature_flags=()
+          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
+          if [ -n "$feature_flag_text" ]; then
+            read -r -a feature_flags <<< "$feature_flag_text"
+          fi
+          cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
+            --lib --no-run --message-format=json > target/original-io-diagnostic/build.jsonl
+      - name: Run the original queue case with unchanged database guards
+        run: python3 scripts/ci/profile-original-io.py
+      - name: Retain original case and PostgreSQL diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: original-io-diagnostic-${{ github.run_id }}
+          path: target/original-io-diagnostic
+          compression-level: 0
+          if-no-files-found: error
+
+  original-queue-cache:
+    name: Original queue field comparison on Linux
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.reuse_queue_artifact && !inputs.single_parse_preparation && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LLM_BACKEND: ""
+      LLM_USE_CODEX_AUTH: "false"
+      OLLAMA_BASE_URL: ""
+      RUST_TEST_THREADS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the native PostgreSQL runtime ABI
+        if: runner.os == 'Linux'
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+
+      - name: Retrieve the exact archived R949 program and worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 49232614200 --repo chtugha/brassclaw --name original-io-diagnostic-49232614200 --dir "$RUNNER_TEMP/queue-r949"
+      - name: Run the original case with guarded exact field comparison
+        run: |
+          mkdir -p target/original-io-diagnostic
+          python3 scripts/ci/profile-original-queue-cache.py
+      - name: Retain original case and PostgreSQL diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: original-queue-cache-${{ github.run_id }}
+          path: target/original-io-diagnostic
+          compression-level: 0
+          if-no-files-found: error
+
+  original-preparation:
+    name: Tenant cleanup custody and original deadlines on Linux
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && !inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification'
+    runs-on: ubuntu-24.04
+    env:
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LLM_BACKEND: ""
+      LLM_USE_CODEX_AUTH: "false"
+      OLLAMA_BASE_URL: ""
+      RUST_TEST_THREADS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify published original and exact source scope before compilation
+        run: python3 scripts/ci/profile-tenant-cleanup.py --preflight
+      - name: Install the native PostgreSQL runtime ABI
+        if: runner.os == 'Linux'
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: reborn-tests-brassclaw_reborn_composition
+          save-if: false
+          cache-on-failure: true
+
+      - name: Prepare the independent model-encoding oracle
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/model-oracle-venv"
+          oracle_python="$RUNNER_TEMP/model-oracle-venv/bin/python"
+          "$oracle_python" -m pip install --upgrade pip
+          "$oracle_python" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
+          "$oracle_python" -m pip install --only-binary=:all: -r crates/brassclaw_model_encoding/tests/requirements-oracle.txt
+          python3 crates/brassclaw_model_encoding/tests/prepare_ornith_originals.py "$RUNNER_TEMP/encoding-model-originals"
+          {
+            echo "BRASSCLAW_TEST_PYTHON=$oracle_python"
+            echo "BRASSCLAW_ENCODING_MODEL_ORIGINALS=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_MODEL_ARTIFACT_ROOT=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_ENCODING_ORACLE=$GITHUB_WORKSPACE/crates/brassclaw_model_encoding/tests/huggingface_oracle.py"
+            echo "HF_HUB_OFFLINE=1"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/model-oracle-venv/bin" >> "$GITHUB_PATH"
+          "$oracle_python" -m pip freeze --all
+
+      - name: Build contained Monty worker
+        run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
+
+      - name: Compile the complete library with the default test profiles
+        shell: bash
+        run: |
+          command -v psql
+          mkdir -p target/original-io-diagnostic
+          feature_flags=()
+          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
+          if [ -n "$feature_flag_text" ]; then
+            read -r -a feature_flags <<< "$feature_flag_text"
+          fi
+          cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
+            --lib --no-run --message-format=json > target/original-io-diagnostic/build.jsonl
+      - name: Run five affected native cases and two original deadline diagnostics
+        run: python3 scripts/ci/profile-tenant-cleanup.py
+      - name: Retain original case and PostgreSQL diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: tenant-cleanup-${{ github.run_id }}
+          path: target/original-io-diagnostic
+          compression-level: 0
+          if-no-files-found: error
+
+  original-queue-storage:
+    name: Original queue storage and native guard qualification on Linux
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification'
+    runs-on: ubuntu-24.04
+    env:
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LLM_BACKEND: ""
+      LLM_USE_CODEX_AUTH: "false"
+      OLLAMA_BASE_URL: ""
+      RUST_TEST_THREADS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify published original and exact source scope before compilation
+        run: python3 scripts/ci/qualify-original-queue-storage.py --preflight
+      - name: Install the native PostgreSQL runtime ABI
+        if: runner.os == 'Linux'
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: reborn-tests-brassclaw_reborn_composition
+          save-if: false
+          cache-on-failure: true
+
+      - name: Compile actual Composition library with default profiles
+        shell: bash
+        run: |
+          command -v psql
+          mkdir -p target/queue-storage-qualification
+          feature_flags=()
+          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
+          if [ -n "$feature_flag_text" ]; then
+            read -r -a feature_flags <<< "$feature_flag_text"
+          fi
+          cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
+            --lib --no-run --message-format=json > target/queue-storage-qualification/build.jsonl
+      - name: Run upgrade, original custody and large escaped binding cases
+        run: python3 scripts/ci/qualify-original-queue-storage.py
+      - name: Retain original case and PostgreSQL diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: queue-storage-${{ github.run_id }}
+          path: target/queue-storage-qualification
+          compression-level: 0
+          if-no-files-found: error

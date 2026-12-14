@@ -1,5 +1,7 @@
 //! Real local-owner lifecycle contracts. No issuer deregistration or global
 //! retained-source garbage-collection acceptance follows from these cases.
+#![cfg(test)]
+
 use crate::product_auth_durable::FilesystemAuthProductServices;
 use brassclaw_auth::*;
 use brassclaw_filesystem::{InMemoryBackend, ScopedFilesystem};

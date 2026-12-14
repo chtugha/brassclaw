@@ -1323,3 +1323,81 @@ async fn original_queue_rejection_api_retains_writer_deletion_candidates_and_cou
             .all(|r| r.state == 4)
     );
 }
+
+/// Genuine V231 -> V232 upgrade and differential native guard checks against
+/// one real retained original. Probes never mutate that original or its queue.
+#[tokio::test]
+async fn original_queue_storage_upgrade_preserves_binding_and_native_guard_refusals() {
+    let rig = crate::runtime::test_pg::native_pg::NativePostgres::start_schema(Some(231)).await;
+    let app = super::tests::app(rig.pool.clone());
+    let component = Uuid::new_v4();
+    let request = proposal(Uuid::new_v4(), component, document("queue-storage-upgrade"));
+    let (status, receipt) = super::tests::send(&app, "POST", URI, Some(&request), true).await;
+    assert!(status.is_success(), "{status}: {receipt}");
+    let client = rig.pool.get().await.unwrap();
+    let before = client.query_one(
+        "SELECT queue_id,binding_bytes,checksum FROM reborn_component_review_queue_bindings WHERE component_id=$1",
+        &[&component],
+    ).await.unwrap();
+    let queue_id: Uuid = before.get(0);
+    let bytes: String = before.get(1);
+    let checksum: String = before.get(2);
+    drop(client);
+
+    brassclaw_pg::migrations::run_migrations(&rig.pool)
+        .await
+        .unwrap();
+    let client = rig.pool.get().await.unwrap();
+    let after = client.query_one(
+        "SELECT binding_bytes,checksum FROM reborn_component_review_queue_bindings WHERE queue_id=$1",
+        &[&queue_id],
+    ).await.unwrap();
+    assert_eq!(after.get::<_, String>(0), bytes);
+    assert_eq!(after.get::<_, String>(1), checksum);
+    assert_eq!(client.query_one(
+        "SELECT attcompression::text FROM pg_attribute WHERE attrelid='reborn_component_review_queue_bindings'::regclass AND attname='binding_bytes'", &[],
+    ).await.unwrap().get::<_, String>(0), "l");
+    // Keep the baseline as historical bytes, rather than cloning the successor
+    // under test. Shared helper parity is checked separately for all classes.
+    let baseline =
+        include_str!("../../brassclaw_pg/migrations/V206__original_review_queue_bindings.sql");
+    let start = baseline
+        .find("CREATE FUNCTION verify_original_queue_binding()")
+        .unwrap();
+    let end = baseline[start..]
+        .find("CREATE TRIGGER original_queue_binding_integrity")
+        .unwrap()
+        + start;
+    let original_guard = baseline[start..end].replacen(
+        "verify_original_queue_binding()",
+        "pr3_old_queue_binding()",
+        1,
+    );
+    client.batch_execute(&original_guard).await.unwrap();
+    client
+        .batch_execute(include_str!("original_queue_guard_parity.sql"))
+        .await
+        .unwrap();
+    client.execute("INSERT INTO pr3_guard_entry SELECT * FROM reborn_component_review_queue_bindings WHERE queue_id=$1", &[&queue_id]).await.unwrap();
+    let results = client
+        .query("SELECT checked,differences FROM pr3_guard_results", &[])
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].get::<_, i32>(0), 36);
+    assert_eq!(results[0].get::<_, Value>(1), json!([]));
+    drop(client);
+    let (status, retry) = super::tests::send(&app, "POST", URI, Some(&request), true).await;
+    assert!(status.is_success(), "{status}: {retry}");
+    assert_eq!(retry, receipt);
+    let capture = ValidationQueueStore::new(rig.pool.clone())
+        .capture_q1_candidate(&scope(), component)
+        .await
+        .unwrap();
+    assert_eq!(
+        capture.original().unwrap().component_bytes(),
+        serde_json::from_str::<Value>(&bytes).unwrap()["component_bytes"]
+            .as_str()
+            .unwrap()
+    );
+}
