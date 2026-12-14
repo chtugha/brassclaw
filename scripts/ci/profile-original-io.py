@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run five unchanged PR3 native cases with private-PG timing, never qualification."""
+"""Run the original queue regression on Linux with untouched database guards."""
 
 import hashlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -17,10 +18,11 @@ OUT = ROOT / "target/original-io-diagnostic"
 SQL_PATH = ROOT / "scripts/ci/profile-original-io-guards.sql"
 SQL = SQL_PATH.read_bytes()
 assert hashlib.sha256(SQL).hexdigest() == "3a83d4b5f5ee231727868969a0c96566750e6d464ec46604e812700a5cbc2d57"
-ALLOWED = {".github/workflows/reborn-tests.yml", "scripts/ci/profile-original-io.py", "scripts/ci/profile-original-io-guards.sql"}
+ALLOWED = {".github/workflows/reborn-tests.yml", "scripts/ci/profile-original-io.py", "scripts/ci/profile-original-io-guards.sql", "crates/brassclaw_reborn_composition/src/validation_review.rs", "docs/validation/2026-12-13-pr3-queue-original-carrier.md"}
 changes = subprocess.check_output(["git", "diff", "--name-only", BASE, "HEAD"], cwd=ROOT, text=True).splitlines()
 assert set(changes) <= ALLOWED, changes
 assert not subprocess.check_output(["git", "diff", "HEAD", "--name-only"], cwd=ROOT), "dirty tracked source"
+assert hashlib.sha256((ROOT / "crates/brassclaw_reborn_composition/src/validation_review.rs").read_bytes()).hexdigest() == "92890e609a70d91873acaf5e8fadd58a96a16098aea1882b8316c93b39a02329"
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
@@ -56,10 +58,6 @@ names = [line.removesuffix(": test") for line in listing.splitlines() if line.en
 assert len(names) == 1559, len(names)
 selectors = [
     "original_queue_escaped_source_near_revision_limit_roundtrips_without_seal_quota",
-    "native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_reduction",
-    "native_authored_catalogue_activates_validated_usage_without_revalidation",
-    "actual_delivery_commit_ack_loss_reads_original_in_read_only_snapshot_without_replay",
-    "private_delivery_cold_process_reads_only_original_ack",
 ]
 selected = []
 for selector in selectors:
@@ -69,10 +67,23 @@ for selector in selectors:
 psql = shutil.which("psql")
 assert psql
 temporary = Path(tempfile.mkdtemp(prefix="brassclaw-pr3-linux-original-", dir=os.environ["RUNNER_TEMP"]))
-report = {"scope": "diagnostic only; unchanged native cases and production limits; test-PG clock/log instrumentation",
+report = {"scope": "original queue regression; unchanged assertions and production limits; original database functions; only private test-PG statement logging",
           "base": BASE, "head": head, "artifact": artifact, "identities": identities,
           "inventory_count": len(names), "temporary": str(temporary), "cases": []}
-(OUT / "function-timing.sql").write_bytes(SQL)
+# Retain the actual admitted ELF programs for independent original-process
+# diagnosis without another build. Compression is outside application deadlines.
+report["archives"] = {}
+for path, name in ((program, "composition-libtest"), (worker, "monty-worker")):
+    with path.open("rb") as stream:
+        assert stream.read(4) == b"\x7fELF", "expected the actual Linux ELF artifact"
+    archive = OUT / (name + ".gz")
+    assert shutil.disk_usage(OUT).free > path.stat().st_size + 3_000_000_000
+    with path.open("rb") as source, gzip.open(archive, "wb", compresslevel=1) as destination:
+        shutil.copyfileobj(source, destination)
+    report["archives"][name] = {"file": archive.name, "sha256": sha(archive),
+        "original_sha256": sha(path), "original_bytes": path.stat().st_size,
+        "original_mode": path.stat().st_mode & 0o777}
+
 
 for index, case in enumerate(selected):
     case_tmp = temporary / str(index)
@@ -102,13 +113,13 @@ for index, case in enumerate(selected):
                         continue
                     attempted.add(str(pidfile))
                     steps = []
-                    for statement in ("ALTER SYSTEM SET log_parameter_max_length=0", "ALTER SYSTEM SET log_min_duration_statement=0", "SELECT pg_reload_conf()", SQL.decode()):
+                    for statement in ("ALTER SYSTEM SET log_parameter_max_length=0", "ALTER SYSTEM SET log_min_duration_statement=0", "SELECT pg_reload_conf()"):
                         result = subprocess.run([*args[:-1], "-d", "brassclaw_test", "-c", statement], env=connection_env, capture_output=True, text=True)
                         steps.append({"code": result.returncode, "out": result.stdout, "err": result.stderr})
                         if result.returncode:
                             break
                     setup.append({"data_dir": str(pidfile.parent), "pid": pid, "port": port, "steps": steps})
-                    if len(steps) == 4 and all(s["code"] == 0 for s in steps):
+                    if len(steps) == 3 and all(s["code"] == 0 for s in steps):
                         configured.add(str(pidfile))
                 except (FileNotFoundError, IndexError, ValueError, subprocess.CalledProcessError):
                     pass

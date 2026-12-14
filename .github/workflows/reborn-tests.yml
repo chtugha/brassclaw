@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       original_io_diagnostic:
-        description: Five-case diagnostic only on the dedicated PR3 diagnostic branch
+        description: Original queue regression only on the dedicated PR3 diagnostic branch
         required: false
         type: boolean
         default: false
@@ -1020,7 +1020,7 @@ jobs:
           fi
 
   original-io:
-    name: Five original native cases on Linux (diagnostic only)
+    name: Original queue carrier regression on Linux
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
@@ -1091,7 +1091,7 @@ jobs:
           fi
           cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
             --lib --no-run --message-format=json > target/original-io-diagnostic/build.jsonl
-      - name: Diagnose the five original cases without changing their limits
+      - name: Run the original queue case with unchanged database guards
         run: python3 scripts/ci/profile-original-io.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()
@@ -1099,4 +1099,5 @@ jobs:
         with:
           name: original-io-diagnostic-${{ github.run_id }}
           path: target/original-io-diagnostic
+          compression-level: 0
           if-no-files-found: error
