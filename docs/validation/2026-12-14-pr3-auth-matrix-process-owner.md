@@ -59,3 +59,24 @@ This establishes the changed matrix fixture and a current consumer. It does not
 turn the remaining legacy WASM/MCP/Skill-directory/REPL/proxy scenarios green,
 establish external token exchange or authorize a runtime fallback. Their existing
 test bodies remain for the required connected migration.
+
+## Linux readback of the same current case
+
+R891 executes the unchanged restart/model/SSE case on the designated Linux test
+host: **1 passed in 40.75 seconds**, with the unchanged 120-second deadline.
+The immutable source archive is commit
+`e8c086a9fa744f9268f2c5efd2e8130b6931965d`, archive SHA-256
+`78f3463e29f5a2b46d9f9708a877d6c7bd134a3e9fad2907ca5da6a957de389a`.
+It reuses the actual R879 CI program/worker and the unchanged R880 Python
+environment described in [the Linux receipt](2026-12-13-pr3-current-linux-e2e.md).
+No compilation or package installation ran on the test host.
+
+The test ran as the existing unprivileged test user with its own HOME, temporary
+PostgreSQL and source export. Source and artifact hashes matched before/after;
+the Python package freeze was unchanged. No owned process or postmaster remained.
+Test log SHA-256:
+`8fbf1907191297f5ea956d31f43eb0c249accac41762f437e6304236f972875f`.
+Evidence is retained under `target/validation/pr3-linux-auth-matrix-r891` and
+the dedicated remote export `/var/tmp/brassclaw-pr3-linux-auth-matrix-r891`.
+SSH and Screen both exited 0 without signal/error; the notification was accepted
+and received and the Screen socket ended. The preceding scope limits still apply.
