@@ -1246,7 +1246,7 @@ jobs:
           if-no-files-found: error
 
   original-integration:
-    name: Trusted trigger and canonical retained input on Linux
+    name: Built-in trigger create and retained turn input on Linux
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
@@ -1319,7 +1319,7 @@ jobs:
           fi
           cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
             --test trigger_poller_e2e --no-run --message-format=json > target/integration-original-diagnostic/build.jsonl
-      - name: Run all six original trigger integration cases
+      - name: Run the corrected built-in trigger integration case
         run: python3 scripts/ci/profile-integration-original.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()

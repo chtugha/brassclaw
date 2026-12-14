@@ -435,7 +435,9 @@ async fn builtin_trigger_create_pairs_creator_and_poller_submits_turn() {
     assert_eq!(created["trigger"]["state"], json!("scheduled"));
     assert_eq!(created["trigger"]["completion_policy"], json!("recurring"));
     assert!(created["trigger"]["last_status"].is_null());
-    assert!(created["trigger"]["prompt"].is_null());
+    // The authenticated create result includes the caller's own prompt, just
+    // like trigger_get/list. Tenant and creator identities stay omitted.
+    assert_eq!(created["trigger"]["prompt"], json!(TRIGGER_PROMPT));
     assert!(created["trigger"]["tenant_id"].is_null());
     assert!(created["trigger"]["creator_user_id"].is_null());
 
