@@ -2,16 +2,17 @@
 //! detached WebUI-owned writers survive an acknowledged runtime shutdown.
 use std::{path::PathBuf, sync::Arc};
 
-use brassclaw_host_api::TenantId;
+use brassclaw_host_runtime::TriggerCreateHook;
 use brassclaw_pg::PgPool;
 use brassclaw_secrets::SecretMaterial;
+use brassclaw_threads::ThreadScope;
 use tokio::{sync::Mutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 use super::{DocSyncWatcher, spawn_doc_sync_file_watcher, spawn_doc_sync_pg_listener};
 
 struct Running {
-    tenant: TenantId,
+    scope: ThreadScope,
     cancel: CancellationToken,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -23,7 +24,7 @@ enum State {
 }
 
 pub(crate) struct DocSyncOwner {
-    endpoint: Option<(SecretMaterial, Arc<PgPool>)>,
+    endpoint: Option<(SecretMaterial, Arc<PgPool>, Arc<dyn TriggerCreateHook>)>,
     state: Mutex<State>,
 }
 
@@ -35,32 +36,40 @@ impl DocSyncOwner {
         }
     }
 
-    pub(crate) fn configured(url: SecretMaterial, pool: Arc<PgPool>) -> Self {
+    pub(crate) fn configured(
+        url: SecretMaterial,
+        pool: Arc<PgPool>,
+        create_hook: Arc<dyn TriggerCreateHook>,
+    ) -> Self {
         Self {
-            endpoint: Some((url, pool)),
+            endpoint: Some((url, pool, create_hook)),
             state: Mutex::new(State::Idle),
         }
     }
 
     pub(crate) async fn start(
         &self,
-        tenant: TenantId,
+        scope: ThreadScope,
         docs_dir: PathBuf,
     ) -> Result<(), &'static str> {
         let mut state = self.state.lock().await;
         match &*state {
-            State::Running(running) if running.tenant == tenant => return Ok(()),
-            State::Running(_) => return Err("doc-sync runtime tenant changed"),
+            State::Running(running) if running.scope == scope => return Ok(()),
+            State::Running(_) => return Err("doc-sync runtime scope changed"),
             State::Closed { .. } => return Err("doc-sync runtime is closed"),
             State::Idle => {}
         }
-        let Some((url, pool)) = &self.endpoint else {
+        let Some((url, pool, create_hook)) = &self.endpoint else {
             return Ok(());
         };
         let repository = Arc::new(brassclaw_triggers::PostgresTriggerRepository::new(
             (**pool).clone(),
         ));
-        let watcher = Arc::new(DocSyncWatcher::new(repository, tenant.clone()));
+        let watcher = Arc::new(DocSyncWatcher::new(
+            repository,
+            scope.clone(),
+            create_hook.clone(),
+        )?);
         let cancel = CancellationToken::new();
         let mut tasks = Vec::new();
         if docs_dir.is_dir() {
@@ -76,7 +85,7 @@ impl DocSyncOwner {
             cancel.clone(),
         ));
         *state = State::Running(Running {
-            tenant,
+            scope,
             cancel,
             tasks,
         });

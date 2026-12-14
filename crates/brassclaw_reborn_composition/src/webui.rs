@@ -152,22 +152,20 @@ pub(crate) async fn build_webui_services_with_connectable_channels(
     // Repeated UI compositions reuse the runtime-owned subscriptions and its
     // exact configured PostgreSQL endpoint. No ambient/default database lookup.
     #[cfg(feature = "postgres")]
-    services
-        .doc_sync
-        .start(
-            brassclaw_host_api::TenantId::new(runtime.webui_tenant_id()).map_err(|_| {
-                RebornBuildError::InvalidConfig {
-                    reason: "doc-sync runtime tenant unavailable".into(),
-                }
-            })?,
-            std::env::current_dir()
-                .unwrap_or_default()
-                .join("docs/agents-v3"),
-        )
-        .await
-        .map_err(|reason| RebornBuildError::InvalidConfig {
-            reason: reason.into(),
-        })?;
+    if let Some(scope) = runtime.webui_doc_sync_scope() {
+        services
+            .doc_sync
+            .start(
+                scope,
+                std::env::current_dir()
+                    .unwrap_or_default()
+                    .join("docs/agents-v3"),
+            )
+            .await
+            .map_err(|reason| RebornBuildError::InvalidConfig {
+                reason: reason.into(),
+            })?;
+    }
 
     // Reuse the global UUID-keyed kernel policy store, independently from the
     // legacy scoped capability-permission and component-editing stores.

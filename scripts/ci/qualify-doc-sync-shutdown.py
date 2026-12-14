@@ -3,10 +3,10 @@
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='178811716b9067f779a064a115cdaffe7704704d'
+BASE='53d153e38a57bbb49ca7cf17bef0e9034179556a'
 OUT=ROOT/'target/integration-original-diagnostic'
-ALLOWED={'crates/brassclaw_reborn_composition/src/factory.rs', 'crates/brassclaw_reborn_composition/src/input.rs', 'crates/brassclaw_reborn_composition/src/runtime.rs', 'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs', 'scripts/ci/qualify-doc-sync-shutdown.py', 'crates/brassclaw_reborn_composition/src/webui.rs', 'crates/brassclaw_reborn_composition/src/doc_sync_owner.rs', '.github/workflows/reborn-tests.yml', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs'}
-EXPECTED={'crates/brassclaw_reborn_composition/src/factory.rs': '49bfcf40fb8316af4818358d6c04e5f76a7e1446b3dcc3d89f1f76adea38b86e', 'crates/brassclaw_reborn_composition/src/input.rs': 'ea492210a525c93079f200cd9b01bbd16026fc790c8a85301a3bb1a1abc803d7', 'crates/brassclaw_reborn_composition/src/runtime.rs': 'b52d65da8aee4fffe8540c4cecb8ce9fc4047fcff8116248e7f4532a112ca822', 'crates/brassclaw_reborn_composition/src/webui.rs': '3ef2842aa79f5ef4d7ab47b7c982d9f8b13c3278d2019eb8028a6feb5ed08a16', 'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs': 'a75963b5c191217230fcb21884f4ad0b947a212c86e54f01d2646c3a1f2d0ddf', 'crates/brassclaw_reborn_composition/src/doc_sync_owner.rs': '47cbd01850155f7e4b4d520b73db04ca29827a660b856f0462f392cf3ae2318b', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs': '02b62b215626e2a11705bfcfd386f76921695efd17906a36811414843a696a23'}
+ALLOWED={'crates/brassclaw_reborn_composition/src/runtime.rs', '.github/workflows/reborn-tests.yml', 'crates/brassclaw_reborn_composition/src/webui.rs', 'scripts/ci/qualify-doc-sync-shutdown.py', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs', 'crates/brassclaw_reborn_composition/src/factory.rs', 'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs', 'crates/brassclaw_reborn_composition/src/doc_sync_owner.rs'}
+EXPECTED={'crates/brassclaw_reborn_composition/src/factory.rs': 'd1300d955688f77e9eea0aa64dcc00b10f352b90a371993f5575fead9ff2d17d', 'crates/brassclaw_reborn_composition/src/input.rs': 'ea492210a525c93079f200cd9b01bbd16026fc790c8a85301a3bb1a1abc803d7', 'crates/brassclaw_reborn_composition/src/runtime.rs': 'df16bcf9159336abeeb15a40b96782c79d276ab7ec46c42357cc3b6a253d1a81', 'crates/brassclaw_reborn_composition/src/webui.rs': '6052be8cada717f10809bbb23b08954a8b514317e9276354ac08e169867fa8f1', 'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs': 'bd39cadc3be98f90e564a5a10536ccf93f951b96efeb2f2b14faa4b6fff0cc10', 'crates/brassclaw_reborn_composition/src/doc_sync_owner.rs': 'c36b1625c55155bd5c58381206f4ceee8b468fc168c51a42ad6ebc993dd7579c', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs': 'de2318926c95980cd98633d6124d065075219e77f4227a483800b86d7cd5544d'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines();assert set(changes)==ALLOWED,changes
@@ -32,7 +32,7 @@ with worker.open('rb') as a,gzip.open(OUT/'monty-worker.gz','wb',compresslevel=1
 env={**os.environ,'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
 for k in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL','BRASSCLAW_MONTY_WORKER_PATH']:env.pop(k,None)
 listing=subprocess.check_output([str(program),'--list','--format','terse'],cwd=ROOT,env=env,text=True);inventory=[x.removesuffix(': test') for x in listing.splitlines() if x.endswith(': test')]
-short=['doc_sync_watcher::owner::tests::native_doc_sync_reuses_configured_listener_and_drains_both_event_sources','runtime::tests::provider_boot_tests::native_startup_restores_sempai_before_ingress_without_webui','runtime::tests::authored_catalogue_tests::native_authored_catalogue_activates_validated_usage_without_revalidation']
+short=['doc_sync_watcher::tests::fire_doc_sync_inserts_scheduled_one_shot_trigger', 'doc_sync_watcher::tests::fire_doc_sync_second_call_coalesces_to_one_row', 'doc_sync_watcher::tests::fire_doc_sync_different_names_produce_separate_rows', 'doc_sync_watcher::tests::creator_pairing_refusal_prevents_a_due_record', 'doc_sync_watcher::owner::tests::native_doc_sync_reuses_configured_listener_and_drains_both_event_sources','runtime::tests::provider_boot_tests::native_startup_restores_sempai_before_ingress_without_webui','runtime::tests::authored_catalogue_tests::native_authored_catalogue_activates_validated_usage_without_revalidation']
 cases=[]
 for index,name in enumerate(short):
  assert inventory.count(name)==1,name
@@ -44,6 +44,7 @@ for index,name in enumerate(short):
  probe=subprocess.run(['pgrep','-fa',str(tmp)],capture_output=True,text=True);remaining=[x for x in probe.stdout.splitlines() if int(x.split()[0])!=os.getpid()];pids=list(map(str,tmp.rglob('postmaster.pid')))
  summaries=re.findall(r'test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;',log.read_text(errors='replace'));settled=not groups and not remaining and not pids and probe.returncode in (0,1) and not probe.stderr
  case={'case':name,'exit_code':code,'seconds':time.monotonic()-start,'summaries':summaries,'log_sha256':sha(log),'remaining_groups':groups,'remaining_processes':remaining,'remaining_postmasters':pids,'settled':settled,'passed':code==0 and summaries==[('1','0','0')]};cases.append(case)
+ if not case['passed']:print(log.read_text(errors='replace')[-8192:],flush=True)
  (OUT/'cases.json').write_text(json.dumps(cases,indent=2)+'\n');print(json.dumps(case),flush=True)
  if not settled:break
  if not any(tmp.iterdir()):tmp.rmdir()

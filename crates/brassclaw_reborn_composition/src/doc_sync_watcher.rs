@@ -34,7 +34,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use brassclaw_host_api::{AgentId, SYSTEM_RESERVED_ID, TenantId, UserId};
+use brassclaw_host_api::UserId;
+use brassclaw_host_runtime::TriggerCreateHook;
+use brassclaw_threads::ThreadScope;
 use brassclaw_triggers::{
     TriggerCompletionPolicy, TriggerId, TriggerRecord, TriggerRepository, TriggerSchedule,
     TriggerSourceKind, TriggerState,
@@ -70,17 +72,31 @@ fn trigger_id_for(name: &str) -> TriggerId {
 /// used to construct one-shot TriggerRecords.
 pub(crate) struct DocSyncWatcher {
     trigger_repo: Arc<dyn TriggerRepository>,
-    tenant_id: TenantId,
-    system_user: UserId,
+    scope: ThreadScope,
+    creator: UserId,
+    create_hook: Arc<dyn TriggerCreateHook>,
 }
 
 impl DocSyncWatcher {
-    pub(crate) fn new(trigger_repo: Arc<dyn TriggerRepository>, tenant_id: TenantId) -> Self {
-        Self {
+    pub(crate) fn new(
+        trigger_repo: Arc<dyn TriggerRepository>,
+        scope: ThreadScope,
+        create_hook: Arc<dyn TriggerCreateHook>,
+    ) -> Result<Self, &'static str> {
+        let creator = UserId::new(
+            scope
+                .owner_user_id
+                .as_ref()
+                .ok_or("doc-sync creator unavailable")?
+                .as_str(),
+        )
+        .map_err(|_| "doc-sync creator invalid")?;
+        Ok(Self {
             trigger_repo,
-            tenant_id,
-            system_user: UserId::from_trusted(SYSTEM_RESERVED_ID.to_string()),
-        }
+            scope,
+            creator,
+            create_hook,
+        })
     }
 
     /// Upsert a one-shot TriggerRecord for `doc-sync`.
@@ -106,10 +122,10 @@ impl DocSyncWatcher {
         let trigger_id = trigger_id_for(trigger_name);
         let record = TriggerRecord {
             trigger_id,
-            tenant_id: self.tenant_id.clone(),
-            creator_user_id: self.system_user.clone(),
-            agent_id: Some(AgentId::from_trusted("default".to_string())),
-            project_id: None,
+            tenant_id: self.scope.tenant_id.clone(),
+            creator_user_id: self.creator.clone(),
+            agent_id: Some(self.scope.agent_id.clone()),
+            project_id: self.scope.project_id.clone(),
             name: trigger_name.to_string(),
             source: TriggerSourceKind::Schedule,
             schedule,
@@ -124,6 +140,17 @@ impl DocSyncWatcher {
             active_run_ref: None,
             created_at: now,
         };
+        // Reuse ordinary trigger creator pairing before persistence. A missing
+        // or rejected creator must not leave an unexecutable due record.
+        if self
+            .create_hook
+            .after_trigger_persisted(&record)
+            .await
+            .is_err()
+        {
+            tracing::debug!(trigger_name, "doc-sync watcher: creator pairing refused");
+            return;
+        }
         if let Err(e) = self.trigger_repo.upsert_trigger(record).await {
             tracing::debug!(
                 trigger_name,
@@ -382,19 +409,42 @@ async fn pg_listener_session(
 mod tests {
     use std::sync::Arc;
 
-    use brassclaw_host_api::TenantId;
+    use brassclaw_host_api::{AgentId, TenantId, UserId};
+    use brassclaw_host_runtime::TriggerCreateHook;
+    use brassclaw_threads::ThreadScope;
     use brassclaw_triggers::{
         InMemoryTriggerRepository, TriggerCompletionPolicy, TriggerRepository, TriggerState,
     };
 
     use super::DocSyncWatcher;
 
+    pub(super) struct CreatorPairing(pub brassclaw_conversations::InMemoryConversationServices);
+
+    #[async_trait::async_trait]
+    impl TriggerCreateHook for CreatorPairing {
+        async fn after_trigger_persisted(
+            &self,
+            record: &brassclaw_triggers::TriggerRecord,
+        ) -> Result<(), brassclaw_triggers::TriggerError> {
+            crate::factory::pair_trigger_creator(&self.0, record).await
+        }
+    }
+
     fn make_watcher() -> (Arc<InMemoryTriggerRepository>, Arc<DocSyncWatcher>) {
         let repo = Arc::new(InMemoryTriggerRepository::default());
-        let watcher = Arc::new(DocSyncWatcher::new(
-            repo.clone(),
-            TenantId::new("test-tenant").expect("tenant"),
-        ));
+        let watcher = Arc::new(
+            DocSyncWatcher::new(
+                repo.clone(),
+                ThreadScope {
+                    tenant_id: TenantId::new("test-tenant").expect("tenant"),
+                    agent_id: AgentId::new("doc-sync-agent").unwrap(),
+                    project_id: None,
+                    owner_user_id: Some(UserId::new("doc-sync-creator").unwrap()),
+                },
+                Arc::new(CreatorPairing(Default::default())),
+            )
+            .unwrap(),
+        );
         (repo, watcher)
     }
 
@@ -409,6 +459,8 @@ mod tests {
         let t = &triggers[0];
         assert_eq!(t.name, "doc-sync::file-change");
         assert_eq!(t.prompt, "run doc-sync");
+        assert_eq!(t.creator_user_id.as_str(), "doc-sync-creator");
+        assert_eq!(t.agent_id.as_ref().unwrap().as_str(), "doc-sync-agent");
         assert_eq!(t.state, TriggerState::Scheduled);
         assert_eq!(
             t.completion_policy,
@@ -446,5 +498,32 @@ mod tests {
         let tenant = TenantId::new("test-tenant").expect("tenant");
         let triggers = repo.list_triggers(tenant).await.expect("list");
         assert_eq!(triggers.len(), 2, "two distinct names → two rows");
+    }
+
+    #[tokio::test]
+    async fn creator_pairing_refusal_prevents_a_due_record() {
+        struct Refused;
+        #[async_trait::async_trait]
+        impl TriggerCreateHook for Refused {
+            async fn after_trigger_persisted(
+                &self,
+                _: &brassclaw_triggers::TriggerRecord,
+            ) -> Result<(), brassclaw_triggers::TriggerError> {
+                Err(brassclaw_triggers::TriggerError::Backend {
+                    reason: "controlled creator refusal".into(),
+                })
+            }
+        }
+        let (repository, watcher) = make_watcher();
+        let mut watcher = Arc::try_unwrap(watcher).ok().unwrap();
+        watcher.create_hook = Arc::new(Refused);
+        watcher.fire_doc_sync("doc-sync::file-change").await;
+        assert!(
+            repository
+                .list_triggers(watcher.scope.tenant_id.clone())
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

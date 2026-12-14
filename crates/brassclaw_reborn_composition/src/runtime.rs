@@ -984,6 +984,14 @@ impl RebornRuntime {
         self.thread_scope.tenant_id.as_str()
     }
 
+    /// Internal event triggers need an explicit runtime creator. Ownerless
+    /// infrastructure scopes cannot grant user authority to Doc-sync.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn webui_doc_sync_scope(&self) -> Option<ThreadScope> {
+        self.thread_scope.owner_user_id.as_ref()?;
+        Some(self.thread_scope.clone())
+    }
+
     /// Agent-id string for the runtime's thread scope.  Used when wiring
     /// per-scope Postgres stores (e.g. `PgMontyVmSettingsStore`).
     #[cfg(feature = "postgres")]

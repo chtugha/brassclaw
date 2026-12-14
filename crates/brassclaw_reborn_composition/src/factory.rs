@@ -615,6 +615,11 @@ pub async fn build_reborn_services(
         services.doc_sync = crate::doc_sync_watcher::DocSyncOwner::configured(
             url.clone(),
             Arc::clone(&pg_pool_arc),
+            local_dev_trigger_create_hook(services.local_runtime.as_ref().ok_or_else(|| {
+                RebornBuildError::InvalidConfig {
+                    reason: "doc-sync trigger composition unavailable".into(),
+                }
+            })?),
         );
         services.pg_token_settings_store = Some(Arc::new(
             crate::pg_token_settings_store::PgTokenSettingsStore::new(
@@ -1521,7 +1526,7 @@ impl TriggerCreateHook for LocalRuntimeTriggerCreatorPairingHook {
     }
 }
 
-async fn pair_trigger_creator(
+pub(crate) async fn pair_trigger_creator(
     pairing: &dyn ConversationActorPairingService,
     record: &TriggerRecord,
 ) -> Result<(), TriggerError> {
