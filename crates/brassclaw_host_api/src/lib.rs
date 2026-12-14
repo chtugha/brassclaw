@@ -90,4 +90,5 @@ pub use scope::*;
 pub use trust::*;
 
 /// Canonical timestamp type for host API wire contracts.
-pub type Timestamp = chrono::DateTime<chrono::Utc>;
+mod timestamp_wire_candidate;
+pub use timestamp_wire_candidate::Timestamp;

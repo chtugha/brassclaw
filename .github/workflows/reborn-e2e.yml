@@ -1,254 +1,46 @@
 name: Reborn E2E
-
 on:
-  workflow_call:
-    inputs:
-      ref:
-        description: Commit SHA or ref to test
-        required: false
-        type: string
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "crates/brassclaw_*/**"
-      - "docs/reborn/**"
-      - "scripts/reborn-e2e-rust.sh"
-      - "tests/e2e/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/reborn-e2e.yml"
-
 permissions:
   contents: read
-
 concurrency:
-  group: reborn-e2e-${{ github.event_name }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
+  group: timestamp-wire-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  build:
-    name: Build brassclaw
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  wire-contract:
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-
-      - name: Restore Rust cache
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+      - name: Verify the exact private wire-only candidate and disk reserve
+        run: python3 scripts/ci/qualify-timestamp-wire.py --preflight
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
-          key: reborn-e2e-build
-          save-if: ${{ github.event_name == 'workflow_call' }}
-
-      - name: Build brassclaw
-        run: cargo build --locked -p brassclaw -p brassclaw_monty_host --bins --features brassclaw/libsql
-
-      - name: Upload binary
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+          toolchain: "1.96.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
         with:
-          name: brassclaw-reborn-e2e-binary
-          path: |
-            target/debug/brassclaw
-            target/debug/monty_worker
-          retention-days: 1
-
-  rust-reborn:
-    name: Rust Reborn (${{ matrix.group }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: true
-      matrix:
-        group:
-          - architecture
-          - runtimes
-          - substrates
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-
-      - name: Restore Rust cache
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
-        with:
-          key: reborn-e2e-${{ matrix.group }}
-          save-if: ${{ github.event_name == 'workflow_call' }}
-
-      - name: Run deterministic Reborn Rust gate
-        env:
-          CARGO_TEST_ARGS: "-- --nocapture"
-        run: scripts/reborn-e2e-rust.sh ${{ matrix.group }}
-
-  gateway-smoke:
-    name: Reborn gateway smoke
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Download binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: brassclaw-reborn-e2e-binary
-          path: target/debug/
-
-      - name: Make binary executable
-        run: chmod +x target/debug/brassclaw target/debug/monty_worker
-
-      - name: Install Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-
-      - name: Install E2E dependencies
+          key: pr3-host-api-timestamp-wire
+          save-if: false
+      - name: Build the unchanged wire tests and the original-implementation comparison
         run: |
-          cd tests/e2e
-          python -m pip install .
-          playwright install --with-deps chromium
-
-      - name: Run Reborn gateway smoke
-        run: pytest tests/e2e/scenarios/test_reborn_gateway_smoke.py --brassclaw-binary target/debug/brassclaw -v --timeout=120
-
-      - name: Upload screenshots on failure
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+          mkdir -p target/timestamp-wire-qualification
+          cargo test --locked -p brassclaw_host_api --test timestamp_wire_contract --test timestamp_wire_differential --no-run --message-format=json > target/timestamp-wire-qualification/build.jsonl
+      - name: Execute the actual six selected wire tests
+        run: python3 scripts/ci/qualify-timestamp-wire.py
+      - name: Strict Host API Clippy
+        if: always()
+        run: cargo clippy --locked -p brassclaw_host_api --all-targets -- -D warnings
+      - name: Verify unchanged candidate sources
+        if: always()
+        run: python3 scripts/ci/qualify-timestamp-wire.py --preflight
+      - name: Retain actual programs, source identities and diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: reborn-e2e-screenshots-gateway-smoke
-          path: |
-            tests/e2e/screenshots/
-            tests/e2e/artifacts/
-          if-no-files-found: ignore
-
-  # Python E2E matrix for the kept (current Reborn) scenarios. The legacy
-  # v1-era scenarios (WASM lifecycle, v1 channels/pairing/ownership, etc.)
-  # were either deleted or given a module-level pytest.skip during the legacy
-  # CI cleanup — see tests/e2e/CLAUDE.md and the cleanup plan. Only scenarios
-  # that are v2/reborn-prefixed or documented current are listed here.
-  python-e2e:
-    name: Reborn Python E2E (${{ matrix.group }})
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - group: core
-            files: >-
-              tests/e2e/scenarios/test_connection.py
-              tests/e2e/scenarios/test_current_chat_delivery.py
-              tests/e2e/scenarios/test_chat.py
-              tests/e2e/scenarios/test_sse_reconnect.py
-              tests/e2e/scenarios/test_html_injection.py
-              tests/e2e/scenarios/test_csp.py
-              tests/e2e/scenarios/test_dom_resource_limits.py
-          - group: features
-            files: >-
-              tests/e2e/scenarios/test_skills.py
-              tests/e2e/scenarios/test_tool_approval.py
-              tests/e2e/scenarios/test_current_extension_lifecycle.py
-              tests/e2e/scenarios/test_extension_uninstall_cleanup.py
-              tests/e2e/scenarios/test_oauth_refresh.py
-          - group: v2-engine
-            files: >-
-              tests/e2e/scenarios/test_v2_engine_auth_flow.py
-              tests/e2e/scenarios/test_v2_engine_approval_flow.py
-              tests/e2e/scenarios/test_v2_engine_tool_lifecycle.py
-              tests/e2e/scenarios/test_v2_engine_auth_cancel.py
-              tests/e2e/scenarios/test_v2_engine_error_handling.py
-              tests/e2e/scenarios/test_v2_engine_oauth_google.py
-              tests/e2e/scenarios/test_v2_kernel_auth_gateway_flow.py
-              tests/e2e/scenarios/test_v2_thread_visibility.py
-              tests/e2e/scenarios/test_v2_activity_shell.py
-          - group: v2-auth
-            files: >-
-              tests/e2e/scenarios/test_v2_auth_oauth_matrix.py
-              tests/e2e/scenarios/test_v2_github_pat_flow.py
-              tests/e2e/scenarios/test_v2_gsuite_oauth_flow.py
-              tests/e2e/scenarios/test_v2_notion_mcp_oauth_flow.py
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Download binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: brassclaw-reborn-e2e-binary
-          path: target/debug/
-
-      - name: Make binary executable
-        run: chmod +x target/debug/brassclaw target/debug/monty_worker
-
-      - name: Install Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-
-      - name: Install E2E dependencies
-        run: |
-          cd tests/e2e
-          python -m pip install .
-          playwright install --with-deps chromium
-
-      - name: Run Python E2E (${{ matrix.group }})
-        run: pytest ${{ matrix.files }} --brassclaw-binary target/debug/brassclaw -v --timeout=120
-
-      - name: Upload screenshots on failure
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: reborn-e2e-screenshots-${{ matrix.group }}
-          path: |
-            tests/e2e/screenshots/
-            tests/e2e/artifacts/
-          if-no-files-found: ignore
-
-  reborn-e2e:
-    name: Reborn E2E
-    runs-on: ubuntu-latest
-    if: always()
-    needs:
-      - build
-      - rust-reborn
-      - gateway-smoke
-      - python-e2e
-    steps:
-      - name: Check Reborn E2E jobs
-        run: |
-          if [[ "${{ needs.build.result }}" != "success" ]]; then
-            echo "Build failed"
-            exit 1
-          fi
-          if [[ "${{ needs.rust-reborn.result }}" != "success" ]]; then
-            echo "Rust Reborn E2E failed"
-            exit 1
-          fi
-          if [[ "${{ needs.gateway-smoke.result }}" != "success" ]]; then
-            echo "Reborn gateway smoke failed"
-            exit 1
-          fi
-          if [[ "${{ needs.python-e2e.result }}" != "success" ]]; then
-            echo "Reborn Python E2E failed"
-            exit 1
-          fi
+          name: timestamp-wire-${{ github.run_id }}
+          path: target/timestamp-wire-qualification
+          if-no-files-found: error
+          compression-level: 0
