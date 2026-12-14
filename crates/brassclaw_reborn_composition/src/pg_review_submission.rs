@@ -527,10 +527,14 @@ async fn submit_inner(
         if let Some(owner) = catalogue
             && source_preparation.is_none()
         {
+            #[cfg(test)]
+            crate::pg_review_submission_io::native_stage("source_original_verify_started");
             owner
-                .verify_source_submission(&tx, checked_subject.subject().id)
+                .verify_checked_source_submission(&tx, &checked_subject)
                 .await
                 .map_err(storage_io)?;
+            #[cfg(test)]
+            crate::pg_review_submission_io::native_stage("source_original_verify_finished");
         }
         let retained = checked_subject.into_subject();
         io.note("author_commit", "started");

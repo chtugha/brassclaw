@@ -452,24 +452,71 @@ impl InstalledMontyCatalogue {
         tx: &Transaction<'_>,
         id: Uuid,
     ) -> Result<(), RebornBuildError> {
+        self.verify_source_submission_inner(tx, id, None).await
+    }
+
+    /// Reuse only the existing store owner's complete integrity check from this
+    /// exact still-open transaction. The original source selection, request,
+    /// definition, worker and historical-input checks below remain mandatory.
+    pub(crate) async fn verify_checked_source_submission(
+        &self,
+        tx: &Transaction<'_>,
+        checked: &brassclaw_skills::review_submission_store::CheckedReviewSubmission<'_, '_>,
+    ) -> Result<(), RebornBuildError> {
+        checked.require_transaction(tx).map_err(invalid)?;
+        self.verify_source_submission_inner(tx, checked.subject().id, Some(checked))
+            .await
+    }
+
+    async fn verify_source_submission_inner(
+        &self,
+        tx: &Transaction<'_>,
+        id: Uuid,
+        checked: Option<
+            &brassclaw_skills::review_submission_store::CheckedReviewSubmission<'_, '_>,
+        >,
+    ) -> Result<(), RebornBuildError> {
         if self.read_pending_source_work(tx, id).await?.is_some() {
             return Ok(());
         }
-        let Some(selected) = selection::read_preparation_in_transaction(tx, id, REVISION_LIMITS)
-            .await
-            .map_err(invalid)?
-        else {
+        let selected = match checked {
+            Some(checked) => {
+                selection::read_preparation_for_checked_subject_in_transaction(
+                    tx,
+                    checked,
+                    REVISION_LIMITS,
+                )
+                .await
+            }
+            None => selection::read_preparation_in_transaction(tx, id, REVISION_LIMITS).await,
+        }
+        .map_err(invalid)?;
+        let Some(selected) = selected else {
             return Ok(());
         };
         if selected.source_qualification().is_none() {
             return Ok(());
         }
         self.require_source_selection(tx, &selected).await?;
-        let subject =
-            PgReviewSubmissionStore::read_validator_subject_in_transaction(tx, id, REVISION_LIMITS)
+        let subject = match checked {
+            Some(checked) => {
+                PgReviewSubmissionStore::validator_subject_from_checked_in_transaction(
+                    tx,
+                    checked,
+                    REVISION_LIMITS,
+                )
                 .await
                 .map_err(invalid)?
-                .ok_or_else(|| invalid("Source original missing"))?;
+            }
+            None => PgReviewSubmissionStore::read_validator_subject_in_transaction(
+                tx,
+                id,
+                REVISION_LIMITS,
+            )
+            .await
+            .map_err(invalid)?
+            .ok_or_else(|| invalid("Source original missing"))?,
+        };
         let row = tx.query_opt("SELECT w.private_request_bytes,w.private_request_checksum,p.definition_bytes,p.checksum,s.actor FROM brassclaw_turns w JOIN brassclaw_monty_private_preparations p ON p.work_id=w.work_id AND p.checksum=w.private_definition_checksum JOIN reborn_component_review_submissions s ON s.submission_id=w.validator_submission_id WHERE w.work_id=$1 AND w.record_kind='private_work'", &[&id]).await.map_err(invalid)?.ok_or_else(|| invalid("Source original Work/capture missing"))?;
         let request: PrivateWorkRequest = serde_json::from_str(row.get(0)).map_err(invalid)?;
         let checksum: [u8; 32] = row
