@@ -1,14 +1,32 @@
 //! Validated IANA timezone type.
 
 use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+struct TimezoneDefinition {
+    name: &'static str,
+    zone: tz::TimeZone,
+}
+
+// Only immutable packaged definitions are shared. Parsing never consults the
+// host's zoneinfo/configuration and never retains caller data in this map.
+static TIMEZONES: LazyLock<BTreeMap<&'static str, TimezoneDefinition>> = LazyLock::new(|| {
+    jiff_tzdb::available()
+        .filter_map(|name| {
+            let (_, bytes) = jiff_tzdb::get(name)?;
+            let zone = tz::TimeZone::from_tz_data(bytes).ok()?;
+            Some((name, TimezoneDefinition { name, zone }))
+        })
+        .collect()
+});
 
 /// A validated IANA timezone.
 ///
-/// Wraps `chrono_tz::Tz` and guarantees the timezone string was valid at
-/// construction time. Use `ValidTimezone::parse()` to create — it returns
+/// Retains an immutable parsed TZif definition and its exact IANA name.
+/// Use `ValidTimezone::parse()` to create — it returns
 /// `None` for empty or unrecognized timezone strings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ValidTimezone(chrono_tz::Tz);
+#[derive(Clone, Copy)]
+pub struct ValidTimezone(&'static TimezoneDefinition);
 
 impl ValidTimezone {
     /// Parse an IANA timezone string. Returns `None` for empty or invalid input.
@@ -17,17 +35,33 @@ impl ValidTimezone {
         if trimmed.is_empty() {
             return None;
         }
-        trimmed.parse::<chrono_tz::Tz>().ok().map(Self)
+        // The bundled lookup is case-insensitive; our existing wire contract
+        // is not. The exact-name index preserves that distinction and aliases.
+        TIMEZONES.get(trimmed).map(Self)
     }
 
-    /// The underlying `chrono_tz::Tz` value.
-    pub fn tz(&self) -> chrono_tz::Tz {
-        self.0
+    /// The underlying immutable parsed timezone, independent of host zoneinfo.
+    pub fn tz(&self) -> tz::TimeZoneRef<'static> {
+        self.0.zone.as_ref()
     }
 
     /// The IANA name (e.g. "America/New_York").
     pub fn name(&self) -> &str {
-        self.0.name()
+        self.0.name
+    }
+}
+
+impl PartialEq for ValidTimezone {
+    fn eq(&self, other: &Self) -> bool {
+        self.name() == other.name()
+    }
+}
+
+impl Eq for ValidTimezone {}
+
+impl std::fmt::Debug for ValidTimezone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ValidTimezone").field(&self.name()).finish()
     }
 }
 
@@ -103,6 +137,35 @@ mod tests {
     fn parse_invalid_returns_none() {
         assert!(ValidTimezone::parse("NotATimezone").is_none());
         assert!(ValidTimezone::parse("US/FakeCity").is_none());
+    }
+
+    #[test]
+    fn historical_timezone_names_keep_their_exact_wire_identity() {
+        // Exact names accepted by the previously shipped chrono-tz 0.10.4.
+        // This fixture is data, not a dependency on its old implementation.
+        let names = include_str!("../tests/fixtures/timezone-names-0.10.4.txt");
+        assert_eq!(names.lines().count(), 597);
+        for name in names.lines() {
+            let zone = ValidTimezone::parse(name).unwrap_or_else(|| panic!("lost alias {name}"));
+            assert_eq!(zone.name(), name);
+            let encoded = serde_json::to_string(&zone).unwrap();
+            assert_eq!(encoded, serde_json::to_string(name).unwrap());
+            assert_eq!(
+                serde_json::from_str::<ValidTimezone>(&encoded).unwrap(),
+                zone
+            );
+            assert!(zone.tz().find_local_time_type(0).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn timezone_names_remain_case_sensitive() {
+        assert!(ValidTimezone::parse("america/new_york").is_none());
+        assert!(ValidTimezone::parse("EUROPE/LONDON").is_none());
+        assert_eq!(
+            ValidTimezone::parse(" US/Eastern ").unwrap().name(),
+            "US/Eastern"
+        );
     }
 
     #[test]
