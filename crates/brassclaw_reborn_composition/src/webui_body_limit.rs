@@ -222,7 +222,7 @@ fn too_large_for(policy: ResolvedBodyPolicy) -> Response {
     let detail = match policy {
         ResolvedBodyPolicy::NoBody => "Request body not allowed for this route.".to_owned(),
         ResolvedBodyPolicy::Limited { max_bytes } => format!(
-            "Request body exceeds the effective limit of {max_bytes} bytes. Component preparation also respects an explicit [webui].max_body_bytes_fallback host limit."
+            "Request body exceeds the route's body limit. Effective limit: {max_bytes} bytes."
         ),
         ResolvedBodyPolicy::ComponentPreparation => {
             "Request body exceeds the preparation body limit.".to_owned()

@@ -847,6 +847,10 @@ async fn oversized_mutation_body_is_rejected_with_413_before_facade() {
         "413 body should explain the cap, got: {body}",
     );
     assert!(
+        body.contains("16384 bytes"),
+        "413 must name the effective cap: {body}"
+    );
+    assert!(
         services
             .create_thread_calls
             .lock()
