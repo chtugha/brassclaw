@@ -61,6 +61,9 @@ fn projection_document(class: i32) -> Value {
 #[path = "original_queue_custody_tests.rs"]
 mod custody_tests;
 
+#[path = "review_subject_parse_upgrade_tests.rs"]
+mod subject_parse_upgrade_tests;
+
 #[tokio::test]
 async fn original_queue_operator_create_retry_and_q2_historical_readback() {
     let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
