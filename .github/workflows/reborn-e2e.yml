@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   original-fixture:
-    name: Current Engine fixture startup and original HTTP consumers on Linux
+    name: Current Engine browser fixture startup and original consumers on Linux
     # Match the release and other native PG gates: retained libxml2.so.2 ABI.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -57,17 +57,23 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.12"
-      - name: Install pinned HTTP test prerequisites
+      - name: Install pinned browser test prerequisites
         run: |
           python -m pip install --only-binary=:all: pytest==9.2.0 pytest-asyncio==1.5.0 pytest-playwright==0.10.0 pytest-timeout==2.4.0 playwright==1.60.0 aiohttp==3.13.3 httpx==0.28.1
-      - name: Run existing original HTTP cases with current owned fixtures
+      - name: Install Chromium and its native runtime dependencies
+        run: python -m playwright install --with-deps chromium
+      - name: Run existing original browser cases with current owned fixtures
         run: |
           set -o pipefail
-          pytest -c tests/e2e/pyproject.toml \
-            tests/e2e/scenarios/test_v2_engine_auth_flow.py::TestV2EngineSkillActivation::test_github_skill_loaded \
-            tests/e2e/scenarios/test_v2_engine_oauth_google.py::test_oauth_redirect_flow \
-            tests/e2e/scenarios/test_v2_kernel_auth_gateway_flow.py::TestGatewayAuthCard::test_same_user_auth_is_thread_scoped \
-            --brassclaw-binary target/debug/brassclaw --timeout=120 -v --tb=short 2>&1 | tee "$RUNNER_TEMP/test.log"
+          python - <<'PYTEST' 2>&1 | tee "$RUNNER_TEMP/test.log"
+          import os,subprocess,sys
+          module='tests/e2e/scenarios/test_v2_engine_auth_flow.py'
+          prefix=[sys.executable,'-m','pytest','-c','tests/e2e/pyproject.toml']
+          collection=subprocess.check_output([*prefix,module,'--collect-only','-q'],text=True)
+          tests=['tests/e2e/'+line.strip() for line in collection.splitlines() if '::test_github_skill_install_and_slash_setup_flow' in line or ('::test_invalid_install_links_fail_cleanly_without_partial_install[' in line and 'not-https-edge-case' in line)]
+          assert len(tests)==2,tests
+          raise SystemExit(subprocess.call([*prefix,*tests,'--brassclaw-binary','target/debug/brassclaw','--timeout=180','-v','--tb=short']))
+          PYTEST
       - name: Verify immutable executable pair after the actual test
         if: always()
         run: sha256sum -c "$RUNNER_TEMP/programs.sha256"

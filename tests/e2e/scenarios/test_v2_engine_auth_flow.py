@@ -441,17 +441,13 @@ async def v2_skill_install_server_isolated(brassclaw_binary, mock_llm_server):
 async def v2_skill_page(browser, v2_skill_install_server):
     context = await browser.new_context(viewport={"width": 1280, "height": 720})
     page = await context.new_page()
-    await page.goto(
-        f"{v2_skill_install_server['base_url']}/?token={AUTH_TOKEN}",
-        wait_until="domcontentloaded",
-        timeout=20000,
-    )
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=15000)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=15000,
-    )
     try:
+        await page.goto(
+            f"{v2_skill_install_server['base_url']}/?token={AUTH_TOKEN}",
+            wait_until="domcontentloaded",
+            timeout=20000,
+        )
+        await _wait_for_gateway_ready(page)
         yield page
     finally:
         await context.close()
@@ -461,17 +457,13 @@ async def v2_skill_page(browser, v2_skill_install_server):
 async def v2_skill_page_isolated(browser, v2_skill_install_server_isolated):
     context = await browser.new_context(viewport={"width": 1280, "height": 720})
     page = await context.new_page()
-    await page.goto(
-        f"{v2_skill_install_server_isolated['base_url']}/?token={AUTH_TOKEN}",
-        wait_until="domcontentloaded",
-        timeout=20000,
-    )
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=15000)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=15000,
-    )
     try:
+        await page.goto(
+            f"{v2_skill_install_server_isolated['base_url']}/?token={AUTH_TOKEN}",
+            wait_until="domcontentloaded",
+            timeout=20000,
+        )
+        await _wait_for_gateway_ready(page)
         yield page
     finally:
         await context.close()
@@ -807,12 +799,10 @@ async def _wait_for_approval_card(page, tool_name: str, *, timeout: int = 30000)
 
 
 async def _wait_for_gateway_ready(page, *, timeout: int = 15000):
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=timeout)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=timeout,
-    )
-    await page.locator(SEL["chat_input"]).wait_for(state="visible", timeout=timeout)
+    # Current React chats open SSE only for a submitted run. Readiness is the
+    # authenticated shell and usable composer, as in the shared page fixture.
+    await page.locator('a[href="/chat"]').wait_for(state="visible", timeout=timeout)
+    await page.locator("textarea").wait_for(state="visible", timeout=timeout)
 
 
 async def _reload_gateway(page, *, timeout: int = 20000):
