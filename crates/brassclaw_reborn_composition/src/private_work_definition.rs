@@ -237,18 +237,23 @@ impl PrivateWorkDefinition {
         .map_err(|_| invalid())?;
         let row = tx
             .query_opt(
-                "SELECT d->>'format', (d->>'work_id')::uuid, (d->>'run_id')::uuid,
+                // LATERAL alone can be flattened into one JSONB cast per
+                // projected field. Parse only the joined original once, while
+                // retaining all identity predicates and bounded projections.
+                "WITH original AS MATERIALIZED (
+                SELECT p.definition_bytes::jsonb AS d
+                FROM brassclaw_monty_private_preparations p
+                JOIN brassclaw_turns w USING(work_id)
+                WHERE p.work_id=$1 AND w.record_kind='private_work'
+                    AND w.execution_run_id=$2 AND w.private_request_checksum=$3
+                    AND w.private_definition_checksum=p.checksum)
+            SELECT d->>'format', (d->>'work_id')::uuid, (d->>'run_id')::uuid,
                 d->'request_checksum',
                 CASE WHEN octet_length(d->>'preparation_bytes')<=$4
                     THEN d->>'preparation_bytes' END,
                 CASE WHEN octet_length(d->>'preparation_checksum')=64
                     THEN d->>'preparation_checksum' END
-            FROM brassclaw_monty_private_preparations p
-            JOIN brassclaw_turns w USING(work_id)
-            CROSS JOIN LATERAL (SELECT p.definition_bytes::jsonb AS d) original
-            WHERE p.work_id=$1 AND w.record_kind='private_work'
-                AND w.execution_run_id=$2 AND w.private_request_checksum=$3
-                AND w.private_definition_checksum=p.checksum",
+            FROM original",
                 &[
                     &request.work_id(),
                     &request.run_id().as_uuid(),
