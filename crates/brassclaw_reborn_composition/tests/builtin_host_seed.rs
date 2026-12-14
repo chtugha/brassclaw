@@ -2,19 +2,19 @@
 //! Phase C.2 integration test — the `builtin-host` component seed
 //! ([`brassclaw_reborn_composition::seed_builtin_host::seed_builtin_host_components`]).
 //!
-//! Starts an isolated Postgres-16 testcontainer, runs the full migration set,
+//! Starts the bundled PostgreSQL with pgvector in a private directory, runs the full migration set,
 //! calls the idempotent boot seed, and asserts the Step 27 component stacks
 //! landed as `source = "system"` + `validation_status = "validated"` rows:
-//! 8 `host.*` Tools, 8 `ts-host-*` ToolSkills, 12 `pc-host-*` PythonCodes,
+//! 8 `host.*` Tools, 8 `ts-host-*` ToolSkills, 12 PythonCodes (11 `pc-host-*`
+//! plus `pc-memory-write`),
 //! 8 `skill-host-*` leaf Skills, 6 `host-*` Recipes, and the class-23
 //! `builtin-host` ExtensionCatalogue row whose `child_component_ids` resolve.
-//! Re-runs the seed to prove idempotency (counts unchanged). Returns early
-//! (pass) when docker/testcontainers is unavailable. Gated to `skills-db`
+//! Re-runs the seed to prove idempotency (counts unchanged). Initialization
+//! failures fail the test; no unavailable-container pass. Gated to `skills-db`
 //! (which implies `postgres`) because the seed + stores are postgres-only.
 //!
-//! This is the only automated regression check that the seed produces the
-//! correct rows — the boot path in `webui.rs` swallows seed errors as a
-//! `tracing::warn!`, so a regression would not fail the webui E2E suite.
+//! This checks the host seed's complete row set and idempotency independently
+//! of runtime boot, including its shared memory-write component.
 
 #![cfg(feature = "skills-db")]
 
@@ -27,65 +27,28 @@ use brassclaw_reborn_composition::seed_builtin_host::seed_builtin_host_component
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
+#[path = "common/native_pg.rs"]
+mod native_pg;
+
 struct PgRig {
-    // Held for the test's lifetime so the container stays up.
-    _container: testcontainers_modules::testcontainers::ContainerAsync<
-        testcontainers_modules::postgres::Postgres,
-    >,
     pool: PgPool,
     booted_db: BootedDb,
+    // Stop the owning server after both pool handles above are released.
+    _server: Arc<native_pg::NativePostgres>,
 }
 
-/// Start an isolated Postgres-16 testcontainer, build a pool, and run every
-/// migration. Returns `None` (skip) when docker is unavailable.
-async fn pg_rig_or_skip() -> Option<PgRig> {
-    use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
-
-    let image = testcontainers_modules::postgres::Postgres::default()
-        .with_db_name("brassclaw_test")
-        .with_user("postgres")
-        .with_password("postgres")
-        .with_tag("16-alpine");
-    let container = match image.start().await {
-        Ok(c) => c,
-        Err(error) => {
-            eprintln!(
-                "skipping builtin_host_seed tests: docker/testcontainers unavailable ({error})"
-            );
-            return None;
-        }
-    };
-    let host = match container.get_host().await {
-        Ok(h) => h,
-        Err(error) => {
-            eprintln!("skipping builtin_host_seed tests: no host ({error})");
-            return None;
-        }
-    };
-    let port = match container.get_host_port_ipv4(5432).await {
-        Ok(p) => p,
-        Err(error) => {
-            eprintln!("skipping builtin_host_seed tests: no port ({error})");
-            return None;
-        }
-    };
-    let url = format!("postgres://postgres:postgres@{host}:{port}/brassclaw_test");
-    let cfg: tokio_postgres::Config = url.parse().expect("testcontainer url parses");
-    let manager = deadpool_postgres::Manager::new(cfg, tokio_postgres::NoTls);
-    let pool = deadpool_postgres::Pool::builder(manager)
-        .max_size(4)
-        .build()
-        .expect("Postgres pool must build");
+async fn pg_rig() -> PgRig {
+    let server = Arc::new(native_pg::NativePostgres::start().await);
     let booted_db = brassclaw_reborn_composition::booted_db::run_migrations_and_return_booted_db(
-        Arc::new(pool.clone()),
+        server.pool.clone(),
     )
     .await
-    .expect("BootedDb requires completed migrations");
-    Some(PgRig {
-        _container: container,
-        pool,
+    .expect("migrations and their idempotent readback must succeed");
+    PgRig {
+        pool: (*server.pool).clone(),
         booted_db,
-    })
+        _server: server,
+    }
 }
 
 /// Count rows in `table` matching `name LIKE $prefix%` for the seed's marker
@@ -108,6 +71,26 @@ async fn count_validated_system(pool: &PgPool, table: &str, tenant: &str, prefix
     let params: &[&(dyn ToSql + Sync)] = &[&tenant, &user_id, &prefix_like];
     let row = client.query_one(&sql, params).await.expect("count query");
     row.get(0)
+}
+
+async fn python_code_subjects(pool: &PgPool, tenant: &str) -> Vec<(Uuid, String)> {
+    pool.get()
+        .await
+        .expect("seed PythonCode connection")
+        .query(
+            "SELECT id, name FROM reborn_python_code
+             WHERE tenant_id = $1 AND user_id = $2
+               AND agent_id = 'default' AND project_id = 'system'
+               AND source = 'system' AND validation_status = 'validated'
+               AND (name LIKE 'pc-host-%' OR name = 'pc-memory-write')
+             ORDER BY name",
+            &[&tenant, &SYSTEM_RESERVED_ID],
+        )
+        .await
+        .expect("seed PythonCode subjects")
+        .into_iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect()
 }
 
 /// Fetch the `builtin-host` catalogue row's `child_component_ids`.
@@ -142,15 +125,26 @@ async fn catalogue_children(pool: &PgPool, tenant: &str) -> Vec<Uuid> {
 }
 
 /// Assert every id in `child_ids` resolves to an existing component row.
-async fn assert_children_resolve(pool: &PgPool, child_ids: &[Uuid]) {
+async fn assert_children_resolve(pool: &PgPool, tenant: &str, child_ids: &[Uuid]) {
     let client = pool.get().await.expect("pool client");
     for id in child_ids {
         let exists: bool = client
             .query_one(
+                // The prompt catalogue and its class registry deliberately
+                // exclude class-0 Tools. Resolve those at their actual owner.
                 "SELECT EXISTS (
-                    SELECT 1 FROM reborn_components WHERE id = $1
+                    SELECT 1 FROM reborn_component_catalog
+                     WHERE id = $1 AND tenant_id = $2 AND user_id = $3
+                       AND agent_id = 'default' AND project_id = 'system'
+                       AND source = 'system' AND validation_status = 'validated'
+                 ) OR EXISTS (
+                    SELECT 1 FROM reborn_tools
+                     WHERE id = $1 AND tenant_id = $2 AND user_id = $3
+                       AND agent_id = 'default' AND project_id = 'system'
+                       AND class_code = 0 AND source = 'system'
+                       AND validation_status = 'validated'
                  )",
-                &[id],
+                &[id, &tenant, &SYSTEM_RESERVED_ID],
             )
             .await
             .expect("resolve child")
@@ -161,9 +155,7 @@ async fn assert_children_resolve(pool: &PgPool, child_ids: &[Uuid]) {
 
 #[tokio::test]
 async fn builtin_host_seed_lands_all_step27_components() {
-    let Some(rig) = pg_rig_or_skip().await else {
-        return;
-    };
+    let rig = pg_rig().await;
     let tenant = format!("t-{}", Uuid::new_v4());
 
     // First seed.
@@ -183,11 +175,28 @@ async fn builtin_host_seed_lands_all_step27_components() {
         8,
         "exactly 8 ts-host-* tool skills"
     );
-    // 12 pc-host-* PythonCodes (class 22): 8 tool handoffs + 4 recipe formatters.
+    // The existing history Recipe reuses pc-memory-write: twelve PythonCodes,
+    // not twelve rows under the pc-host-* prefix. Check every exact name.
+    let python_codes = python_code_subjects(&rig.pool, &tenant).await;
     assert_eq!(
-        count_validated_system(&rig.pool, "reborn_python_code", &tenant, "pc-host-").await,
-        12,
-        "exactly 12 pc-host-* python codes"
+        python_codes
+            .iter()
+            .map(|(_, name)| name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "pc-host-assemble-non-match-prompt",
+            "pc-host-check-signals",
+            "pc-host-compose-orchestrator",
+            "pc-host-fallback-prior-knowledge",
+            "pc-host-fetch-component",
+            "pc-host-history-format",
+            "pc-host-kohai-complete",
+            "pc-host-post-reply",
+            "pc-host-resolve-component-by-name",
+            "pc-host-resolve-intent",
+            "pc-host-validate-component",
+            "pc-memory-write",
+        ]
     );
     // 8 skill-host-* leaf Skills (class 1).
     assert_eq!(
@@ -209,7 +218,10 @@ async fn builtin_host_seed_lands_all_step27_components() {
         !children.is_empty(),
         "builtin-host child_component_ids must be non-empty"
     );
-    assert_children_resolve(&rig.pool, &children).await;
+    assert_children_resolve(&rig.pool, &tenant, &children).await;
+    for (id, name) in &python_codes {
+        assert!(children.contains(id), "catalogue must retain {name}");
+    }
 
     seed_builtin_host_components(&rig.booted_db, &tenant)
         .await
@@ -234,4 +246,9 @@ async fn builtin_host_seed_lands_all_step27_components() {
         count_validated_system(&rig.pool, "reborn_recipes", &tenant, "host-").await,
     );
     assert_eq!(before, after, "re-seed must be idempotent");
+    assert_eq!(
+        python_code_subjects(&rig.pool, &tenant).await,
+        python_codes,
+        "re-seed must retain the exact shared PythonCode identities"
+    );
 }
