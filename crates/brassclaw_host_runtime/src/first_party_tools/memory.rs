@@ -19,7 +19,6 @@ use brassclaw_memory::{
     content_bytes_sha256,
 };
 use chrono::Utc;
-use chrono_tz::Tz;
 use serde_json::{Value, json};
 
 use crate::{FirstPartyCapabilityError, FirstPartyCapabilityRequest, FirstPartyCapabilityResult};
@@ -994,11 +993,13 @@ fn resolve_target_path(target: &str, input: &Value) -> Result<String, FirstParty
         "heartbeat" => Ok(HEARTBEAT_PATH.to_string()),
         "bootstrap" => Ok(BOOTSTRAP_PATH.to_string()),
         "daily_log" => {
-            let timezone = match input.get("timezone").and_then(Value::as_str) {
-                Some(value) => value.parse::<Tz>().map_err(|_| input_error())?,
-                None => Tz::UTC,
-            };
-            let now = Utc::now().with_timezone(&timezone);
+            let timezone = super::time::parse_timezone(
+                input
+                    .get("timezone")
+                    .and_then(Value::as_str)
+                    .unwrap_or("UTC"),
+            )?;
+            let now = super::time::local_datetime(Utc::now(), timezone)?;
             Ok(format!("daily/{}.md", now.format("%Y-%m-%d")))
         }
         path => Ok(path.to_string()),
