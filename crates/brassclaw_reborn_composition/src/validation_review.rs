@@ -251,15 +251,15 @@ impl ValidationQueueStore {
             // both its bytes and its agreement result are selected. Values are
             // typed parameters, and only the closed table dispatcher supplies SQL.
             let sql = format!(
-                "SELECT captured.bytes,
+                "SELECT captured.document::text,
                         CASE WHEN $7::jsonb IS NULL THEN NULL ELSE proposed.document END,
                         CASE WHEN $8::jsonb IS NULL THEN NULL
                              ELSE review_queue_agrees($6,$8,proposed.document) END
-                 FROM (SELECT review_component_bytes(to_jsonb(c)) AS bytes
+                 FROM (SELECT review_component_document(to_jsonb(c)) AS document
                        FROM {table} c WHERE id=$1 AND tenant_id=$2 AND user_id=$3
-                       AND agent_id=$4 AND project_id=$5 AND class_code=$6 FOR UPDATE) captured
+                       AND agent_id=$4 AND project_id=$5 AND class_code=$6 FOR UPDATE OFFSET 0) captured
                  CROSS JOIN LATERAL
-                   (SELECT review_queue_proposed($6,captured.bytes::jsonb,$7::jsonb) AS document OFFSET 0) proposed"
+                   (SELECT review_queue_proposed($6,captured.document,$7::jsonb) AS document OFFSET 0) proposed"
             );
             let expected = document.map(|(_, value)| value);
             let captured = tx

@@ -24,6 +24,10 @@ use crate::error::PgError;
 
 refinery::embed_migrations!("migrations");
 
+#[cfg(all(test, feature = "integration"))]
+#[path = "revision_fields_upgrade_tests.rs"]
+mod revision_fields_upgrade_tests;
+
 /// Preserve refinery's migration identity and expose only a safe native error
 /// classification. Driver Display often says only "db error"; private SQL
 /// diagnostics, query text and connection details are never appended here.
