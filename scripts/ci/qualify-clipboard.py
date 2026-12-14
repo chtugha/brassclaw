@@ -55,7 +55,9 @@ fn invalid_html_range_is_refused_and_valid_html_still_works() {
 '''
 probe=OUT/'clipboard_probe.rs';probe.write_text(code,encoding='utf-8');exe=OUT/'clipboard_probe.exe'
 rlibs={n:next(Path(p) for p in a['filenames'] if p.endswith('.rlib')) for n,a in arts.items()}
-args=['rustc','--edition=2024','--test',str(probe),'-o',str(exe),'-L','dependency='+str(rlibs['arboard'].parent)]
+args=['rustc','--edition=2024','--test',str(probe),'-o',str(exe)]
+dependency_dirs=sorted({str(Path(p).parent) for m in messages if m.get('reason')=='compiler-artifact' for p in m['filenames'] if p.endswith('.rlib')})
+for directory in dependency_dirs:args+=['-L','dependency='+directory]
 for n in ['arboard','clipboard_win']:args+=['--extern',n+'='+str(rlibs[n])]
 subprocess.run(args,cwd=ROOT,check=True)
 with (OUT/'probe.log').open('x') as out:exit_code=subprocess.run([str(exe),'--test-threads=1','--nocapture'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT).returncode
