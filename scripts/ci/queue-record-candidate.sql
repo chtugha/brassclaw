@@ -1,35 +1,21 @@
--- Preserve the seven original V101 JSON field predicates. Decode the exact
--- immutable revision once, instead of once for each separate field CHECK.
--- Length/preparation, checksum, FK, immutability and allocation checks stay
--- separate and unchanged. No historical bytes or history records are rewritten.
-CREATE FUNCTION brassclaw_component_revision_fields(
-    bytes text, expected_component uuid, expected_class smallint
-) RETURNS boolean LANGUAGE plpgsql IMMUTABLE AS $$
-DECLARE document jsonb := bytes::jsonb;
-BEGIN
-    RETURN (
-        jsonb_typeof(document) = 'object'
-        AND (document->>'format' = 'component-revision/1') IS TRUE
-        AND ((document->>'uuid')::uuid = expected_component) IS TRUE
-        AND ((document->>'class_code')::smallint = expected_class) IS TRUE
-        AND (jsonb_typeof(document->'document') = 'object') IS TRUE
-        AND (jsonb_typeof(document->'dependencies') = 'array') IS TRUE
-        AND (CASE WHEN expected_class BETWEEN 1 AND 3 THEN
-            jsonb_typeof(document->'association') = 'string'
-            ELSE document->'association' = 'null'::jsonb END) IS TRUE
-    ) IS TRUE;
-END $$;
-
-DO $$ DECLARE c record; removed integer := 0;
-BEGIN
-    FOR c IN SELECT conname FROM pg_constraint
-        WHERE conrelid='reborn_component_revisions'::regclass AND contype='c'
-          AND pg_get_constraintdef(oid) LIKE '%revision_bytes%jsonb%'
-    LOOP
-        EXECUTE format('ALTER TABLE reborn_component_revisions DROP CONSTRAINT %I',c.conname);
-        removed := removed + 1;
-    END LOOP;
-    IF removed <> 7 THEN RAISE EXCEPTION 'unexpected component revision field constraint inventory' USING ERRCODE='23514'; END IF;
-END $$;
-ALTER TABLE reborn_component_revisions ADD CONSTRAINT component_revision_fields
-    CHECK (brassclaw_component_revision_fields(revision_bytes,component_id,class_code) IS TRUE);
+-- Isolated one-pass field-comparison experiment, not an installed migration.
+LOCK TABLE reborn_component_review_queue_bindings IN ACCESS EXCLUSIVE MODE;
+DO $guard$ BEGIN
+ IF EXISTS(SELECT 1 FROM reborn_component_review_queue_bindings) THEN RAISE EXCEPTION 'original binding window missed'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_proc WHERE oid='review_queue_agrees(smallint,jsonb,jsonb)'::regprocedure AND encode(sha256(convert_to(prosrc,'UTF8')),'hex')='9cf3749bb7ade850d0a89649ddb13e9c6d5b70a24f293bf4c7255ada292811a0' AND NOT prosecdef AND proconfig IS NULL) THEN RAISE EXCEPTION 'original queue comparison differs'; END IF;
+END $guard$;
+-- Isolated prototype: complete /1 required projection and overlapping fields,
+-- compared once per document key. Preserve the predecessor nonobject path.
+CREATE OR REPLACE FUNCTION review_queue_agrees(code smallint, document jsonb, actual jsonb)
+RETURNS boolean LANGUAGE sql IMMUTABLE STRICT AS $$
+ SELECT CASE WHEN jsonb_typeof(document)='object' AND jsonb_typeof(actual)='object' THEN
+   document ?& review_queue_fields(code)
+   AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(document) d(key)
+     WHERE CASE WHEN d.key=ANY(review_queue_fields(code)) THEN
+       document->d.key IS DISTINCT FROM COALESCE(actual->d.key,'null'::jsonb)
+     ELSE actual ? d.key AND document->d.key IS DISTINCT FROM actual->d.key END)
+ ELSE document ?& review_queue_fields(code)
+   AND review_queue_projection(code,document)=review_queue_projection(code,actual)
+   AND NOT EXISTS(SELECT 1 FROM jsonb_each(document) d JOIN jsonb_each(actual) a ON d.key=a.key
+     WHERE d.value IS DISTINCT FROM a.value) END
+$$;

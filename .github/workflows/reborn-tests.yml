@@ -1246,10 +1246,15 @@ jobs:
           if-no-files-found: error
 
   original-integration:
-    name: Final original storage qualification on Linux
+    name: One-pass original queue comparison on Linux
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     env:
+      BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
       ANTHROPIC_API_KEY: ""
       OPENAI_API_KEY: ""
       LLM_BACKEND: ""
@@ -1257,56 +1262,29 @@ jobs:
       OLLAMA_BASE_URL: ""
       RUST_TEST_THREADS: "1"
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Checkout exact private candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify published original and exact source scope before compilation
-        run: python3 scripts/ci/qualify-original-queue-storage.py --preflight
-      - name: Install the native PostgreSQL runtime ABI
-        if: runner.os == 'Linux'
+      - name: Install native PostgreSQL runtime ABI if absent
         run: |
-          # Hosted images commonly already carry this exact runtime ABI. Avoid
-          # refreshing unrelated package feeds when installation is unnecessary.
           if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
             sudo apt-get update
             sudo apt-get install -y libxml2
           fi
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-
-      - name: Restore Rust cache
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
-        with:
-          key: reborn-tests-brassclaw_reborn_composition
-          save-if: false
-          cache-on-failure: true
-
-      - name: Build contained Monty worker
-        run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
-
-      - name: Compile final tracked original storage with default profiles
-        shell: bash
-        run: |
-          command -v psql
-          mkdir -p target/integration-original-diagnostic
-          feature_flags=()
-          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
-          if [ -n "$feature_flag_text" ]; then
-            read -r -a feature_flags <<< "$feature_flag_text"
-          fi
-          cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
-            --lib --no-run --message-format=json > target/integration-original-diagnostic/build.jsonl
-      - name: Run all ten affected queue cases and original L01
-        run: python3 scripts/ci/qualify-original-queue-storage.py
-      - name: Retain original case and PostgreSQL diagnostics
+      - name: Retrieve exact retained R1032 executable and actual worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 49289383038 --repo chtugha/brassclaw --name integration-original-49289383038 --dir "$RUNNER_TEMP/queue-r1032"
+      - name: Run original large caller with guarded one-pass comparison
+        run: python3 scripts/ci/profile-onepass-queue.py
+      - name: Retain original result and private PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: integration-original-${{ github.run_id }}
-          path: target/integration-original-diagnostic
+          name: original-onepass-${{ github.run_id }}
+          path: target/queue-revision-profile
           compression-level: 0
           if-no-files-found: error
