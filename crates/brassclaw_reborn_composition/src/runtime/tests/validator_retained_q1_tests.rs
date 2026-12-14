@@ -243,7 +243,29 @@ async fn retained_validator_pass(case: DeliveryCase) {
         .await
         .expect("retain_validator_check_drafts must succeed");
 
-    let (scope, store, component_id, submission_id) = queued_structural_original(&rig).await;
+    let catalogue = runtime.installed_catalogue.clone();
+    let first_entered = std::sync::Arc::new(tokio::sync::Notify::new());
+    let first_release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let first_capture = catalogue.capture_task_preparation().await.unwrap();
+    if case == DeliveryCase::PrepareRace {
+        // Install before publishing the queued original: the real background
+        // reconciler may discover it as soon as its transaction commits.
+        *catalogue.capture_gate.lock().await = Some((first_entered.clone(), first_release.clone()));
+    }
+    let (scope, store, component_id, submission_id) = if case == DeliveryCase::PrepareRace {
+        // Reuse the existing controlled draft-head fixture so discovery can
+        // prepare the original before the Q1 consumer joins it.
+        let (submission_id, component_id) =
+            queued_structural_original_with_selection(&rig, &runtime).await;
+        (
+            q1_retained_scope(),
+            ValidationQueueStore::new(rig.pool.clone()),
+            component_id,
+            submission_id,
+        )
+    } else {
+        queued_structural_original(&rig).await
+    };
 
     // An unrelated validator result for the same submission must not decide
     // this execution. Deliberately future-date this negative historical fixture
@@ -294,24 +316,30 @@ async fn retained_validator_pass(case: DeliveryCase) {
         DeliveryCase::HeartbeatLoss => Some(driver.pause_private_start(run)),
         _ => Some(driver.pause_private_publish(run)),
     };
-    let catalogue = runtime.installed_catalogue.clone();
-    let first_entered = std::sync::Arc::new(tokio::sync::Notify::new());
-    let first_release = std::sync::Arc::new(tokio::sync::Notify::new());
-    let first_capture = catalogue.capture_task_preparation().await.unwrap();
-    if case == DeliveryCase::PrepareRace {
-        *catalogue.capture_gate.lock().await = Some((first_entered.clone(), first_release.clone()));
-    }
+    // Keep the actual producer's completion available while arranging the two
+    // preparations. Q1 joins only after the first original is sealed, avoiding
+    // an uncontrolled third producer with the restored ACK revision.
+    let _race_waiter =
+        (case == DeliveryCase::PrepareRace).then(|| driver.private_completion_waiter(run).unwrap());
+    let race_prepared = tokio::sync::Notify::new();
     // The existing real Worker claims Ready Work. The hook only delays delivery
     // after drive_host has completed its actual native/SQL settlement.
-    let validation = run_q1_validation_retained(
-        &rig.pool,
-        &scope,
-        component_id,
-        22,
-        &store,
-        brassclaw_monty_host::utility::UtilityLimits::from_execution(Default::default()).unwrap(),
-        Some(&bridge),
-    );
+    let validation = async {
+        if case == DeliveryCase::PrepareRace {
+            race_prepared.notified().await;
+        }
+        run_q1_validation_retained(
+            &rig.pool,
+            &scope,
+            component_id,
+            22,
+            &store,
+            brassclaw_monty_host::utility::UtilityLimits::from_execution(Default::default())
+                .unwrap(),
+            Some(&bridge),
+        )
+        .await
+    };
     let observe = async {
         if case == DeliveryCase::PrepareRace {
             tokio::time::timeout(std::time::Duration::from_secs(60), first_entered.notified())
@@ -429,6 +457,7 @@ async fn retained_validator_pass(case: DeliveryCase) {
                 "SELECT definition_bytes,checksum FROM brassclaw_monty_private_preparations WHERE work_id=$1", &[&submission_id]).await.unwrap();
             assert_eq!(row.get::<_, String>(0), original.0);
             assert_eq!(row.get::<_, Vec<u8>>(1), original.1);
+            race_prepared.notify_one();
         }
         if let Some(pause) = pause {
             pause.reached.notified().await;
