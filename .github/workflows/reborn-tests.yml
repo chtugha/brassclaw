@@ -19,8 +19,8 @@ on:
         default: true
   workflow_dispatch:
     inputs:
-      optimize_original_codec:
-        description: Test the actual retained originals with only the codec crate optimized
+      single_parse_preparation:
+        description: Test actual originals with a single preparation projection
         required: false
         type: boolean
         default: false
@@ -1031,7 +1031,7 @@ jobs:
 
   original-io:
     name: Original queue carrier regression on Linux
-    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && !inputs.reuse_queue_artifact && !inputs.optimize_original_codec && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && !inputs.reuse_queue_artifact && !inputs.single_parse_preparation && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
       ANTHROPIC_API_KEY: ""
@@ -1114,7 +1114,7 @@ jobs:
 
   original-queue-cache:
     name: Original queue cache experiment on Linux
-    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.reuse_queue_artifact && !inputs.optimize_original_codec && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.reuse_queue_artifact && !inputs.single_parse_preparation && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1179,9 +1179,9 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  original-codec:
-    name: Original retained codec optimization on Linux
-    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.optimize_original_codec && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
+  original-preparation:
+    name: Original preparation projection on Linux
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
       ANTHROPIC_API_KEY: ""
@@ -1239,7 +1239,7 @@ jobs:
       - name: Build contained Monty worker
         run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
 
-      - name: Compile the complete library with only the retained codec optimized
+      - name: Compile the complete library with the default test profiles
         shell: bash
         run: |
           command -v psql
@@ -1249,15 +1249,15 @@ jobs:
           if [ -n "$feature_flag_text" ]; then
             read -r -a feature_flags <<< "$feature_flag_text"
           fi
-          cargo --config profile.dev.package.brassclaw_skills.opt-level=3 test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
+          cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
             --lib --no-run --message-format=json > target/original-io-diagnostic/build.jsonl
-      - name: Run all five original cases with unchanged database guards
-        run: python3 scripts/ci/profile-original-codec.py
+      - name: Run nine original cases without extra SQL profiling
+        run: python3 scripts/ci/profile-original-preparation.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: original-codec-${{ github.run_id }}
+          name: original-preparation-${{ github.run_id }}
           path: target/original-io-diagnostic
           compression-level: 0
           if-no-files-found: error
