@@ -4,52 +4,59 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: nobody-qualification-${{ github.ref }}
+  group: prefix-completion-observation-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  gateway:
-    name: Actual complete WebUI Router and NoBody contract on Linux
+  original-completion:
+    name: Observe actual retained Prefix completion and delivery acknowledgement
     runs-on: ubuntu-24.04
     env:
       BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
       PYTHONDONTWRITEBYTECODE: "1"
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LLM_BACKEND: ""
+      LLM_USE_CODEX_AUTH: "false"
+      OLLAMA_BASE_URL: ""
       RUST_TEST_THREADS: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the exact candidate source and scope
-        run: python3 scripts/ci/qualify-nobody.py --preflight
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
-        with:
-          key: reborn-tests-brassclaw_reborn_composition
-          save-if: false
-          cache-on-failure: true
-      - name: Verify native disk reserve
+      - name: Install native PostgreSQL runtime ABI only when absent
         run: |
-          python3 - <<'PYSPACE'
-          import shutil
-          u=shutil.disk_usage('.')
-          assert u.free>=max(15*1024**3,(u.total+9)//10)
-          PYSPACE
-      - name: Compile actual gateway integration target with default profiles
-        id: compile
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+      - name: Prepare the independent model-encoding oracle
         run: |
-          mkdir -p target/nobody-qualification
-          cargo test --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --test webui_v2_serve --no-run --message-format=json > target/nobody-qualification/build.jsonl
-      - name: Exercise all actual gateway Router cases
-        run: python3 scripts/ci/qualify-nobody.py
-      - name: Strict affected gateway integration Clippy
-        if: always() && steps.compile.outcome == 'success'
-        run: cargo clippy --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --test webui_v2_serve -- -D warnings
-      - name: Retain actual source and case diagnostics
+          python3 -m venv "$RUNNER_TEMP/model-oracle-venv"
+          oracle_python="$RUNNER_TEMP/model-oracle-venv/bin/python"
+          "$oracle_python" -m pip install --upgrade pip
+          "$oracle_python" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
+          "$oracle_python" -m pip install --only-binary=:all: -r crates/brassclaw_model_encoding/tests/requirements-oracle.txt
+          python3 crates/brassclaw_model_encoding/tests/prepare_ornith_originals.py "$RUNNER_TEMP/encoding-model-originals"
+          {
+            echo "BRASSCLAW_TEST_PYTHON=$oracle_python"
+            echo "BRASSCLAW_ENCODING_MODEL_ORIGINALS=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_MODEL_ARTIFACT_ROOT=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_ENCODING_ORACLE=$GITHUB_WORKSPACE/crates/brassclaw_model_encoding/tests/huggingface_oracle.py"
+            echo "HF_HUB_OFFLINE=1"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/model-oracle-venv/bin" >> "$GITHUB_PATH"
+          "$oracle_python" -m pip freeze --all
+      - name: Retrieve the exact accepted R1090 executable and companion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 49343044788 --repo chtugha/brassclaw --name source-json-checked-originals-49343044788 --dir "$RUNNER_TEMP/source-json-r1090"
+      - name: Observe the unchanged actual completion cases
+        run: python3 scripts/ci/observe-prefix-completion.py
+      - name: Retain original case and read-only PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: nobody-gateway-${{ github.run_id }}
-          path: target/nobody-qualification
+          name: prefix-completion-${{ github.run_id }}
+          path: target/prefix-completion-observation
           if-no-files-found: error
