@@ -165,12 +165,30 @@ async fn occupied_child_snapshot_rejects_link_without_mutating_either_tree() {
 async fn corrupted_run_snapshot_is_reported_instead_of_omitted() {
     let rig = common::pg_rig().await;
     let store = PgTurnStateStore::new(Arc::clone(&rig.pool), "tree-test");
-    root(&store, scope("parent")).await;
+    let run = root(&store, scope("parent")).await;
     let client = rig.pool.get().await.unwrap();
-    client.execute(
-        "UPDATE brassclaw_turns SET payload = jsonb_set(payload, '{runs}', '[{}]'::jsonb) WHERE tenant_id = 'tree-test'",
+    // The address owner rejects losing an original Run identity at the write
+    // boundary. A failed corruption attempt must leave the valid tree intact.
+    let refused = client.execute(
+        "UPDATE brassclaw_turns SET payload = jsonb_set(payload, '{runs}', '[{}]'::jsonb) WHERE tenant_id = 'tree-test' AND record_kind = 'legacy' AND status = 'snapshot'",
+        &[],
+    ).await.unwrap_err();
+    assert_eq!(
+        refused.code(),
+        Some(&tokio_postgres::error::SqlState::CHECK_VIOLATION)
+    );
+    let intact = store.interaction_snapshot(&scope("parent")).await.unwrap();
+    assert_eq!(intact.runs.len(), 1);
+    assert_eq!(intact.runs[0].run_id, run);
+
+    // Corrupt the decoded Run shape while preserving its exact original ID.
+    // This exercises reader refusal without disabling the address trigger or
+    // attempting to manufacture a different original through the fixture.
+    let affected = client.execute(
+        "UPDATE brassclaw_turns SET payload = jsonb_set(payload, '{runs}', jsonb_build_array(jsonb_build_object('run_id', payload #> '{runs,0,run_id}'))) WHERE tenant_id = 'tree-test' AND record_kind = 'legacy' AND status = 'snapshot'",
         &[],
     ).await.unwrap();
+    assert_eq!(affected, 1);
     assert!(store.all_active_runs_snapshot().await.is_err());
     assert!(store.interaction_snapshot(&scope("parent")).await.is_err());
 }

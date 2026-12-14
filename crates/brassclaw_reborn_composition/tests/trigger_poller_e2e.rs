@@ -236,6 +236,7 @@ fn trigger_management_trust_decision() -> TrustDecision {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tracing_test::traced_test]
 async fn trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger() {
     let rig = pg_rig().await;
     let _db_guard = rig.lock_db().await;
