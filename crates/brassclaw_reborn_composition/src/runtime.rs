@@ -1640,6 +1640,11 @@ impl RebornRuntime {
     /// Awaits both tasks before returning so background state is fully
     /// drained when the runtime drops.
     pub async fn shutdown(self) -> Result<(), RebornRuntimeError> {
+        let mut failures = Vec::new();
+        #[cfg(feature = "postgres")]
+        if self.services.doc_sync.shutdown().await.is_err() {
+            failures.push("doc_sync_shutdown_failed");
+        }
         if let Some(trigger_poller) = self.trigger_poller_handle {
             trigger_poller
                 .shutdown(TRIGGER_POLLER_SHUTDOWN_TIMEOUT)
@@ -1655,7 +1660,6 @@ impl RebornRuntime {
         if let Some(projection) = self.budget_event_projection {
             projection.shutdown().await;
         }
-        let mut failures = Vec::new();
         if let Err(error) = self.worker_handle.await {
             failures.push(if error.is_panic() {
                 "worker_shutdown_panicked"
@@ -7044,7 +7048,17 @@ mod tests {
             Ok(runtime) => runtime,
             Err(_) => panic!("runtime still has outstanding owners during test shutdown"),
         };
-        runtime.shutdown().await
+        // Preserve the actual shutdown error while making native failures
+        // diagnosable through the existing payload-free owner observation.
+        let owner = runtime.global_monty_owner.ownership_check();
+        let result = runtime.shutdown().await;
+        if result.is_err() {
+            eprintln!(
+                "runtime shutdown owner facts: {}",
+                serde_json::json!({"owner": owner.test_terminal_facts()})
+            );
+        }
+        result
     }
 
     fn local_dev_runtime_policy() -> EffectiveRuntimePolicy {

@@ -40,6 +40,11 @@ use brassclaw_triggers::{
     TriggerSourceKind, TriggerState,
 };
 use notify::{Event, RecursiveMode, Watcher};
+use secrecy::ExposeSecret;
+
+#[path = "doc_sync_owner.rs"]
+mod owner;
+pub(crate) use owner::DocSyncOwner;
 
 /// Fixed ULID for the file-change trigger. Deterministic → idempotent upsert.
 const FILE_CHANGE_TRIGGER_ULID: &str = "00000000000000000000000001";
@@ -240,7 +245,7 @@ fn is_md_change_event(event: &Event, docs_dir: &Path) -> bool {
 /// a persistent connection — pooled connections lose their LISTEN state on
 /// recycling).  Reconnects with exponential backoff on disconnection.
 pub(crate) fn spawn_doc_sync_pg_listener(
-    pg_url: String,
+    pg_url: brassclaw_secrets::SecretMaterial,
     watcher_ctx: Arc<DocSyncWatcher>,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
@@ -253,7 +258,13 @@ pub(crate) fn spawn_doc_sync_pg_listener(
                 break;
             }
 
-            match pg_listener_session(&pg_url, watcher_ctx.clone(), shutdown.clone()).await {
+            match pg_listener_session(
+                pg_url.expose_secret(),
+                watcher_ctx.clone(),
+                shutdown.clone(),
+            )
+            .await
+            {
                 ListenerExit::Shutdown => break,
                 ListenerExit::ConnectionError(e) => {
                     tracing::debug!(
@@ -282,7 +293,11 @@ async fn pg_listener_session(
     watcher_ctx: Arc<DocSyncWatcher>,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> ListenerExit {
-    let (client, mut connection) = match brassclaw_pg::connection::connect(pg_url).await {
+    let connected = tokio::select! {
+        _ = shutdown.cancelled() => return ListenerExit::Shutdown,
+        connected = brassclaw_pg::connection::connect(pg_url) => connected,
+    };
+    let (client, mut connection) = match connected {
         Ok(pair) => pair,
         Err(e) => return ListenerExit::ConnectionError(e.to_string()),
     };
@@ -315,8 +330,19 @@ async fn pg_listener_session(
         .await
     });
 
-    if let Err(e) = client.batch_execute("LISTEN reborn_docus_changed").await {
+    let subscribed = tokio::select! {
+        _ = shutdown.cancelled() => {
+            conn_task.abort();
+            let _ = conn_task.await;
+            return ListenerExit::Shutdown;
+        }
+        result = client.batch_execute(
+            "SET application_name TO 'brassclaw-doc-sync'; LISTEN reborn_docus_changed"
+        ) => result,
+    };
+    if let Err(e) = subscribed {
         conn_task.abort();
+        let _ = conn_task.await;
         return ListenerExit::ConnectionError(e.to_string());
     }
 
@@ -326,6 +352,7 @@ async fn pg_listener_session(
         tokio::select! {
             _ = shutdown.cancelled() => {
                 conn_task.abort();
+                let _ = conn_task.await;
                 return ListenerExit::Shutdown;
             }
             maybe = notify_rx.recv() => {
@@ -335,7 +362,8 @@ async fn pg_listener_session(
                         watcher_ctx.fire_doc_sync("doc-sync::docus-change").await;
                     }
                     None => {
-                        // Channel closed → connection task ended (error or PG shutdown).
+                        // Join the actual dedicated connection before reconnecting.
+                        let _ = conn_task.await;
                         return ListenerExit::ConnectionError(
                             "pg-listener connection task ended".to_string(),
                         );
