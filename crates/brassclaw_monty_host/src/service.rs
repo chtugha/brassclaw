@@ -1651,6 +1651,9 @@ async fn with_host_progress<T>(
             Some(result) = calls.next(), if !calls.is_empty() => {
                 let fatal = result.panicked || matches!(&result.finished,
                     Some(Err(failure)) if failure.completion_storage.is_none());
+                if fatal && let Some(Err(failure)) = result.finished.as_ref() {
+                    tracing::error!(reason_kind = failure.reason.as_str(), "native task finish refused during an owned publication");
+                }
                 ready.push_back(result);
                 if fatal {
                     // Preserve the result and contain before another queued
@@ -2642,7 +2645,10 @@ async fn run(
                                 record.finishing = false;
                                 Err(failure)
                             }
-                            Err(_) => return Err(ServiceFailure::InvalidPortResult),
+                            Err(failure) => {
+                                tracing::error!(reason_kind = failure.reason.as_str(), "native task finish refused its completion");
+                                return Err(ServiceFailure::InvalidPortResult);
+                            },
                         }
                     } else { result.result };
                     let answer = match call_result {
