@@ -147,14 +147,30 @@ async def qualify_mock_prefix(base_url, provider_id, provider_revision, model):
     return acceptance_id
 
 
-async def configure_mock_model(base_url, mock_url):
+async def configure_mock_model(base_url, mock_url, *, original=None):
+    if original is not None:
+        # A retained fixture home already owns this committed mutation and its
+        # qualified Prefix. Resolve those exact originals after restart rather
+        # than attempting a new provider edit or a second qualification.
+        assert original["request"]["base_url"] == f"{mock_url}/v1"
+        actual = await post(base_url, "/api/webchat/v2/llm/providers", original["request"])
+        assert actual["mutation_receipt"]["mutation_id"] == original["request"]["mutation_id"]
+        assert actual["desired_publications"]["kohai"] == original["publication"]
+        assert actual["runtime_publications"]["kohai"] == original["publication"]
+        provider = next(row for row in actual["providers"] if row["id"] == "gateway-smoke-mock")
+        assert int(provider["revision"]) == original["provider_revision"]
+        assert actual["active"] == {"provider_id": "gateway-smoke-mock", "model": "mock-model"}
+        activated = await post(base_url, "/api/webchat/v2/prefix-model-designs/acceptance/activate", {
+            "generation_qualification": original["generation_qualification"], "expected_revision": 0,
+        })
+        assert activated == {"generation_qualification": original["generation_qualification"], "revision": 1}
+        return original
+
     snapshot_response = await api_get(base_url, "/api/webchat/v2/llm/providers", timeout=15)
     snapshot_response.raise_for_status()
     snapshot = snapshot_response.json()
     mutation_id = str(uuid.uuid4())
-    configured = await api_post(
-        base_url, "/api/webchat/v2/llm/providers",
-        json={
+    request = {
             "mutation_id": mutation_id,
             "expected_selection_ref": snapshot["role_selection_refs"]["kohai"],
             "id": "gateway-smoke-mock", "name": "Gateway smoke transport fixture",
@@ -165,11 +181,16 @@ async def configure_mock_model(base_url, mock_url):
                 "max_prefix_tokens": 8192, "max_prompt_tokens": 8192,
             }},
             "set_active": True, "model": "mock-model",
-        }, timeout=30,
+        }
+    configured = await api_post(
+        base_url, "/api/webchat/v2/llm/providers", json=request, timeout=30,
     )
     configured.raise_for_status()
     actual = configured.json()
     assert actual["active"] == {"provider_id": "gateway-smoke-mock", "model": "mock-model"}, actual
     assert actual["mutation_receipt"]["mutation_id"] == mutation_id, actual
     provider = next(row for row in actual["providers"] if row["id"] == "gateway-smoke-mock")
-    await qualify_mock_prefix(base_url, provider["id"], int(provider["revision"]), "mock-model")
+    qualification = await qualify_mock_prefix(base_url, provider["id"], int(provider["revision"]), "mock-model")
+    return {"request": request, "provider_revision": int(provider["revision"]),
+            "publication": actual["desired_publications"]["kohai"],
+            "generation_qualification": qualification}

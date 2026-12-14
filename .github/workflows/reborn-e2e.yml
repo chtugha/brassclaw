@@ -4,11 +4,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: gmail-oauth-qualification-${{ github.ref }}
+  group: source-canonical-qualification-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   original-source:
-    name: Actual installed Gmail OAuth usages and activation on Linux
+    name: Actual Source canonical document reuse and original retry on Linux
     runs-on: ubuntu-24.04
     env:
       BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact candidate source and scope
-        run: python3 scripts/ci/qualify-gmail-oauth.py --preflight
+        run: python3 scripts/ci/qualify-source-canonical.py --preflight
       - name: Install native PostgreSQL runtime ABI only when absent
         run: |
           if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
@@ -50,11 +50,11 @@ jobs:
       - name: Build the actual worker and candidate library with default profiles
         id: compile
         run: |
-          mkdir -p target/gmail-oauth-qualification
+          mkdir -p target/source-canonical-qualification
           cargo build --locked -p brassclaw_monty_host --bin monty_worker
-          cargo test --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --no-run --message-format=json > target/gmail-oauth-qualification/build.jsonl
-      - name: Run actual native per-usage Google setup and Gmail activation
-        run: python3 scripts/ci/qualify-gmail-oauth.py
+          cargo test --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --no-run --message-format=json > target/source-canonical-qualification/build.jsonl
+      - name: Run original L01, Source preparation, cancellation and retained upgrade
+        run: python3 scripts/ci/qualify-source-canonical.py
       - name: Strict affected Composition library Clippy
         if: always() && steps.compile.outcome == 'success'
         run: cargo clippy --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib -- -D warnings
@@ -62,7 +62,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: gmail-oauth-originals-${{ github.run_id }}
-          path: target/gmail-oauth-qualification
+          name: source-canonical-originals-${{ github.run_id }}
+          path: target/source-canonical-qualification
           compression-level: 0
           if-no-files-found: error

@@ -48,22 +48,55 @@ struct Wire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     original_pure_inputs: Option<serde_json::Value>,
 }
+/// One canonical document and the exact typed fields used to encode it. This
+/// owns no approval or transaction authority. Retaining those fields avoids a
+/// second large string decode/encode during the same definition's verification.
+pub(crate) struct StructuralCaptureDocument {
+    wire: Box<Wire>,
+    bytes: Box<serde_json::value::RawValue>,
+}
+impl Serialize for StructuralCaptureDocument {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.bytes.serialize(serializer)
+    }
+}
+impl StructuralCaptureDocument {
+    fn from_wire(wire: Wire) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        if wire.format != "validator-input-capture/1"
+            || wire.phase.is_some()
+            || wire.original_pure_inputs.is_some()
+        {
+            return Err(serde_json::Error::custom(
+                "invalid structural capture document",
+            ));
+        }
+        let bytes = serde_json::value::RawValue::from_string(serde_json::to_string(&wire)?)?;
+        Ok(Self {
+            wire: Box::new(wire),
+            bytes,
+        })
+    }
+    pub(crate) fn from_bytes(bytes: &str) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        let document = Self::from_wire(serde_json::from_str(bytes)?)?;
+        if document.get() != bytes {
+            return Err(serde_json::Error::custom(
+                "noncanonical structural capture document",
+            ));
+        }
+        Ok(document)
+    }
+    pub(crate) fn get(&self) -> &str {
+        self.bytes.get()
+    }
+}
 /// Encoding only, never admission or qualification. The private envelope's
 /// canonical-byte check and historical verifier remain independent checks.
 pub(crate) fn canonical_structural_document(
     value: serde_json::Value,
-) -> Result<Box<serde_json::value::RawValue>, serde_json::Error> {
-    use serde::de::Error;
-    let wire: Wire = serde_json::from_value(value)?;
-    if wire.format != "validator-input-capture/1"
-        || wire.phase.is_some()
-        || wire.original_pure_inputs.is_some()
-    {
-        return Err(serde_json::Error::custom(
-            "invalid structural capture document",
-        ));
-    }
-    serde_json::value::RawValue::from_string(serde_json::to_string(&wire)?)
+) -> Result<StructuralCaptureDocument, serde_json::Error> {
+    StructuralCaptureDocument::from_wire(serde_json::from_value(value)?)
 }
 fn capture_format(phase: Option<&QualifiedValidatorPhaseOriginal>) -> &'static str {
     phase.map_or("validator-input-capture/1", |p| p.inputs().capture_format())
@@ -149,7 +182,16 @@ impl ValidatorInputCapture {
                 _ => return Err(invalid("historical validator capture purpose differs")),
             },
         };
-        let wire: Wire = serde_json::from_str(capture_bytes).map_err(invalid)?;
+        let restored;
+        let (wire, canonical_document) = match definition.domain() {
+            DomainCapture::ValidatorStructuralJsonV2 { capture, .. } if phase.is_none() => {
+                (capture.wire.as_ref(), true)
+            }
+            _ => {
+                restored = serde_json::from_str::<Wire>(capture_bytes).map_err(invalid)?;
+                (&restored, false)
+            }
+        };
         if selection.phase()
             != if phase.is_some() {
                 brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Q1
@@ -157,7 +199,8 @@ impl ValidatorInputCapture {
                 brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Original
             }
             || checksum(capture_bytes) != hex::encode(capture_checksum)
-            || serde_json::to_string(&wire).map_err(invalid)?.as_str() != capture_bytes
+            || (!canonical_document
+                && serde_json::to_string(wire).map_err(invalid)?.as_str() != capture_bytes)
             || wire.format != capture_format(phase)
             || wire.phase != phase.map(PhaseWire::from_original)
             || wire.original_pure_inputs != phase_references(phase)

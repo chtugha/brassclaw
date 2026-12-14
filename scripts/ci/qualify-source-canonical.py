@@ -3,10 +3,10 @@
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='4472b2d535c5945990213cdf8d50ba3a52801be2'
-OUT=ROOT/'target/gmail-oauth-qualification'
-EXPECTED={'crates/brassclaw_reborn_composition/src/runtime/tests/auth_interaction.rs': '08a9932965fc103721adb52ad92f651c3f245bdd43f401afe0e0c3874aa2c3a0', 'crates/brassclaw_reborn_composition/src/runtime/tests/gmail_oauth_setup.rs': 'dd27faf0e1fe560ca11be550719be648d9ef3c3698a8f16a3e075019edfc7a2a'}
-ALLOWED=set(EXPECTED)|{'.github/workflows/reborn-e2e.yml','scripts/ci/qualify-gmail-oauth.py'}
+BASE='e147fcb0d5e5da4fc5f67cc2822b1fd67b95fd94'
+OUT=ROOT/'target/source-canonical-qualification'
+EXPECTED={'crates/brassclaw_reborn_composition/src/pg_review_admission_source.rs': 'a4d7028e38a570eb728699ced8dee700b9897880a86f6c40941f6418d192c7e8', 'crates/brassclaw_reborn_composition/src/private_work_definition.rs': '35f806fd648be2bac3eeac2adc0766bb7c0a7dcc59843818734e1bc2b650f376', 'crates/brassclaw_reborn_composition/src/qualified_source_work.rs': '2a71969760c8f7fa9d98cb8f6e915a53194b5b7b45511751bf2e39e3ed1f51c1', 'crates/brassclaw_reborn_composition/src/validator_input_capture.rs': '5b32d00796028cd2ddbc14467a9cfa5c7b98ffbddfafbc8671887d406898fefc'}
+ALLOWED=set(EXPECTED)|{'.github/workflows/reborn-e2e.yml','scripts/ci/qualify-source-canonical.py'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines();assert set(changes)==ALLOWED,changes
@@ -33,12 +33,12 @@ env={**os.environ,'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
 for k in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL','PGHOST','PGPORT','PGUSER','PGDATABASE','PGPASSWORD','BRASSCLAW_MONTY_WORKER_PATH']:env.pop(k,None)
 listing=subprocess.check_output([str(program),'--list','--format','terse'],cwd=ROOT,env=env,text=True);inventory=[x.removesuffix(': test') for x in listing.splitlines() if x.endswith(': test')]
 short=[]
-for suffix in ['::gmail_oauth_setup::webui_v2_gmail_oauth_setup_complete_allows_activation']:
+for suffix in ['::structural_json_capture_retains_exact_lexeme_and_complete_wire_bounds', '::native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_reduction', '::native_qualified_pure_source_restore_preserves_original_preparation', '::native_source_pending_original_reconciles_without_wake_or_producer_and_seals_once', '::native_source_cancelled_unsealed_original_never_becomes_ready', '::private_validator_v207_to_v209_upgrade_preserves_original_and_native_q1']:
  matches=[name for name in inventory if name.endswith(suffix)];assert len(matches)==1,(suffix,matches);short.append(matches[0])
 cases=[]
 for index,name in enumerate(short):
  assert inventory.count(name)==1,name
- tmp=Path(os.environ['RUNNER_TEMP'])/f'pr3-gmail-oauth-{index}';assert not tmp.exists();tmp.mkdir(mode=0o700)
+ tmp=Path(os.environ['RUNNER_TEMP'])/f'pr3-queue-storage-{index}';assert not tmp.exists();tmp.mkdir(mode=0o700)
  log=OUT/f'case-{index}.log';start=time.monotonic();print('CASE',name,flush=True)
  with log.open('x') as out:
   child=subprocess.Popen([str(program),name,'--exact','--test-threads=1','--nocapture'],cwd=ROOT,env={**env,'TMPDIR':str(tmp)},stdout=out,stderr=subprocess.STDOUT,start_new_session=True);code=child.wait()

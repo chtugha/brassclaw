@@ -87,7 +87,8 @@ mod validator_input_capture;
 pub(crate) use validator_input_capture::assert_original_capture;
 pub(crate) use validator_input_capture::limits as validator_input_limits;
 pub(crate) use validator_input_capture::{
-    PreparedValidatorReview, ValidatorInputCapture, canonical_structural_document,
+    PreparedValidatorReview, StructuralCaptureDocument, ValidatorInputCapture,
+    canonical_structural_document,
 };
 
 /// Retain and verify the original review worker bytes for both authored task

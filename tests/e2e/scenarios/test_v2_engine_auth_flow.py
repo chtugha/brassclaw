@@ -46,6 +46,7 @@ ONE_BY_ONE_PNG = base64.b64decode(
 VOICE_SAMPLE_OGG = b"OggS\x00\x02mock-voice-sample"
 _V2_DB_TMPDIR = GatewayTestDirectory(prefix="brassclaw-v2-e2e-")
 _V2_HOME_TMPDIR = GatewayTestDirectory(prefix="brassclaw-v2-e2e-home-")
+_V2_MODEL_CONFIGURATION = None
 _V2_PENDING_GATES_PATH = Path(_V2_HOME_TMPDIR.name) / ".brassclaw" / "pending-gates.json"
 
 
@@ -201,6 +202,7 @@ async def mock_api():
 @pytest.fixture(scope="module")
 async def v2_server(brassclaw_binary, mock_llm_server, mock_api):
     """Start the current owned gateway; legacy Skill/auth assertions remain separate."""
+    global _V2_MODEL_CONFIGURATION
     mock_api_url = mock_api["url"]
     mock_api_host = mock_api_url.replace("http://", "")
 
@@ -271,7 +273,9 @@ async def v2_server(brassclaw_binary, mock_llm_server, mock_api):
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
         await wait_gateway_ready(proc, base_url, timeout=60)
-        await configure_mock_model(base_url, mock_llm_server)
+        _V2_MODEL_CONFIGURATION = await configure_mock_model(
+            base_url, mock_llm_server, original=_V2_MODEL_CONFIGURATION,
+        )
         yield base_url
     except TimeoutError:
         pytest.fail(f"Gateway startup failed on port {gateway_port}.\n{gateway_diagnostics(proc)}")

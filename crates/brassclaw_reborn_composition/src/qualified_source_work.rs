@@ -245,8 +245,10 @@ impl InstalledMontyCatalogue {
             workflow_checksum: decode_checksum(capture.validator_checksum())?,
             input_checksum: decode_checksum(capture.input_checksum())?,
             domain: DomainCapture::ValidatorStructuralJsonV2 {
-                capture: serde_json::value::RawValue::from_string(capture.bytes().to_owned())
-                    .map_err(invalid)?,
+                capture: crate::pg_review_admission_source::StructuralCaptureDocument::from_bytes(
+                    capture.bytes(),
+                )
+                .map_err(invalid)?,
                 capture_checksum: decode_checksum(capture.checksum())?,
             },
         })?;

@@ -44,7 +44,7 @@ pub(crate) enum DomainCapture {
     #[serde(rename = "validator_structural/2")]
     ValidatorStructuralJsonV2 {
         #[serde(deserialize_with = "deserialize_structural_capture")]
-        capture: Box<serde_json::value::RawValue>,
+        capture: crate::pg_review_admission_source::StructuralCaptureDocument,
         capture_checksum: [u8; 32],
     },
     #[serde(rename = "validator_phase/1")]
@@ -58,7 +58,7 @@ pub(crate) enum DomainCapture {
 }
 fn deserialize_structural_capture<'de, D>(
     deserializer: D,
-) -> Result<Box<serde_json::value::RawValue>, D::Error>
+) -> Result<crate::pg_review_admission_source::StructuralCaptureDocument, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -725,7 +725,10 @@ mod encoding_tests {
             capture_checksum: digest,
         };
         let current = DomainCapture::ValidatorStructuralJsonV2 {
-            capture: serde_json::value::RawValue::from_string(captured.clone()).unwrap(),
+            capture: crate::pg_review_admission_source::StructuralCaptureDocument::from_bytes(
+                &captured,
+            )
+            .unwrap(),
             capture_checksum: digest,
         };
         let prep = preparation(128 * 1024);
@@ -748,11 +751,19 @@ mod encoding_tests {
             .unwrap()
             .to_string();
         assert_ne!(normalized, captured);
-        let changed = DomainCapture::ValidatorStructuralJsonV2 {
-            capture: serde_json::value::RawValue::from_string(normalized.clone()).unwrap(),
-            capture_checksum: checksum(&normalized),
-        };
-        let changed_bytes = encode_capture(&fixture(&prep, "root", &changed), &prep).unwrap();
+        assert!(
+            crate::pg_review_admission_source::StructuralCaptureDocument::from_bytes(&normalized)
+                .is_err()
+        );
+        // Malformed external bytes must not require constructing an invalid
+        // canonical document through its private checked constructor.
+        let changed_domain = format!(
+            "{{\"purpose\":\"validator_structural/2\",\"capture\":{normalized},\"capture_checksum\":{}}}",
+            serde_json::to_string(&checksum(&normalized)).unwrap()
+        );
+        let original_domain = serde_json::to_string(&current).unwrap();
+        assert_eq!(bytes.matches(&original_domain).count(), 1);
+        let changed_bytes = bytes.replacen(&original_domain, &changed_domain, 1);
         let decoded: Wire = serde_json::from_str(&changed_bytes).unwrap();
         assert!(
             require_canonical(&decoded, &changed_bytes).is_err(),

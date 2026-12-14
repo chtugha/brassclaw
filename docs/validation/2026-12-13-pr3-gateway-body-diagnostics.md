@@ -23,9 +23,13 @@ batch. Actual gateway program SHA-256:
 Receipt: `target/validation/pr3-nobody-local-r1094/result.json`.
 
 R1095 [Linux qualification](https://github.com/chtugha/brassclaw/actions/runs/49349484738)
-is pending on the exact candidate application sources retained at private head
-`48360234ab2fcb81d5aa5e230a677ef588cf20b3`. Its actual complete gateway target
-and strict integration Clippy remain separate from native success. The earlier
+passes all 48 actual gateway cases, zero skipped, and strict integration Clippy
+on the exact candidate application sources retained at private head
+`48360234ab2fcb81d5aa5e230a677ef588cf20b3`. Source and actual program stay
+unchanged. Linux executable SHA-256:
+`e7e884ad8b9efdd35bc2e389944c9d417f113751ea87615a0d0581b1d4f0d6a0`.
+Receipt: `target/validation/pr3-nobody-linux-r1095/verified-remote-result.json`.
+Screen completion is accepted, actually received and its socket ends. The earlier
 superseded targeted R1092 is explicitly cancelled after the native run identifies
 the second diagnostic mismatch; that cancellation is not a successful Linux
 result. Neither private qualification workflow enters the PR.
