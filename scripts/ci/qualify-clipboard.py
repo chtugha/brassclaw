@@ -58,6 +58,8 @@ rlibs={n:next(Path(p) for p in a['filenames'] if p.endswith('.rlib')) for n,a in
 args=['rustc','--edition=2024','--test',str(probe),'-o',str(exe)]
 dependency_dirs=sorted({str(Path(p).parent) for m in messages if m.get('reason')=='compiler-artifact' for p in m['filenames'] if p.endswith('.rlib')})
 for directory in dependency_dirs:args+=['-L','dependency='+directory]
+native_dirs=sorted({p for m in messages if m.get('reason')=='build-script-executed' for p in m.get('linked_paths',[])})
+for directory in native_dirs:args+=['-L',directory]
 for n in ['arboard','clipboard_win']:args+=['--extern',n+'='+str(rlibs[n])]
 subprocess.run(args,cwd=ROOT,check=True)
 with (OUT/'probe.log').open('x') as out:exit_code=subprocess.run([str(exe),'--test-threads=1','--nocapture'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT).returncode
