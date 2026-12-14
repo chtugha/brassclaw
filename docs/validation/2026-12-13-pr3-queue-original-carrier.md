@@ -81,3 +81,45 @@ Modal activation record is absent. A prepared image and older compile receipts
 do not establish activation. Linux execution of the corrected case remains
 required; the earlier diagnostic is only its failing baseline. No CI success or
 deadline repair is claimed at this point.
+
+## Linux correction check and isolated SQL follow-up
+
+R949, [run 49232614200](https://github.com/chtugha/brassclaw/actions/runs/49232614200),
+successfully compiled the complete library from diagnostic head
+`9db08759cd071abc149bc98e169e3c31f2774588`, including the carrier correction.
+The original queue case still failed its existing two-second authoring deadline
+before COMMIT started. Its private PostgreSQL functions were unchanged; only
+statement logging was enabled. The complete captured source and program identities
+remained unchanged, and the owned process group, PostgreSQL processes and markers
+all settled. The carrier change alone therefore does not close the Linux gate.
+
+R950 downloaded and verified artifact `16726774695`, ZIP SHA-256
+`22ac0a8bdd37f284c7e63bfe349d9286a37dd1177018946ec763df05103b24f1`,
+under `/Users/ollama/brassclaw-target/pr3-r949-diagnostic`. Its actual Linux
+library program is `e2e449a8aef7bb10853a8570cd2469856ca22db99c9fe890e73f0fb222e6bf11`;
+its worker remains `fe2b7880724d8294804d639b2d76fa6263155cc34604d1672f472e9c954e5aae`.
+The artifact retains both compressed programs with their raw hashes and modes
+for independent diagnosis without another compilation. Both Screen completion
+notifications were accepted and received, and their sessions ended.
+
+A separate candidate was tested only in isolated test PostgreSQL, without an
+application migration: retain parsed queue subject/review/current-row values inside the same
+trigger and compare common object keys without materializing unused values.
+The original guard function hashes are checked before replacement; the complete
+original predicates, nonobject expression, locks and deadlines remain in place.
+R952 restored the exact R941 native program from its R947 archive and verified
+its raw SHA-256 and mode. The original queue case and 800 agreement result/error
+parity pairs passed; source and artifact identities stayed unchanged and owned
+resources settled. Its receipt is
+`target/validation/pr3-queue-cache-native-r952/result.json`. This private result
+does not establish tracked upgrade/consumer acceptance or a production migration.
+
+R951, [run 49237150352](https://github.com/chtugha/brassclaw/actions/runs/49237150352),
+reused those exact R949 Linux programs, verifying their compressed and raw hashes
+and executable modes. The private SQL candidate installed successfully and all
+800 result/error pairs agreed, but original authoring still reached its existing
+deadline before COMMIT. Source remained unchanged and resources settled. The
+candidate is therefore not selected for production. Its diagnostic artifact is
+`16728012177`, ZIP SHA-256
+`430e6c2df7a0bf7cce38d748bd652cd0a3631141280d4746bc93fbbc9ef9f3b2`.
+The final notification was accepted and received and the Screen session ended.
