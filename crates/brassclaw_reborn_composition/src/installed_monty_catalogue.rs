@@ -577,23 +577,23 @@ impl InstalledMontyCatalogue {
         self.mcp_discovery.clone()
     }
 
-    pub(crate) async fn boot(
+    // The complete installation future is large. Construct it outside the
+    // caller's poll frame and keep it on the heap: nested startup poll frames
+    // otherwise exhaust a normal native thread stack before ingress opens.
+    #[inline(never)]
+    pub(crate) fn boot<'a>(
         pool: Arc<PgPool>,
         kernel: Arc<dyn MontyKernelSnapshot>,
         worker_image: Arc<PackagedExecutableImage>,
-        scope: &IntentScope,
+        scope: &'a IntentScope,
         memory_mounts: MountView,
-        startup: InstalledCatalogueStartup<'_>,
-    ) -> Result<Arc<Self>, RebornBuildError> {
-        crate::shipped_validation::installation(Self::install_packaged(
-            pool,
-            kernel,
-            worker_image,
-            scope,
-            memory_mounts,
-            startup,
+        startup: InstalledCatalogueStartup<'a>,
+    ) -> std::pin::Pin<
+        Box<impl std::future::Future<Output = Result<Arc<Self>, RebornBuildError>> + 'a>,
+    > {
+        Box::pin(crate::shipped_validation::installation(
+            Self::install_packaged(pool, kernel, worker_image, scope, memory_mounts, startup),
         ))
-        .await
     }
 
     async fn install_packaged(
