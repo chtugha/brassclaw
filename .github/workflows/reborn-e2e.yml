@@ -3,12 +3,13 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: source-json-qualification-${{ github.ref }}
+  group: source-json-cache-experiment-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  original-source:
-    name: Exact structural JSON originals and L01 on Linux
+  cache-experiment:
+    name: Exact archived Source originals with cached native guard values
     runs-on: ubuntu-24.04
     env:
       BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
@@ -24,45 +25,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the exact candidate source and scope
-        run: python3 scripts/ci/qualify-source-json.py --preflight
+      - name: Verify the exact private experiment source
+        run: |
+          python3 - <<'PYVERIFY'
+          import subprocess
+          expected={'.github/workflows/reborn-e2e.yml','scripts/ci/source-json-cache-experiment.py','scripts/ci/source-json-cache-candidate.sql'}
+          original='ce8a113f370ce9346d4f052a4046330a43953642'
+          subprocess.run(['git','merge-base','--is-ancestor',original,'HEAD'],check=True)
+          assert set(subprocess.check_output(['git','diff','--name-only',original,'HEAD'],text=True).splitlines())==expected
+          assert not subprocess.check_output(['git','diff','HEAD','--name-only'])
+          PYVERIFY
       - name: Install native PostgreSQL runtime ABI only when absent
         run: |
           if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
             sudo apt-get update
             sudo apt-get install -y libxml2
           fi
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
-        with:
-          key: reborn-tests-brassclaw_reborn_composition
-          save-if: false
-          cache-on-failure: true
-      - name: Verify native disk reserve
-        run: |
-          python3 - <<'PYSPACE'
-          import shutil
-          u=shutil.disk_usage('.')
-          assert u.free>=max(15*1024**3,(u.total+9)//10)
-          PYSPACE
-      - name: Build the actual worker and candidate library with default profiles
-        id: compile
-        run: |
-          mkdir -p target/source-json-qualification
-          cargo build --locked -p brassclaw_monty_host --bin monty_worker
-          cargo test --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --no-run --message-format=json > target/source-json-qualification/build.jsonl
-      - name: Run original L01, Source preparation, cancellation and retained upgrade
-        run: python3 scripts/ci/qualify-source-json.py
-      - name: Strict affected Composition library Clippy
-        if: always() && steps.compile.outcome == 'success'
-        run: cargo clippy --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib -- -D warnings
-      - name: Retain actual programs, source identities and case diagnostics
+      - name: Retrieve exact retained R1078 library and actual worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 49331104650 --repo chtugha/brassclaw --name source-json-originals-49331104650 --dir "$RUNNER_TEMP/source-json-r1078"
+      - name: Compare original native guard outcomes and run unchanged full L01
+        env:
+          PR3_SOURCE_JSON_MODE: linux
+        run: python3 scripts/ci/source-json-cache-experiment.py
+      - name: Retain native guard comparisons and actual caller diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: source-json-originals-${{ github.run_id }}
-          path: target/source-json-qualification
+          name: source-json-cache-${{ github.run_id }}
+          path: target/source-json-cache-experiment
           compression-level: 0
           if-no-files-found: error
