@@ -5,7 +5,7 @@ import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
 BASE='4472b2d535c5945990213cdf8d50ba3a52801be2'
 OUT=ROOT/'target/gmail-oauth-qualification'
-EXPECTED={'crates/brassclaw_reborn_composition/src/runtime/tests/auth_interaction.rs': '08a9932965fc103721adb52ad92f651c3f245bdd43f401afe0e0c3874aa2c3a0', 'crates/brassclaw_reborn_composition/src/runtime/tests/gmail_oauth_setup.rs': '1364c14cdc1339d63a1d969855e99dfb0be577d5ac67fc75ae95771254f6f671'}
+EXPECTED={'crates/brassclaw_reborn_composition/src/runtime/tests/auth_interaction.rs': '08a9932965fc103721adb52ad92f651c3f245bdd43f401afe0e0c3874aa2c3a0', 'crates/brassclaw_reborn_composition/src/runtime/tests/gmail_oauth_setup.rs': 'dd27faf0e1fe560ca11be550719be648d9ef3c3698a8f16a3e075019edfc7a2a'}
 ALLOWED=set(EXPECTED)|{'.github/workflows/reborn-e2e.yml','scripts/ci/qualify-gmail-oauth.py'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)

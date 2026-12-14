@@ -105,6 +105,10 @@ async fn request(app: &axum::Router, method: Method, uri: &str, body: Option<Val
             Request::builder()
                 .method(method)
                 .uri(uri)
+                .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                    [127, 0, 0, 1],
+                    42424,
+                ))))
                 .header(header::AUTHORIZATION, format!("Bearer {BEARER}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::ACCEPT, "application/json")
@@ -118,7 +122,7 @@ async fn request(app: &axum::Router, method: Method, uri: &str, body: Option<Val
     assert_eq!(
         status,
         StatusCode::OK,
-        "{}",
+        "{uri}: {}",
         String::from_utf8_lossy(&bytes)
     );
     serde_json::from_slice(&bytes).unwrap()
