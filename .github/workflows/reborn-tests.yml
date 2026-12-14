@@ -91,6 +91,15 @@ jobs:
           python3 tests/screen/test_deferred_notifications.py
           bash scripts/ci/test-classify-test-scope.sh
           python3 .github/scripts/test-pr-labeler.py
+      - name: Install Python for original Modal result polling tests
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Validate original Modal result polling without cloud jobs
+        run: |
+          python -m venv "$RUNNER_TEMP/modal-poll-tests"
+          "$RUNNER_TEMP/modal-poll-tests/bin/python" -m pip install --disable-pip-version-check modal==1.6.3
+          "$RUNNER_TEMP/modal-poll-tests/bin/python" scripts/test_modal_build_poll.py
 
   native-memory-gate:
     name: Native memory capacity (${{ matrix.os }})

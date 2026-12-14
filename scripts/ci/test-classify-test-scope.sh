@@ -301,6 +301,7 @@ for path in \
   scripts/build-environments.toml \
   scripts/test_build_environments.py \
   scripts/test_modal_build_worker.py \
+  scripts/test_modal_build_poll.py \
   scripts/test_modal_source_sync.py \
   scripts/test_sweepfix.py; do
   assert_scope "build script is code: $path" "$path" \

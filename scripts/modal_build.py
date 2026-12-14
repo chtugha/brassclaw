@@ -141,6 +141,37 @@ def inspect_running(args):
     return 0 if record_remote_observation(directory, state, original) else 1
 
 
+def wait_original_build(call, directory, state, request):
+    """Poll only this admitted call; transport failure is no compiler outcome."""
+    import modal
+
+    next_observation = time.monotonic()
+    while True:
+        transport_error = False
+        try:
+            return call.get(timeout=5)
+        except (modal.exception.FunctionTimeoutError, modal.exception.RemoteError):
+            # Terminal Function results must still leave the running App context.
+            raise
+        except modal.exception.ConnectionError as error:
+            # This read failed. Do not leave app.run (which can stop the original
+            # worker) or spawn/replay any build. Keep its exact FunctionCall.
+            transport_error = True
+            write_record(directory / "result-transport-errors" / (str(uuid.uuid4()) + ".json"), {
+                "job_id": request["job_id"], "function_call_id": state["function_call_id"],
+                "observed_at": time.time(), "error": type(error).__name__,
+                "operation": "read_original_function_result",
+            })
+            print("Original build result transport failed; continuing the same call", flush=True)
+        except TimeoutError:
+            pass  # An ordinary empty result poll is not a terminal timeout.
+        if time.monotonic() >= next_observation:
+            record_remote_observation(directory, state, request)
+            next_observation = time.monotonic() + REMOTE_OBSERVATION_INTERVAL_SECS
+        if transport_error:
+            time.sleep(5)
+
+
 def rust_version():
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["rust-version"]
     return version + ".0" if version.count(".") == 1 else version
@@ -368,19 +399,7 @@ def run(args):
                 call = compile_source.spawn(request)
                 state.update(state="running", function_call_id=call.object_id)
                 write_record(directory / "state.json", state)
-                next_observation = time.monotonic()
-                while True:
-                    try:
-                        result = call.get(timeout=5)
-                        break
-                    except (modal.exception.FunctionTimeoutError, modal.exception.RemoteError):
-                        # A terminal Function result is never an empty poll.
-                        # Leave run; status reconciles any durable worker receipt.
-                        raise
-                    except TimeoutError:
-                        if time.monotonic() >= next_observation:
-                            record_remote_observation(directory, state, request)
-                            next_observation = time.monotonic() + REMOTE_OBSERVATION_INTERVAL_SECS
+                result = wait_original_build(call, directory, state, request)
                 # Remote termination and verified local collection are distinct.
                 state.update(state="collection_pending", remote_state="completed")
                 write_record(directory / "state.json", state)

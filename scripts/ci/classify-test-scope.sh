@@ -125,7 +125,7 @@ is_code_path() {
     scripts/check_no_panics.py|scripts/check_gateway_boundaries.py|scripts/check-version-bumps.sh|scripts/reborn-e2e-rust.sh|scripts/ci/*)
       return 0
       ;;
-    scripts/local_build.py|scripts/modal_build.py|scripts/modal_source_sync.py|scripts/modal_build_worker.py|scripts/modal_apple_toolchain.py|scripts/build_settings.py|scripts/build-environments.toml|scripts/testsystem.py|scripts/test_build_environments.py|scripts/test_modal_build_worker.py|scripts/test_modal_source_sync.py|scripts/test_sweepfix.py)
+    scripts/local_build.py|scripts/modal_build.py|scripts/modal_source_sync.py|scripts/modal_build_worker.py|scripts/modal_apple_toolchain.py|scripts/build_settings.py|scripts/build-environments.toml|scripts/testsystem.py|scripts/test_build_environments.py|scripts/test_modal_build_worker.py|scripts/test_modal_build_poll.py|scripts/test_modal_source_sync.py|scripts/test_sweepfix.py)
       return 0
       ;;
     .github/workflows/*.yml|.github/dependabot.yml|.github/labeler.yml)
