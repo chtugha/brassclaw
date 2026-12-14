@@ -1,8 +1,8 @@
 from pathlib import Path
 import hashlib,json,os,re,shutil,subprocess,sys,time,zipfile
-ROOT=Path(__file__).resolve().parents[2];BASE="4472b2d535c5945990213cdf8d50ba3a52801be2";OUT=ROOT/"target/provider-startup-observation";TMP=Path(os.environ["RUNNER_TEMP"])/"pr3-provider-startup-r1111"
+ROOT=Path(__file__).resolve().parents[2];BASE="4472b2d535c5945990213cdf8d50ba3a52801be2";OUT=ROOT/"target/provider-startup-observation";TMP=Path(os.environ["RUNNER_TEMP"])/"pr3-provider-startup-r1114"
 PROBE="tests/e2e/scenarios/_pr3_provider_startup_probe.py"
-EXPECTED_PROBE="04a764ffb0f46fea2e75fc0c8830423d271585b8b9b89d32a743594973b557ca"
+EXPECTED={'tests/e2e/gateway_model_fixture.py': 'de1300482b498a3cb2b44876df05296df092f17afdc13ae9297810fbd41c152e', 'tests/e2e/scenarios/test_v2_engine_auth_flow.py': '0aeec9d4194232d27ab69ef65706ea6be478459ec65ada15fd548bcc67a890f4', 'tests/e2e/scenarios/_pr3_provider_startup_probe.py': '3dbeea664f57fd41d71e81cce2bed5787ee5e961cb9dd67f40f688794af91ed2'}
 def run(args):return subprocess.check_output(args,cwd=ROOT,text=True)
 def sha(p):
  with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
@@ -10,8 +10,8 @@ def reserve(extra=0):
  u=shutil.disk_usage(ROOT);assert u.free>=max(15*1024**3,(u.total+9)//10)+extra
 subprocess.run(["git","merge-base","--is-ancestor",BASE,"HEAD"],cwd=ROOT,check=True)
 assert not run(["git","diff","HEAD","--name-only"])
-assert set(run(["git","diff","--name-only",BASE,"HEAD"]).splitlines())=={PROBE,".github/workflows/reborn-e2e.yml","scripts/ci/observe-provider-startup.py"}
-assert sha(ROOT/PROBE)==EXPECTED_PROBE
+assert set(run(["git","diff","--name-only",BASE,"HEAD"]).splitlines())==set(EXPECTED)|{".github/workflows/reborn-e2e.yml","scripts/ci/observe-provider-startup.py"}
+for p,h in EXPECTED.items():assert sha(ROOT/p)==h,p
 if "--preflight" in sys.argv:print("Exact published product base and three diagnostic-only paths verified");raise SystemExit(0)
 assert not OUT.exists() and not TMP.exists();OUT.mkdir(parents=True);TMP.mkdir(mode=0o700)
 source={str(p.relative_to(ROOT)):sha(p) for p in (ROOT/"tests/e2e").rglob("*.py")}
@@ -39,6 +39,6 @@ with log.open("x") as out:
 ps=run(["ps","-eo","pgid=,pid=,args="]);groups=[x.strip() for x in ps.splitlines() if x.split() and x.split()[0]==str(child.pid)]
 probe=subprocess.run(["pgrep","-fa",str(TMP)],capture_output=True,text=True);remaining=[x for x in probe.stdout.splitlines() if int(x.split()[0])!=os.getpid()];pids=list(map(str,TMP.rglob("postmaster.pid")));settled=not groups and not remaining and not pids and probe.returncode in (0,1) and not probe.stderr
 unchanged=all(sha(ROOT/p)==h for p,h in source.items()) and identities=={p.name:sha(p) for p in programs.iterdir()}
-report={"scope":"Original Engine fixture readiness only, actual immutable published 4472 Linux product; no new startup owner, guided Auth or legacy scenario acceptance claim","compiled_head":BASE,"observer_head":run(["git","rev-parse","HEAD"]).strip(),"artifact":artifact,"programs":identities,"command":command,"exit_code":code,"seconds":time.monotonic()-start,"source_unchanged":unchanged,"remaining_groups":groups,"remaining_processes":remaining,"remaining_postmasters":pids,"settled":settled,"log_sha256":sha(log),"passed":code==0 and unchanged and settled}
+report={"scope":"Two original Engine fixture startups on one retained private home with original provider mutation and qualified Prefix readback; actual published 4472 Linux product, no new Rust or guided Auth scenario acceptance","compiled_head":BASE,"observer_head":run(["git","rev-parse","HEAD"]).strip(),"artifact":artifact,"programs":identities,"command":command,"exit_code":code,"seconds":time.monotonic()-start,"source_unchanged":unchanged,"remaining_groups":groups,"remaining_processes":remaining,"remaining_postmasters":pids,"settled":settled,"log_sha256":sha(log),"passed":code==0 and unchanged and settled}
 (OUT/"result.json").write_text(json.dumps(report,indent=2)+"\n");print(json.dumps(report),flush=True);print(log.read_text(errors="replace")[-16000:],flush=True)
 raise SystemExit(0 if report["passed"] else 1)

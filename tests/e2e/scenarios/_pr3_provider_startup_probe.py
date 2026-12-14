@@ -25,9 +25,23 @@ def capture_provider_failure():
     gateway_model_fixture.api_post = original
 
 
-async def test_original_fixture_provider_ready(v2_server):
-    response = await api_get(v2_server, "/api/webchat/v2/llm/providers", timeout=15)
-    assert response.status_code == 200
-    assert response.json()["active"] == {
-        "provider_id": "gateway-smoke-mock", "model": "mock-model"
-    }
+async def test_original_fixture_provider_ready(brassclaw_binary, mock_llm_server, mock_api):
+    # Exercise the actual module fixture twice against its own retained home,
+    # fully closing the first process before asking it to restore that home.
+    for round_index in range(2):
+        fixture = v2_server.__wrapped__(brassclaw_binary, mock_llm_server, mock_api)
+        base_url = await anext(fixture)
+        try:
+            response = await api_get(base_url, "/api/webchat/v2/llm/providers", timeout=15)
+            assert response.status_code == 200
+            assert response.json()["active"] == {
+                "provider_id": "gateway-smoke-mock", "model": "mock-model"
+            }
+            print("FIXTURE_READY_ROUND=" + str(round_index), flush=True)
+        finally:
+            try:
+                await anext(fixture)
+            except StopAsyncIteration:
+                pass
+            else:
+                raise AssertionError("Original fixture yielded twice")

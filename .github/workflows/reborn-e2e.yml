@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   provider:
-    name: Observe original Engine provider startup on published Linux product
+    name: Restore original Engine provider and Prefix across fixture restart
     runs-on: ubuntu-24.04
     env:
       BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
