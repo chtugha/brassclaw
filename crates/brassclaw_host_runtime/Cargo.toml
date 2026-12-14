@@ -15,7 +15,7 @@ async-trait = "0.1"
 base64 = "0.22.1"
 bollard = "0.20"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-chrono-tz = "0.10"
+tz-rs = "=0.7.3"
 deadpool-postgres = { version = "0.14", optional = true }
 futures-util = "0.3"
 dirs = "6"

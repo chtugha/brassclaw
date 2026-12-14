@@ -1,7 +1,8 @@
+use brassclaw_common::ValidTimezone;
 use brassclaw_extensions::{CapabilityManifest, ExtensionError};
 use brassclaw_host_api::{EffectKind, PermissionMode};
-use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use chrono::format::{Fixed, Item, StrftimeItems};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, Timelike, Utc};
 use serde_json::{Value, json};
 
 use crate::FirstPartyCapabilityError;
@@ -44,7 +45,7 @@ fn time_now(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
         "unix_millis": now.timestamp_millis()
     });
     if let Some((tz, name)) = optional_timezone(input, &["timezone"])? {
-        output["local_iso"] = Value::String(now.with_timezone(&tz).to_rfc3339());
+        output["local_iso"] = Value::String(local_datetime(now, tz)?.to_rfc3339());
         output["timezone"] = Value::String(name);
     }
     Ok(output)
@@ -73,7 +74,7 @@ fn time_convert(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
     Ok(json!({
         "input": source,
         "utc_iso": dt.to_rfc3339(),
-        "output": dt.with_timezone(&target_tz).to_rfc3339(),
+        "output": local_datetime(dt, target_tz)?.to_rfc3339(),
         "timezone": target_name
     }))
 }
@@ -93,8 +94,19 @@ fn time_format(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
     // Caller-supplied directives can fail; ToString would panic on fmt::Error.
     let mut formatted = String::new();
     let mut output = if let Some((tz, name)) = output_tz {
-        dt.with_timezone(&tz)
-            .format(fmt)
+        let local = local_datetime(dt, tz)?;
+        let local_type = tz
+            .tz()
+            .find_local_time_type(dt.timestamp())
+            .map_err(|_| input_error())?;
+        // FixedOffset retains the instant and numeric offset. Named-zone %Z
+        // must still use the designation for this instant, including aliases.
+        let items = StrftimeItems::new(fmt).map(|item| match item {
+            Item::Fixed(Fixed::TimezoneName) => Item::Literal(local_type.time_zone_designation()),
+            item => item,
+        });
+        local
+            .format_with_items(items)
             .write_to(&mut formatted)
             .map_err(|_| input_error())?;
         json!({
@@ -140,22 +152,22 @@ fn required_input(input: &Value) -> Result<&str, FirstPartyCapabilityError> {
 fn required_timezone(
     input: &Value,
     field: &str,
-) -> Result<(Tz, String), FirstPartyCapabilityError> {
+) -> Result<(ValidTimezone, String), FirstPartyCapabilityError> {
     let name = input
         .get(field)
         .and_then(Value::as_str)
         .ok_or_else(input_error)?;
-    let tz = name.parse::<Tz>().map_err(|_| input_error())?;
+    let tz = parse_timezone(name)?;
     Ok((tz, name.to_string()))
 }
 
 fn optional_timezone(
     input: &Value,
     fields: &[&str],
-) -> Result<Option<(Tz, String)>, FirstPartyCapabilityError> {
+) -> Result<Option<(ValidTimezone, String)>, FirstPartyCapabilityError> {
     for field in fields {
         if let Some(name) = input.get(*field).and_then(Value::as_str) {
-            let tz = name.parse::<Tz>().map_err(|_| input_error())?;
+            let tz = parse_timezone(name)?;
             return Ok(Some((tz, name.to_string())));
         }
     }
@@ -164,7 +176,7 @@ fn optional_timezone(
 
 fn parse_timestamp(
     input: &str,
-    timezone: Option<&Tz>,
+    timezone: Option<&ValidTimezone>,
 ) -> Result<DateTime<Utc>, FirstPartyCapabilityError> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(input) {
         return Ok(dt.with_timezone(&Utc));
@@ -197,9 +209,53 @@ fn parse_naive_datetime(input: &str) -> Option<NaiveDateTime> {
         .and_then(|date| date.and_hms_opt(0, 0, 0))
 }
 
-fn local_to_utc(naive: NaiveDateTime, tz: Tz) -> Result<DateTime<Utc>, FirstPartyCapabilityError> {
-    match tz.from_local_datetime(&naive) {
-        LocalResult::Single(dt) => Ok(dt.with_timezone(&Utc)),
-        LocalResult::Ambiguous(_, _) | LocalResult::None => Err(input_error()),
+pub(super) fn parse_timezone(name: &str) -> Result<ValidTimezone, FirstPartyCapabilityError> {
+    // The primitive's existing input contract does not trim caller strings.
+    if name.trim() != name {
+        return Err(input_error());
     }
+    ValidTimezone::parse(name).ok_or_else(input_error)
+}
+
+pub(super) fn local_datetime(
+    utc: DateTime<Utc>,
+    timezone: ValidTimezone,
+) -> Result<DateTime<FixedOffset>, FirstPartyCapabilityError> {
+    let local_type = timezone
+        .tz()
+        .find_local_time_type(utc.timestamp())
+        .map_err(|_| input_error())?;
+    let offset = FixedOffset::east_opt(local_type.ut_offset()).ok_or_else(input_error)?;
+    // Chrono's formatting accesses local time infallibly. Check its representable
+    // bounds before constructing a value at the UTC date range's edges.
+    utc.naive_utc()
+        .checked_add_offset(offset)
+        .ok_or_else(input_error)?;
+    Ok(DateTime::from_naive_utc_and_offset(utc.naive_utc(), offset))
+}
+
+fn local_to_utc(
+    naive: NaiveDateTime,
+    timezone: ValidTimezone,
+) -> Result<DateTime<Utc>, FirstPartyCapabilityError> {
+    let found = tz::DateTime::find(
+        naive.year(),
+        naive.month().try_into().map_err(|_| input_error())?,
+        naive.day().try_into().map_err(|_| input_error())?,
+        naive.hour().try_into().map_err(|_| input_error())?,
+        naive.minute().try_into().map_err(|_| input_error())?,
+        naive.second().try_into().map_err(|_| input_error())?,
+        naive.nanosecond() % 1_000_000_000,
+        timezone.tz(),
+    )
+    .map_err(|_| input_error())?;
+    // unique() accepts exactly one Normal result; folds, skipped dates and
+    // missing transitions remain input failures, with no earliest/latest guess.
+    let local = found.unique().ok_or_else(input_error)?;
+    let offset =
+        FixedOffset::east_opt(local.local_time_type().ut_offset()).ok_or_else(input_error)?;
+    // Preserve Chrono's existing leap-second representation and checked offset
+    // arithmetic instead of reinterpreting a leap nanosecond as a new instant.
+    let utc = naive.checked_sub_offset(offset).ok_or_else(input_error)?;
+    Ok(DateTime::from_naive_utc_and_offset(utc, Utc))
 }
