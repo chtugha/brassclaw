@@ -284,14 +284,43 @@ impl GlobalRecipePorts {
         self
     }
 
-    async fn check_ownership(&self) -> Result<(), PortFailure> {
+    async fn check_owner(&self) -> Result<(), PortFailure> {
         if let Some(ownership) = &self.ownership {
             ownership
                 .check()
                 .await
                 .map_err(|_| failure("monty_instance_ownership_failed"))?;
         }
+        Ok(())
+    }
+
+    async fn check_ownership(&self) -> Result<(), PortFailure> {
+        self.check_owner().await?;
         self.check_fence()
+    }
+
+    async fn check_completion_ownership(&self) -> Result<(), PortFailure> {
+        self.check_completion_fence()?;
+        if let Err(error) = self.check_owner().await {
+            // An orderly stop may close the ownership-check inbox during the
+            // actual await. Decline completion without accepting its receipt;
+            // a real ownership failure with no shutdown signal stays fatal.
+            self.check_completion_fence()?;
+            return Err(error);
+        }
+        self.check_completion_fence()
+    }
+
+    fn check_completion_fence(&self) -> Result<(), PortFailure> {
+        if self.fenced.load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .ownership
+                .as_ref()
+                .is_some_and(|owner| owner.shutdown_requested())
+        {
+            return Err(PortFailure::cancelled_completion());
+        }
+        Ok(())
     }
 
     fn check_fence(&self) -> Result<(), PortFailure> {
@@ -1065,7 +1094,7 @@ impl TaskPorts for GlobalRecipePorts {
     ) -> BoxFuture<'static, Result<TaskOutcome, PortFailure>> {
         async move {
             if let TaskOutcome::InternalCompleted { receipt_ref } = &outcome {
-                self.check_ownership().await?;
+                self.check_completion_ownership().await?;
                 let source = self
                     .internal
                     .as_ref()
@@ -1093,15 +1122,17 @@ impl TaskPorts for GlobalRecipePorts {
                 source
                     .verify_receipt(receipt_ref, &selection.selected.inspected, execution)
                     .await?;
-                self.check_ownership().await?;
-                self.state.lock().await.completed_receipt = Some(receipt_ref.clone());
+                self.check_completion_ownership().await?;
+                let mut state = self.state.lock().await;
+                self.check_completion_fence()?;
+                state.completed_receipt = Some(receipt_ref.clone());
                 return Ok(outcome);
             }
             if self.internal.is_some() && matches!(outcome, TaskOutcome::Completed { .. }) {
                 return Err(failure("internal_recipe_completion_invalid"));
             }
             if let TaskOutcome::Completed { reply_ref } = &outcome {
-                self.check_fence()?;
+                self.check_completion_fence()?;
                 self.check_recipe_completion().await?;
                 let reference = serde_json::from_value(Value::String(reply_ref.clone()))
                     .map_err(|_| failure("recipe_reply_invalid"))?;
@@ -1110,7 +1141,9 @@ impl TaskPorts for GlobalRecipePorts {
                     .published_reply_content(&reference)
                     .map_err(|_| failure("recipe_reply_invalid"))?;
                 use sha2::Digest;
-                self.state.lock().await.completed_reply = Some((
+                let mut state = self.state.lock().await;
+                self.check_completion_fence()?;
+                state.completed_reply = Some((
                     reply_ref.clone(),
                     hex::encode(sha2::Sha256::digest(content.as_bytes())),
                 ));

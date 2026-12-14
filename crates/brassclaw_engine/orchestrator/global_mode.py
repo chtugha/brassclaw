@@ -543,8 +543,9 @@ async def _worker(worker_id):
                 "receipt_ref": receipt_ref
             })
         except RuntimeError as error:
-            # Only the trusted host's typed review-storage failure reaches this
-            # boundary. Fail this same Work without repeating execution or an
+            # Only typed review-storage or fenced-completion refusals from the
+            # trusted host reach this boundary. Fail this same Work without
+            # acknowledging completion or repeating execution or an
             # uncertain write. Invalid receipts and host contract failures stay
             # fatal in the service; they cannot enter this recovery branch.
             reason_kind = str(error)
@@ -552,6 +553,7 @@ async def _worker(worker_id):
                 "validator_receipt_structural_review_persist_failed",
                 "validator_receipt_evidence_persist_failed",
                 "validator_inventory_storage_unavailable",
+                "task_cancelled",
             ]:
                 raise
             reply_ref = None

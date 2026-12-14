@@ -112,7 +112,21 @@ pub enum TaskOutcome {
 #[derive(Debug, Clone)]
 pub struct PortFailure {
     reason: String,
-    completion_storage: Option<ReviewCompletionStorageFailure>,
+    finish_rejection: Option<FinishRejection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinishRejection {
+    ReviewStorage(ReviewCompletionStorageFailure),
+    Cancelled,
+}
+impl FinishRejection {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::ReviewStorage(kind) => kind.reason(),
+            Self::Cancelled => "task_cancelled",
+        }
+    }
 }
 
 /// Trusted review owners distinguish failed storage from a violated finish
@@ -137,7 +151,7 @@ impl PortFailure {
         if valid_reason(reason) {
             Ok(Self {
                 reason: reason.to_owned(),
-                completion_storage: None,
+                finish_rejection: None,
             })
         } else {
             Err(ServiceFailure::InvalidPortResult)
@@ -147,7 +161,17 @@ impl PortFailure {
     pub fn review_completion_storage(kind: ReviewCompletionStorageFailure) -> Self {
         Self {
             reason: kind.reason().into(),
-            completion_storage: Some(kind),
+            finish_rejection: Some(FinishRejection::ReviewStorage(kind)),
+        }
+    }
+
+    /// The actual finish owner observed its irreversible admission fence.
+    /// This declines completion; it acknowledges neither a receipt nor absent
+    /// effects. Only a subsequent exact failed finish can settle the task.
+    pub fn cancelled_completion() -> Self {
+        Self {
+            reason: "task_cancelled".into(),
+            finish_rejection: Some(FinishRejection::Cancelled),
         }
     }
 }
@@ -1616,7 +1640,7 @@ struct TaskRecord {
     parent: Option<TaskHandle>,
     pending: Option<ContinuationKey>,
     finishing: bool,
-    completion_storage_failure: Option<ReviewCompletionStorageFailure>,
+    finish_rejection: Option<FinishRejection>,
     control: TaskControl,
     cancellation_sent: bool,
     outcome: Option<TaskOutcome>,
@@ -1650,7 +1674,7 @@ async fn with_host_progress<T>(
             result = &mut operation => return result,
             Some(result) = calls.next(), if !calls.is_empty() => {
                 let fatal = result.panicked || matches!(&result.finished,
-                    Some(Err(failure)) if failure.completion_storage.is_none());
+                    Some(Err(failure)) if failure.finish_rejection.is_none());
                 ready.push_back(result);
                 if fatal {
                     // Preserve the result and contain before another queued
@@ -2401,7 +2425,7 @@ async fn run(
                                 return Err(ServiceFailure::Protocol);
                             }
                             let outcome = parse_finish(args.remove(0))?;
-                            if let Some(kind) = record.completion_storage_failure
+                            if let Some(kind) = record.finish_rejection
                                 && !matches!(&outcome, TaskOutcome::Failed { reason_kind }
                                     if reason_kind == kind.reason()) {
                                 // The denied completion cannot be retried as a
@@ -2413,9 +2437,9 @@ async fn run(
                                 let finished = AssertUnwindSafe(async { ports.finish(outcome).await })
                                     .catch_unwind().await;
                                 let panicked = finished.is_err();
-                                let finished = finished.unwrap_or_else(|_| Err(PortFailure { reason: "host_panic".into(), completion_storage: None }))
+                                let finished = finished.unwrap_or_else(|_| Err(PortFailure { reason: "host_panic".into(), finish_rejection: None }))
                                     .and_then(|actual| if actual == expected { Ok(actual) }
-                                        else { Err(PortFailure { reason: "task_completion_invalid".into(), completion_storage: None }) });
+                                        else { Err(PortFailure { reason: "task_completion_invalid".into(), finish_rejection: None }) });
                                 PortResult { task, key, result: Ok(Value::Null), finished: Some(finished), panicked }
                             }.boxed());
                         } else {
@@ -2423,7 +2447,7 @@ async fn run(
                                 let result = AssertUnwindSafe(async { ports.call(task, transport, name, args, kwargs).await })
                                     .catch_unwind().await;
                                 let panicked = result.is_err();
-                                let result = result.unwrap_or_else(|_| Err(PortFailure { reason: "host_panic".into(), completion_storage: None }));
+                                let result = result.unwrap_or_else(|_| Err(PortFailure { reason: "host_panic".into(), finish_rejection: None }));
                                 PortResult { task, key, result, finished: None, panicked }
                             }.boxed());
                         }
@@ -2575,7 +2599,7 @@ async fn run(
                         if tasks.contains_key(&task) { return Err(ServiceFailure::Protocol); }
                         let admission = pending_admission.take().expect("retained admission");
                         tasks.insert(task, TaskRecord { worker, parent: dependency.map(|(parent, _)| parent),
-                            pending: None, finishing: false, completion_storage_failure: None, control: admission.control,
+                            pending: None, finishing: false, finish_rejection: None, control: admission.control,
                             cancellation_sent: false, outcome: None, retained: Vec::new(), withheld: Vec::new() });
                         continue;
                     }
@@ -2631,14 +2655,22 @@ async fn run(
                                 }
                                 result.result
                             }
-                            Err(failure) if failure.completion_storage.is_some() => {
+                            Err(failure) if failure.finish_rejection.is_some() => {
                                 // The original completion was not acknowledged.
-                                // Python receives the real storage failure and
-                                // decides its failed finish; no native replay.
-                                if record.completion_storage_failure.is_some() {
+                                // Python receives the actual classified refusal
+                                // and must finish with its exact failed reason.
+                                // Invalid outcomes and repeated refusals still
+                                // contain the instance; no success or replay.
+                                if record.finish_rejection.is_some() {
                                     return Err(ServiceFailure::InvalidPortResult);
                                 }
-                                record.completion_storage_failure = failure.completion_storage;
+                                record.finish_rejection = failure.finish_rejection;
+                                if failure.finish_rejection == Some(FinishRejection::Cancelled) {
+                                    // The trusted owner already fenced dispatch.
+                                    // Also close the service/VM cancellation side
+                                    // before allowing the failed-finish continuation.
+                                    record.control.cancel();
+                                }
                                 record.finishing = false;
                                 Err(failure)
                             }

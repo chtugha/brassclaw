@@ -87,6 +87,9 @@ impl Backend {
         if self.closed.load(Ordering::Acquire) {
             return Err(error());
         }
+        self.check_retained_owner().await
+    }
+    pub(super) async fn check_retained_owner(&self) -> Result<(), FirstPartyCapabilityError> {
         self.ownership.check().await.map_err(|_| error())?;
         let row = self.pool.get().await.map_err(|_|error())?.query_opt(
             "SELECT w.owner_id,w.selection_bytes,w.prefix_bytes,w.model_identity,w.event_checksum=e.event_checksum FROM brassclaw_monty_review_work w JOIN brassclaw_monty_review_events e ON e.run_id=w.source_run_id WHERE w.source_run_id=$1 AND w.attempt_id=$2",
