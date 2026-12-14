@@ -213,10 +213,10 @@ async fn native_tenant_uninstall_pages_all_owners_and_preserves_other_material()
     assert_eq!(removed_grants, wanted);
     for original in &originals {
         let actual = service
-            .get_account(CredentialAccountLookupRequest::new(
-                original.scope.clone(),
-                original.id,
-            ))
+            .get_account(
+                CredentialAccountLookupRequest::new(original.scope.clone(), original.id)
+                    .for_extension(extension.clone()),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -244,14 +244,26 @@ async fn native_tenant_uninstall_pages_all_owners_and_preserves_other_material()
         }
     }
     for original in retained {
+        // The metadata owner can inspect System accounts without granting a
+        // consumer access to their material. Ordinary lookup keeps its policy.
         let actual = service
-            .get_account(CredentialAccountLookupRequest::new(
-                original.scope.clone(),
-                original.id,
-            ))
+            .account_record(&original.scope, original.id)
             .await
             .unwrap()
             .unwrap();
+        let lookup = CredentialAccountLookupRequest::new(original.scope.clone(), original.id)
+            .for_extension(ExtensionId::new("another-extension").unwrap());
+        if original.ownership == CredentialOwnership::System {
+            assert_eq!(
+                service.get_account(lookup).await,
+                Err(AuthProductError::CrossScopeDenied)
+            );
+        } else {
+            assert_eq!(
+                service.get_account(lookup).await.unwrap(),
+                Some(actual.clone())
+            );
+        }
         assert_eq!(actual.status, original.status);
         assert_eq!(actual.access_secret, original.access_secret);
         assert_eq!(actual.refresh_secret, original.refresh_secret);
@@ -272,10 +284,10 @@ async fn native_tenant_uninstall_pages_all_owners_and_preserves_other_material()
     }
     for original in [foreign, other_extension] {
         let actual = service
-            .get_account(CredentialAccountLookupRequest::new(
-                original.scope.clone(),
-                original.id,
-            ))
+            .get_account(
+                CredentialAccountLookupRequest::new(original.scope.clone(), original.id)
+                    .for_extension(original.owner_extension.clone().unwrap()),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -403,10 +415,10 @@ async fn native_tenant_uninstall_rejects_cross_tenant_metadata_before_page_effec
             Err(AuthProductError::CrossScopeDenied)
         );
         let after = service
-            .get_account(CredentialAccountLookupRequest::new(
-                owner.clone(),
-                original.id,
-            ))
+            .get_account(
+                CredentialAccountLookupRequest::new(owner.clone(), original.id)
+                    .for_extension(page_request.extension_id.clone()),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -460,10 +472,10 @@ async fn native_tenant_uninstall_rejects_cross_tenant_metadata_before_page_effec
     assert_eq!(quarantined, expected);
     for account in [&original, &second] {
         let after = service
-            .get_account(CredentialAccountLookupRequest::new(
-                owner.clone(),
-                account.id,
-            ))
+            .get_account(
+                CredentialAccountLookupRequest::new(owner.clone(), account.id)
+                    .for_extension(page_request.extension_id.clone()),
+            )
             .await
             .unwrap()
             .unwrap();
@@ -971,6 +983,150 @@ async fn native_lifecycle_commits_account_and_exact_secret_closures_together_wit
         "repeat/readback of finished cleanup makes no new account revision"
     );
     verify_owner_boundaries(&plain, store.as_ref()).await;
+}
+
+#[cfg(feature = "skills-db")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_lifecycle_unknown_ack_cannot_report_a_replacement_generation_revoked() {
+    use brassclaw_pg::test_support::{AckBoundary, AckCutRule, AckCutTransport};
+    use secrecy::ExposeSecret;
+    use std::time::Duration;
+    let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+    rig.pool
+        .get()
+        .await
+        .unwrap()
+        .batch_execute(crate::pg_auth_product_services::MIGRATIONS)
+        .await
+        .unwrap();
+    let store = Arc::new(
+        brassclaw_secrets::PgSecretStore::new(
+            rig.pool.as_ref().clone(),
+            "controlled-native-lifecycle-replacement-master-key".into(),
+            "native-lifecycle-replacement",
+        )
+        .unwrap(),
+    );
+    let plain = crate::pg_auth_product_services::PgAuthProductServices::new(
+        rig.pool.clone(),
+        store.clone(),
+    );
+    let scope = scope();
+    let original = account(&plain, store.as_ref(), &scope).await;
+    let replacement_handle =
+        SecretHandle::new(format!("lifecycle-replacement-{}", uuid::Uuid::new_v4())).unwrap();
+    store
+        .put(
+            scope.resource.clone(),
+            replacement_handle.clone(),
+            "newer unselected account material".into(),
+        )
+        .await
+        .unwrap();
+    let transport = AckCutTransport::start(
+        rig.url.expose_secret(),
+        vec![AckCutRule::next_commit(1).hold()],
+    )
+    .await
+    .unwrap();
+    transport.pool.resize(1);
+    let backend_pid: i32 = transport
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let mut ticket = transport.arm_hold(1, backend_pid).unwrap();
+    let writer = crate::pg_auth_product_services::PgAuthProductServices::new(
+        transport.pool.clone(),
+        store.clone(),
+    );
+    let event = request(&scope);
+    let cleanup = tokio::spawn(async move { writer.cleanup_for_lifecycle(event).await });
+    let held = tokio::time::timeout(Duration::from_secs(30), ticket.wait_held())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.backend_pid, backend_pid);
+    assert_eq!(held.boundary, AckBoundary::Commit);
+    let committed = plain
+        .account_record(&scope, original.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(committed.status, CredentialAccountStatus::Revoked);
+    assert!(committed.access_secret.is_none() && committed.refresh_secret.is_none());
+    let replacement = plain
+        .compare_and_update_account(
+            &committed,
+            NewCredentialAccount {
+                scope: committed.scope.clone(),
+                provider: committed.provider.clone(),
+                label: committed.label.clone(),
+                status: CredentialAccountStatus::Configured,
+                ownership: committed.ownership,
+                owner_extension: committed.owner_extension.clone(),
+                granted_extensions: committed.granted_extensions.clone(),
+                access_secret: Some(replacement_handle.clone()),
+                access_expires_at: None,
+                refresh_secret: None,
+                scopes: committed.scopes.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    // Abandon the observed real COMMIT ACK. This closes the selected wire
+    // session; it does not fabricate a successful response or use a delay.
+    drop(ticket);
+    let report = tokio::time::timeout(Duration::from_secs(30), cleanup)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(report.revoked_accounts.is_empty());
+    assert!(report.removed_grants.is_empty());
+    assert_eq!(report.quarantined_accounts.len(), 1);
+    assert_eq!(report.quarantined_accounts[0].account_id, original.id);
+    assert_eq!(
+        plain.account_record(&scope, original.id).await.unwrap(),
+        Some(replacement)
+    );
+    assert!(
+        store
+            .matches(
+                &scope.resource,
+                &replacement_handle,
+                &"newer unselected account material".into()
+            )
+            .await
+            .unwrap()
+    );
+    for handle in [&original.access_secret, &original.refresh_secret]
+        .into_iter()
+        .flatten()
+    {
+        assert!(matches!(
+            store
+                .custody(&scope.resource, handle)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            SecretCustodyState::RetiredOrdinary { .. }
+        ));
+    }
+    let retained: i32 = rig.pool.get().await.unwrap().query_one(
+        "SELECT jsonb_array_length(data->'auth_lifecycle_cleanup') FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+        &[&scope.resource.tenant_id.as_str(), &original.id.to_string()],
+    ).await.unwrap().get(0);
+    assert_eq!(
+        retained, 1,
+        "the real publisher preserves the historical original receipt"
+    );
+    transport.shutdown().await.unwrap();
 }
 
 #[cfg(feature = "skills-db")]

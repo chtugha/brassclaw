@@ -1178,6 +1178,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify published original and exact source scope before compilation
+        run: python3 scripts/ci/profile-tenant-cleanup.py --preflight
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
         run: |
@@ -1232,7 +1234,7 @@ jobs:
           fi
           cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
             --lib --no-run --message-format=json > target/original-io-diagnostic/build.jsonl
-      - name: Run ten cleanup cases and two original deadline diagnostics
+      - name: Run five affected native cases and two original deadline diagnostics
         run: python3 scripts/ci/profile-tenant-cleanup.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()

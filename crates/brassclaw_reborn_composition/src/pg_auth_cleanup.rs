@@ -180,6 +180,13 @@ impl PgAuthProductServices {
                 .await?;
             let (actual, _) = actual.ok_or(AuthProductError::BackendUnavailable)?;
             actual.validate(&request.scope, id)?;
+            // A confirmed historical receipt does not prove that the current
+            // account is still the one this transaction revoked. Publication
+            // may have replaced its material before this unknown-ACK readback.
+            // Preserve that newer generation and leave cleanup unresolved.
+            if actual.account != document.account {
+                return Err(AuthProductError::BackendUnavailable);
+            }
             let confirmed = match original {
                 Some(original) => actual
                     .auth_lifecycle_cleanup

@@ -15,18 +15,27 @@ import shutil
 import subprocess
 import tempfile
 import time
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "fec9ead99acc0d7094b0f0b97f2564adbff0fc84"
+BASE = "a81869f1f36903680d97ff34172a769f23bbfa8c"
 OUT = ROOT / "target/original-io-diagnostic"
-ALLOWED = {'scripts/ci/profile-original-codec.py', 'crates/brassclaw_reborn_composition/src/validation_review.rs', 'scripts/ci/profile-tenant-cleanup.py', 'scripts/ci/profile-original-queue-cache.sql', 'crates/brassclaw_reborn_composition/src/pg_review_submission.rs', 'crates/brassclaw_reborn_composition/src/credential_cleanup_custody_tests.rs', 'scripts/ci/profile-original-io-guards.sql', 'crates/brassclaw_reborn_composition/src/pg_auth_cleanup.rs', '.github/workflows/reborn-tests.yml', 'scripts/ci/profile-original-queue-cache.py', 'crates/brassclaw_reborn_composition/src/pg_review_submission_io.rs', 'scripts/ci/profile-original-preparation.py', 'crates/brassclaw_auth/src/cleanup.rs', 'scripts/ci/profile-original-io.py', 'crates/brassclaw_auth/src/lib.rs'}
-EXPECTED_SOURCE = {'crates/brassclaw_reborn_composition/src/credential_cleanup_custody_tests.rs': 'c3e6af021c5eeb8627d74ec35c04e343708e646991ac91f13680c2969608791e', 'crates/brassclaw_reborn_composition/src/pg_auth_cleanup.rs': 'cbb9fa0bc84bf19d3bfa9ef64b4a9748ba5e0c8bf3ea681eb45c9b30b0f19bd3', 'crates/brassclaw_reborn_composition/src/pg_review_submission_io.rs': '7e4c0f0fe81c1c78add3f966c7414a0e7c7bf68a45ce280a65a1522dd72c144e', 'crates/brassclaw_reborn_composition/src/validation_review.rs': '4fa1e8b6ca17ee07eecc3335294efa128cd4d726d82939d8742c0fd612d3009f', 'crates/brassclaw_reborn_composition/src/pg_review_submission.rs': 'd2b6b3f00eb82e9b3135a1ccfe33d09f2f9015f6d527bc01a4e208cf1dd7b02a', 'crates/brassclaw_auth/src/cleanup.rs': '44a3835e12e1c89ec15ff0e74873592461461e9c8f5c6160c95f537961a7fee0', 'crates/brassclaw_auth/src/lib.rs': 'a29a61e16f987518244bff2d9f3f0842bc3a0ad95fdac2a910251c5ca956f512'}
+ALLOWED = {'scripts/ci/profile-tenant-cleanup.py', 'crates/brassclaw_reborn_composition/src/credential_cleanup_custody_tests.rs', '.github/workflows/reborn-tests.yml', 'crates/brassclaw_reborn_composition/src/pg_auth_cleanup.rs'}
+EXPECTED_SOURCE = {'crates/brassclaw_auth/src/cleanup.rs': '44a3835e12e1c89ec15ff0e74873592461461e9c8f5c6160c95f537961a7fee0', 'crates/brassclaw_auth/src/lib.rs': 'a29a61e16f987518244bff2d9f3f0842bc3a0ad95fdac2a910251c5ca956f512', 'crates/brassclaw_reborn_composition/src/credential_cleanup_custody_tests.rs': '4e3393b47028f2aaed49f0b8f80efdebdbdab3536e471d3cd0a521c32b415e92', 'crates/brassclaw_reborn_composition/src/pg_auth_cleanup.rs': '756705e15252cd0406bc15b33c31ced2780f28920f06deb65c0be907e6f829fc', 'crates/brassclaw_reborn_composition/src/pg_review_submission.rs': 'd2b6b3f00eb82e9b3135a1ccfe33d09f2f9015f6d527bc01a4e208cf1dd7b02a', 'crates/brassclaw_reborn_composition/src/pg_review_submission_io.rs': '7e4c0f0fe81c1c78add3f966c7414a0e7c7bf68a45ce280a65a1522dd72c144e', 'crates/brassclaw_reborn_composition/src/validation_review.rs': '4fa1e8b6ca17ee07eecc3335294efa128cd4d726d82939d8742c0fd612d3009f', 'crates/brassclaw_reborn_composition/src/private_work_definition.rs': 'ddf4ad6afddc28a34d1d47380afbb921dad9d8436b6a6fdfd8bb2c766c6bcc9d'}
+# BASE is the already-published parent of this diagnostic successor. Validate
+# reachability before any expensive compilation, not merely local object presence.
+subprocess.run(["git", "merge-base", "--is-ancestor", BASE, "HEAD"], cwd=ROOT, check=True)
 changes = subprocess.check_output(["git", "diff", "--name-only", BASE, "HEAD"], cwd=ROOT, text=True).splitlines()
 assert set(changes) <= ALLOWED, changes
 assert not subprocess.check_output(["git", "diff", "HEAD", "--name-only"], cwd=ROOT), "dirty tracked source"
 for path, digest in EXPECTED_SOURCE.items():
     assert hashlib.sha256((ROOT/path).read_bytes()).hexdigest() == digest, path
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+if sys.argv[1:] == ["--preflight"]:
+    print(json.dumps({"preflight":"passed","base":BASE,"head":head,"guarded_source_files":len(EXPECTED_SOURCE)}), flush=True)
+    raise SystemExit(0)
+assert not sys.argv[1:], "unsupported diagnostic arguments"
+
 
 
 def sha(path):
@@ -60,8 +69,8 @@ for key in ("BRASSCLAW_PG_URL", "TEST_PG_URL", "DATABASE_URL"):
     environment.pop(key, None)
 listing = subprocess.check_output([str(program), "--list", "--format", "terse"], cwd=ROOT, env=environment, text=True)
 names = [line.removesuffix(": test") for line in listing.splitlines() if line.endswith(": test")]
-assert len(names) == 1561, len(names)
-selectors = ['filesystem_lifecycle_keeps_account_owned_receipts_after_success_and_restart', 'filesystem_lifecycle_uses_stable_owner_and_preserves_declared_owner_boundaries', 'filesystem_lifecycle_rejects_duplicated_account_identity_before_any_secret_effect', 'filesystem_lifecycle_covers_all_accounts_and_sessions_beyond_the_former_owner_ceiling', 'filesystem_lifecycle_retains_pending_handles_and_reconciles_before_and_after_closure_failure', 'filesystem_lifecycle_never_purges_a_replacement_generation_after_pending_failure', 'native_lifecycle_commits_account_and_exact_secret_closures_together_with_ack_readback', 'native_lifecycle_rejected_secret_close_rolls_back_account_and_keeps_original_handles', 'native_tenant_uninstall_rejects_cross_tenant_metadata_before_page_effects', 'native_tenant_uninstall_pages_all_owners_and_preserves_other_material', 'original_queue_escaped_source_near_revision_limit_roundtrips_without_seal_quota', 'native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_reduction']
+assert len(names) == 1562, len(names)
+selectors = ['native_lifecycle_commits_account_and_exact_secret_closures_together_with_ack_readback', 'native_lifecycle_rejected_secret_close_rolls_back_account_and_keeps_original_handles', 'native_tenant_uninstall_rejects_cross_tenant_metadata_before_page_effects', 'native_tenant_uninstall_pages_all_owners_and_preserves_other_material', 'native_lifecycle_unknown_ack_cannot_report_a_replacement_generation_revoked', 'original_queue_escaped_source_near_revision_limit_roundtrips_without_seal_quota', 'native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_reduction']
 selected = []
 for selector in selectors:
     matches = [name for name in names if name.endswith("::" + selector)]
@@ -70,7 +79,7 @@ for selector in selectors:
 psql = shutil.which("psql")
 assert psql
 temporary = Path(tempfile.mkdtemp(prefix="brassclaw-pr3-linux-original-", dir=os.environ["RUNNER_TEMP"]))
-report = {"scope": "ten cleanup-owner regressions plus two unresolved original-deadline diagnostics; default test profiles; unchanged database functions and deadlines; passive test-only stage times",
+report = {"scope": "five affected native cleanup-owner regressions plus two unresolved original-deadline diagnostics; default test profiles; unchanged database functions and deadlines; passive test-only stage times",
           "base": BASE, "head": head, "artifact": artifact, "identities": identities,
           "codec_artifacts": codec_artifacts, "inventory_count": len(names), "temporary": str(temporary), "cases": []}
 # Retain the actual admitted ELF programs for independent original-process
