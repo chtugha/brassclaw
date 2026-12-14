@@ -33,7 +33,7 @@ async fn native_identity_clock_keeps_pg_wire_and_historical_records() {
     let _db = rig.lock_db().await;
     // This is the same PostgreSQL identity store selected by the runtime's
     // open_reborn_identity_resolver owner, with only fixture-owned identities.
-    let store = PgRebornIdentityStore::new(rig.pool.clone());
+    let store = PgRebornIdentityStore::new(rig.pool.as_ref().clone());
     let tenant = TenantId::new("identity-clock-wire").unwrap();
     let foreign = TenantId::new("identity-clock-other-tenant").unwrap();
     let before = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
