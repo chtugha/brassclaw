@@ -7044,7 +7044,17 @@ mod tests {
             Ok(runtime) => runtime,
             Err(_) => panic!("runtime still has outstanding owners during test shutdown"),
         };
-        runtime.shutdown().await
+        // Preserve the actual shutdown error while making native failures
+        // diagnosable through the existing payload-free owner observation.
+        let owner = runtime.global_monty_owner.ownership_check();
+        let result = runtime.shutdown().await;
+        if result.is_err() {
+            eprintln!(
+                "runtime shutdown owner facts: {}",
+                serde_json::json!({"owner": owner.test_terminal_facts()})
+            );
+        }
+        result
     }
 
     fn local_dev_runtime_policy() -> EffectiveRuntimePolicy {
