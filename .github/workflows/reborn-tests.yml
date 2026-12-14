@@ -19,6 +19,11 @@ on:
         default: true
   workflow_dispatch:
     inputs:
+      optimize_original_codec:
+        description: Test the actual retained originals with only the codec crate optimized
+        required: false
+        type: boolean
+        default: false
       reuse_queue_artifact:
         description: Private queue cache experiment with the exact archived R949 program
         required: false
@@ -1026,7 +1031,7 @@ jobs:
 
   original-io:
     name: Original queue carrier regression on Linux
-    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && !inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && !inputs.reuse_queue_artifact && !inputs.optimize_original_codec && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
       ANTHROPIC_API_KEY: ""
@@ -1109,7 +1114,7 @@ jobs:
 
   original-queue-cache:
     name: Original queue cache experiment on Linux
-    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.reuse_queue_artifact && !inputs.optimize_original_codec && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1170,6 +1175,89 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: original-queue-cache-${{ github.run_id }}
+          path: target/original-io-diagnostic
+          compression-level: 0
+          if-no-files-found: error
+
+  original-codec:
+    name: Original retained codec optimization on Linux
+    if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.optimize_original_codec && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
+    runs-on: ubuntu-24.04
+    env:
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LLM_BACKEND: ""
+      LLM_USE_CODEX_AUTH: "false"
+      OLLAMA_BASE_URL: ""
+      RUST_TEST_THREADS: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the native PostgreSQL runtime ABI
+        if: runner.os == 'Linux'
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: reborn-tests-brassclaw_reborn_composition
+          save-if: false
+          cache-on-failure: true
+
+      - name: Prepare the independent model-encoding oracle
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/model-oracle-venv"
+          oracle_python="$RUNNER_TEMP/model-oracle-venv/bin/python"
+          "$oracle_python" -m pip install --upgrade pip
+          "$oracle_python" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
+          "$oracle_python" -m pip install --only-binary=:all: -r crates/brassclaw_model_encoding/tests/requirements-oracle.txt
+          python3 crates/brassclaw_model_encoding/tests/prepare_ornith_originals.py "$RUNNER_TEMP/encoding-model-originals"
+          {
+            echo "BRASSCLAW_TEST_PYTHON=$oracle_python"
+            echo "BRASSCLAW_ENCODING_MODEL_ORIGINALS=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_MODEL_ARTIFACT_ROOT=$RUNNER_TEMP/encoding-model-originals"
+            echo "BRASSCLAW_TEST_ENCODING_ORACLE=$GITHUB_WORKSPACE/crates/brassclaw_model_encoding/tests/huggingface_oracle.py"
+            echo "HF_HUB_OFFLINE=1"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/model-oracle-venv/bin" >> "$GITHUB_PATH"
+          "$oracle_python" -m pip freeze --all
+
+      - name: Build contained Monty worker
+        run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
+
+      - name: Compile the complete library with only the retained codec optimized
+        shell: bash
+        run: |
+          command -v psql
+          mkdir -p target/original-io-diagnostic
+          feature_flags=()
+          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
+          if [ -n "$feature_flag_text" ]; then
+            read -r -a feature_flags <<< "$feature_flag_text"
+          fi
+          cargo --config profile.dev.package.brassclaw_skills.opt-level=3 test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
+            --lib --no-run --message-format=json > target/original-io-diagnostic/build.jsonl
+      - name: Run all five original cases with unchanged database guards
+        run: python3 scripts/ci/profile-original-codec.py
+      - name: Retain original case and PostgreSQL diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: original-codec-${{ github.run_id }}
           path: target/original-io-diagnostic
           compression-level: 0
           if-no-files-found: error
