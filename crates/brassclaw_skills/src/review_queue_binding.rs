@@ -20,12 +20,84 @@ struct Binding {
     reviewed_bytes: String,
 }
 
+// /2 stores an identical reviewed carrier once. A JSON null explicitly refers
+// to component_bytes; an absent field is invalid. The expanded in-memory value
+// and every native projection check remain the same as the historical /1.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredBinding {
+    format: String,
+    queue_id: Uuid,
+    submission_id: Uuid,
+    subject_checksum: String,
+    candidate: Reference,
+    base: Option<Reference>,
+    component_bytes: String,
+    queue_bytes: String,
+    #[serde(deserialize_with = "required_reviewed_bytes")]
+    reviewed_bytes: Option<String>,
+}
+
+fn required_reviewed_bytes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer)
+}
+
+fn decode_binding(bytes: &str) -> Result<Binding, SubmissionStoreError> {
+    let stored: StoredBinding =
+        serde_json::from_str(bytes).map_err(|_| SubmissionStoreError::Invalid)?;
+    let reviewed_bytes = match (stored.format.as_str(), stored.reviewed_bytes) {
+        ("component-review-queue-binding/1", Some(reviewed))
+        | ("component-review-queue-binding/2", Some(reviewed)) => reviewed,
+        ("component-review-queue-binding/2", None) => stored.component_bytes.clone(),
+        _ => return Err(SubmissionStoreError::Invalid),
+    };
+    Ok(Binding {
+        format: stored.format,
+        queue_id: stored.queue_id,
+        submission_id: stored.submission_id,
+        subject_checksum: stored.subject_checksum,
+        candidate: stored.candidate,
+        base: stored.base,
+        component_bytes: stored.component_bytes,
+        queue_bytes: stored.queue_bytes,
+        reviewed_bytes,
+    })
+}
+
 /// The unchanged original occupies two string fields in the existing /1 wire
 /// contract. Escape that string once, then let Serde copy its own encoded value
 /// into both fields. RawValue is created by Serde here, never from caller JSON.
 /// Overlay bindings keep the ordinary serializer, and historical readers still
 /// compare against the original Binding serializer.
 fn encode_binding(binding: &Binding) -> Result<String, serde_json::Error> {
+    if binding.format == "component-review-queue-binding/2" {
+        #[derive(Serialize)]
+        struct CompactBinding<'a> {
+            format: &'a str,
+            queue_id: Uuid,
+            submission_id: Uuid,
+            subject_checksum: &'a str,
+            candidate: &'a Reference,
+            base: Option<&'a Reference>,
+            component_bytes: &'a str,
+            queue_bytes: &'a str,
+            reviewed_bytes: Option<&'a str>,
+        }
+        return serde_json::to_string(&CompactBinding {
+            format: &binding.format,
+            queue_id: binding.queue_id,
+            submission_id: binding.submission_id,
+            subject_checksum: &binding.subject_checksum,
+            candidate: &binding.candidate,
+            base: binding.base.as_ref(),
+            component_bytes: &binding.component_bytes,
+            queue_bytes: &binding.queue_bytes,
+            reviewed_bytes: (binding.component_bytes != binding.reviewed_bytes)
+                .then_some(binding.reviewed_bytes.as_str()),
+        });
+    }
     if binding.component_bytes != binding.reviewed_bytes {
         return serde_json::to_string(binding);
     }
@@ -122,8 +194,8 @@ pub async fn retain_in_transaction(
     reviewed_bytes: String,
 ) -> Result<RetainedQueueReview, SubmissionStoreError> {
     let (candidate, base) = root(subject, component)?;
-    let binding = Binding {
-        format: "component-review-queue-binding/1".into(),
+    let mut binding = Binding {
+        format: "component-review-queue-binding/2".into(),
         queue_id,
         submission_id: subject.id,
         subject_checksum: subject.checksum.clone(),
@@ -133,14 +205,19 @@ pub async fn retain_in_transaction(
         queue_bytes,
         reviewed_bytes,
     };
-    let bytes = encode_binding(&binding).map_err(|_| SubmissionStoreError::Invalid)?;
-    let checksum = hex(Sha256::digest(bytes.as_bytes()).into());
     if let Some(existing) = read_in_transaction(tx, queue_id).await? {
+        // An identical retry retains its original format, bytes and checksum.
+        // Only new originals use /2; no migration rewrites a historical seal.
+        binding.format.clone_from(&existing.binding.format);
+        let bytes = encode_binding(&binding).map_err(|_| SubmissionStoreError::Invalid)?;
+        let checksum = hex(Sha256::digest(bytes.as_bytes()).into());
         if existing.bytes != bytes || existing.checksum != checksum {
             return Err(SubmissionStoreError::Conflict);
         }
         return Ok(existing);
     }
+    let bytes = encode_binding(&binding).map_err(|_| SubmissionStoreError::Invalid)?;
+    let checksum = hex(Sha256::digest(bytes.as_bytes()).into());
     // The INSERT trigger checks the complete actual subject/queue/component
     // projection under the same locks. Its CHECK constraint independently hashes
     // the stored bytes and rejects a different checksum. Read back these stored
@@ -207,16 +284,14 @@ pub async fn read_in_transaction(
     // snapshot byte/node quotas to that expansion rejects legal originals.
     // Serde's struct rejects duplicate/unknown fields; PostgreSQL TEXT and the
     // existing ingress/revision owners remain the technical transport limits.
-    let binding: Binding =
-        serde_json::from_str(&bytes).map_err(|_| SubmissionStoreError::Invalid)?;
+    let binding = decode_binding(&bytes)?;
     let subject = super::PgReviewSubmissionStore::read_in_transaction(tx, binding.submission_id)
         .await?
         .ok_or(SubmissionStoreError::Invalid)?;
     let (candidate, base) = root(&subject, row.get(1))?;
     require_request_membership(tx, &binding, &subject).await?;
 
-    if serde_json::to_string(&binding).map_err(|_| SubmissionStoreError::Invalid)? != bytes
-        || binding.format != "component-review-queue-binding/1"
+    if encode_binding(&binding).map_err(|_| SubmissionStoreError::Invalid)? != bytes
         || binding.queue_id != queue_id
         || binding.submission_id != row.get::<_, Uuid>(0)
         || binding.subject_checksum != subject.checksum
@@ -296,8 +371,70 @@ mod encoding_tests {
                         Sha256::digest(encoded.as_bytes()),
                         Sha256::digest(original.as_bytes())
                     );
+                    let mut compact = binding;
+                    compact.format = "component-review-queue-binding/2".into();
+                    let compact_bytes = encode_binding(&compact).unwrap();
+                    let decoded = decode_binding(&compact_bytes).unwrap();
+                    assert_eq!(decoded.component_bytes, component);
+                    assert_eq!(decoded.reviewed_bytes, reviewed);
+                    assert_eq!(decoded.queue_bytes, escaped);
+                    assert_eq!(encode_binding(&decoded).unwrap(), compact_bytes);
+                    assert_eq!(decoded.candidate.uuid, Uuid::from_u128(1));
+                    assert_eq!(decoded.base.is_some(), has_base);
+                    if component == reviewed && component.len() > 1024 {
+                        assert!(compact_bytes.len() < encoded.len());
+                        assert!(
+                            serde_json::from_str::<serde_json::Value>(&compact_bytes).unwrap()
+                                ["reviewed_bytes"]
+                                .is_null()
+                        );
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn compact_binding_requires_explicit_reference_and_strict_original_fields() {
+        let binding = Binding {
+            format: "component-review-queue-binding/2".into(),
+            queue_id: Uuid::from_u128(2),
+            submission_id: Uuid::from_u128(3),
+            subject_checksum: "cd".repeat(32),
+            candidate: Reference {
+                uuid: Uuid::from_u128(1),
+                class_code: 22,
+                version: 2,
+                checksum: "ab".repeat(32),
+            },
+            base: None,
+            component_bytes: "exact original".into(),
+            queue_bytes: "exact queue".into(),
+            reviewed_bytes: "exact original".into(),
+        };
+        let bytes = encode_binding(&binding).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+        for field in ["reviewed_bytes", "component_bytes", "candidate"] {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(decode_binding(&missing.to_string()).is_err(), "{field}");
+        }
+        for invalid in [
+            serde_json::json!({}),
+            serde_json::json!(1),
+            serde_json::json!(true),
+        ] {
+            let mut malformed = value.clone();
+            malformed["reviewed_bytes"] = invalid;
+            assert!(decode_binding(&malformed.to_string()).is_err());
+        }
+        let mut legacy_null = value.clone();
+        legacy_null["format"] = serde_json::json!("component-review-queue-binding/1");
+        assert!(decode_binding(&legacy_null.to_string()).is_err());
+        let mut unknown = value;
+        unknown["extra"] = serde_json::Value::Null;
+        assert!(decode_binding(&unknown.to_string()).is_err());
+        let duplicate = bytes.replacen('{', "{\"reviewed_bytes\":null,", 1);
+        assert!(decode_binding(&duplicate).is_err());
     }
 }

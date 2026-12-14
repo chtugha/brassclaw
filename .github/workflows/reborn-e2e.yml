@@ -4,41 +4,78 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: clipboard-qualification-${{ github.ref }}
+  group: compact-queue-qualification-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  clipboard:
-    name: Actual Windows TUI clipboard dependency and malformed HTML refusal
-    runs-on: windows-latest
+  compact-queue:
+    name: Actual compact queue originals, native guard parity and upgrade on Linux
+    runs-on: ubuntu-24.04
+    env:
+      BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
+      LLM_BACKEND: ""
+      LLM_USE_CODEX_AUTH: "false"
+      OLLAMA_BASE_URL: ""
+      RUST_TEST_THREADS: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        env:
-          GIT_CONFIG_COUNT: "1"
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: "false"
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact candidate source and scope
-        run: python scripts/ci/qualify-clipboard.py --preflight
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
-      - name: Verify native disk reserve
-        run: python -c "import shutil; u=shutil.disk_usage('.'); assert u.free>=max(15*1024**3,(u.total+9)//10)"
-      - name: Build actual default-feature TUI and clipboard libraries
-        shell: bash
+        run: python3 scripts/ci/qualify-compact-queue.py --preflight
+      - name: Install native PostgreSQL runtime ABI only when absent
         run: |
-          mkdir -p target/clipboard-qualification
-          cargo build --locked -p brassclaw_tui --lib --message-format=json > target/clipboard-qualification/build.jsonl
-      - name: Run actual clipboard text, image and malformed HTML probes
-        run: python scripts/ci/qualify-clipboard.py
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c
+        with:
+          key: reborn-tests-brassclaw_reborn_composition
+          save-if: false
+          cache-on-failure: true
+      - name: Verify native disk reserve
+        run: |
+          python3 - <<'PYSPACE'
+          import shutil
+          u=shutil.disk_usage('.')
+          assert u.free>=max(15*1024**3,(u.total+9)//10)
+          PYSPACE
+      - name: Build actual Skills codec, worker and Composition with default profiles
+        id: compile
+        run: |
+          mkdir -p target/compact-queue-qualification
+          cargo test --locked -p brassclaw_skills --features db-store --lib --no-run --message-format=json > target/compact-queue-qualification/skills-build.jsonl
+          cargo build --locked -p brassclaw_monty_host --bin monty_worker
+          cargo test --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --no-run --message-format=json > target/compact-queue-qualification/build.jsonl
+      - name: Run exact codec and complete original queue PostgreSQL caller inventory
+        run: python3 scripts/ci/qualify-compact-queue.py
+      - name: Strict affected Composition test Clippy
+        if: always() && steps.compile.outcome == 'success'
+        run: cargo clippy --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --tests -- -D warnings
+      - name: Strict affected Skills Clippy
+        if: always() && steps.compile.outcome == 'success'
+        run: cargo clippy --locked -p brassclaw_skills --features db-store --all-targets -- -D warnings
+      - name: Strict affected PostgreSQL Clippy
+        if: always() && steps.compile.outcome == 'success'
+        run: cargo clippy --locked -p brassclaw_pg --all-targets --features integration -- -D warnings
+      - name: Actual architecture boundaries
+        if: always() && steps.compile.outcome == 'success'
+        run: cargo test --locked -p brassclaw_architecture -- --test-threads=1
       - name: Verify unchanged candidate inputs
         if: always()
-        run: python scripts/ci/qualify-clipboard.py --verify-source
-      - name: Retain compile and actual runtime diagnostics
+        run: python3 scripts/ci/qualify-compact-queue.py --verify-source
+      - name: Retain actual programs, source identities and case diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: clipboard-originals-${{ github.run_id }}
-          path: target/clipboard-qualification
+          name: compact-queue-originals-${{ github.run_id }}
+          path: target/compact-queue-qualification
           compression-level: 0
           if-no-files-found: error
