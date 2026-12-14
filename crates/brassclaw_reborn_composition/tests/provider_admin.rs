@@ -10,6 +10,17 @@ async fn provider_admin_reads_only_database_and_retains_read_failures() {
     let rig = native_pg::NativePostgres::start().await;
     let tenant = format!("admin-{}", uuid::Uuid::new_v4());
     let admin = RebornProviderAdmin::new((*rig.pool).clone(), &tenant);
+    let definition: brassclaw_llm::ProviderDefinition = serde_json::from_value(serde_json::json!({
+        "id": "db-only", "aliases": ["database-alias"], "protocol": "open_ai_completions",
+        "default_base_url": "http://127.0.0.1:8000/v1",
+        "model_env": "DB_ONLY_MODEL", "default_model": "db-model", "description": "Database provider"
+    })).unwrap();
+    let repo = brassclaw_reborn_composition::PgProviderRepo::new((*rig.pool).clone(), &tenant);
+    // A genuinely new namespace inherits V140's canonical defaults. This case
+    // exercises an intentionally empty managed inventory: preserve a real
+    // operator tombstone instead of expecting fresh installation to be empty.
+    repo.upsert(definition.clone()).await.unwrap();
+    assert!(repo.delete("db-only").await.unwrap());
     let empty = admin
         .list(None, false)
         .await
@@ -21,12 +32,6 @@ async fn provider_admin_reads_only_database_and_retains_read_failures() {
     assert_eq!(status_json["v1_state"], RebornV1State::NotUsed.as_str());
     assert!(status_json.get("config_file").is_none());
 
-    let definition = serde_json::from_value(serde_json::json!({
-        "id": "db-only", "aliases": ["database-alias"], "protocol": "open_ai_completions",
-        "default_base_url": "http://127.0.0.1:8000/v1",
-        "model_env": "DB_ONLY_MODEL", "default_model": "db-model", "description": "Database provider"
-    })).unwrap();
-    let repo = brassclaw_reborn_composition::PgProviderRepo::new((*rig.pool).clone(), &tenant);
     repo.upsert(definition).await.unwrap();
     use brassclaw_reborn_composition::db_config::{ConfigWriteContext, save_config_key};
     save_config_key(
