@@ -66,3 +66,12 @@ runner receipt is retained in
 The 1,559-name executable inventory identifies the library; this qualification
 does not execute that entire inventory. Subsequent complete PR acceptance
 remains pending. Private qualification workflows/helpers are excluded from the PR.
+
+R1128 also executes the new Gmail OAuth case, complete L01 Source case and this
+preparation race sequentially in one actual native Rust process on `b9cd7be91`.
+All three pass with zero skips in 98.060 seconds. The accepted executable and
+worker above remain unchanged; all own process groups and PostgreSQL instances
+settle. This connects the three repaired library cases without claiming a full
+library run. The actual runner, command and complete log are retained under
+`/Users/ollama/brassclaw-target/pr3-combined-runtime-native-r1128/`; its final
+Screen message is received and the socket ends.
