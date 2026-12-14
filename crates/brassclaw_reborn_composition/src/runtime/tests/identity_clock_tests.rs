@@ -97,9 +97,11 @@ async fn native_identity_clock_keeps_pg_wire_and_historical_records() {
     let client = rig.pool.get().await.unwrap();
     let rows = client
         .query(
-            "SELECT created_at FROM brassclaw_identities WHERE tenant_id=$1 OR tenant_id=$2 \
+            "WITH stamps AS (SELECT created_at FROM brassclaw_identities WHERE tenant_id=$1 OR tenant_id=$2 \
              UNION ALL SELECT created_at FROM brassclaw_identity_email_index WHERE tenant_id=$1 OR tenant_id=$2 \
-             UNION ALL SELECT created_at FROM brassclaw_identity_users WHERE user_id=$3 OR user_id=$4",
+             UNION ALL SELECT created_at FROM brassclaw_identity_users WHERE user_id=$3 OR user_id=$4) \
+             SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                    created_at=date_trunc('second',created_at),pg_typeof(created_at)::text FROM stamps",
             &[&tenant.as_str(), &foreign.as_str(), &user.as_str(), &other.as_str()],
         )
         .await
@@ -110,6 +112,11 @@ async fn native_identity_clock_keeps_pg_wire_and_historical_records() {
         "five identities, three email links and two users"
     );
     for row in rows {
+        assert!(
+            row.get::<_, bool>(1),
+            "the stored instant has whole seconds"
+        );
+        assert_eq!(row.get::<_, String>(2), "timestamp with time zone");
         let value: String = row.get(0);
         assert_eq!(value.len(), 20);
         assert!(value.ends_with('Z') && !value.contains('.'));
@@ -123,7 +130,7 @@ async fn native_identity_clock_keeps_pg_wire_and_historical_records() {
     assert_eq!(
         client
             .execute(
-                "UPDATE brassclaw_identity_users SET created_at=$1 WHERE user_id=$2",
+                "UPDATE brassclaw_identity_users SET created_at=$1::text::timestamptz WHERE user_id=$2",
                 &[&historical, &user.as_str()],
             )
             .await
@@ -142,16 +149,16 @@ async fn native_identity_clock_keeps_pg_wire_and_historical_records() {
             .unwrap(),
         user
     );
-    let retained: String = client
+    let retained: bool = client
         .query_one(
-            "SELECT created_at FROM brassclaw_identity_users WHERE user_id=$1",
-            &[&user.as_str()],
+            "SELECT created_at=$2::text::timestamptz FROM brassclaw_identity_users WHERE user_id=$1",
+            &[&user.as_str(), &historical],
         )
         .await
         .unwrap()
         .get(0);
-    assert_eq!(
-        retained, historical,
-        "returning identities must not rewrite old timestamp bytes"
+    assert!(
+        retained,
+        "returning identities must not change the historical stored instant"
     );
 }
