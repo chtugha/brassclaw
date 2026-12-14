@@ -22,6 +22,9 @@ pub(crate) struct Q1Candidate {
     component_bytes: String,
     queue_bytes: String,
     reviewed: Value,
+    // Established by the locked queue read, never by a caller-provided label.
+    // Without an overlay the checked reviewed document is this exact row.
+    reviewed_is_original: bool,
     queue_id: Uuid,
     original_binding_required: bool,
     binding: Option<brassclaw_skills::review_submission_store::queue::RetainedQueueReview>,
@@ -226,6 +229,7 @@ impl ValidationQueueStore {
         }
         let class_code: i16 = row.get(1);
         let proposal: Option<Value> = row.get(2);
+        let reviewed_is_original = proposal.is_none();
         if let Some(payload) = &proposal {
             validate_upgrade_payload(i32::from(class_code), component_id, payload)?;
         }
@@ -333,6 +337,7 @@ impl ValidationQueueStore {
             component_bytes,
             queue_bytes,
             reviewed,
+            reviewed_is_original,
             queue_id,
             original_binding_required: row.get(5),
             binding,
@@ -693,6 +698,16 @@ impl ValidationQueueStore {
         tx.execute("INSERT INTO reborn_component_review_queue_requests(submission_id,queue_ids,request_kind) VALUES($1,$2,$3)",
             &[&subject.subject().id,&original_ids,&request_kind]).await.map_err(map_pg)?;
         for capture in captures {
+            // The original carrier has already passed the Value decoder and
+            // the SQL agreement check under these locks. Preserve it directly
+            // instead of re-encoding a potentially large unchanged row. An
+            // overlay still retains its separately checked reviewed document.
+            // Existing seals remain immutable and use the original reader.
+            let reviewed_bytes = if capture.reviewed_is_original {
+                capture.component_bytes.clone()
+            } else {
+                capture.reviewed.to_string()
+            };
             brassclaw_skills::review_submission_store::queue::retain_in_transaction(
                 tx,
                 subject.subject(),
@@ -700,7 +715,7 @@ impl ValidationQueueStore {
                 capture.component_id,
                 capture.component_bytes,
                 capture.queue_bytes,
-                capture.reviewed.to_string(),
+                reviewed_bytes,
             )
             .await
             .map_err(|error| map_original_store(error, capture.component_id))?;
