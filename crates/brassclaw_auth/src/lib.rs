@@ -54,7 +54,8 @@ pub use callback::{
 };
 pub use cleanup::{
     SecretCleanupAction, SecretCleanupQuarantine, SecretCleanupQuarantineReason,
-    SecretCleanupReport, SecretCleanupRequest, SecretCleanupService,
+    SecretCleanupReport, SecretCleanupRequest, SecretCleanupService, TenantSecretCleanupPage,
+    TenantSecretCleanupPageRequest,
 };
 pub use credential::{
     CredentialAccount, CredentialAccountChoiceRequest, CredentialAccountListPage,
