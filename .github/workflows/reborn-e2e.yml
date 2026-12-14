@@ -10,7 +10,8 @@ concurrency:
 jobs:
   original-fixture:
     name: Current Engine fixture startup and original HTTP consumers on Linux
-    runs-on: ubuntu-latest
+    # Match the release and other native PG gates: retained libxml2.so.2 ABI.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       PYTHONDONTWRITEBYTECODE: "1"
