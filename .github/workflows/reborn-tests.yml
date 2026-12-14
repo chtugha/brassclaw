@@ -537,7 +537,7 @@ jobs:
           # each runner still executes only one native case at a time.
           matrix="$(printf '%s\n' "${packages}" | jq -c '{include: [.[] |
             if . == "brassclaw_reborn_composition" then
-              . as $package | range(0;4) | {package:$package, partition:., partitions:4}
+              . as $package | range(0;8) | {package:$package, partition:., partitions:8}
             else {package:., partition:0, partitions:1} end]}')"
           echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           echo "Testing Reborn package crates:"
