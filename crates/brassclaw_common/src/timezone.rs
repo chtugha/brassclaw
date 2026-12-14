@@ -12,6 +12,9 @@ struct TimezoneDefinition {
 // host's zoneinfo/configuration and never retains caller data in this map.
 static TIMEZONES: LazyLock<BTreeMap<&'static str, TimezoneDefinition>> = LazyLock::new(|| {
     jiff_tzdb::available()
+        // TZDB's unknown-location placeholder was not an accepted timezone.
+        // Do not turn it into a valid user setting with an apparent UTC offset.
+        .filter(|name| *name != "Factory")
         .filter_map(|name| {
             let (_, bytes) = jiff_tzdb::get(name)?;
             let zone = tz::TimeZone::from_tz_data(bytes).ok()?;
@@ -137,6 +140,7 @@ mod tests {
     fn parse_invalid_returns_none() {
         assert!(ValidTimezone::parse("NotATimezone").is_none());
         assert!(ValidTimezone::parse("US/FakeCity").is_none());
+        assert!(ValidTimezone::parse("Factory").is_none());
     }
 
     #[test]
