@@ -1161,7 +1161,7 @@ jobs:
           if-no-files-found: error
 
   original-preparation:
-    name: Original preparation projection on Linux
+    name: Tenant cleanup custody and original deadlines on Linux
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
@@ -1232,13 +1232,13 @@ jobs:
           fi
           cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
             --lib --no-run --message-format=json > target/original-io-diagnostic/build.jsonl
-      - name: Run nine original cases without extra SQL profiling
-        run: python3 scripts/ci/profile-original-preparation.py
+      - name: Run ten cleanup cases and two original deadline diagnostics
+        run: python3 scripts/ci/profile-tenant-cleanup.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: original-preparation-${{ github.run_id }}
+          name: tenant-cleanup-${{ github.run_id }}
           path: target/original-io-diagnostic
           compression-level: 0
           if-no-files-found: error

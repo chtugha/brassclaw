@@ -514,10 +514,14 @@ async fn submit_inner(
             .map_err(crate::validation_queue::original_review_error)?;
         #[cfg(feature = "skills-db")]
         if let Some(prepared) = &source_preparation {
+            #[cfg(test)]
+            crate::pg_review_submission_io::native_stage("source_retain_started");
             prepared
                 .retain_checked(&tx, &checked_subject)
                 .await
                 .map_err(storage_io)?;
+            #[cfg(test)]
+            crate::pg_review_submission_io::native_stage("source_retain_finished");
         }
         #[cfg(feature = "skills-db")]
         if let Some(owner) = catalogue
