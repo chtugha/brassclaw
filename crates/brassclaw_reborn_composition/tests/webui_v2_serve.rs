@@ -847,6 +847,10 @@ async fn oversized_mutation_body_is_rejected_with_413_before_facade() {
         "413 body should explain the cap, got: {body}",
     );
     assert!(
+        body.contains("16384 bytes"),
+        "413 must name the effective cap: {body}"
+    );
+    assert!(
         services
             .create_thread_calls
             .lock()
@@ -894,25 +898,35 @@ async fn timeline_route_rejects_nonempty_body_with_413() {
     // A GET with a non-empty body must be rejected upfront — regardless
     // of bearer-token validity — so that the v2 handler never observes
     // a body shape its descriptor said wouldn't arrive.
-    let (app, _services) = build_app();
-    let response = app
-        .oneshot(
-            Request::builder()
+    for declared_length in [None, Some("16")] {
+        for bearer in [None, Some(VALID_TOKEN)] {
+            let (app, _services) = build_app();
+            let mut request = Request::builder()
                 .method(Method::GET)
                 .uri("/api/webchat/v2/threads/thread-x/timeline")
-                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from("body-not-allowed"))
-                .expect("request"),
-        )
-        .await
-        .expect("oneshot");
-    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    let body = read_body_string(response).await;
-    assert!(
-        body.contains("Request body not allowed for this route."),
-        "413 body should name the NoBody policy, got: {body}",
-    );
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(length) = declared_length {
+                request = request.header(header::CONTENT_LENGTH, length);
+            }
+            if let Some(token) = bearer {
+                request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            let response = app
+                .oneshot(
+                    request
+                        .body(Body::from("body-not-allowed"))
+                        .expect("request"),
+                )
+                .await
+                .expect("oneshot");
+            assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            let body = read_body_string(response).await;
+            assert!(
+                body.contains("Request body not allowed for this route."),
+                "413 body should name the NoBody policy, got: {body}",
+            );
+        }
+    }
 }
 
 /// Spawn the composed v2 `Router` on a kernel-picked loopback port
