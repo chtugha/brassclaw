@@ -78,3 +78,52 @@ cross-checked counts are recorded in
 and check states are in the same directory's `result.json`. The final failed
 Screen message is received and its socket ends. Subsequent targeted repairs
 must be verified separately and then by a new complete PR matrix.
+
+## Complete eight-partition result on b9cd7be91
+
+[Tests run 49382810822](https://github.com/chtugha/brassclaw/actions/runs/49382810822)
+also finishes without agent cancellation. All eight final selection records
+cover all 1,839 unique Composition names exactly once: **1,829 pass, three fail
+and seven existing cases remain ignored**. Partition 6 completes with all 230
+selected cases passing; its library target takes 3,711.09 seconds. The actual
+test summaries are counted after each partition's selection marker, excluding
+echoed scripts and the scheduler's intentional tiny-fixture failures.
+
+The three failures are distinct:
+
+- Provider startup restores Sempai, but shutdown returns
+  `global_monty_shutdown_failed`. The service retains one task and reports
+  `InvalidPortResult`; the worker process is reaped. This is not a successful
+  shutdown or evidence that dropping a pending callback would be safe.
+- The large escaped original queue binding reaches its binding write after
+  974 ms, then exceeds the unchanged two-second authoring transaction budget.
+  The transaction has not started commit. The preceding targeted Source
+  codec pass does not establish this complete-run queue-storage result.
+- The private same-ID capture/reconstruction/fallback case exceeds its
+  existing 30-second waiter watchdog. Logs show its work was claimed and
+  actual native operations continued; this is not evidence of no admission
+  or a proven deadlock. No watchdog was increased.
+
+The preceding manual-token HTTP, controlled validator preparation and Gmail
+implicit-account failures do not recur as failures in this complete run.
+Separately, all five actual native PostgreSQL/global-Monty Chromium cases pass.
+This does not certify unresolved product scenarios: Features reports 11 passes
+and six failures, Auth 26 passes/22 failures/seven existing skips, and Engine
+21 passes/29 failures with zero fixture setup errors. The restart correction
+removes the previous setup errors, while the reached legacy bodies remain red.
+
+Across all six exact-head workflows, 76 checks finish: 61 successful, nine
+failed, four skipped and two cancelled, including aggregates. The two macOS
+cancellations carry hosted-runner acquisition/capacity limitations; they were
+not cancelled by this agent and are not passing platform acceptance.
+Cargo-deny remains red. Later unpushed timezone/Identity/clipboard/compact-queue
+candidates have separate evidence and cannot retroactively qualify this head.
+
+Final raw partition logs are retained as
+`/private/tmp/pr3-b9-composition-part-<partition>.log`; their source/job identities,
+hashes, exact inventories and totals are in
+`target/validation/pr3-ci-watch-r1123/composition-complete.json` and the referenced
+eight partition receipts. The failed Screen exits one, its final notification
+is accepted and actually received, and its session ends in its recorded socket
+directory. Remaining repairs require their own caller acceptance and a later
+complete PR matrix.
