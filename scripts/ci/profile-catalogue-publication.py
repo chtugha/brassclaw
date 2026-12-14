@@ -1,15 +1,15 @@
 from pathlib import Path
 import gzip,hashlib,json,os,pwd,re,shutil,subprocess,time
 ROOT=Path(__file__).resolve().parents[2];OUT=ROOT/'target/queue-revision-profile';OUT.mkdir(parents=True)
-BASE='734faef67f691d9f50076fd4c1e8ac977e8551cb'
+BASE='ca121c30406289eee12c012296499a3d3c444a20'
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 assert set(subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines())=={'.github/workflows/reborn-tests.yml','scripts/ci/profile-catalogue-publication.py'}
-package=Path(os.environ['RUNNER_TEMP'])/'doc-sync-r1040';original=json.loads((package/'result.json').read_bytes())
+package=Path(os.environ['RUNNER_TEMP'])/'doc-sync-r1054';original=json.loads((package/'result.json').read_bytes())
 def sha(p):
  with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
-assert original['head']=='734faef67f691d9f50076fd4c1e8ac977e8551cb'
-assert original['program_sha256']=='2507e2944a1c87f2ae56611b71f1e8c86147dc782f727e864cf82e1684cbe68e'
+assert original['head']=='ca121c30406289eee12c012296499a3d3c444a20'
+assert original['program_sha256']=='8729531fd74f7b225cbe710a44a227a590a274460b6385c466baa3a49fb1dec1'
 for p,h in original['source'].items():assert sha(ROOT/p)==h,p
 program=OUT/'composition-libtest';worker=OUT/'monty_worker'
 for name,dest in [('composition-libtest.gz',program),('monty-worker.gz',worker)]:
@@ -24,7 +24,7 @@ listing=subprocess.check_output([str(program),'--list','--format','terse'],cwd=R
 user=pwd.getpwuid(os.getuid());cases=[]
 for index,suffix in enumerate(['::native_authored_catalogue_activates_validated_usage_without_revalidation']):
  matches=[x for x in names if x.endswith(suffix)];assert len(matches)==1,matches;name=matches[0]
- tmp=Path(os.environ['RUNNER_TEMP'])/f'pr3-catalogue-publication-r1049-{index}';assert not tmp.exists();tmp.mkdir(mode=0o700)
+ tmp=Path(os.environ['RUNNER_TEMP'])/f'pr3-catalogue-publication-r1066-{index}';assert not tmp.exists();tmp.mkdir(mode=0o700)
  log=OUT/f'case-{index}.log';attempts=[];seen=set();applied=False;observations=set();monitor_errors=set();start=time.monotonic()
  with log.open('x') as stream:
   child=subprocess.Popen([str(program),name,'--exact','--test-threads=1','--nocapture'],cwd=ROOT,env={**env,'TMPDIR':str(tmp)},stdout=stream,stderr=subprocess.STDOUT,start_new_session=True)
@@ -51,17 +51,11 @@ for index,suffix in enumerate(['::native_authored_catalogue_activates_validated_
        FROM brassclaw_turns w WHERE w.prefix_job_id IS NOT NULL"""
       result=subprocess.run([*prefix,'-c',query],capture_output=True,text=True,env={**env,'PGCONNECT_TIMEOUT':'1'})
       if result.returncode==0:
-       observations.update('work-state:'+x for x in result.stdout.splitlines())
+       observations.update('work-state:'+json.dumps({'elapsed_seconds':round(time.monotonic()-start,3),'state':json.loads(x)},sort_keys=True) for x in result.stdout.splitlines())
        (OUT/f'work-state-{index}.json').write_text(json.dumps(sorted(observations),indent=2)+'\n')
      except (FileNotFoundError,IndexError,ValueError,subprocess.CalledProcessError):pass
      except (OSError,AssertionError) as error:monitor_errors.add(type(error).__name__)
-    for pglog in tmp.glob('*/data/log/postgresql-*.log'):
-     try:
-      with pglog.open('rb') as source:source.seek(max(0,pglog.stat().st_size-65536));tail=source.read().decode(errors='replace')
-      observations.update(x[:500] for x in tail.splitlines() if ' ERROR: ' in x)
-      (OUT/f'native-observations-{index}.json').write_text(json.dumps(sorted(observations),indent=2)+'\n')
-     except FileNotFoundError:pass
-    time.sleep(0.5)
+    time.sleep(1.0)
   finally:
    # A diagnostic error never abandons the actual case or manufactures a stop.
    code=child.wait()
@@ -76,7 +70,7 @@ for index,suffix in enumerate(['::native_authored_catalogue_activates_validated_
  if not settled:break
 for p,h in original['source'].items():assert sha(ROOT/p)==h,p
 assert sha(scope_source)==scope_hash and sha(program)==original['program_sha256'] and sha(worker)==original['worker_sha256']
-report={'scope':'Exact archived R1040 default-profile original/actual worker with independent model oracle. Unchanged authored Catalogue scenario, original watchdog and assertions; read-only fixed metadata observations on its own temporary PostgreSQL, no SQL interception or policy change.','compiled_head':original['head'],'program_sha256':sha(program),'worker_sha256':sha(worker),'observer_sha256':scope_hash,'inventory':len(names),'cases':cases,'passed':len(cases)==1 and all(x['passed'] for x in cases)}
+report={'scope':'Exact archived R1054 default-profile original/actual worker with independent model oracle. Unchanged authored Catalogue scenario, original watchdog and assertions; read-only fixed metadata and monotonic sample times once per second on its own temporary PostgreSQL, no SQL interception or policy change.','compiled_head':original['head'],'program_sha256':sha(program),'worker_sha256':sha(worker),'observer_sha256':scope_hash,'inventory':len(names),'cases':cases,'passed':len(cases)==1 and all(x['passed'] for x in cases)}
 if all(x['settled'] for x in cases):program.unlink();worker.unlink()
 (OUT/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report),flush=True)
 raise SystemExit(0 if report['passed'] else 1)
