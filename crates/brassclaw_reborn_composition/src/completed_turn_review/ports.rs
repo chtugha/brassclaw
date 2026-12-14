@@ -51,7 +51,9 @@ struct State {
 }
 impl ReviewPorts {
     fn check_completion_fence(&self) -> Result<(), PortFailure> {
-        if self.backend.closed.load(Ordering::Acquire) {
+        if self.backend.closed.load(Ordering::Acquire)
+            || self.backend.ownership.shutdown_requested()
+        {
             return Err(PortFailure::cancelled_completion());
         }
         Ok(())
@@ -59,10 +61,10 @@ impl ReviewPorts {
 
     async fn check_completion_owner(&self) -> Result<(), PortFailure> {
         self.check_completion_fence()?;
-        self.backend
-            .check_retained_owner()
-            .await
-            .map_err(|_| failure())?;
+        if self.backend.check_retained_owner().await.is_err() {
+            self.check_completion_fence()?;
+            return Err(failure());
+        }
         self.check_completion_fence()
     }
 

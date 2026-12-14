@@ -73,10 +73,18 @@ pub(crate) struct GlobalOwnerCheck {
     requests: mpsc::UnboundedSender<OwnershipRequest>,
     control: OwnershipControl,
     closed: Arc<AtomicBool>,
+    shutdown_requested: watch::Receiver<bool>,
     #[cfg(test)]
     terminal: watch::Sender<Option<serde_json::Value>>,
 }
 impl GlobalOwnerCheck {
+    /// Only the actual owner's explicit orderly shutdown sets this signal.
+    /// It can justify declining completion, never accepting a receipt or
+    /// bypassing a dispatch check. Ownership/transport failures stay distinct.
+    pub(crate) fn shutdown_requested(&self) -> bool {
+        *self.shutdown_requested.borrow()
+    }
+
     #[cfg(test)]
     pub(crate) fn test_terminal_facts(&self) -> Option<serde_json::Value> {
         self.terminal.borrow().clone()
@@ -161,14 +169,15 @@ impl GlobalMontyOwner {
         let guard = RetainedOwnership::register(guard, executable.clone())?;
         let closed = Arc::new(AtomicBool::new(false));
         let (requests, inbox) = mpsc::unbounded_channel();
+        let (shutdown, stopping) = watch::channel(false);
         let check = GlobalOwnerCheck {
             requests,
             control,
             closed,
+            shutdown_requested: stopping.clone(),
             #[cfg(test)]
             terminal: watch::channel(None).0,
         };
-        let (shutdown, stopping) = watch::channel(false);
         let (ready, started) = oneshot::channel();
         let worker_image = executable.clone();
         let join = tokio::spawn(bootstrap(
@@ -215,9 +224,12 @@ impl GlobalMontyOwner {
         self.check.clone()
     }
     pub(crate) fn request_shutdown(&self) {
+        // Publish the reason before closing checks: an accepted completion
+        // racing this synchronous transition must not mistake an orderly
+        // refusal for an ownership failure. This signal grants no dispatch.
+        self.shutdown.send_replace(true);
         self.service.close_admission();
         self.check.closed.store(true, Ordering::Release);
-        self.shutdown.send_replace(true);
     }
     pub(crate) async fn join(&mut self) -> Result<GlobalServiceExit, GlobalOwnerError> {
         let result = self.join.as_mut().ok_or(GlobalOwnerError::Join)?.await;

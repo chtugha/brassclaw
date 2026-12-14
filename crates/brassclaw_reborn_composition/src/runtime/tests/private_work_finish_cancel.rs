@@ -118,6 +118,15 @@ impl GlobalTaskPortsFactory for PausedFactory {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_cancel_during_accepted_finish_keeps_effects_and_same_vm() {
+    accepted_finish_cancellation(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_shutdown_during_accepted_finish_retains_effects_and_joins_original_vm() {
+    accepted_finish_cancellation(true).await;
+}
+
+async fn accepted_finish_cancellation(shutdown: bool) {
     let rig = crate::runtime::test_pg::pg_rig().await;
     let _database = rig.lock_db().await;
     rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
@@ -161,15 +170,27 @@ async fn native_cancel_during_accepted_finish_keeps_effects_and_same_vm() {
                 .iter()
                 .all(|effect| effect["phase"] == "answered")
         );
-        fixture.store.cancel_private_work(work).await.unwrap();
-        let stop = driver.stop_attempt(claim.attempt());
-        tokio::pin!(stop);
-        let early = futures::poll!(stop.as_mut());
-        assert!(host.check_dispatch_open().is_err());
-        gate.release.notify_one();
-        match early {
-            std::task::Poll::Ready(result) => result.unwrap(),
-            std::task::Poll::Pending => stop.await.unwrap(),
+        if shutdown {
+            fixture.runtime.global_monty_owner.request_shutdown();
+            assert!(
+                fixture
+                    .runtime
+                    .global_monty_owner
+                    .ownership_check()
+                    .shutdown_requested()
+            );
+            gate.release.notify_one();
+        } else {
+            fixture.store.cancel_private_work(work).await.unwrap();
+            let stop = driver.stop_attempt(claim.attempt());
+            tokio::pin!(stop);
+            let early = futures::poll!(stop.as_mut());
+            assert!(host.check_dispatch_open().is_err());
+            gate.release.notify_one();
+            match early {
+                std::task::Poll::Ready(result) => result.unwrap(),
+                std::task::Poll::Pending => stop.await.unwrap(),
+            }
         }
         let retained: Value = fixture.pool.get().await.unwrap().query_one(
             "SELECT jsonb_agg(to_jsonb(i) ORDER BY i.invocation_id) FROM brassclaw_monty_tool_invocations i WHERE run_id=$1",
@@ -214,21 +235,22 @@ async fn native_cancel_during_accepted_finish_keeps_effects_and_same_vm() {
         driver.drive_private(claim).await.is_err(),
         "no terminal replay"
     );
-    tokio::select! {
-        biased;
-        () = service.closed() => panic!("cancellation must not contain the healthy service"),
-        () = std::future::ready(()) => {},
-    }
-    assert_eq!(service.root_identity(), root);
     drop(driver);
-    // A genuinely new Work uses the same service and real unwrapped factory.
-    let next = Uuid::new_v4();
-    fixture.original(next).await;
-    fixture.ready(next).await;
-    fixture
-        .drive(fixture.claim(TurnRunnerId::new()).await.unwrap())
-        .await;
-    assert_eq!(fixture.counts(next).await, ("settled".into(), 1, 1, 1));
+    if !shutdown {
+        tokio::select! {
+            biased;
+            () = service.closed() => panic!("cancellation must not contain the healthy service"),
+            () = std::future::ready(()) => {},
+        }
+        // A genuinely new Work uses the same service and real unwrapped factory.
+        let next = Uuid::new_v4();
+        fixture.original(next).await;
+        fixture.ready(next).await;
+        fixture
+            .drive(fixture.claim(TurnRunnerId::new()).await.unwrap())
+            .await;
+        assert_eq!(fixture.counts(next).await, ("settled".into(), 1, 1, 1));
+    }
     assert_eq!(service.root_identity(), root);
     drop(service);
     fixture.finish().await;

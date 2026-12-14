@@ -300,12 +300,24 @@ impl GlobalRecipePorts {
     }
 
     async fn check_completion_ownership(&self) -> Result<(), PortFailure> {
-        self.check_owner().await?;
+        self.check_completion_fence()?;
+        if let Err(error) = self.check_owner().await {
+            // An orderly stop may close the ownership-check inbox during the
+            // actual await. Decline completion without accepting its receipt;
+            // a real ownership failure with no shutdown signal stays fatal.
+            self.check_completion_fence()?;
+            return Err(error);
+        }
         self.check_completion_fence()
     }
 
     fn check_completion_fence(&self) -> Result<(), PortFailure> {
-        if self.fenced.load(std::sync::atomic::Ordering::Acquire) {
+        if self.fenced.load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .ownership
+                .as_ref()
+                .is_some_and(|owner| owner.shutdown_requested())
+        {
             return Err(PortFailure::cancelled_completion());
         }
         Ok(())

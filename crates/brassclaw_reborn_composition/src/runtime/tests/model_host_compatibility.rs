@@ -2609,6 +2609,10 @@ async fn global_owner_loses_real_database_session_and_fences_new_task_dispatch()
             .get::<_, bool>(0)
     );
     assert!(owner.ownership_check().check().await.is_err());
+    assert!(
+        !owner.ownership_check().shutdown_requested(),
+        "actual database ownership loss is not an orderly shutdown request"
+    );
     let provider = Arc::new(RecordingProvider::default());
     let (_, handoff, threads, _, _) = admitted(
         database.pool.clone(),
