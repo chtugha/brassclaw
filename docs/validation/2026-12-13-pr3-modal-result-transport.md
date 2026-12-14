@@ -36,3 +36,13 @@ The resulting CLI/worker passed five current product consumers in R909
 is covered by the focused SDK exception tests, not by an invented live outage.
 Both Screens ended with zero exit, accepted and received notifications, and no
 owned product process or PostgreSQL postmaster remained after R909.
+
+The first hosted run of this change exposed the older 80-case controller
+fixture's incomplete SDK exception namespace: it omitted ConnectionError, so
+three ordinary empty-poll cases errored before reaching their assertions. The
+fixture now includes that exception and uses private local/Modal lock files for
+all fake status operations. Its first local rerun exposed a real-build lock
+collision, retained as R928; no production lock was bypassed or changed.
+R929 passes all 80 controller tests (1.261s), alongside the three actual-SDK
+poll regressions and 27 worker tests. This is test-fixture correction, not new
+cloud recovery or compiler acceptance. Hosted confirmation remains required.

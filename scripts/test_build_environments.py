@@ -48,8 +48,13 @@ class SDKRemoteError(SDKError):
     pass
 
 
+class SDKConnectionError(SDKError):
+    pass
+
+
 SDK_EXCEPTIONS = SimpleNamespace(FunctionTimeoutError=SDKFunctionTimeoutError,
-                                 OutputExpiredError=SDKOutputExpiredError, RemoteError=SDKRemoteError)
+                                 OutputExpiredError=SDKOutputExpiredError, RemoteError=SDKRemoteError,
+                                 ConnectionError=SDKConnectionError)
 
 
 def arguments(**overrides):
@@ -476,6 +481,14 @@ class RemoteObservationTests(unittest.TestCase):
 class ControllerTests(SourceFixture):
     def setUp(self):
         super().setUp()
+        # SDK/volume fixtures must use their own locks, including status reads.
+        # Never contend with or alter a real local/remote build in this checkout.
+        locks = patch.dict(os.environ, {
+            "BRASSCLAW_CARGO_LOCK": str(self.base / "local.lock"),
+            "BRASSCLAW_MODAL_LOCK": str(self.base / "modal.lock"),
+        })
+        locks.start()
+        self.addCleanup(locks.stop)
         disk = patch.object(modal_build.shutil, "disk_usage", return_value=SimpleNamespace(total=100 * 1024**3, used=10 * 1024**3, free=90 * 1024**3))
         disk.start()
         self.addCleanup(disk.stop)
