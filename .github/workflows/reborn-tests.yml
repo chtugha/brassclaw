@@ -1324,7 +1324,6 @@ jobs:
         run: python3 scripts/ci/qualify-doc-sync-shutdown.py
       - name: Strict affected Composition library Clippy
         if: always() && steps.compile.outcome == 'success'
-        if: always()
         run: |
           feature_flags=()
           feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
