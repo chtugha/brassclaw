@@ -1279,12 +1279,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 49289383038 --repo chtugha/brassclaw --name integration-original-49289383038 --dir "$RUNNER_TEMP/queue-r1032"
       - name: Compare full native original guards and run unchanged L01
-        run: python3 scripts/ci/profile-private-single-decode.py
+        run: python3 scripts/ci/profile-private-cached-fields.py
       - name: Retain original result and private PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: private-single-decode-${{ github.run_id }}
+          name: private-cached-fields-${{ github.run_id }}
           path: target/queue-revision-profile
           compression-level: 0
           if-no-files-found: error
