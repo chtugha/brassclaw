@@ -23,7 +23,7 @@ opaque-reference contract by default; native admission does not silently accept
 an unresolved opaque address. No new workflow loop, model fallback or direct Tool
 execution path is introduced.
 
-## Evidence and remaining fixture check
+## Scoped evidence
 
 - **R1004:** all 8 Conversation unit tests and strict all-targets Clippy pass.
   The new refusal/retry case uses a different incoming transcript address and
@@ -45,9 +45,15 @@ execution path is introduced.
   explicitly retain the caller's own prompt. The corrected integration assertion
   keeps every subsequent pairing, persisted-original, delivery and settlement
   check, and retains omitted tenant/creator identities. Its affected real case
-  is being qualified separately by R1014; it is not counted as passed here.
+  passes in [R1014](https://github.com/chtugha/brassclaw/actions/runs/49282845192)
+  (1/0/0, 22.95 seconds) after a fresh default-profile Linux integration build.
+  Its process group and dedicated PostgreSQL instance are confirmed ended.
 
-R1005 is a partial packet, not a green six-case acceptance result or full PR CI.
+R1005 remains a partial packet. Its five unchanged passing cases plus the
+corrected affected R1014 case establish all six scoped trigger scenarios; they
+do not establish full PR CI. The current test captures cross-crate native spans
+through the existing test-only tracing dependency and includes the settled
+record in failure diagnostics. No production logger or callback is changed.
 The archived integration ZIP is retained on the authorized test host at
 `/var/tmp/brassclaw-pr3-r1005-artifact/artifact.zip`, with verified SHA-256
 `508ef92ccf9dfe761adb8df1adb834cec9abca09518de53ce4ecca095de0eee1`.
@@ -65,3 +71,12 @@ and `target/validation/pr3-trigger-reference-local-r1006`.
 - `crates/brassclaw_conversations/src/filesystem_store.rs`: `18ab5f49fb18dfaa965560081415addfbf346bc13016b5ef9160155d94cc02ad`
 - `crates/brassclaw_conversations/src/inbound.rs`: `e168e058dd8008031aabd4948c6e0869296e42e1f682a0bd5f935a4c00a55cde`
 - `crates/brassclaw_conversations/tests/filesystem_store_contract.rs`: `c6b8ceb24efbf01dd435369e8252bd16e5703dbed6f1b841e6c4e78cf60aed4e`
+
+R1014 exact test executable SHA-256:
+`f6cf695cca7ce134da24d70273bca0088aaeaa543c1b2c47896340fc547ddd64`.
+The worker is unchanged from R1005. Corrected fixture SHA-256:
+`38ddf6a43e6248666795d3996d98e494c5723d493091237f6091b9816cc945f0`;
+case log SHA-256:
+`d85f09f0c44e5cc0b5d585c87faa2213a07381c6f5ff61b45816d7c210b8a071`.
+GitHub retains artifact `16750003225`, ZIP digest
+`c6b5d7854333e634d385b31e85a1dcd81b697f37aaa6333642ebf771cb47cdec`.

@@ -236,6 +236,7 @@ fn trigger_management_trust_decision() -> TrustDecision {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tracing_test::traced_test]
 async fn trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger() {
     let rig = pg_rig().await;
     let _db_guard = rig.lock_db().await;
@@ -374,7 +375,7 @@ async fn trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger() {
     assert!(
         prompt_seen,
         "LLM gateway never received a request containing the trigger prompt within 15s \
-         — captured_messages: {captured_contents:?}"
+         — captured_messages: {captured_contents:?}; record: {final_record:?}"
     );
     // CompleteAfterFirstFire: the settle write (mark_fire_accepted) records last_fired_slot
     // and last_run_at. `state` transitions to `Completed` only when the terminal-failure
@@ -434,7 +435,9 @@ async fn builtin_trigger_create_pairs_creator_and_poller_submits_turn() {
     assert_eq!(created["trigger"]["state"], json!("scheduled"));
     assert_eq!(created["trigger"]["completion_policy"], json!("recurring"));
     assert!(created["trigger"]["last_status"].is_null());
-    assert!(created["trigger"]["prompt"].is_null());
+    // The authenticated create result includes the caller's own prompt, just
+    // like trigger_get/list. Tenant and creator identities stay omitted.
+    assert_eq!(created["trigger"]["prompt"], json!(TRIGGER_PROMPT));
     assert!(created["trigger"]["tenant_id"].is_null());
     assert!(created["trigger"]["creator_user_id"].is_null());
 
