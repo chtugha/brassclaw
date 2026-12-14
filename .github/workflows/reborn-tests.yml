@@ -1246,9 +1246,12 @@ jobs:
           if-no-files-found: error
 
   original-queue-storage:
-    name: Original queue storage and native guard qualification on Linux
+    name: Original large queue with single-parse native revision predicates
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     env:
       ANTHROPIC_API_KEY: ""
       OPENAI_API_KEY: ""
@@ -1257,53 +1260,29 @@ jobs:
       OLLAMA_BASE_URL: ""
       RUST_TEST_THREADS: "1"
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Checkout the exact diagnostic successor
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify published original and exact source scope before compilation
-        run: python3 scripts/ci/qualify-original-queue-storage.py --preflight
-      - name: Install the native PostgreSQL runtime ABI
-        if: runner.os == 'Linux'
+      - name: Install native PostgreSQL runtime ABI
         run: |
-          # Hosted images commonly already carry this exact runtime ABI. Avoid
-          # refreshing unrelated package feeds when installation is unnecessary.
           if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
             sudo apt-get update
             sudo apt-get install -y libxml2
           fi
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-
-      - name: Restore Rust cache
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
-        with:
-          key: reborn-tests-brassclaw_reborn_composition
-          save-if: false
-          cache-on-failure: true
-
-      - name: Compile actual Composition library with default profiles
-        shell: bash
-        run: |
-          command -v psql
-          mkdir -p target/queue-storage-qualification
-          feature_flags=()
-          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
-          if [ -n "$feature_flag_text" ]; then
-            read -r -a feature_flags <<< "$feature_flag_text"
-          fi
-          cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
-            --lib --no-run --message-format=json > target/queue-storage-qualification/build.jsonl
-      - name: Run upgrade, original custody and large escaped binding cases
-        run: python3 scripts/ci/qualify-original-queue-storage.py
+      - name: Retrieve the exact R1001 executable and its compile receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 49277019545 --repo chtugha/brassclaw --name queue-storage-49277019545 --dir "$RUNNER_TEMP/queue-r1001"
+      - name: Run the unchanged original large case with native revision successor
+        run: python3 scripts/ci/profile-queue-revision.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: queue-storage-${{ github.run_id }}
-          path: target/queue-storage-qualification
+          name: queue-revision-${{ github.run_id }}
+          path: target/queue-revision-profile
           compression-level: 0
           if-no-files-found: error
