@@ -69,6 +69,7 @@ where
         request: InboundTurnRequest,
         binding_policy: BindingResolutionPolicy,
     ) -> Result<InboundTurnResponse, InboundTurnError> {
+        let trusted_input = matches!(&binding_policy, BindingResolutionPolicy::Trusted { .. });
         let InboundTurnRequest {
             tenant_id,
             adapter_kind,
@@ -98,7 +99,7 @@ where
             .await?
         {
             return self
-                .submit_or_replay(replay.resolution, replay.accepted_message)
+                .submit_or_replay(replay.resolution, replay.accepted_message, trusted_input)
                 .await;
         }
 
@@ -157,15 +158,30 @@ where
             })
             .await?;
 
-        self.submit_or_replay(resolution, accepted_message).await
+        self.submit_or_replay(resolution, accepted_message, trusted_input)
+            .await
     }
 
     async fn submit_or_replay(
         &self,
         mut resolution: ConversationBindingResolution,
         accepted_message: AcceptedInboundMessage,
+        trusted_input: bool,
     ) -> Result<InboundTurnResponse, InboundTurnError> {
         resolution.actor = accepted_message.actor.clone();
+        if trusted_input && !resolution.turn_scope.has_explicit_thread_owner() {
+            // ActorFallback means the originally accepted actor owns this direct
+            // thread. Make that existing meaning explicit for transcript commit
+            // and Monty input lookup; never borrow a retry's current actor.
+            let scope = &resolution.turn_scope;
+            resolution.turn_scope = brassclaw_turns::TurnScope::new_with_owner(
+                scope.tenant_id.clone(),
+                scope.agent_id.clone(),
+                scope.project_id.clone(),
+                scope.thread_id.clone(),
+                Some(accepted_message.actor.user_id.clone()),
+            );
+        }
 
         if accepted_message.idempotency == MessageIdempotencyStatus::Duplicate
             && let Some(turn_submission) = self
@@ -185,12 +201,19 @@ where
             .session_thread_service
             .inbound_message_turn_submission_key(&accepted_message.message_ref)
             .await?;
+        let turn_input_ref = if trusted_input {
+            self.session_thread_service
+                .inbound_message_turn_input_ref(&accepted_message.message_ref)
+                .await?
+        } else {
+            accepted_message.message_ref.clone()
+        };
         let turn_submission_result = self
             .turn_coordinator
             .submit_turn(SubmitTurnRequest {
                 scope: resolution.turn_scope.clone(),
                 actor: accepted_message.actor.clone(),
-                accepted_message_ref: accepted_message.message_ref.clone(),
+                accepted_message_ref: turn_input_ref,
                 source_binding_ref: accepted_message.source_binding_ref.clone(),
                 reply_target_binding_ref: accepted_message.reply_target_binding_ref.clone(),
                 requested_run_profile: accepted_message.requested_run_profile.clone(),
@@ -515,6 +538,80 @@ mod tests {
         assert!(duplicate.replayed_turn_submission);
         assert_eq!(services.accepted_messages().await.len(), 1);
         assert_eq!(coordinator.submissions().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn trusted_transcript_input_survives_rejected_submit_and_changed_delivery_retry() {
+        let services = InMemoryConversationServices::default();
+        services
+            .pair_external_actor(
+                tenant(),
+                trigger_adapter(),
+                trigger_installation(),
+                external_actor("alice"),
+                user("alice"),
+            )
+            .await;
+        let coordinator = Arc::new(RecordingTurnCoordinator::default());
+        coordinator
+            .reject_next_submission
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let inbound =
+            InboundTurnService::new(services.clone(), services.clone(), coordinator.clone());
+        let (mut original_request, agent_id, project_id) =
+            trusted_inbound_request(Some(agent()), Some(project())).into_parts();
+        original_request.content_ref =
+            InboundMessageContentRef::new("thread-message:01ARZ3NDEKTSV4RRFFQ69G5FAV").unwrap();
+        let original = TrustedInboundTurnRequest::new(original_request, agent_id, project_id);
+        assert!(matches!(
+            inbound
+                .handle_inbound_turn_with_trusted_scope(original.clone())
+                .await,
+            Err(InboundTurnError::TurnSubmissionFailed { .. })
+        ));
+        let accepted_ref = services.accepted_messages().await[0]
+            .accepted
+            .message_ref
+            .clone();
+        let (mut retry_request, agent_id, project_id) = original.into_parts();
+        retry_request.content_ref =
+            InboundMessageContentRef::new("thread-message:01ARZ3NDEKTSV4RRFFQ69G5FAW").unwrap();
+        retry_request.received_at += chrono::Duration::seconds(1);
+        let retry = TrustedInboundTurnRequest::new(retry_request, agent_id, project_id);
+        let accepted = inbound
+            .handle_inbound_turn_with_trusted_scope(retry.clone())
+            .await
+            .unwrap();
+        let replay = inbound
+            .handle_inbound_turn_with_trusted_scope(retry)
+            .await
+            .unwrap();
+        let submissions = coordinator.submissions();
+        assert_eq!(submissions.len(), 2);
+        for submitted in &submissions {
+            assert_eq!(
+                submitted.scope.explicit_owner_user_id(),
+                Some(&user("alice"))
+            );
+            assert_eq!(
+                submitted.accepted_message_ref.as_str(),
+                "msg:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+            );
+        }
+        assert_ne!(accepted_ref, submissions[0].accepted_message_ref);
+        assert_eq!(submissions[0].received_at, submissions[1].received_at);
+        assert_eq!(accepted.accepted_message.message_ref, accepted_ref);
+        assert_eq!(accepted.turn_submission, replay.turn_submission);
+        assert!(replay.replayed_turn_submission);
+        assert_eq!(services.accepted_messages().await.len(), 1);
+        assert!(
+            crate::SessionThreadService::inbound_message_turn_input_ref(
+                &services,
+                &AcceptedMessageRef::new("message:missing").unwrap()
+            )
+            .await
+            .is_err()
+        );
     }
 
     #[tokio::test]
@@ -1081,6 +1178,7 @@ mod tests {
     #[derive(Default)]
     struct RecordingTurnCoordinator {
         submissions: Mutex<Vec<SubmitTurnRequest>>,
+        reject_next_submission: std::sync::atomic::AtomicBool,
     }
 
     impl RecordingTurnCoordinator {
@@ -1100,6 +1198,14 @@ mod tests {
             request: SubmitTurnRequest,
         ) -> Result<SubmitTurnResponse, TurnError> {
             self.submissions.lock().unwrap().push(request.clone());
+            if self
+                .reject_next_submission
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(TurnError::Unavailable {
+                    reason: "fixture submit not accepted".to_owned(),
+                });
+            }
             Ok(SubmitTurnResponse::Accepted {
                 turn_id: TurnId::new(),
                 run_id: TurnRunId::new(),

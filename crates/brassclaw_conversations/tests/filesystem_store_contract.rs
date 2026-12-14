@@ -248,3 +248,84 @@ async fn filesystem_conversation_state_store_isolates_two_tenants_with_same_user
         "cross-tenant first-contact bindings must produce distinct thread ids"
     );
 }
+
+#[tokio::test]
+async fn filesystem_turn_input_reference_keeps_original_across_reopen_and_changed_retry() {
+    use brassclaw_conversations::{
+        AcceptInboundMessageRequest, InboundMessageContentRef, SessionThreadService,
+    };
+    let backend = Arc::new(InMemoryBackend::new());
+    let scoped = scoped_conversations_fs(Arc::clone(&backend), "tenant-a", "alice");
+    let services = RebornFilesystemConversationServices::new(Arc::clone(&scoped))
+        .await
+        .unwrap();
+    services
+        .pair_external_actor(
+            tenant_id("tenant-a"),
+            telegram(),
+            default_installation(),
+            external_actor("actor"),
+            user_id("alice"),
+        )
+        .await
+        .unwrap();
+    let route = external_conversation("canonical-input");
+    let resolution = services
+        .resolve_or_create_binding(resolve_request(
+            tenant_id("tenant-a"),
+            external_actor("actor"),
+            route.clone(),
+            "event-original",
+        ))
+        .await
+        .unwrap();
+    let request = AcceptInboundMessageRequest {
+        tenant_id: tenant_id("tenant-a"),
+        thread_id: resolution.turn_scope.thread_id,
+        actor: resolution.actor,
+        adapter_kind: telegram(),
+        adapter_installation_id: default_installation(),
+        external_actor_ref: external_actor("actor"),
+        source_binding_ref: resolution.source_binding_ref,
+        reply_target_binding_ref: resolution.reply_target_binding_ref,
+        external_conversation_ref: route,
+        external_event_id: ExternalEventId::new("event-original").unwrap(),
+        route_kind: ConversationRouteKind::Direct,
+        content_ref: InboundMessageContentRef::new("thread-message:01ARZ3NDEKTSV4RRFFQ69G5FAV")
+            .unwrap(),
+        received_at: chrono::Utc::now(),
+        requested_run_profile: None,
+    };
+    let accepted = services
+        .accept_inbound_message(request.clone())
+        .await
+        .unwrap();
+    drop(services);
+    let reopened = RebornFilesystemConversationServices::new(scoped)
+        .await
+        .unwrap();
+    let mut retry = request;
+    retry.content_ref =
+        InboundMessageContentRef::new("thread-message:01ARZ3NDEKTSV4RRFFQ69G5FAW").unwrap();
+    let duplicate = reopened.accept_inbound_message(retry).await.unwrap();
+    assert_eq!(accepted.message_ref, duplicate.message_ref);
+    assert_eq!(
+        reopened
+            .inbound_message_turn_input_ref(&duplicate.message_ref)
+            .await
+            .unwrap()
+            .as_str(),
+        "msg:01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    );
+    let foreign = RebornFilesystemConversationServices::new(scoped_conversations_fs(
+        backend, "tenant-b", "alice",
+    ))
+    .await
+    .unwrap();
+    assert!(
+        foreign
+            .inbound_message_turn_input_ref(&accepted.message_ref)
+            .await
+            .is_err()
+    );
+}
