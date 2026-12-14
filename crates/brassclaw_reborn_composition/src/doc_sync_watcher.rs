@@ -170,48 +170,37 @@ impl DocSyncWatcher {
 /// Spawn a background task that watches `docs_dir` for `.md` file changes and
 /// upserts a one-shot `doc-sync::file-change` trigger on each event.
 ///
-/// Debounces events with a 500 ms quiet window.  Returns a `JoinHandle` that
-/// resolves when `shutdown` is cancelled or a fatal watcher error occurs.
+/// Registers the actual OS watcher before returning its owned task handle.
+/// Debounces events with a 500 ms quiet window. The task resolves when shutdown
+/// is cancelled or the watcher channel closes.
 pub(crate) fn spawn_doc_sync_file_watcher(
     docs_dir: PathBuf,
     watcher_ctx: Arc<DocSyncWatcher>,
     shutdown: tokio_util::sync::CancellationToken,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        // Channel from notify's OS thread → tokio async task.
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Event, notify::Error>>(32);
+) -> Result<tokio::task::JoinHandle<()>, &'static str> {
+    let docs_dir = docs_dir
+        .canonicalize()
+        .map_err(|_| "doc-sync watch directory unavailable")?;
+    // Installation is part of start acknowledgement. Creating the watcher only
+    // inside the spawned future can lose events emitted just after start().
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Event, notify::Error>>(32);
 
-        let tx_clone = tx.clone();
-        let mut fs_watcher = match notify::RecommendedWatcher::new(
-            move |event| {
-                let _ = tx_clone.try_send(event);
-            },
-            notify::Config::default(),
-        ) {
-            Ok(w) => w,
-            Err(e) => {
-                tracing::debug!(
-                    error = %e,
-                    "doc-sync file-watcher: failed to create watcher (non-fatal)"
-                );
-                return;
-            }
-        };
+    let mut fs_watcher = notify::RecommendedWatcher::new(
+        move |event| {
+            let _ = tx.try_send(event);
+        },
+        notify::Config::default(),
+    )
+    .map_err(|_| "doc-sync OS watcher unavailable")?;
+    fs_watcher
+        .watch(&docs_dir, RecursiveMode::NonRecursive)
+        .map_err(|_| "doc-sync watch registration failed")?;
+    tracing::debug!(
+        dir = %docs_dir.display(),
+        "doc-sync file-watcher: watching for .md changes"
+    );
 
-        if let Err(e) = fs_watcher.watch(&docs_dir, RecursiveMode::NonRecursive) {
-            tracing::debug!(
-                dir = %docs_dir.display(),
-                error = %e,
-                "doc-sync file-watcher: failed to watch dir (non-fatal)"
-            );
-            return;
-        }
-
-        tracing::debug!(
-            dir = %docs_dir.display(),
-            "doc-sync file-watcher: watching for .md changes"
-        );
-
+    Ok(tokio::spawn(async move {
         // Debounce: 500 ms quiet window after the last event before firing.
         let debounce = Duration::from_millis(500);
         let mut pending = false;
@@ -244,7 +233,7 @@ pub(crate) fn spawn_doc_sync_file_watcher(
         }
 
         drop(fs_watcher);
-    })
+    }))
 }
 
 /// Returns `true` if `event` is a write/create/remove of a `.md` file

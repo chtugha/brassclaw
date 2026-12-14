@@ -1246,13 +1246,9 @@ jobs:
           if-no-files-found: error
 
   original-integration:
-    name: Original Catalogue Prefix completion on Linux
+    name: Registered Doc-sync subscriptions and acknowledged shutdown on Linux
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-doc-sync-shutdown'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
     env:
       ANTHROPIC_API_KEY: ""
       OPENAI_API_KEY: ""
@@ -1267,6 +1263,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify published original and exact source scope before compilation
+        run: python3 scripts/ci/qualify-doc-sync-shutdown.py --preflight
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
         run: |
@@ -1276,6 +1274,16 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y libxml2
           fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: reborn-tests-brassclaw_reborn_composition
+          save-if: false
+          cache-on-failure: true
 
       - name: Prepare the independent model-encoding oracle
         shell: bash
@@ -1296,17 +1304,38 @@ jobs:
           echo "$RUNNER_TEMP/model-oracle-venv/bin" >> "$GITHUB_PATH"
           "$oracle_python" -m pip freeze --all
 
-      - name: Retrieve exact retained R1040 executable and companion
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 49298566131 --repo chtugha/brassclaw --name integration-original-49298566131 --dir "$RUNNER_TEMP/doc-sync-r1040"
-      - name: Observe actual private Prefix completion without changing the case
-        run: python3 scripts/ci/profile-catalogue-publication.py
+      - name: Build contained Monty worker
+        run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
+
+      - name: Compile actual owned doc-sync with default profiles
+        id: compile
+        shell: bash
+        run: |
+          command -v psql
+          mkdir -p target/integration-original-diagnostic
+          feature_flags=()
+          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
+          if [ -n "$feature_flag_text" ]; then
+            read -r -a feature_flags <<< "$feature_flag_text"
+          fi
+          cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
+            --lib --no-run --message-format=json > target/integration-original-diagnostic/build.jsonl
+      - name: Run owned event sources and affected actual runtime cases
+        run: python3 scripts/ci/qualify-doc-sync-shutdown.py
+      - name: Strict affected Composition library Clippy
+        if: always() && steps.compile.outcome == 'success'
+        run: |
+          feature_flags=()
+          feature_flag_text="$(scripts/ci/package-feature-flags.sh brassclaw_reborn_composition)"
+          if [ -n "$feature_flag_text" ]; then
+            read -r -a feature_flags <<< "$feature_flag_text"
+          fi
+          cargo clippy --locked -p brassclaw_reborn_composition "${feature_flags[@]}" --lib -- -D warnings
       - name: Retain original case and PostgreSQL diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: catalogue-publication-${{ github.run_id }}
-          path: target/queue-revision-profile
+          name: integration-original-${{ github.run_id }}
+          path: target/integration-original-diagnostic
           compression-level: 0
           if-no-files-found: error

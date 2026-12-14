@@ -77,7 +77,7 @@ impl DocSyncOwner {
                 docs_dir,
                 watcher.clone(),
                 cancel.clone(),
-            ));
+            )?);
         }
         tasks.push(spawn_doc_sync_pg_listener(
             url.clone(),

@@ -37,6 +37,9 @@ async fn wait_for_listener_count(pool: &PgPool, expected: i64) {
 async fn native_doc_sync_reuses_configured_listener_and_drains_both_event_sources() {
     let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
     let docs = tempfile::tempdir().unwrap();
+    // macOS may expose the temporary directory through /var -> /private/var;
+    // notify returns the canonical event path.
+    let docs_dir = docs.path().canonicalize().unwrap();
     let tenant = TenantId::new("owned-doc-sync-fixture").unwrap();
     let foreign = TenantId::new("foreign-doc-sync-fixture").unwrap();
     let scope = ThreadScope {
@@ -58,27 +61,11 @@ async fn native_doc_sync_reuses_configured_listener_and_drains_both_event_source
     assert_eq!(listeners(&rig.pool).await, 0);
     let mut ownerless = scope.clone();
     ownerless.owner_user_id = None;
-    assert!(
-        owner
-            .start(ownerless, docs.path().to_owned())
-            .await
-            .is_err()
-    );
+    assert!(owner.start(ownerless, docs_dir.clone()).await.is_err());
     assert_eq!(listeners(&rig.pool).await, 0);
-    owner
-        .start(scope.clone(), docs.path().to_owned())
-        .await
-        .unwrap();
-    owner
-        .start(scope.clone(), docs.path().to_owned())
-        .await
-        .unwrap();
-    assert!(
-        owner
-            .start(foreign_scope, docs.path().to_owned())
-            .await
-            .is_err()
-    );
+    owner.start(scope.clone(), docs_dir.clone()).await.unwrap();
+    owner.start(scope.clone(), docs_dir.clone()).await.unwrap();
+    assert!(owner.start(foreign_scope, docs_dir.clone()).await.is_err());
     wait_for_listener_count(&rig.pool, 1).await;
 
     rig.pool
@@ -117,12 +104,7 @@ async fn native_doc_sync_reuses_configured_listener_and_drains_both_event_source
     owner.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     wait_for_listener_count(&rig.pool, 0).await;
-    assert!(
-        owner
-            .start(scope.clone(), docs.path().to_owned())
-            .await
-            .is_err()
-    );
+    assert!(owner.start(scope.clone(), docs_dir).await.is_err());
     let originals =
         serde_json::to_value(repository.list_triggers(tenant.clone()).await.unwrap()).unwrap();
     std::fs::write(
