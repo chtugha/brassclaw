@@ -5,7 +5,7 @@ import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
 BASE='b9cd7be9129c486144ea0684be995dedd32cc37c'
 OUT=ROOT/'target/finish-diagnostic'
-EXPECTED={'crates/brassclaw_monty_host/src/service.rs': 'e85544dc861553715959c1e7d28947a3a62edc2ad39ce08b34e4e69348de1c1e'}
+EXPECTED={'crates/brassclaw_monty_host/src/service.rs': 'fe0e7e30073ec05db2308cb951bc63d12c465c6aae1fb2f9cc0c691003d90b4d'}
 ALLOWED=set(EXPECTED)|{'.github/workflows/reborn-e2e.yml','scripts/ci/qualify-finish-diagnostic.py'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)

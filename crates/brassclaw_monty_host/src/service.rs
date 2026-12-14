@@ -1652,7 +1652,8 @@ async fn with_host_progress<T>(
                 let fatal = result.panicked || matches!(&result.finished,
                     Some(Err(failure)) if failure.completion_storage.is_none());
                 if fatal && let Some(Err(failure)) = result.finished.as_ref() {
-                    tracing::error!(reason_kind = failure.reason.as_str(), "native task finish refused during an owned publication");
+                    use std::io::Write as _;
+                    let _ = writeln!(std::io::stderr().lock(), "native finish refused during owned publication: {}", failure.reason);
                 }
                 ready.push_back(result);
                 if fatal {
@@ -2646,7 +2647,8 @@ async fn run(
                                 Err(failure)
                             }
                             Err(failure) => {
-                                tracing::error!(reason_kind = failure.reason.as_str(), "native task finish refused its completion");
+                                use std::io::Write as _;
+                                let _ = writeln!(std::io::stderr().lock(), "native finish refused its completion: {}", failure.reason);
                                 return Err(ServiceFailure::InvalidPortResult);
                             },
                         }
