@@ -1125,17 +1125,25 @@ mod structural_validator_recipe_tests {
             )
             .unwrap();
             for (index, draft) in drafts.iter().enumerate() {
+                let prior = baseline["drafts"][index].as_str().unwrap();
+                // Catalogue presence now leaves description validation to its
+                // separate structure rule. Only that declared prose changed in
+                // draft 0; keep every other historical constructor byte exact.
+                let expected = if class == 23 && index == 0 {
+                    let old_scope = "Checks name/description and the class-specific presence markers in its actual body.";
+                    assert_eq!(prior.matches(old_scope).count(), 1);
+                    prior.replace(old_scope, "Checks name and overview presence; the separate Catalogue structure rule owns the description's stored text contract.")
+                } else {
+                    prior.to_owned()
+                };
                 if class != 23 || index == 0 || index == 2 {
                     assert_eq!(
                         draft.exact_bytes(),
-                        baseline["drafts"][index].as_str().unwrap(),
+                        expected,
                         "class {class} draft {index} changed unexpectedly"
                     );
                 } else {
-                    assert_ne!(
-                        draft.exact_bytes(),
-                        baseline["drafts"][index].as_str().unwrap()
-                    );
+                    assert_ne!(draft.exact_bytes(), prior);
                 }
             }
         }
