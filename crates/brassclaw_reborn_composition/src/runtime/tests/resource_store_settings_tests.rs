@@ -449,7 +449,7 @@ async fn native_resource_cap_edits_preserve_windows_and_advance_expired_ledgers(
         7
     );
     let calendar = BudgetPeriod::Calendar {
-        tz: "UTC".parse().unwrap(),
+        tz: brassclaw_common::ValidTimezone::parse("UTC").unwrap(),
         unit: brassclaw_resources::PeriodUnit::Day,
     };
     governor
@@ -482,6 +482,37 @@ async fn native_resource_cap_edits_preserve_windows_and_advance_expired_ledgers(
         retained["state"]["reservations"].as_array().unwrap().len(),
         3,
         "period/cap changes retain original reservation receipts"
+    );
+}
+
+mod calendar_timezone {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../brassclaw_resources/tests/support/calendar_timezone_contract.rs"
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_resource_calendar_bounds_errors_retain_postgres_ledger() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    let tenant = brassclaw_host_api::TenantId::new("calendar-error-ledger").unwrap();
+    let clock = calendar_timezone::CalendarTestClock::new();
+    let governor = brassclaw_resources::PersistentResourceGovernor::with_clock(
+        brassclaw_resources::PgResourceGovernorStore::new(rig.pool.clone(), tenant.as_str()),
+        std::sync::Arc::new(clock.clone()),
+    );
+    calendar_timezone::assert_calendar_failure_preserves_ledger(
+        &governor,
+        &clock,
+        brassclaw_host_api::ResourceScope {
+            tenant_id: tenant,
+            user_id: brassclaw_host_api::UserId::new("calendar-owner").unwrap(),
+            agent_id: None,
+            project_id: None,
+            thread_id: None,
+            invocation_id: brassclaw_host_api::InvocationId::new(),
+        },
     );
 }
 

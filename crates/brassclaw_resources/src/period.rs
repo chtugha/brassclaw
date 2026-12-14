@@ -5,8 +5,10 @@
 //! evicts reconciled spend older than 24h on every read; `Calendar { tz, unit }`
 //! resets at the next calendar boundary in the user's timezone.
 
-use chrono::{DateTime, Datelike, Duration, NaiveDate, TimeZone, Utc};
-use chrono_tz::Tz;
+use brassclaw_common::ValidTimezone;
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+
+use crate::ResourceError;
 use serde::{Deserialize, Serialize};
 
 /// When an account's ledger resets.
@@ -21,8 +23,8 @@ pub enum BudgetPeriod {
     PerInvocation,
     Rolling24h,
     Calendar {
-        #[serde(with = "chrono_tz_serde")]
-        tz: Tz,
+        #[serde(with = "timezone_serde")]
+        tz: ValidTimezone,
         unit: PeriodUnit,
     },
 }
@@ -108,54 +110,117 @@ pub enum BudgetThresholdsError {
 ///   enhancement (this is "rolling" relative to the anchor instant).
 /// - [`BudgetPeriod::Calendar { tz, unit }`]: `(local_midnight_at_or_before,
 ///   next_local_midnight)` in `tz`.
-pub fn period_bounds(period: &BudgetPeriod, now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
+pub fn period_bounds(
+    period: &BudgetPeriod,
+    now: DateTime<Utc>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), ResourceError> {
     match period {
-        BudgetPeriod::PerInvocation => (now, DateTime::<Utc>::MAX_UTC),
-        BudgetPeriod::Rolling24h => (now, now + Duration::hours(24)),
+        BudgetPeriod::PerInvocation => Ok((now, DateTime::<Utc>::MAX_UTC)),
+        BudgetPeriod::Rolling24h => Ok((
+            now,
+            now.checked_add_signed(Duration::hours(24))
+                .ok_or_else(period_error)?,
+        )),
         BudgetPeriod::Calendar { tz, unit } => calendar_bounds(*tz, *unit, now),
     }
 }
 
-fn calendar_bounds(tz: Tz, unit: PeriodUnit, now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
-    let local = now.with_timezone(&tz);
-    let local_date = local.date_naive();
+fn period_error() -> ResourceError {
+    ResourceError::Storage {
+        reason: "budget period cannot be resolved within the supported date range".into(),
+    }
+}
 
+fn calendar_bounds(
+    timezone: ValidTimezone,
+    unit: PeriodUnit,
+    now: DateTime<Utc>,
+) -> Result<(DateTime<Utc>, DateTime<Utc>), ResourceError> {
+    let local_type = timezone
+        .tz()
+        .find_local_time_type(now.timestamp())
+        .map_err(|_| period_error())?;
+    let local_date = now
+        .naive_utc()
+        .checked_add_signed(Duration::seconds(i64::from(local_type.ut_offset())))
+        .ok_or_else(period_error)?
+        .date();
     let (start_date, end_date) = match unit {
-        PeriodUnit::Day => (local_date, local_date + Duration::days(1)),
+        PeriodUnit::Day => (
+            local_date,
+            local_date
+                .checked_add_signed(Duration::days(1))
+                .ok_or_else(period_error)?,
+        ),
         PeriodUnit::Week => {
-            let weekday = local_date.weekday();
-            let days_since_monday = i64::from(weekday.num_days_from_monday());
-            let week_start = local_date - Duration::days(days_since_monday);
-            (week_start, week_start + Duration::days(7))
+            let days = i64::from(local_date.weekday().num_days_from_monday());
+            let start = local_date
+                .checked_sub_signed(Duration::days(days))
+                .ok_or_else(period_error)?;
+            (
+                start,
+                start
+                    .checked_add_signed(Duration::days(7))
+                    .ok_or_else(period_error)?,
+            )
         }
         PeriodUnit::Month => {
-            let month_start = NaiveDate::from_ymd_opt(local_date.year(), local_date.month(), 1)
-                .unwrap_or(local_date);
-            let next_month = if local_date.month() == 12 {
+            let start = NaiveDate::from_ymd_opt(local_date.year(), local_date.month(), 1)
+                .ok_or_else(period_error)?;
+            let end = if local_date.month() == 12 {
                 NaiveDate::from_ymd_opt(local_date.year() + 1, 1, 1)
             } else {
                 NaiveDate::from_ymd_opt(local_date.year(), local_date.month() + 1, 1)
             }
-            .unwrap_or(month_start);
-            (month_start, next_month)
+            .ok_or_else(period_error)?;
+            (start, end)
         }
     };
+    let start = calendar_midnight(timezone, start_date)?.unwrap_or(now);
+    let end = match calendar_midnight(timezone, end_date)? {
+        Some(end) => end,
+        None => now
+            .checked_add_signed(Duration::days(1))
+            .ok_or_else(period_error)?,
+    };
+    Ok((start, end))
+}
 
-    // Convert local-midnight dates back through the tz; on DST transitions
-    // pick the earliest valid instant. `from_local_datetime` returns Single
-    // or Ambiguous variants; we accept the earliest.
-    let start = tz
-        .from_local_datetime(&start_date.and_hms_opt(0, 0, 0).unwrap_or_default())
-        .earliest()
-        .map(|dt| dt.with_timezone(&Utc))
-        .unwrap_or(now);
-    let end = tz
-        .from_local_datetime(&end_date.and_hms_opt(0, 0, 0).unwrap_or_default())
-        .earliest()
-        .map(|dt| dt.with_timezone(&Utc))
-        .unwrap_or(now + Duration::days(1));
-
-    (start, end)
+fn calendar_midnight(
+    timezone: ValidTimezone,
+    date: NaiveDate,
+) -> Result<Option<DateTime<Utc>>, ResourceError> {
+    let found = tz::DateTime::find(
+        date.year(),
+        date.month().try_into().map_err(|_| period_error())?,
+        date.day().try_into().map_err(|_| period_error())?,
+        0,
+        0,
+        0,
+        0,
+        timezone.tz(),
+    )
+    .map_err(|_| period_error())?;
+    let mut first = None;
+    let mut skipped = false;
+    for result in found.into_inner() {
+        match result {
+            tz::datetime::FoundDateTimeKind::Normal(local) => {
+                let utc =
+                    DateTime::from_timestamp(local.unix_time(), 0).ok_or_else(period_error)?;
+                first = Some(first.map_or(utc, |prior: DateTime<Utc>| prior.min(utc)));
+            }
+            tz::datetime::FoundDateTimeKind::Skipped { .. } => skipped = true,
+        }
+    }
+    // Preserve the existing actual-gap policy (start=now, end=now+one day),
+    // and earliest normal instant for a fold. A parser/range/lookup error must
+    // never be mistaken for that historical gap fallback or clear spent usage.
+    if first.is_some() || skipped {
+        Ok(first)
+    } else {
+        Err(period_error())
+    }
 }
 
 /// True when `current_end` is in the past relative to `now`, indicating the
@@ -164,18 +229,20 @@ pub fn period_has_rolled_over(current_end: DateTime<Utc>, now: DateTime<Utc>) ->
     now >= current_end
 }
 
-mod chrono_tz_serde {
-    use chrono_tz::Tz;
+mod timezone_serde {
+    use brassclaw_common::ValidTimezone;
     use serde::{Deserialize, Deserializer, Serializer};
-    use std::str::FromStr;
 
-    pub(super) fn serialize<S: Serializer>(tz: &Tz, ser: S) -> Result<S::Ok, S::Error> {
+    pub(super) fn serialize<S: Serializer>(tz: &ValidTimezone, ser: S) -> Result<S::Ok, S::Error> {
         ser.serialize_str(tz.name())
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Tz, D::Error> {
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<ValidTimezone, D::Error> {
         let raw = String::deserialize(de)?;
-        Tz::from_str(&raw).map_err(serde::de::Error::custom)
+        if raw.trim() != raw {
+            return Err(serde::de::Error::custom("invalid IANA timezone"));
+        }
+        ValidTimezone::parse(&raw).ok_or_else(|| serde::de::Error::custom("invalid IANA timezone"))
     }
 }
 
@@ -187,7 +254,7 @@ mod tests {
     #[test]
     fn per_invocation_end_never_rolls_over() {
         let now = Utc.with_ymd_and_hms(2026, 5, 21, 12, 30, 0).unwrap();
-        let (start, end) = period_bounds(&BudgetPeriod::PerInvocation, now);
+        let (start, end) = period_bounds(&BudgetPeriod::PerInvocation, now).unwrap();
         assert_eq!(start, now);
         assert_eq!(end, DateTime::<Utc>::MAX_UTC);
     }
@@ -195,14 +262,14 @@ mod tests {
     #[test]
     fn rolling_24h_window_extends_forward_from_now() {
         let now = Utc.with_ymd_and_hms(2026, 5, 21, 12, 30, 0).unwrap();
-        let (start, end) = period_bounds(&BudgetPeriod::Rolling24h, now);
+        let (start, end) = period_bounds(&BudgetPeriod::Rolling24h, now).unwrap();
         assert_eq!(end - start, Duration::hours(24));
         assert_eq!(start, now);
     }
 
     #[test]
     fn calendar_day_resets_at_local_midnight() {
-        let tz = chrono_tz::America::Los_Angeles;
+        let tz = ValidTimezone::parse("America/Los_Angeles").unwrap();
         let now = Utc.with_ymd_and_hms(2026, 5, 21, 23, 59, 0).unwrap();
         let (start, end) = period_bounds(
             &BudgetPeriod::Calendar {
@@ -210,21 +277,17 @@ mod tests {
                 unit: PeriodUnit::Day,
             },
             now,
-        );
+        )
+        .unwrap();
         // In LA on 2026-05-21 23:59 UTC ≈ 16:59 PDT; window is 2026-05-21 to 2026-05-22 local.
-        let local_start = start.with_timezone(&tz);
-        let local_end = end.with_timezone(&tz);
-        assert_eq!(local_start.hour(), 0);
-        assert_eq!(local_end.hour(), 0);
-        assert_eq!(
-            local_end.date_naive() - local_start.date_naive(),
-            Duration::days(1)
-        );
+        assert_eq!(start, Utc.with_ymd_and_hms(2026, 5, 21, 7, 0, 0).unwrap());
+        assert_eq!(end, Utc.with_ymd_and_hms(2026, 5, 22, 7, 0, 0).unwrap());
+        assert_eq!(end - start, Duration::days(1));
     }
 
     #[test]
     fn calendar_month_handles_end_of_year_rollover() {
-        let tz = chrono_tz::UTC;
+        let tz = ValidTimezone::parse("UTC").unwrap();
         let now = Utc.with_ymd_and_hms(2026, 12, 15, 10, 0, 0).unwrap();
         let (start, end) = period_bounds(
             &BudgetPeriod::Calendar {
@@ -232,7 +295,8 @@ mod tests {
                 unit: PeriodUnit::Month,
             },
             now,
-        );
+        )
+        .unwrap();
         assert_eq!(start.year(), 2026);
         assert_eq!(start.month(), 12);
         assert_eq!(end.year(), 2027);
@@ -266,7 +330,7 @@ mod tests {
     #[test]
     fn budget_period_round_trips_through_serde() {
         let period = BudgetPeriod::Calendar {
-            tz: chrono_tz::America::New_York,
+            tz: ValidTimezone::parse("America/New_York").unwrap(),
             unit: PeriodUnit::Week,
         };
         let json = serde_json::to_string(&period).unwrap();
@@ -282,5 +346,88 @@ mod tests {
         assert_eq!(period, back);
     }
 
-    use chrono::Timelike;
+    #[test]
+    fn calendar_wire_keeps_exact_old_names_and_rejects_trimmed_or_unknown_names() {
+        let names = include_str!("../../brassclaw_common/tests/fixtures/timezone-names-0.10.4.txt");
+        for name in names.lines() {
+            let wire = serde_json::json!({"kind":"calendar", "tz":name, "unit":"week"});
+            let period: BudgetPeriod = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(period).unwrap(), wire, "{name}");
+        }
+        for name in [" UTC ", "utc", "america/new_york", "Factory", ""] {
+            assert!(
+                serde_json::from_value::<BudgetPeriod>(serde_json::json!({
+                    "kind":"calendar", "tz":name, "unit":"day"
+                }))
+                .is_err(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn calendar_day_keeps_dst_windows_and_actual_midnight_gap_policy() {
+        for (zone, instant, start, end) in [
+            (
+                "America/New_York",
+                "2026-03-08T12:00:00Z",
+                "2026-03-08T05:00:00Z",
+                "2026-03-09T04:00:00Z",
+            ),
+            (
+                "America/New_York",
+                "2026-11-01T12:00:00Z",
+                "2026-11-01T04:00:00Z",
+                "2026-11-02T05:00:00Z",
+            ),
+            (
+                "America/Havana",
+                "2026-11-01T12:00:00Z",
+                "2026-11-01T04:00:00Z",
+                "2026-11-02T05:00:00Z",
+            ),
+            (
+                "America/Havana",
+                "2026-03-08T12:00:00Z",
+                "2026-03-08T12:00:00Z",
+                "2026-03-09T04:00:00Z",
+            ),
+        ] {
+            let parse = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+            let period = BudgetPeriod::Calendar {
+                tz: ValidTimezone::parse(zone).unwrap(),
+                unit: PeriodUnit::Day,
+            };
+            assert_eq!(
+                period_bounds(&period, parse(instant)).unwrap(),
+                (parse(start), parse(end)),
+                "{zone}: {instant}"
+            );
+        }
+    }
+
+    #[test]
+    fn unrepresentable_budget_bounds_are_errors_not_reset_windows() {
+        let utc = ValidTimezone::parse("UTC").unwrap();
+        for period in [
+            BudgetPeriod::Rolling24h,
+            BudgetPeriod::Calendar {
+                tz: utc,
+                unit: PeriodUnit::Day,
+            },
+            BudgetPeriod::Calendar {
+                tz: utc,
+                unit: PeriodUnit::Week,
+            },
+            BudgetPeriod::Calendar {
+                tz: utc,
+                unit: PeriodUnit::Month,
+            },
+        ] {
+            assert!(matches!(
+                period_bounds(&period, DateTime::<Utc>::MAX_UTC),
+                Err(ResourceError::Storage { .. })
+            ));
+        }
+    }
 }

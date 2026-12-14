@@ -10,6 +10,33 @@ use brassclaw_host_api::*;
 use brassclaw_resources::*;
 use rust_decimal_macros::dec;
 
+mod calendar_timezone {
+    include!("support/calendar_timezone_contract.rs");
+}
+
+#[test]
+fn calendar_bounds_errors_preserve_in_memory_and_persistent_ledgers() {
+    let directory = tempdir().unwrap();
+    for persistent in [false, true] {
+        let clock = calendar_timezone::CalendarTestClock::new();
+        let governor: Box<dyn ResourceGovernor> = if persistent {
+            Box::new(PersistentResourceGovernor::with_clock(
+                JsonFileResourceGovernorStore::new(directory.path().join("calendar.json")),
+                Arc::new(clock.clone()),
+            ))
+        } else {
+            Box::new(InMemoryResourceGovernor::with_clock(Arc::new(
+                clock.clone(),
+            )))
+        };
+        calendar_timezone::assert_calendar_failure_preserves_ledger(
+            governor.as_ref(),
+            &clock,
+            sample_scope("calendar-retained-tenant", "calendar-owner", None),
+        );
+    }
+}
+
 #[derive(Clone)]
 struct AlwaysFailingStore;
 
@@ -2018,7 +2045,7 @@ fn pause_threshold_of_one_disables_approval_and_allows_under_hard_cap() {
 fn calendar_day_period_resets_at_local_midnight() {
     // 2026-05-21 23:00 UTC → 16:00 PDT. Spend $4 (~80% of $5 daily) and
     // verify that advancing to 09:00 UTC (~02:00 PDT next day) resets.
-    let tz = chrono_tz::America::Los_Angeles;
+    let tz = brassclaw_common::ValidTimezone::parse("America/Los_Angeles").unwrap();
     let day1_evening = chrono::DateTime::parse_from_rfc3339("2026-05-21T23:00:00Z")
         .unwrap()
         .with_timezone(&chrono::Utc);

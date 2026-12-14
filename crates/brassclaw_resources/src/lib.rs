@@ -1230,7 +1230,7 @@ where
     ) -> Result<(), ResourceError> {
         let now = self.clock.now();
         self.store.update(move |snapshot| {
-            set_limit_in_state(&mut snapshot.state, account, limits, now);
+            set_limit_in_state(&mut snapshot.state, account, limits, now)?;
             Ok(())
         })
     }
@@ -1239,7 +1239,7 @@ where
         let account = account.clone();
         let now = self.clock.now();
         self.store.update(move |snapshot| {
-            advance_period_if_rolled_over(&mut snapshot.state, &account, now);
+            advance_period_if_rolled_over(&mut snapshot.state, &account, now)?;
             Ok(snapshot
                 .state
                 .reserved_by_account
@@ -1253,7 +1253,7 @@ where
         let account = account.clone();
         let now = self.clock.now();
         self.store.update(move |snapshot| {
-            advance_period_if_rolled_over(&mut snapshot.state, &account, now);
+            advance_period_if_rolled_over(&mut snapshot.state, &account, now)?;
             Ok(snapshot
                 .state
                 .usage_by_account
@@ -1297,12 +1297,7 @@ where
         let now = self.clock.now();
         let event_account = account.clone();
         let installed = self.store.update(move |snapshot| {
-            Ok(set_limit_if_missing_in_state(
-                &mut snapshot.state,
-                account,
-                limits,
-                now,
-            ))
+            set_limit_if_missing_in_state(&mut snapshot.state, account, limits, now)
         })?;
         if installed {
             self.event_sink.emit(BudgetEvent::LimitChanged {
@@ -1410,7 +1405,7 @@ where
         let now = self.clock.now();
         self.store.update_if_changed(move |snapshot| {
             let prior_anchor = snapshot.state.period_anchors.get(&account).copied();
-            let result = account_snapshot_in_state(&mut snapshot.state, &account, now);
+            let result = account_snapshot_in_state(&mut snapshot.state, &account, now)?;
             // Inspection only mutates state when advance_period_if_rolled_over
             // installs a successor anchor (including a formerly missing one).
             // A rollover must still commit; ordinary status reads need no CAS.
@@ -1762,7 +1757,12 @@ impl InMemoryResourceGovernor {
     pub fn reserved_for(&self, account: &ResourceAccount) -> ResourceTally {
         let now = self.clock.now();
         let mut state = self.lock_state();
-        advance_period_if_rolled_over(&mut state, account, now);
+        if let Err(error) = advance_period_if_rolled_over(&mut state, account, now) {
+            // These infallible tally readers retain the existing balance on a
+            // bad clock/period; they never authorize work. Admission and every
+            // ledger mutation use the fallible shared owner below.
+            tracing::warn!(error = %error, "budget period unresolved; retaining current balance");
+        }
         state
             .reserved_by_account
             .get(account)
@@ -1773,7 +1773,12 @@ impl InMemoryResourceGovernor {
     pub fn usage_for(&self, account: &ResourceAccount) -> ResourceTally {
         let now = self.clock.now();
         let mut state = self.lock_state();
-        advance_period_if_rolled_over(&mut state, account, now);
+        if let Err(error) = advance_period_if_rolled_over(&mut state, account, now) {
+            // These infallible tally readers retain the existing balance on a
+            // bad clock/period; they never authorize work. Admission and every
+            // ledger mutation use the fallible shared owner below.
+            tracing::warn!(error = %error, "budget period unresolved; retaining current balance");
+        }
         state
             .usage_by_account
             .get(account)
@@ -1802,7 +1807,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         limits: ResourceLimits,
     ) -> Result<(), ResourceError> {
         let now = self.clock.now();
-        set_limit_in_state(&mut self.lock_state(), account.clone(), limits, now);
+        set_limit_in_state(&mut self.lock_state(), account.clone(), limits, now)?;
         self.event_sink
             .emit(BudgetEvent::LimitChanged { account, at: now });
         Ok(())
@@ -1815,7 +1820,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
     ) -> Result<bool, ResourceError> {
         let now = self.clock.now();
         let installed =
-            set_limit_if_missing_in_state(&mut self.lock_state(), account.clone(), limits, now);
+            set_limit_if_missing_in_state(&mut self.lock_state(), account.clone(), limits, now)?;
         if installed {
             self.event_sink
                 .emit(BudgetEvent::LimitChanged { account, at: now });
@@ -1912,11 +1917,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         account: &ResourceAccount,
     ) -> Result<Option<AccountSnapshot>, ResourceError> {
         let now = self.clock.now();
-        Ok(account_snapshot_in_state(
-            &mut self.lock_state(),
-            account,
-            now,
-        ))
+        account_snapshot_in_state(&mut self.lock_state(), account, now)
     }
 }
 
@@ -1981,12 +1982,12 @@ fn set_limit_if_missing_in_state(
     account: ResourceAccount,
     limits: ResourceLimits,
     now: DateTime<Utc>,
-) -> bool {
+) -> Result<bool, ResourceError> {
     if state.limits.contains_key(&account) {
-        return false;
+        return Ok(false);
     }
-    set_limit_in_state(state, account, limits, now);
-    true
+    set_limit_in_state(state, account, limits, now)?;
+    Ok(true)
 }
 
 fn set_limit_in_state(
@@ -1994,50 +1995,39 @@ fn set_limit_in_state(
     account: ResourceAccount,
     limits: ResourceLimits,
     now: DateTime<Utc>,
-) {
-    // Advance any existing ledger to the freshly-configured period boundary.
-    // A period change resets accumulated `usage_by_account` for the account
-    // because the new period semantics may differ from the prior shape.
-    let prior_period = state.limits.get(&account).map(|l| l.period.clone());
+) -> Result<(), ResourceError> {
+    // Resolve the successor before touching old spent usage, limits or anchors.
     let new_period = limits.period.clone();
+    let new_end = period_bounds(&new_period, now)?.1;
+    let prior_period = state.limits.get(&account).map(|l| l.period.clone());
     if prior_period.as_ref() != Some(&new_period) {
         state.usage_by_account.remove(&account);
         state.period_anchors.remove(&account);
     } else {
-        // Changing a cap does not restart its current accounting window. An
-        // already expired window must advance before the new cap is installed,
-        // rather than carrying old spend into a freshly extended period.
-        advance_period_if_rolled_over(state, &account, now);
+        // Changing a cap keeps the current accounting window and outstanding
+        // reservations. Only a successfully resolved rollover clears spent use.
+        advance_period_if_rolled_over(state, &account, now)?;
     }
     state.limits.insert(account.clone(), limits);
     if matches!(&new_period, BudgetPeriod::PerInvocation) {
-        // Preserve the legacy per-invocation metadata behavior. This change
-        // does not reinterpret or weaken those existing limits.
-        state
-            .period_anchors
-            .insert(account, period_bounds(&new_period, now).1);
+        state.period_anchors.insert(account, new_end);
     } else {
-        // New/changed timed periods need an initial anchor; an active unchanged
-        // period keeps it and a rollover already installed its successor.
-        state
-            .period_anchors
-            .entry(account)
-            .or_insert_with(|| period_bounds(&new_period, now).1);
+        state.period_anchors.entry(account).or_insert(new_end);
     }
+    Ok(())
 }
 
 fn advance_period_if_rolled_over(
     state: &mut ResourceState,
     account: &ResourceAccount,
     now: DateTime<Utc>,
-) {
+) -> Result<(), ResourceError> {
     let Some(limits) = state.limits.get(account) else {
-        return;
+        return Ok(());
     };
     let period = limits.period.clone();
     if matches!(period, BudgetPeriod::PerInvocation) {
-        // PerInvocation has no accumulating ledger; nothing to roll over.
-        return;
+        return Ok(());
     }
     let needs_advance = state
         .period_anchors
@@ -2045,10 +2035,11 @@ fn advance_period_if_rolled_over(
         .map(|anchor| period_has_rolled_over(*anchor, now))
         .unwrap_or(true);
     if needs_advance {
+        let (_, new_end) = period_bounds(&period, now)?;
         state.usage_by_account.remove(account);
-        let (_, new_end) = period_bounds(&period, now);
         state.period_anchors.insert(account.clone(), new_end);
     }
+    Ok(())
 }
 
 fn bind_task_settings(
@@ -2088,7 +2079,7 @@ fn reserve_with_outcome_in_state(
 
     // Roll over any periods whose anchors have passed before checking limits.
     for account in &accounts {
-        advance_period_if_rolled_over(state, account, now);
+        advance_period_if_rolled_over(state, account, now)?;
     }
 
     let mut warnings = Vec::new();
@@ -2237,7 +2228,7 @@ fn reconcile_in_state(
     }
     validate_usage(&actual)?;
     for account in &record.accounts {
-        advance_period_if_rolled_over(state, account, now);
+        advance_period_if_rolled_over(state, account, now)?;
     }
     let actual_tally = ResourceTally::from_usage(&actual);
     let balances = record
@@ -2296,7 +2287,7 @@ fn release_in_state(
         });
     }
     for account in &record.accounts {
-        advance_period_if_rolled_over(state, account, now);
+        advance_period_if_rolled_over(state, account, now)?;
     }
     let balances = record
         .accounts
@@ -2329,8 +2320,8 @@ fn account_snapshot_in_state(
     state: &mut ResourceState,
     account: &ResourceAccount,
     now: DateTime<Utc>,
-) -> Option<AccountSnapshot> {
-    advance_period_if_rolled_over(state, account, now);
+) -> Result<Option<AccountSnapshot>, ResourceError> {
+    advance_period_if_rolled_over(state, account, now)?;
     let limits = state.limits.get(account).cloned();
     let reserved = state
         .reserved_by_account
@@ -2344,7 +2335,7 @@ fn account_snapshot_in_state(
         .unwrap_or_default();
     if limits.is_none() && reserved == ResourceTally::default() && spent == ResourceTally::default()
     {
-        return None;
+        return Ok(None);
     }
     let period = limits
         .as_ref()
@@ -2357,9 +2348,9 @@ fn account_snapshot_in_state(
     // returns the correct wall-clock-anchored window.
     let (period_start, period_end) = match (state.period_anchors.get(account), &period) {
         (Some(end), BudgetPeriod::Rolling24h) => (*end - Duration::hours(24), *end),
-        _ => period_bounds(&period, now),
+        _ => period_bounds(&period, now)?,
     };
-    Some(AccountSnapshot {
+    Ok(Some(AccountSnapshot {
         account: account.clone(),
         limits,
         ledger: PeriodLedger {
@@ -2368,7 +2359,7 @@ fn account_snapshot_in_state(
             spent,
             reserved,
         },
-    })
+    }))
 }
 
 fn validate_estimate(estimate: &ResourceEstimate) -> Result<(), ResourceError> {
