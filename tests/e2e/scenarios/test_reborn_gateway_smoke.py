@@ -17,7 +17,10 @@ from playwright.async_api import expect
 from gateway_process import (
     GatewayTestDirectory, gateway_diagnostics, start_gateway, stop_gateway, wait_gateway_ready,
 )
-from helpers import (AUTH_TOKEN, api_get, create_v2_thread, send_v2_message, wait_v2_final_reply)
+from helpers import (
+    AUTH_TOKEN, api_get, create_v2_thread, send_v2_message, sse_stream,
+    wait_v2_completed_projection, wait_v2_final_reply,
+)
 from gateway_model_fixture import configure_mock_model
 
 def _find_free_port() -> int:
@@ -123,12 +126,23 @@ async def test_reborn_gateway_persists_text_and_tool_turns_without_duplicate_res
     """A model turn and a selected Tool Recipe each produce one terminal response."""
     thread_id = await create_v2_thread(reborn_gateway_server)
 
+    async def completed(run_id):
+        # A finalized reply can precede the run's completion acknowledgement.
+        # Wait on the original run; never retry the next message after busy.
+        async with sse_stream(
+            reborn_gateway_server, path=f"/api/webchat/v2/threads/{thread_id}/events",
+        ) as stream:
+            assert stream.status == 200
+            assert "text/event-stream" in stream.headers.get("Content-Type", "")
+            await wait_v2_completed_projection(stream, run_id)
+
     text_prompt = "reborn gateway smoke: what is 2+2?"
     text_run = await send_v2_message(reborn_gateway_server, thread_id, text_prompt)
     text_turn = await wait_v2_final_reply(
         reborn_gateway_server, thread_id, text_prompt, run_id=text_run,
     )
     assert "4" in (text_turn["content"] or "")
+    await completed(text_run)
 
     # The current approved ordinary Recipe calls the real host.post_reply Tool.
     # The legacy model-side echo/tool_calls DTO is not the current public API.
@@ -143,6 +157,7 @@ async def test_reborn_gateway_persists_text_and_tool_turns_without_duplicate_res
         reborn_gateway_server, thread_id, tool_prompt, run_id=tool_run,
     )
     assert tool_turn["content"] == literal
+    await completed(tool_run)
     after_tool = await api_get(mock_llm_server, "/__mock/last_chat_request", timeout=10)
     after_tool.raise_for_status()
     assert after_tool.json() == model_request, "Matched Tool Recipe must execute without a new model call"
