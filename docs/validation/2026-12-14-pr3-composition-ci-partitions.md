@@ -48,3 +48,18 @@ The complete scope-classifier regression and actionlint pass. The matrix
 expression was checked to create four Composition entries and exactly one entry
 for each other package. Actual hosted results for the changed scheduling remain
 required; no full Composition or full-PR green claim follows from these checks.
+
+## Independent package-feed failure on the next head
+
+The [root partition 1 job on f74f26f4a](https://github.com/chtugha/brassclaw/actions/runs/49195800144/job/151341435496)
+failed before Rust installation/tests: the unrelated Microsoft Noble package
+feed returned HTTP 403 to `apt-get update`. Matrix fail-fast then cancelled the
+other root partitions. This is separate from the nine Composition case failures.
+The log is retained at `target/validation/pr3-ci-f74-root-package-feed.log`.
+
+The six existing libxml2-only installation steps now query dpkg first. An already
+installed package needs no apt refresh; an absent package still requires the
+unchanged strict update/install operations. No signature check, repository
+configuration, installation failure or required library is bypassed. The actual
+test host's dpkg query reports `install ok installed`; actionlint and whitespace
+checks pass. Hosted execution remains the acceptance of the changed CI branch.
