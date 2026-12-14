@@ -48,20 +48,24 @@ use secrecy::ExposeSecret;
 mod owner;
 pub(crate) use owner::DocSyncOwner;
 
-/// Fixed ULID for the file-change trigger. Deterministic → idempotent upsert.
-const FILE_CHANGE_TRIGGER_ULID: &str = "00000000000000000000000001";
-/// Fixed ULID for the docus-change trigger.
-const DOCUS_CHANGE_TRIGGER_ULID: &str = "00000000000000000000000002";
-
-/// Map a trigger name to its fixed ULID.  Unknown names fall back to a
-/// freshly-generated random id (non-deduplicating but non-panicking).
-fn trigger_id_for(name: &str) -> TriggerId {
-    let ulid = match name {
-        "doc-sync::file-change" => FILE_CHANGE_TRIGGER_ULID,
-        "doc-sync::docus-change" => DOCUS_CHANGE_TRIGGER_ULID,
-        _ => return TriggerId::new(),
-    };
-    TriggerId::parse(ulid).unwrap_or_else(|_| TriggerId::new())
+/// Stable event identity includes the complete creator scope. Two runtimes in
+/// the same tenant must not overwrite each other's creator, agent or project.
+fn trigger_id_for(scope: &ThreadScope, name: &str) -> Result<TriggerId, &'static str> {
+    use sha2::{Digest, Sha256};
+    let material = serde_json::to_vec(&(
+        "brassclaw-doc-sync-trigger/1",
+        scope.tenant_id.as_str(),
+        scope.owner_user_id.as_ref().map(|user| user.as_str()),
+        scope.agent_id.as_str(),
+        scope.project_id.as_ref().map(|project| project.as_str()),
+        name,
+    ))
+    .map_err(|_| "doc-sync trigger identity unavailable")?;
+    let digest = Sha256::digest(material);
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    let id = ulid::Ulid::from(u128::from_be_bytes(bytes));
+    TriggerId::parse(&id.to_string()).map_err(|_| "doc-sync trigger identity invalid")
 }
 
 // ---------------------------------------------------------------------------
@@ -101,8 +105,8 @@ impl DocSyncWatcher {
 
     /// Upsert a one-shot TriggerRecord for `doc-sync`.
     ///
-    /// Uses a deterministic `trigger_id` (UUID v5 of the name) so rapid
-    /// repeated calls with the same `trigger_name` coalesce to one row via
+    /// Uses a deterministic scope-and-event identity so rapid repeated calls
+    /// in this exact creator scope coalesce to one row via
     /// `ON CONFLICT (tenant_id, trigger_id) DO UPDATE`.
     ///
     /// The trigger fires within at most one poll interval (≤ 60 s).
@@ -119,7 +123,13 @@ impl DocSyncWatcher {
                 return;
             }
         };
-        let trigger_id = trigger_id_for(trigger_name);
+        let trigger_id = match trigger_id_for(&self.scope, trigger_name) {
+            Ok(id) => id,
+            Err(reason) => {
+                tracing::debug!(trigger_name, reason, "doc-sync trigger identity refused");
+                return;
+            }
+        };
         let record = TriggerRecord {
             trigger_id,
             tenant_id: self.scope.tenant_id.clone(),

@@ -101,6 +101,43 @@ async fn native_doc_sync_reuses_configured_listener_and_drains_both_event_source
     .expect("both actual event sources write only the selected tenant");
     assert!(repository.list_triggers(foreign).await.unwrap().is_empty());
 
+    // A second explicit user in this tenant uses the actual same PG writer.
+    // Its event must not replace the first creator's due record.
+    let originals_before_other = repository.list_triggers(tenant.clone()).await.unwrap();
+    let mut other_scope = scope.clone();
+    other_scope.owner_user_id = Some(UserId::new("second-doc-sync-creator").unwrap());
+    let other = DocSyncWatcher::new(
+        Arc::new(PostgresTriggerRepository::new((*rig.pool).clone())),
+        other_scope.clone(),
+        Arc::new(crate::doc_sync_watcher::tests::CreatorPairing(
+            Default::default(),
+        )),
+    )
+    .unwrap();
+    other.fire_doc_sync("doc-sync::file-change").await;
+    let combined = repository.list_triggers(tenant.clone()).await.unwrap();
+    assert_eq!(
+        combined.len(),
+        3,
+        "same-tenant creators keep separate events"
+    );
+    for original in &originals_before_other {
+        let retained = combined
+            .iter()
+            .find(|row| row.trigger_id == original.trigger_id)
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(retained).unwrap(),
+            serde_json::to_value(original).unwrap()
+        );
+    }
+    let other_record = combined
+        .iter()
+        .find(|row| Some(&row.creator_user_id) == other_scope.owner_user_id.as_ref())
+        .unwrap();
+    assert_eq!(other_record.agent_id, Some(scope.agent_id.clone()));
+    assert_eq!(other_record.project_id, scope.project_id);
+
     owner.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
     wait_for_listener_count(&rig.pool, 0).await;

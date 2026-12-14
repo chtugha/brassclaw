@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Qualify owned doc-sync subscriptions and affected actual runtime lifecycles."""
+"""Qualify owned Doc-sync event identity, same-tenant creators and native drain."""
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='58fad6cd2eb4f9b9843cacc70a0b8aaf365685a3'
+BASE='ca121c30406289eee12c012296499a3d3c444a20'
 OUT=ROOT/'target/integration-original-diagnostic'
-ALLOWED={'crates/brassclaw_reborn_composition/src/doc_sync_owner.rs', '.github/workflows/reborn-tests.yml', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs', 'scripts/ci/qualify-doc-sync-shutdown.py', 'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs'}
-EXPECTED={'crates/brassclaw_reborn_composition/src/factory.rs': 'd1300d955688f77e9eea0aa64dcc00b10f352b90a371993f5575fead9ff2d17d', 'crates/brassclaw_reborn_composition/src/input.rs': 'ea492210a525c93079f200cd9b01bbd16026fc790c8a85301a3bb1a1abc803d7', 'crates/brassclaw_reborn_composition/src/runtime.rs': 'df16bcf9159336abeeb15a40b96782c79d276ab7ec46c42357cc3b6a253d1a81', 'crates/brassclaw_reborn_composition/src/webui.rs': '6052be8cada717f10809bbb23b08954a8b514317e9276354ac08e169867fa8f1', 'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs': '366e06b951dcced6cf13936c2cc7df7f264b516f1c4e3e410dc85e4df63e848c', 'crates/brassclaw_reborn_composition/src/doc_sync_owner.rs': '982c63ea1dbbd7185c812237c242c6ae2bfeab5eea7280f46641aee64440507f', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs': '10b8bf92f1320c8304f0fbd6c85f1219a775b02a979c47fd29fc131b532f77ff'}
+ALLOWED={'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs', 'scripts/ci/qualify-doc-sync-shutdown.py', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs', '.github/workflows/reborn-tests.yml'}
+EXPECTED={'crates/brassclaw_reborn_composition/src/factory.rs': 'd1300d955688f77e9eea0aa64dcc00b10f352b90a371993f5575fead9ff2d17d', 'crates/brassclaw_reborn_composition/src/input.rs': 'ea492210a525c93079f200cd9b01bbd16026fc790c8a85301a3bb1a1abc803d7', 'crates/brassclaw_reborn_composition/src/runtime.rs': 'df16bcf9159336abeeb15a40b96782c79d276ab7ec46c42357cc3b6a253d1a81', 'crates/brassclaw_reborn_composition/src/webui.rs': '6052be8cada717f10809bbb23b08954a8b514317e9276354ac08e169867fa8f1', 'crates/brassclaw_reborn_composition/src/doc_sync_watcher.rs': '448ac0087282a57793308e0342c0b3983a1937eac4695bd13f2d1106ad992727', 'crates/brassclaw_reborn_composition/src/doc_sync_owner.rs': '982c63ea1dbbd7185c812237c242c6ae2bfeab5eea7280f46641aee64440507f', 'crates/brassclaw_reborn_composition/src/doc_sync_owner_tests.rs': '8f54749a30a2ab548ab17358f71fc9f94c0a1cecbb787cdb0766f5a9067e83dc'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines();assert set(changes)==ALLOWED,changes
@@ -26,13 +26,11 @@ found=[m for m in messages if m.get('reason')=='compiler-artifact' and m.get('ma
 assert len(found)==1
 artifact=found[0];profile=artifact['profile'];assert profile['opt_level']=='1' and profile['debug_assertions'] and profile['overflow_checks']
 program=Path(artifact['executable']);assert program.is_file() and not program.is_symlink() and program.resolve().is_relative_to(ROOT/'target');digest=sha(program)
-worker=ROOT/'target/debug/monty_worker';assert worker.is_file() and not worker.is_symlink();worker_hash=sha(worker)
 with program.open('rb') as a,gzip.open(OUT/'composition-libtest.gz','wb',compresslevel=1) as b:shutil.copyfileobj(a,b)
-with worker.open('rb') as a,gzip.open(OUT/'monty-worker.gz','wb',compresslevel=1) as b:shutil.copyfileobj(a,b)
 env={**os.environ,'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
 for k in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL','BRASSCLAW_MONTY_WORKER_PATH']:env.pop(k,None)
 listing=subprocess.check_output([str(program),'--list','--format','terse'],cwd=ROOT,env=env,text=True);inventory=[x.removesuffix(': test') for x in listing.splitlines() if x.endswith(': test')]
-short=['doc_sync_watcher::tests::fire_doc_sync_inserts_scheduled_one_shot_trigger', 'doc_sync_watcher::tests::fire_doc_sync_second_call_coalesces_to_one_row', 'doc_sync_watcher::tests::fire_doc_sync_different_names_produce_separate_rows', 'doc_sync_watcher::tests::creator_pairing_refusal_prevents_a_due_record', 'doc_sync_watcher::owner::tests::native_doc_sync_reuses_configured_listener_and_drains_both_event_sources','runtime::tests::provider_boot_tests::native_startup_restores_sempai_before_ingress_without_webui','runtime::tests::authored_catalogue_tests::native_authored_catalogue_activates_validated_usage_without_revalidation']
+short=['doc_sync_watcher::tests::fire_doc_sync_inserts_scheduled_one_shot_trigger', 'doc_sync_watcher::tests::fire_doc_sync_second_call_coalesces_to_one_row', 'doc_sync_watcher::tests::fire_doc_sync_different_names_produce_separate_rows', 'doc_sync_watcher::tests::creator_pairing_refusal_prevents_a_due_record', 'doc_sync_watcher::owner::tests::native_doc_sync_reuses_configured_listener_and_drains_both_event_sources']
 cases=[]
 for index,name in enumerate(short):
  assert inventory.count(name)==1,name
@@ -49,7 +47,7 @@ for index,name in enumerate(short):
  if not settled:break
  if not any(tmp.iterdir()):tmp.rmdir()
 for p,h in EXPECTED.items():assert sha(ROOT/p)==h,p
-assert sha(program)==digest and sha(worker)==worker_hash
-report={'head':head,'base':BASE,'artifact':artifact,'program_sha256':digest,'worker_sha256':worker_hash,'source':EXPECTED,'source_unchanged':True,'inventory':len(inventory),'cases':cases,'passed':len(cases)==len(short) and all(c['passed'] and c['settled'] for c in cases)}
+assert sha(program)==digest
+report={'head':head,'base':BASE,'artifact':artifact,'program_sha256':digest,'source':EXPECTED,'source_unchanged':True,'inventory':len(inventory),'cases':cases,'passed':len(cases)==len(short) and all(c['passed'] and c['settled'] for c in cases)}
 (OUT/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report),flush=True)
 raise SystemExit(0 if report['passed'] else 1)
