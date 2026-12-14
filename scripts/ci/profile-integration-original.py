@@ -3,10 +3,10 @@
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='2fade7932f6bfab5b6d8c95ff0dc6a3e1bd95bed'
+BASE='b6f5ef2945e83b0d3dae8eaa069b0f7c2ee2e1f7'
 OUT=ROOT/'target/integration-original-diagnostic'
-ALLOWED={'scripts/ci/profile-integration-original.py', 'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs', '.github/workflows/reborn-tests.yml'}
-EXPECTED={'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs': '38ddf6a43e6248666795d3996d98e494c5723d493091237f6091b9816cc945f0'}
+ALLOWED={'scripts/ci/profile-integration-original.py', 'crates/brassclaw_reborn_composition/tests/builtin_bootstrap_seed.rs', '.github/workflows/reborn-tests.yml'}
+EXPECTED={'crates/brassclaw_reborn_composition/tests/builtin_bootstrap_seed.rs': '580589a1d30744ac14cac0e8ad569e5b45e6ca9a95b6a5083d5f5198e647e1e1'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines()
@@ -24,20 +24,18 @@ for line in (OUT/'build.jsonl').read_text().splitlines():
  except json.JSONDecodeError:pass
 assert [m for m in messages if m.get('reason')=='build-finished']==[{'reason':'build-finished','success':True}]
 artifacts={}
-for target in ['trigger_poller_e2e']:
+for target in ['builtin_bootstrap_seed']:
  found=[m for m in messages if m.get('reason')=='compiler-artifact' and m.get('manifest_path')==str(ROOT/'crates/brassclaw_reborn_composition/Cargo.toml') and m.get('target',{}).get('name')==target and m.get('target',{}).get('kind')==['test']]
  assert len(found)==1,(target,found)
  a=found[0];assert a['profile']['opt_level']=='1' and a['profile']['debug_assertions'] and a['profile']['overflow_checks']
  program=Path(a['executable']);assert program.is_file() and not program.is_symlink() and program.is_relative_to(ROOT/'target')
  artifacts[target]={'artifact':a,'sha256':sha(program),'bytes':program.stat().st_size}
-worker=ROOT/'target/debug/monty_worker';assert worker.is_file() and not worker.is_symlink()
-worker_sha=sha(worker)
+# Installation seed check completes before a runtime worker is started.
 for target,item in artifacts.items():
  with Path(item['artifact']['executable']).open('rb') as src,gzip.open(OUT/(target+'.gz'),'wb',compresslevel=1) as dst:shutil.copyfileobj(src,dst)
-with worker.open('rb') as src,gzip.open(OUT/'monty_worker.gz','wb',compresslevel=1) as dst:shutil.copyfileobj(src,dst)
-env={**os.environ,'BRASSCLAW_MONTY_WORKER_PATH':str(worker),'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
+env={**os.environ,'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
 for key in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL']:env.pop(key,None)
-selected=[('trigger_poller_e2e', 'builtin_trigger_create_pairs_creator_and_poller_submits_turn')]
+selected=[('builtin_bootstrap_seed', 'builtin_bootstrap_seed_lands_all_v3_components')]
 cases=[]
 for index,(target,name) in enumerate(selected):
  item=artifacts[target];program=Path(item['artifact']['executable'])
@@ -61,7 +59,6 @@ for index,(target,name) in enumerate(selected):
  if not any(tmp.iterdir()):tmp.rmdir()
 for path,digest in EXPECTED.items():assert sha(ROOT/path)==digest,path
 for item in artifacts.values():assert sha(Path(item['artifact']['executable']))==item['sha256']
-assert sha(worker)==worker_sha
-report={'head':head,'base':BASE,'artifacts':artifacts,'worker_sha256':worker_sha,'source':EXPECTED,'source_unchanged':True,'cases':cases,'passed':len(cases)==len(selected) and all(c['passed'] and c['settled'] for c in cases)}
+report={'head':head,'base':BASE,'artifacts':artifacts,'source':EXPECTED,'source_unchanged':True,'cases':cases,'passed':len(cases)==len(selected) and all(c['passed'] and c['settled'] for c in cases)}
 (OUT/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report),flush=True)
 raise SystemExit(0 if report['passed'] else 1)

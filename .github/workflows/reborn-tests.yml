@@ -1246,7 +1246,7 @@ jobs:
           if-no-files-found: error
 
   original-integration:
-    name: Built-in trigger create and retained turn input on Linux
+    name: Canonical installation inventory on Linux
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
@@ -1285,29 +1285,7 @@ jobs:
           save-if: false
           cache-on-failure: true
 
-      - name: Prepare the independent model-encoding oracle
-        shell: bash
-        run: |
-          python3 -m venv "$RUNNER_TEMP/model-oracle-venv"
-          oracle_python="$RUNNER_TEMP/model-oracle-venv/bin/python"
-          "$oracle_python" -m pip install --upgrade pip
-          "$oracle_python" -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cpu 'torch==2.15.0'
-          "$oracle_python" -m pip install --only-binary=:all: -r crates/brassclaw_model_encoding/tests/requirements-oracle.txt
-          python3 crates/brassclaw_model_encoding/tests/prepare_ornith_originals.py "$RUNNER_TEMP/encoding-model-originals"
-          {
-            echo "BRASSCLAW_TEST_PYTHON=$oracle_python"
-            echo "BRASSCLAW_ENCODING_MODEL_ORIGINALS=$RUNNER_TEMP/encoding-model-originals"
-            echo "BRASSCLAW_TEST_MODEL_ARTIFACT_ROOT=$RUNNER_TEMP/encoding-model-originals"
-            echo "BRASSCLAW_TEST_ENCODING_ORACLE=$GITHUB_WORKSPACE/crates/brassclaw_model_encoding/tests/huggingface_oracle.py"
-            echo "HF_HUB_OFFLINE=1"
-          } >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/model-oracle-venv/bin" >> "$GITHUB_PATH"
-          "$oracle_python" -m pip freeze --all
-
-      - name: Build contained Monty worker
-        run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
-
-      - name: Compile actual trusted trigger integration with default profiles
+      - name: Compile actual installation seed integration with default profiles
         shell: bash
         run: |
           command -v psql
@@ -1318,8 +1296,8 @@ jobs:
             read -r -a feature_flags <<< "$feature_flag_text"
           fi
           cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
-            --test trigger_poller_e2e --no-run --message-format=json > target/integration-original-diagnostic/build.jsonl
-      - name: Run the corrected built-in trigger integration case
+            --test builtin_bootstrap_seed --no-run --message-format=json > target/integration-original-diagnostic/build.jsonl
+      - name: Run the canonical seed inventory integration case
         run: python3 scripts/ci/profile-integration-original.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()
