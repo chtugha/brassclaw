@@ -4,11 +4,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: resource-timezone-qualification-${{ github.ref }}
+  group: identity-clock-qualification-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  calendar-custody:
-    name: Actual calendar timezone and PostgreSQL ledger custody on Linux
+  identity-clock:
+    name: Actual identity timestamp wire and PostgreSQL callers on Linux
     runs-on: ubuntu-24.04
     env:
       BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the exact candidate source and scope
-        run: python3 scripts/ci/qualify-resource-timezone.py --preflight
+        run: python3 scripts/ci/qualify-identity-clock.py --preflight
       - name: Install native PostgreSQL runtime ABI only when absent
         run: |
           if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
@@ -47,32 +47,32 @@ jobs:
           u=shutil.disk_usage('.')
           assert u.free>=max(15*1024**3,(u.total+9)//10)
           PYSPACE
-      - name: Build actual Resources, worker and Composition with default profiles
+      - name: Build actual Identity, worker and Composition with default profiles
         id: compile
         run: |
-          mkdir -p target/resource-timezone-qualification
-          cargo test --locked -p brassclaw_resources --lib --test resource_governor_contract --no-run --message-format=json > target/resource-timezone-qualification/resources-build.jsonl
+          mkdir -p target/identity-clock-qualification
+          cargo test --locked -p brassclaw_reborn_identity --lib --no-run --message-format=json > target/identity-clock-qualification/identity-build.jsonl
           cargo build --locked -p brassclaw_monty_host --bin monty_worker
-          cargo test --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --no-run --message-format=json > target/resource-timezone-qualification/build.jsonl
-      - name: Run complete Resources callers and all five PostgreSQL resource modes
-        run: python3 scripts/ci/qualify-resource-timezone.py
+          cargo test --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --no-run --message-format=json > target/identity-clock-qualification/build.jsonl
+      - name: Run complete Identity library and original PostgreSQL resolver operations
+        run: python3 scripts/ci/qualify-identity-clock.py
       - name: Strict affected Composition test Clippy
         if: always() && steps.compile.outcome == 'success'
         run: cargo clippy --locked -p brassclaw_reborn_composition --features postgres,skills-db,test-support --lib --tests -- -D warnings
-      - name: Strict affected Resources Clippy
+      - name: Strict affected Identity Clippy
         if: always() && steps.compile.outcome == 'success'
-        run: cargo clippy --locked -p brassclaw_resources --all-targets -- -D warnings
+        run: cargo clippy --locked -p brassclaw_reborn_identity --all-targets -- -D warnings
       - name: Actual architecture boundaries
         if: always() && steps.compile.outcome == 'success'
         run: cargo test --locked -p brassclaw_architecture -- --test-threads=1
       - name: Verify unchanged candidate inputs
         if: always()
-        run: python3 scripts/ci/qualify-resource-timezone.py --verify-source
+        run: python3 scripts/ci/qualify-identity-clock.py --verify-source
       - name: Retain actual programs, source identities and case diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: resource-timezone-ledgers-${{ github.run_id }}
-          path: target/resource-timezone-qualification
+          name: identity-clock-originals-${{ github.run_id }}
+          path: target/identity-clock-qualification
           compression-level: 0
           if-no-files-found: error

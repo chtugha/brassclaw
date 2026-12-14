@@ -28,6 +28,7 @@
 mod filesystem_store;
 mod key;
 pub mod pg_store;
+mod timestamp;
 
 pub use filesystem_store::FilesystemRebornIdentityStore;
 pub use key::{ExternalSubjectId, IdentityKeyError, ProviderInstanceId, ProviderKind};

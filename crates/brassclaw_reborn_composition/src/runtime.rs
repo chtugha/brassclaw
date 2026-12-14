@@ -4567,6 +4567,9 @@ mod tests {
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
     #[path = "extension_manual_browser.rs"]
     mod extension_manual_browser;
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    #[path = "identity_clock_tests.rs"]
+    mod identity_clock_tests;
     #[cfg(all(
         feature = "postgres",
         feature = "skills-db",

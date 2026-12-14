@@ -13,9 +13,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::timestamp;
 use async_trait::async_trait;
 use brassclaw_host_api::UserId;
-use chrono::{SecondsFormat, Utc};
 use deadpool_postgres::Pool;
 use uuid::Uuid;
 
@@ -195,7 +195,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
             return Ok(user_id);
         }
 
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
 
         // Link by verified email to an existing user in the same tenant.
         if let Some(ref email) = lower_email {
@@ -328,7 +328,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
             .map(|v| v.as_str())
             .unwrap_or("");
         let subject = key.external_subject_id.as_str();
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
         let id = ulid::Ulid::new().to_string();
 
         let client = self.connect().await?;
@@ -371,7 +371,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
             .map(|v| v.as_str())
             .unwrap_or("");
         let subject = identity.external_subject_id.as_str();
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
         let id = ulid::Ulid::new().to_string();
 
         // Seed identity row (DO NOTHING so a returning user's existing row wins).
