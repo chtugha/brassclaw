@@ -51,3 +51,14 @@ received. These results establish the stated native scope, not full Linux suite
 success or a diagnosis of the other six historical failures. The four complete
 hosted Composition partitions on 68b remain under observation before publishing
 the next accepted batch.
+
+R901 additionally passed five distinct historical failure selections against the
+same verified R895 program, worker and unchanged original budgets: authored
+Catalogue activation (46.84s), lost private-delivery commit acknowledgement
+(41.87s), original read-only delivery snapshot (42.33s), same-ID capture / worker
+fallback (87.33s), and large real Source diagnostics (83.74s). Each fixture ended
+without an owned process, postmaster or worker. The Screen ended with zero exit,
+no signal/error and an accepted, received notification. Exact case names and log
+hashes are retained in `target/validation/pr3-review-parse-native-r901/result.json`.
+This raises the distinct R895 native selection to 50 passing cases; it remains
+separate from complete hosted-suite acceptance.
