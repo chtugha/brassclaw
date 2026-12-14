@@ -3,10 +3,10 @@
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='ef55b8ee4c83a8c706b3c065530fdc5f86e82216'
+BASE='2fae393983eed7589c84c614a0967c29334f0b3c'
 OUT=ROOT/'target/integration-original-diagnostic'
-ALLOWED={'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs', 'crates/brassclaw_reborn_composition/Cargo.toml', 'scripts/ci/profile-integration-original.py'}
-EXPECTED={'crates/brassclaw_reborn_composition/Cargo.toml': '85074e49c7efd1b9c86c8ded813abea682622af982e63cbe47e3598283865f51', 'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs': 'ab4f09fcea4a1aec5ccfe26e19b03670edfff01acddd6615e4278b338e7be1a0'}
+ALLOWED={'crates/brassclaw_conversations/src/filesystem_store.rs', 'scripts/ci/profile-integration-original.py', 'crates/brassclaw_conversations/src/traits.rs', 'crates/brassclaw_conversations/tests/filesystem_store_contract.rs', '.github/workflows/reborn-tests.yml', 'crates/brassclaw_conversations/src/memory.rs', 'crates/brassclaw_conversations/src/inbound.rs'}
+EXPECTED={'crates/brassclaw_conversations/src/traits.rs': 'b10273a52a9ce76c535122634fbcc89cf51d66bbd700bc61daf36a2ccc71c4ed', 'crates/brassclaw_conversations/src/memory.rs': 'a634605718bbfa25c90c0d68ae3268ca4545dee8789ad708c3d2825242f42b5e', 'crates/brassclaw_conversations/src/filesystem_store.rs': '18ab5f49fb18dfaa965560081415addfbf346bc13016b5ef9160155d94cc02ad', 'crates/brassclaw_conversations/src/inbound.rs': 'e168e058dd8008031aabd4948c6e0869296e42e1f682a0bd5f935a4c00a55cde', 'crates/brassclaw_conversations/tests/filesystem_store_contract.rs': 'c6b8ceb24efbf01dd435369e8252bd16e5703dbed6f1b841e6c4e78cf60aed4e'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines()
@@ -37,7 +37,7 @@ for target,item in artifacts.items():
 with worker.open('rb') as src,gzip.open(OUT/'monty_worker.gz','wb',compresslevel=1) as dst:shutil.copyfileobj(src,dst)
 env={**os.environ,'BRASSCLAW_MONTY_WORKER_PATH':str(worker),'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
 for key in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL']:env.pop(key,None)
-selected=[('trigger_poller_e2e','trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger')]
+selected=[('trigger_poller_e2e', 'trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger'), ('trigger_poller_e2e', 'builtin_trigger_create_pairs_creator_and_poller_submits_turn'), ('trigger_poller_e2e', 'trigger_conversation_pairing_returns_none_when_poller_disabled'), ('trigger_poller_e2e', 'trigger_poller_does_not_fire_trigger_with_future_next_run_at'), ('trigger_poller_e2e', 'trigger_poller_does_not_submit_turn_for_unpaired_actor'), ('trigger_poller_e2e', 'trigger_poller_fires_recurring_trigger_and_leaves_it_scheduled')]
 cases=[]
 for index,(target,name) in enumerate(selected):
  item=artifacts[target];program=Path(item['artifact']['executable'])

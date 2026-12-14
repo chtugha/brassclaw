@@ -775,6 +775,37 @@ impl SessionThreadService for InMemoryConversationServices {
         Ok(Some(replay))
     }
 
+    async fn inbound_message_turn_input_ref(
+        &self,
+        message_ref: &AcceptedMessageRef,
+    ) -> Result<AcceptedMessageRef, InboundTurnError> {
+        let _mutation = self.mutation_lock.lock().await;
+        self.refresh_state_from_repository().await?;
+        let state = self.lock_state()?;
+        let mut originals = state
+            .messages
+            .iter()
+            .filter(|record| &record.accepted.message_ref == message_ref);
+        let record = originals
+            .next()
+            .ok_or_else(|| InboundTurnError::DurableState {
+                reason: "accepted input original unavailable".to_owned(),
+            })?;
+        if originals.next().is_some() {
+            return Err(InboundTurnError::DurableState {
+                reason: "accepted input original is ambiguous".to_owned(),
+            });
+        }
+        // This address was persisted by the host materializer with acceptance.
+        // It is data, not permission: the transcript admission owner checks the
+        // actual message identity and scope in the Run's commit transaction.
+        match record.content_ref.as_str().strip_prefix("thread-message:") {
+            Some(id) => AcceptedMessageRef::new(format!("msg:{id}"))
+                .map_err(|reason| InboundTurnError::InvalidCanonicalRef { reason }),
+            None => Ok(message_ref.clone()),
+        }
+    }
+
     async fn inbound_message_turn_submission(
         &self,
         message_ref: &AcceptedMessageRef,

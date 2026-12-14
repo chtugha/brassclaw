@@ -1246,7 +1246,7 @@ jobs:
           if-no-files-found: error
 
   original-integration:
-    name: Original snapshot and trusted trigger integration on Linux
+    name: Trusted trigger and canonical retained input on Linux
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-linux-original-diagnostics'
     runs-on: ubuntu-24.04
     env:
@@ -1307,7 +1307,7 @@ jobs:
       - name: Build contained Monty worker
         run: cargo build -p brassclaw_monty_host --bin monty_worker --locked
 
-      - name: Compile the two actual integration targets with default profiles
+      - name: Compile actual trusted trigger integration with default profiles
         shell: bash
         run: |
           command -v psql
@@ -1318,8 +1318,8 @@ jobs:
             read -r -a feature_flags <<< "$feature_flag_text"
           fi
           cargo test --locked -p brassclaw_reborn_composition "${feature_flags[@]}" \
-            --test runtime --test trigger_poller_e2e --no-run --message-format=json > target/integration-original-diagnostic/build.jsonl
-      - name: Run the two actual failing integration cases
+            --test trigger_poller_e2e --no-run --message-format=json > target/integration-original-diagnostic/build.jsonl
+      - name: Run all six original trigger integration cases
         run: python3 scripts/ci/profile-integration-original.py
       - name: Retain original case and PostgreSQL diagnostics
         if: always()
