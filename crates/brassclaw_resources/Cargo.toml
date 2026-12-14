@@ -17,7 +17,8 @@ postgres = []
 [dependencies]
 brassclaw_pg = { path = "../brassclaw_pg" }
 chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = { version = "0.10", features = ["serde"] }
+brassclaw_common = { path = "../brassclaw_common", version = "0.4.2" }
+tz-rs = "=0.7.3"
 deadpool-postgres = "0.14"
 fs2 = "0.4"
 brassclaw_filesystem = { path = "../brassclaw_filesystem", version = "0.1.0" }
