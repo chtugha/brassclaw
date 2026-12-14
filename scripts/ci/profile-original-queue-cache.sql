@@ -17,12 +17,15 @@ CREATE OR REPLACE FUNCTION review_component_bytes(c jsonb) RETURNS text LANGUAGE
  SELECT review_component_document(c)::text
 $$;
 CREATE OR REPLACE FUNCTION review_queue_agrees(code smallint, document jsonb, actual jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT AS $$
- SELECT document ?& review_queue_fields(code)
+ SELECT CASE WHEN jsonb_typeof(document)='object' AND jsonb_typeof(actual)='object' THEN
+   document ?& review_queue_fields(code)
+   AND NOT EXISTS(SELECT 1 FROM unnest(review_queue_fields(code)) f(key)
+     WHERE coalesce(document->f.key,'null'::jsonb) IS DISTINCT FROM coalesce(actual->f.key,'null'::jsonb))
+   AND NOT EXISTS(SELECT 1 FROM jsonb_object_keys(document) d(key)
+     WHERE actual ? d.key AND document->d.key IS DISTINCT FROM actual->d.key)
+ ELSE document ?& review_queue_fields(code)
    AND review_queue_projection(code,document)=review_queue_projection(code,actual)
-   AND CASE WHEN jsonb_typeof(document)='object' AND jsonb_typeof(actual)='object' THEN
-     NOT EXISTS(SELECT 1 FROM jsonb_object_keys(document) d(key)
-       WHERE actual ? d.key AND document->d.key IS DISTINCT FROM actual->d.key)
-   ELSE NOT EXISTS(SELECT 1 FROM jsonb_each(document) d JOIN jsonb_each(actual) a ON d.key=a.key
+   AND NOT EXISTS(SELECT 1 FROM jsonb_each(document) d JOIN jsonb_each(actual) a ON d.key=a.key
      WHERE d.value IS DISTINCT FROM a.value) END
 $$;
 CREATE OR REPLACE FUNCTION verify_original_queue_binding() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -96,8 +99,8 @@ DECLARE code smallint; seed jsonb; left_value jsonb; right_value jsonb;
 BEGIN
  FOREACH code IN ARRAY ARRAY[0,1,2,3,13,21,22,23]::smallint[] LOOP
   SELECT jsonb_object_agg(k,'null'::jsonb) INTO seed FROM unnest(review_queue_fields(code)) k;
-  FOR left_value IN SELECT v FROM (VALUES (NULL::jsonb),('null'::jsonb),('[]'::jsonb),('1'::jsonb),('"text"'::jsonb),('{}'::jsonb),(seed),(seed||'{"extra":null}'::jsonb),(seed||'{"extra":[1,null,"x"]}'::jsonb),(seed||'{"name":"changed"}'::jsonb)) samples(v) LOOP
-   FOR right_value IN SELECT v FROM (VALUES (NULL::jsonb),('null'::jsonb),('[]'::jsonb),('1'::jsonb),('"text"'::jsonb),('{}'::jsonb),(seed),(seed||'{"extra":null}'::jsonb),(seed||'{"extra":[1,null,"x"]}'::jsonb),(seed||'{"name":"changed"}'::jsonb)) samples(v) LOOP
+  FOR left_value IN SELECT v FROM (VALUES (NULL::jsonb),('null'::jsonb),('[]'::jsonb),('1'::jsonb),('"text"'::jsonb),('{}'::jsonb),(seed),(seed||'{"extra":null}'::jsonb),(seed||'{"extra":[1,null,"x"]}'::jsonb),(seed||'{"name":"changed"}'::jsonb),(seed-'name'),(seed||'{"name":null,"content":"quoted \"x\"\n"}'::jsonb)) samples(v) LOOP
+   FOR right_value IN SELECT v FROM (VALUES (NULL::jsonb),('null'::jsonb),('[]'::jsonb),('1'::jsonb),('"text"'::jsonb),('{}'::jsonb),(seed),(seed||'{"extra":null}'::jsonb),(seed||'{"extra":[1,null,"x"]}'::jsonb),(seed||'{"name":"changed"}'::jsonb),(seed-'name'),(seed||'{"name":null,"content":"quoted \"x\"\n"}'::jsonb)) samples(v) LOOP
     old_result:=NULL; new_result:=NULL; old_state:=NULL; new_state:=NULL;
     BEGIN old_result:=pr3_original_queue_agrees(code,left_value,right_value); EXCEPTION WHEN OTHERS THEN old_state:=SQLSTATE; END;
     BEGIN new_result:=review_queue_agrees(code,left_value,right_value); EXCEPTION WHEN OTHERS THEN new_state:=SQLSTATE; END;
@@ -107,8 +110,8 @@ BEGIN
    IF jsonb_typeof(left_value)='object' AND pr3_original_component_bytes(left_value) IS DISTINCT FROM review_component_bytes(left_value) THEN RAISE EXCEPTION 'component carrier bytes changed'; END IF;
   END LOOP;
  END LOOP;
- IF checked<>800 THEN RAISE EXCEPTION 'parity inventory differs'; END IF;
- RAISE NOTICE 'pr3-queue-cache: 800 agreement result/error pairs and component bytes agree';
+ IF checked<>1152 THEN RAISE EXCEPTION 'parity inventory differs'; END IF;
+ RAISE NOTICE 'pr3-queue-cache: 1152 agreement result/error pairs and component bytes agree';
 END $parity$;
 DROP FUNCTION pr3_original_queue_agrees(smallint,jsonb,jsonb);
 DROP FUNCTION pr3_original_component_bytes(jsonb);
