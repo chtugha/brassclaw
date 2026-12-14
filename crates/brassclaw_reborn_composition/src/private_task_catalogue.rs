@@ -535,13 +535,10 @@ impl InstalledMontyCatalogue {
         let Some((state, definition)) = sql_result else {
             return Ok(None);
         };
-        let DomainCapture::ValidatorStructural {
-            capture_bytes,
-            capture_checksum,
-        } = definition.domain()
-        else {
-            return Err(unresolved());
-        };
+        let (capture_bytes, capture_checksum) = definition
+            .domain()
+            .structural_capture()
+            .ok_or_else(unresolved)?;
         // The existing A03 strict codec/inspector verifies original raw subject,
         // selection, input, preparation and actual worker. No PG transaction or
         // connection is held across native/parser execution.
@@ -1160,10 +1157,10 @@ impl InstalledMontyCatalogue {
                     source,
                 })
             }
-            DomainCapture::ValidatorStructural {
-                capture_bytes,
-                capture_checksum,
-            } => {
+            DomainCapture::ValidatorStructural { .. }
+            | DomainCapture::ValidatorStructuralJsonV2 { .. } => {
+                let (capture_bytes, capture_checksum) =
+                    captured.domain().structural_capture().ok_or_else(failed)?;
                 use brassclaw_skills::component_revision::REVISION_LIMITS;
                 use brassclaw_skills::review_submission_store::{
                     PgReviewSubmissionStore, selection,

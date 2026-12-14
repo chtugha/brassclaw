@@ -48,6 +48,23 @@ struct Wire {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     original_pure_inputs: Option<serde_json::Value>,
 }
+/// Encoding only, never admission or qualification. The private envelope's
+/// canonical-byte check and historical verifier remain independent checks.
+pub(crate) fn canonical_structural_document(
+    value: serde_json::Value,
+) -> Result<Box<serde_json::value::RawValue>, serde_json::Error> {
+    use serde::de::Error;
+    let wire: Wire = serde_json::from_value(value)?;
+    if wire.format != "validator-input-capture/1"
+        || wire.phase.is_some()
+        || wire.original_pure_inputs.is_some()
+    {
+        return Err(serde_json::Error::custom(
+            "invalid structural capture document",
+        ));
+    }
+    serde_json::value::RawValue::from_string(serde_json::to_string(&wire)?)
+}
 fn capture_format(phase: Option<&QualifiedValidatorPhaseOriginal>) -> &'static str {
     phase.map_or("validator-input-capture/1", |p| p.inputs().capture_format())
 }
@@ -119,22 +136,18 @@ impl ValidatorInputCapture {
         phase: Option<&QualifiedValidatorPhaseOriginal>,
     ) -> Result<(), RebornBuildError> {
         use crate::private_work_definition::DomainCapture;
-        let (capture_bytes, capture_checksum) = match (definition.domain(), phase) {
-            (
-                DomainCapture::ValidatorStructural {
-                    capture_bytes,
-                    capture_checksum,
-                },
-                None,
-            )
-            | (
+        let (capture_bytes, capture_checksum) = match phase {
+            None => definition
+                .domain()
+                .structural_capture()
+                .ok_or_else(|| invalid("historical validator capture purpose differs"))?,
+            Some(_) => match definition.domain() {
                 DomainCapture::ValidatorPhaseV1 {
                     capture_bytes,
                     capture_checksum,
-                },
-                Some(_),
-            ) => (capture_bytes, capture_checksum),
-            _ => return Err(invalid("historical validator capture purpose differs")),
+                } => (capture_bytes.as_str(), capture_checksum),
+                _ => return Err(invalid("historical validator capture purpose differs")),
+            },
         };
         let wire: Wire = serde_json::from_str(capture_bytes).map_err(invalid)?;
         if selection.phase()
@@ -144,7 +157,7 @@ impl ValidatorInputCapture {
                 brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Original
             }
             || checksum(capture_bytes) != hex::encode(capture_checksum)
-            || serde_json::to_string(&wire).map_err(invalid)? != *capture_bytes
+            || serde_json::to_string(&wire).map_err(invalid)?.as_str() != capture_bytes
             || wire.format != capture_format(phase)
             || wire.phase != phase.map(PhaseWire::from_original)
             || wire.original_pure_inputs != phase_references(phase)

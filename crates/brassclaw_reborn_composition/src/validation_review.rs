@@ -604,6 +604,8 @@ impl ValidationQueueStore {
         .await
         .map_err(|error| map_original_store(error, component_id))?
         {
+            #[cfg(all(test, feature = "skills-db"))]
+            crate::pg_review_submission_io::native_stage("checked_original_read_finished");
             // Reuse the full original read, including its captured preparation,
             // before checking queue bindings or returning any original ACK.
             subject.require_proposal(draft)
