@@ -51,6 +51,11 @@ and actual result are retained separately in
 actually received and its socket ends. Like R1103, this case uses the preceding
 startup owner; it does not claim whole-library or subsequent-owner acceptance.
 
+R1117 subsequently passes this unchanged case on the combined boxed startup
+owner and current Source codec, reusing R1115's actual native executable without
+a rebuild. Its 30.140-second pass, exact identities and settled private resources
+are recorded in [the canonical document receipt](2026-12-13-pr3-source-canonical-document.md).
+
 ## Preserved failures and public caller handoff
 
 R1101 stops before compilation because the private qualification tree lacks its
