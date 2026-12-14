@@ -869,12 +869,31 @@ async fn native_qualified_pure_source_restore_preserves_original_preparation() {
         .await
         .unwrap();
     let checked = read_positive(&runtime, &frame, id).await.unwrap();
-    let crate::private_work_definition::DomainCapture::ValidatorStructural {
-        capture_bytes, ..
-    } = definition.domain()
-    else {
-        panic!("actual source input capture required");
-    };
+    assert!(matches!(
+        definition.domain(),
+        crate::private_work_definition::DomainCapture::ValidatorStructuralJsonV2 { .. }
+    ));
+    let (capture_bytes, _) = definition
+        .domain()
+        .structural_capture()
+        .expect("actual source input capture required");
+    let sql_original: String = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT (definition_bytes::json->'domain'->'capture')::text
+         FROM brassclaw_monty_private_preparations WHERE work_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        sql_original, capture_bytes,
+        "native seal must hash the exact captured lexical document"
+    );
     let capture: Value = serde_json::from_str(capture_bytes).unwrap();
     let input_bytes = capture["input_bytes"].as_str().unwrap();
     let input: Value = serde_json::from_str(input_bytes).unwrap();
