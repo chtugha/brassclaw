@@ -47,7 +47,7 @@ def main():
         [str(feature_owner), "brassclaw_reborn_composition"], text=True,
     ))
     prefix = ["cargo", "test", "--locked", "-p", "brassclaw_reborn_composition",
-              *flags, "--all-targets", "--"]
+              *flags, "--all-targets", "--no-fail-fast", "--"]
     return run_partition(prefix, args.partition, args.partitions)
 
 

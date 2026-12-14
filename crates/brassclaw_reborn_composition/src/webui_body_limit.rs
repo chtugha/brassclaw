@@ -222,7 +222,7 @@ fn too_large_for(policy: ResolvedBodyPolicy) -> Response {
     let detail = match policy {
         ResolvedBodyPolicy::NoBody => "Request body not allowed for this route.".to_owned(),
         ResolvedBodyPolicy::Limited { max_bytes } => format!(
-            "Request body exceeds the effective limit of {max_bytes} bytes. Component preparation also respects an explicit [webui].max_body_bytes_fallback host limit."
+            "Request body exceeds the route's body limit. Effective limit: {max_bytes} bytes."
         ),
         ResolvedBodyPolicy::ComponentPreparation => {
             "Request body exceeds the preparation body limit.".to_owned()
@@ -293,6 +293,15 @@ pub(crate) async fn enforce_body_limit(
         }
     };
 
+    // Keep the descriptor's NoBody refusal distinct from a finite byte cap.
+    // Dynamic preparation routes still report their actual effective bound.
+    let rejection_policy = match route.policy {
+        ResolvedBodyPolicy::NoBody => ResolvedBodyPolicy::NoBody,
+        _ => ResolvedBodyPolicy::Limited {
+            max_bytes: max_bytes_u64,
+        },
+    };
+
     // Reject upfront when the client advertised a Content-Length that
     // already exceeds the policy. Saves us from buffering bytes we'd
     // drop anyway.
@@ -306,9 +315,7 @@ pub(crate) async fn enforce_body_limit(
             limit = max_bytes_u64,
             "rejecting oversized request by declared Content-Length",
         );
-        return too_large_for(ResolvedBodyPolicy::Limited {
-            max_bytes: max_bytes_u64,
-        });
+        return too_large_for(rejection_policy);
     }
 
     // Acknowledged bounds still require native representation checks.
@@ -321,9 +328,7 @@ pub(crate) async fn enforce_body_limit(
                 limit = max_bytes_u64,
                 "body limit exceeds usize; rejecting as if oversized",
             );
-            return too_large_for(ResolvedBodyPolicy::Limited {
-                max_bytes: max_bytes_u64,
-            });
+            return too_large_for(rejection_policy);
         }
     };
 
@@ -339,9 +344,7 @@ pub(crate) async fn enforce_body_limit(
                 limit = max_bytes_u64,
                 "rejecting body that exceeded the per-route cap during read",
             );
-            return too_large_for(ResolvedBodyPolicy::Limited {
-                max_bytes: max_bytes_u64,
-            });
+            return too_large_for(rejection_policy);
         }
     };
 
@@ -349,9 +352,7 @@ pub(crate) async fn enforce_body_limit(
     // a future axum release loosens that contract the explicit length
     // check still fails closed.
     if buffered.len() as u64 > max_bytes_u64 {
-        return too_large_for(ResolvedBodyPolicy::Limited {
-            max_bytes: max_bytes_u64,
-        });
+        return too_large_for(rejection_policy);
     }
 
     let request = Request::from_parts(parts, Body::from(buffered));
