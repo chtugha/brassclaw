@@ -85,3 +85,14 @@ Receipt: `target/validation/pr3-aggregate-native-r984/result.json`; log SHA-256
 `58cd13a2035b498612de36347c717ac96c048e64308e44968292554d7210f56c`.
 This local pass does not close hosted Linux timing uncertainty or the separate
 queue/L01 failures.
+
+## Static test-only boundary correction
+
+Fresh CI on `577aa78f9` found one panic-style call in the new account helper.
+The file is already included only under `#[cfg(test)]` in `lib.rs`, but the
+static checker does not follow external module declarations. An explicit inner
+`#![cfg(test)]` now states that same boundary in the fixture itself; no production
+call is exempted and the checker is unchanged. All 11 checker self-tests and the
+whole-PR production panic scan passed locally after this correction. This
+attribute changes no test body or runtime behavior; R980's native evidence is
+reused. The original hosted failure remains attributable to job `151580767756`.
