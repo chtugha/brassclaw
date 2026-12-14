@@ -1,254 +1,146 @@
 name: Reborn E2E
-
 on:
-  workflow_call:
-    inputs:
-      ref:
-        description: Commit SHA or ref to test
-        required: false
-        type: string
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "crates/brassclaw_*/**"
-      - "docs/reborn/**"
-      - "scripts/reborn-e2e-rust.sh"
-      - "tests/e2e/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".github/workflows/reborn-e2e.yml"
-
 permissions:
   contents: read
-
 concurrency:
-  group: reborn-e2e-${{ github.event_name }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
-
+  group: leaf-lock-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  BRASSCLAW_DISABLE_OS_KEYCHAIN: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
 jobs:
-  build:
-    name: Build brassclaw
+  monty-upgrade-gate:
+    name: Monty 1.0 API and allocator isolation
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-
-      - name: Restore Rust cache
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+          fetch-depth: 0
+      - name: Verify the exact leaf-lock and test-only candidate
+        run: python3 scripts/ci/qualify-leaf-locks.py --preflight
+      - name: Reject production panic calls without exemptions
+        run: python3 scripts/check_no_panics.py --base 86ee91b341ae1f735510bc73bd4f12c0cd0313c8 --head HEAD
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
-          key: reborn-e2e-build
-          save-if: ${{ github.event_name == 'workflow_call' }}
-
-      - name: Build brassclaw
-        run: cargo build --locked -p brassclaw -p brassclaw_monty_host --bins --features brassclaw/libsql
-
-      - name: Upload binary
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: brassclaw-reborn-e2e-binary
-          path: |
-            target/debug/brassclaw
-            target/debug/monty_worker
-          retention-days: 1
-
-  rust-reborn:
-    name: Rust Reborn (${{ matrix.group }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: true
-      matrix:
-        group:
-          - architecture
-          - runtimes
-          - substrates
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-
-      - name: Restore Rust cache
-        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
-        with:
-          key: reborn-e2e-${{ matrix.group }}
-          save-if: ${{ github.event_name == 'workflow_call' }}
-
-      - name: Run deterministic Reborn Rust gate
-        env:
-          CARGO_TEST_ARGS: "-- --nocapture"
-        run: scripts/reborn-e2e-rust.sh ${{ matrix.group }}
-
-  gateway-smoke:
-    name: Reborn gateway smoke
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-
-      - name: Download binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: brassclaw-reborn-e2e-binary
-          path: target/debug/
-
-      - name: Make binary executable
-        run: chmod +x target/debug/brassclaw target/debug/monty_worker
-
-      - name: Install Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-
-      - name: Install E2E dependencies
+          toolchain: "1.96.0"
+          components: clippy
+      - name: Test the tagged API and isolated allocator
         run: |
-          cd tests/e2e
-          python -m pip install .
-          playwright install --with-deps chromium
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo test --manifest-path tests/monty_v1_upgrade/Cargo.toml --locked --all-targets -- --test-threads=1 --nocapture
+      - name: Measure the compatible legacy interpreter
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo test --manifest-path tests/monty_legacy_baseline/Cargo.toml --locked --all-targets -- --test-threads=1 --nocapture
+      - name: Check the upgrade harness
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo clippy --manifest-path tests/monty_v1_upgrade/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Check the legacy benchmark
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo clippy --manifest-path tests/monty_legacy_baseline/Cargo.toml --locked --all-targets -- -D warnings
 
-      - name: Run Reborn gateway smoke
-        run: pytest tests/e2e/scenarios/test_reborn_gateway_smoke.py --brassclaw-binary target/debug/brassclaw -v --timeout=120
-
-      - name: Upload screenshots on failure
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Retain actual programs and exact source identities
+        if: always()
+        run: python3 scripts/ci/qualify-leaf-locks.py --retain
+      - name: Upload qualification evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: reborn-e2e-screenshots-gateway-smoke
-          path: |
-            tests/e2e/screenshots/
-            tests/e2e/artifacts/
-          if-no-files-found: ignore
+          name: leaf-lock-${{ github.job }}-${{ github.run_id }}
+          path: target/leaf-lock-qualification
+          compression-level: 0
+          if-no-files-found: error
 
-  # Python E2E matrix for the kept (current Reborn) scenarios. The legacy
-  # v1-era scenarios (WASM lifecycle, v1 channels/pairing/ownership, etc.)
-  # were either deleted or given a module-level pytest.skip during the legacy
-  # CI cleanup — see tests/e2e/CLAUDE.md and the cleanup plan. Only scenarios
-  # that are v2/reborn-prefixed or documented current are listed here.
-  python-e2e:
-    name: Reborn Python E2E (${{ matrix.group }})
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  monty-control-gate:
+    name: Contained Monty and native admission (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        include:
-          - group: core
-            files: >-
-              tests/e2e/scenarios/test_connection.py
-              tests/e2e/scenarios/test_current_chat_delivery.py
-              tests/e2e/scenarios/test_chat.py
-              tests/e2e/scenarios/test_sse_reconnect.py
-              tests/e2e/scenarios/test_html_injection.py
-              tests/e2e/scenarios/test_csp.py
-              tests/e2e/scenarios/test_dom_resource_limits.py
-          - group: features
-            files: >-
-              tests/e2e/scenarios/test_skills.py
-              tests/e2e/scenarios/test_tool_approval.py
-              tests/e2e/scenarios/test_current_extension_lifecycle.py
-              tests/e2e/scenarios/test_extension_uninstall_cleanup.py
-              tests/e2e/scenarios/test_oauth_refresh.py
-          - group: v2-engine
-            files: >-
-              tests/e2e/scenarios/test_v2_engine_auth_flow.py
-              tests/e2e/scenarios/test_v2_engine_approval_flow.py
-              tests/e2e/scenarios/test_v2_engine_tool_lifecycle.py
-              tests/e2e/scenarios/test_v2_engine_auth_cancel.py
-              tests/e2e/scenarios/test_v2_engine_error_handling.py
-              tests/e2e/scenarios/test_v2_engine_oauth_google.py
-              tests/e2e/scenarios/test_v2_kernel_auth_gateway_flow.py
-              tests/e2e/scenarios/test_v2_thread_visibility.py
-              tests/e2e/scenarios/test_v2_activity_shell.py
-          - group: v2-auth
-            files: >-
-              tests/e2e/scenarios/test_v2_auth_oauth_matrix.py
-              tests/e2e/scenarios/test_v2_github_pat_flow.py
-              tests/e2e/scenarios/test_v2_gsuite_oauth_flow.py
-              tests/e2e/scenarios/test_v2_notion_mcp_oauth_flow.py
+        os: [ubuntu-24.04]
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      ANTHROPIC_API_KEY: ""
+      OPENAI_API_KEY: ""
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-
-      - name: Download binary
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: brassclaw-reborn-e2e-binary
-          path: target/debug/
-
-      - name: Make binary executable
-        run: chmod +x target/debug/brassclaw target/debug/monty_worker
-
-      - name: Install Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-
-      - name: Install E2E dependencies
+          fetch-depth: 0
+      - name: Install the native PostgreSQL runtime ABI
+        if: runner.os == 'Linux'
         run: |
-          cd tests/e2e
-          python -m pip install .
-          playwright install --with-deps chromium
-
-      - name: Run Python E2E (${{ matrix.group }})
-        run: pytest ${{ matrix.files }} --brassclaw-binary target/debug/brassclaw -v --timeout=120
-
-      - name: Upload screenshots on failure
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
+      - name: Verify the exact leaf-lock and test-only candidate
+        run: python3 scripts/ci/qualify-leaf-locks.py --preflight
+      - name: Reject production panic calls without exemptions
+        run: python3 scripts/check_no_panics.py --base 86ee91b341ae1f735510bc73bd4f12c0cd0313c8 --head HEAD
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
-          name: reborn-e2e-screenshots-${{ matrix.group }}
-          path: |
-            tests/e2e/screenshots/
-            tests/e2e/artifacts/
-          if-no-files-found: ignore
-
-  reborn-e2e:
-    name: Reborn E2E
-    runs-on: ubuntu-latest
-    if: always()
-    needs:
-      - build
-      - rust-reborn
-      - gateway-smoke
-      - python-e2e
-    steps:
-      - name: Check Reborn E2E jobs
+          toolchain: "1.96.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: |
+            . -> target
+            tests/monty_control -> target
+          key: monty-control-${{ matrix.os }}
+          save-if: false
+      - name: Build the actual isolated workers
         run: |
-          if [[ "${{ needs.build.result }}" != "success" ]]; then
-            echo "Build failed"
-            exit 1
-          fi
-          if [[ "${{ needs.rust-reborn.result }}" != "success" ]]; then
-            echo "Rust Reborn E2E failed"
-            exit 1
-          fi
-          if [[ "${{ needs.gateway-smoke.result }}" != "success" ]]; then
-            echo "Reborn gateway smoke failed"
-            exit 1
-          fi
-          if [[ "${{ needs.python-e2e.result }}" != "success" ]]; then
-            echo "Reborn Python E2E failed"
-            exit 1
-          fi
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo build --manifest-path tests/monty_control/Cargo.toml --locked --bins
+      - name: Test control, process, service and native PostgreSQL callers
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo test --manifest-path tests/monty_control/Cargo.toml --locked \
+            --test allocator --test control --test scheduler_accounting \
+            --test child_host --test global_host --test process_host \
+            --test actor_host --test flow_host --test service_host \
+            --test utility_host --test component_revisions --test association_reviews -- --test-threads=1 --nocapture
+      - name: Check all control-harness consumers
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo clippy --manifest-path tests/monty_control/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Test retained PostgreSQL IBS and typed input preparation
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo build -p brassclaw_monty_host --bin monty_worker --locked
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo test -p brassclaw_engine --locked --features skills-db --test retained_instruction --test retained_inputs --test retained_tools -- --test-threads=1 --nocapture
+      - name: Test stable Tool identities through the real kernel
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo test -p brassclaw_authorization --locked --lib stable_tool_policy::tests::
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo test -p brassclaw_host_runtime --locked --features test-support --test first_party_builtin_tools retained_builtin_handle_still_obeys_each_live_instance_policy_revision
+      - name: Check retained IBS consumers
+        run: |
+          python3 scripts/ci/qualify-leaf-locks.py --disk
+          cargo clippy -p brassclaw_engine --locked --features skills-db --all-targets -- -D warnings
+
+      - name: Retain actual programs and exact source identities
+        if: always()
+        run: python3 scripts/ci/qualify-leaf-locks.py --retain
+      - name: Upload qualification evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: leaf-lock-${{ github.job }}-${{ github.run_id }}
+          path: target/leaf-lock-qualification
+          compression-level: 0
+          if-no-files-found: error

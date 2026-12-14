@@ -507,6 +507,7 @@ async fn original_queue_compact_carrier_retains_large_original_without_duplicate
     large_escaped_original_roundtrip(false).await;
 }
 
+#[cfg(test)]
 async fn large_escaped_original_roundtrip(historical: bool) {
     use brassclaw_skills::component_revision::REVISION_LIMITS;
     let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
@@ -1397,6 +1398,7 @@ async fn original_queue_rejection_api_retains_writer_deletion_candidates_and_cou
 
 // Exact historical /1 field order. This fixture uses the real native guard and
 // checksum constraint, without asking the current writer to target old schemas.
+#[cfg(test)]
 async fn retain_historical_binding(
     tx: &tokio_postgres::Transaction<'_>,
     subject: &brassclaw_skills::review_submission_store::RetainedReviewSubmission,
