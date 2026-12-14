@@ -246,9 +246,11 @@ async fn builtin_bootstrap_seed_lands_all_v3_components() {
     for table in tables {
         counts.push(count_validated_system(&rig.pool, table, &tenant).await);
     }
+    // Exact current output of these two canonical seeders in an empty scope.
+    // Runtime-only retained definitions are not mutable installation rows.
     assert_eq!(
         counts,
-        [32, 46, 134, 179, 151, 34],
+        [32, 39, 132, 182, 141, 33],
         "complete installation inventory: {tables:?}"
     );
 

@@ -3,10 +3,10 @@
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='b6f5ef2945e83b0d3dae8eaa069b0f7c2ee2e1f7'
+BASE='e26c692df6f7acf0202fbdef39e74436c25681df'
 OUT=ROOT/'target/integration-original-diagnostic'
-ALLOWED={'scripts/ci/profile-integration-original.py', 'crates/brassclaw_reborn_composition/tests/builtin_bootstrap_seed.rs', '.github/workflows/reborn-tests.yml'}
-EXPECTED={'crates/brassclaw_reborn_composition/tests/builtin_bootstrap_seed.rs': '580589a1d30744ac14cac0e8ad569e5b45e6ca9a95b6a5083d5f5198e647e1e1'}
+ALLOWED={'scripts/ci/profile-integration-original.py', 'crates/brassclaw_reborn_composition/tests/builtin_bootstrap_seed.rs'}
+EXPECTED={'crates/brassclaw_reborn_composition/tests/builtin_bootstrap_seed.rs': 'cac20c79ac5d43d558f85348dd089b752cb8ef643f358f8d190cc5765fb936e0', 'crates/brassclaw_reborn_composition/src/builtin_bootstrap.rs': '7e5914ebc62e9eace15a6913177355293106e17218ae382db1cab704d2639eed', 'crates/brassclaw_reborn_composition/src/seed_builtin_host.rs': '745803eaaf4733f3a570af4aa69d44a21d0417bfc2cd52f760e0f5c794e77311'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines()
@@ -54,6 +54,7 @@ for index,(target,name) in enumerate(selected):
  summaries=re.findall(r'test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;',log.read_text(errors='replace'))
  settled=not groups and not remaining and not pids and probe.returncode in (0,1) and not probe.stderr
  case={'target':target,'case':name,'inventory':inventory,'exit_code':code,'seconds':time.monotonic()-start,'summaries':summaries,'log_sha256':sha(log),'remaining_groups':groups,'remaining_processes':remaining,'remaining_postmasters':pids,'settled':settled,'passed':code==0 and summaries==[('1','0','0')]}
+ if code!=0:print(log.read_text(errors='replace')[-8192:],flush=True)
  cases.append(case);(OUT/'cases.json').write_text(json.dumps(cases,indent=2)+'\n');print(json.dumps(case),flush=True)
  if not settled:break
  if not any(tmp.iterdir()):tmp.rmdir()
