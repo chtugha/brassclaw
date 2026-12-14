@@ -23,6 +23,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 zeroize = "1"
 
 [dev-dependencies]
+time = { version = "=0.3.55", features = ["std", "large-dates"] }
 serde_json = { version = "1.0.157", features = ["unbounded_depth", "raw_value"] }
 rust_decimal_macros = "1"
 static_assertions = "1"
