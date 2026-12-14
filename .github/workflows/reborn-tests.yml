@@ -1246,7 +1246,7 @@ jobs:
           if-no-files-found: error
 
   original-queue-storage:
-    name: Original large queue with lossless native source storage
+    name: Original large queue with checked text carrier parsing
     if: github.event_name == 'workflow_dispatch' && inputs.original_io_diagnostic && inputs.single_parse_preparation && inputs.reuse_queue_artifact && github.ref == 'refs/heads/codex/pr3-queue-storage-qualification'
     runs-on: ubuntu-24.04
     permissions:

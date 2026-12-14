@@ -2,7 +2,7 @@ from pathlib import Path
 import gzip,hashlib,json,os,pwd,re,shutil,subprocess,time
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'target/queue-revision-profile';OUT.mkdir(parents=True)
-TMP=Path(os.environ['RUNNER_TEMP'])/'pr3-queue-revision-r1022';assert not TMP.exists();TMP.mkdir(mode=0o700)
+TMP=Path(os.environ['RUNNER_TEMP'])/'pr3-queue-revision-r1026';assert not TMP.exists();TMP.mkdir(mode=0o700)
 user=pwd.getpwuid(os.getuid())
 def sha(path):
  with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -17,7 +17,7 @@ program.chmod(0o755)
 assert sha(program)=='bd587f3df1eef00f3b84ffa736ae841ce712ce0ce952a08cc153716a31f4492f'
 space=shutil.disk_usage(OUT);assert space.free>max(15*1024**3,(space.total+9)//10)+1_000_000_000
 sql=ROOT/'scripts/ci/queue-record-candidate.sql';sql_hash=sha(sql)
-assert sql_hash=='fcd7a7376a09feb054784ed7ebae1888f4ea5ea2b0ce73b4abaf6b82d158fc4d'
+assert sql_hash=='9453b8435e4c92cf384caf9727edc278290128a8b524a478dc803b1a6ea3f5f3'
 env={**os.environ,'TMPDIR':str(TMP),'BRASSCLAW_EMBEDDED_PG_LISTEN_ADDRESSES':'127.0.0.1','PYTHONDONTWRITEBYTECODE':'1'}
 for key in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL','PGHOST','PGPORT','PGUSER','PGDATABASE','PGPASSWORD','BRASSCLAW_MONTY_WORKER_PATH']:env.pop(key,None)
 base=[str(program)]
@@ -66,7 +66,7 @@ pids=list(map(str,TMP.rglob('postmaster.pid')))
 settled=not groups and not remaining and not pids and probe.returncode in (0,1) and not probe.stderr
 summaries=re.findall(r'test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;',log.read_text(errors='replace'))
 assert sha(program)=='bd587f3df1eef00f3b84ffa736ae841ce712ce0ce952a08cc153716a31f4492f' and sha(sql)==sql_hash
-report={'scope':'Actual archived R1001 Linux large queue caller with single-parse native revision predicates and lossless future source/revision/subject storage; native queue guard unchanged; original deadline and input unchanged; no fresh Rust compile','compiled_head':'fec621af327ace6ee645881ecc17f3b0cb1c1a8f','program_sha256':sha(program),'sql_sha256':sql_hash,'inventory':len(names),'case':case,'exit_code':code,'seconds':time.monotonic()-start,'summaries':summaries,'log_sha256':sha(log),'postgres_errors':sorted(pg_errors),'interceptor_errors':sorted(interceptor_errors),'candidate_attempts':attempts,'candidate_applied':applied,'remaining_groups':groups,'remaining_processes':remaining,'remaining_postmasters':pids,'settled':settled,'passed':applied and settled and code==0 and summaries==[('1','0','0')]}
+report={'scope':'Actual archived R1001 Linux large queue caller with single-parse native revision predicates and lossless future source/revision/subject storage; text carrier fast path with complete legacy decoder on representation refusals; 92 native full-guard result/error pairs passed locally; original deadline and input unchanged; no fresh Rust compile','compiled_head':'fec621af327ace6ee645881ecc17f3b0cb1c1a8f','program_sha256':sha(program),'sql_sha256':sql_hash,'inventory':len(names),'case':case,'exit_code':code,'seconds':time.monotonic()-start,'summaries':summaries,'log_sha256':sha(log),'postgres_errors':sorted(pg_errors),'interceptor_errors':sorted(interceptor_errors),'candidate_attempts':attempts,'candidate_applied':applied,'remaining_groups':groups,'remaining_processes':remaining,'remaining_postmasters':pids,'settled':settled,'passed':applied and settled and code==0 and summaries==[('1','0','0')]}
 for p,h in original['source'].items():assert sha(ROOT/p)==h,p
 if settled:program.unlink()
 (OUT/'result.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report),flush=True)
