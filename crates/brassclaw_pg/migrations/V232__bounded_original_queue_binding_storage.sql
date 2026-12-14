@@ -98,4 +98,10 @@ END $$;
 -- PGLZ compression of legal expanded seals can consume the remaining bounded
 -- author transaction after verification. LZ4 is lossless and affects future
 -- storage only; PostgreSQL keeps reading previously stored compression formats.
-ALTER TABLE reborn_component_review_queue_bindings ALTER COLUMN binding_bytes SET COMPRESSION lz4;
+-- Some supported embedded PostgreSQL builds omit LZ4. Keep their existing
+-- compression instead of making this physical optimization a startup gate.
+DO $$ BEGIN
+ ALTER TABLE reborn_component_review_queue_bindings ALTER COLUMN binding_bytes SET COMPRESSION lz4;
+EXCEPTION WHEN feature_not_supported THEN
+ RAISE NOTICE 'original queue binding storage retains the PostgreSQL compression default: LZ4 unavailable';
+END $$;

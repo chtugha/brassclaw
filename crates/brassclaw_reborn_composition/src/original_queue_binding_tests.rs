@@ -1342,6 +1342,22 @@ async fn original_queue_storage_upgrade_preserves_binding_and_native_guard_refus
     let queue_id: Uuid = before.get(0);
     let bytes: String = before.get(1);
     let checksum: String = before.get(2);
+    let previous_compression: String = client.query_one(
+        "SELECT attcompression::text FROM pg_attribute WHERE attrelid='reborn_component_review_queue_bindings'::regclass AND attname='binding_bytes'", &[],
+    ).await.unwrap().get(0);
+    let expected_compression = match client
+        .batch_execute("CREATE TEMP TABLE pr3_lz4_capability (value text COMPRESSION lz4)")
+        .await
+    {
+        Ok(()) => "l".to_owned(),
+        Err(error) => {
+            assert_eq!(
+                error.code(),
+                Some(&tokio_postgres::error::SqlState::FEATURE_NOT_SUPPORTED)
+            );
+            previous_compression
+        }
+    };
     drop(client);
 
     brassclaw_pg::migrations::run_migrations(&rig.pool)
@@ -1356,7 +1372,7 @@ async fn original_queue_storage_upgrade_preserves_binding_and_native_guard_refus
     assert_eq!(after.get::<_, String>(1), checksum);
     assert_eq!(client.query_one(
         "SELECT attcompression::text FROM pg_attribute WHERE attrelid='reborn_component_review_queue_bindings'::regclass AND attname='binding_bytes'", &[],
-    ).await.unwrap().get::<_, String>(0), "l");
+    ).await.unwrap().get::<_, String>(0), expected_compression);
     // Keep the baseline as historical bytes, rather than cloning the successor
     // under test. Shared helper parity is checked separately for all classes.
     let baseline =
