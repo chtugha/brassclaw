@@ -375,7 +375,7 @@ async fn trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger() {
     assert!(
         prompt_seen,
         "LLM gateway never received a request containing the trigger prompt within 15s \
-         — captured_messages: {captured_contents:?}"
+         — captured_messages: {captured_contents:?}; record: {final_record:?}"
     );
     // CompleteAfterFirstFire: the settle write (mark_fire_accepted) records last_fired_slot
     // and last_run_at. `state` transitions to `Completed` only when the terminal-failure

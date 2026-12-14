@@ -3,10 +3,10 @@
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
-BASE='87126e66df194eb423be8d2a852dc615cda815d1'
+BASE='ef55b8ee4c83a8c706b3c065530fdc5f86e82216'
 OUT=ROOT/'target/integration-original-diagnostic'
-ALLOWED={'scripts/ci/profile-integration-original.py', '.github/workflows/reborn-tests.yml', 'crates/brassclaw_reborn_composition/src/credential_cleanup_custody_tests.rs', 'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs', 'crates/brassclaw_reborn_composition/tests/runtime/turn_snapshot_tree.rs'}
-EXPECTED={'crates/brassclaw_reborn_composition/src/credential_cleanup_custody_tests.rs': '8fab225565db242f0399ab7be2ca0be3ecf7d8a50fd3038c336e6b443c0582bb', 'crates/brassclaw_reborn_composition/tests/runtime/turn_snapshot_tree.rs': 'bba27c24be85692a671b07669a5264331c3eb7a2fe5995701b40ac498321d484', 'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs': '426463940b0f0df71954bce607a168310be40f72a13be82b25bc9e63a86d0dd1'}
+ALLOWED={'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs', 'crates/brassclaw_reborn_composition/Cargo.toml', 'scripts/ci/profile-integration-original.py'}
+EXPECTED={'crates/brassclaw_reborn_composition/Cargo.toml': '85074e49c7efd1b9c86c8ded813abea682622af982e63cbe47e3598283865f51', 'crates/brassclaw_reborn_composition/tests/trigger_poller_e2e.rs': 'ab4f09fcea4a1aec5ccfe26e19b03670edfff01acddd6615e4278b338e7be1a0'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
 changes=subprocess.check_output(['git','diff','--name-only',BASE,'HEAD'],cwd=ROOT,text=True).splitlines()
@@ -24,7 +24,7 @@ for line in (OUT/'build.jsonl').read_text().splitlines():
  except json.JSONDecodeError:pass
 assert [m for m in messages if m.get('reason')=='build-finished']==[{'reason':'build-finished','success':True}]
 artifacts={}
-for target in ['runtime','trigger_poller_e2e']:
+for target in ['trigger_poller_e2e']:
  found=[m for m in messages if m.get('reason')=='compiler-artifact' and m.get('manifest_path')==str(ROOT/'crates/brassclaw_reborn_composition/Cargo.toml') and m.get('target',{}).get('name')==target and m.get('target',{}).get('kind')==['test']]
  assert len(found)==1,(target,found)
  a=found[0];assert a['profile']['opt_level']=='1' and a['profile']['debug_assertions'] and a['profile']['overflow_checks']
@@ -37,7 +37,7 @@ for target,item in artifacts.items():
 with worker.open('rb') as src,gzip.open(OUT/'monty_worker.gz','wb',compresslevel=1) as dst:shutil.copyfileobj(src,dst)
 env={**os.environ,'BRASSCLAW_MONTY_WORKER_PATH':str(worker),'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
 for key in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL']:env.pop(key,None)
-selected=[('runtime','turn_snapshot_tree::corrupted_run_snapshot_is_reported_instead_of_omitted'),('trigger_poller_e2e','trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger')]
+selected=[('trigger_poller_e2e','trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger')]
 cases=[]
 for index,(target,name) in enumerate(selected):
  item=artifacts[target];program=Path(item['artifact']['executable'])
