@@ -1,9 +1,8 @@
-use brassclaw_host_api::{AgentId, ProjectId, TenantId, ThreadId, UserId};
+use brassclaw_host_api::{AgentId, ProjectId, TenantId, ThreadId, Timestamp, UserId};
 use brassclaw_turns::{
     AcceptedMessageRef, ReplyTargetBindingRef, RunProfileRequest, SourceBindingRef,
     SubmitTurnResponse, TurnActor, TurnScope,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -123,7 +122,7 @@ pub struct AcceptInboundMessageRequest {
     pub external_event_id: ExternalEventId,
     pub route_kind: ConversationRouteKind,
     pub content_ref: InboundMessageContentRef,
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
     pub requested_run_profile: Option<RunProfileRequest>,
 }
 
@@ -135,7 +134,7 @@ pub struct AcceptedInboundMessage {
     pub message_ref: AcceptedMessageRef,
     pub source_binding_ref: SourceBindingRef,
     pub reply_target_binding_ref: ReplyTargetBindingRef,
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
     pub requested_run_profile: Option<RunProfileRequest>,
     pub idempotency: MessageIdempotencyStatus,
 }
@@ -146,7 +145,7 @@ pub struct ThreadMessageRecord {
     pub actor: TurnActor,
     pub external_event_id: ExternalEventId,
     pub content_ref: InboundMessageContentRef,
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,7 +160,7 @@ pub struct InboundTurnRequest {
     pub content_ref: InboundMessageContentRef,
     pub requested_agent_id: Option<AgentId>,
     pub requested_project_id: Option<ProjectId>,
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
     pub requested_run_profile: Option<RunProfileRequest>,
 }
 

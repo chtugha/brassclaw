@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use brassclaw_host_api::Timestamp;
 use brassclaw_safety::{
     InjectionScanner, PromptSafetyRejection, Sanitizer, validate_trusted_trigger_prompt,
 };
@@ -395,7 +396,7 @@ fn should_rotate_submit_key(error: &TurnError) -> bool {
 
 fn submit_trusted_trigger_outcome(
     response: &InboundTurnResponse,
-    submitted_at: chrono::DateTime<chrono::Utc>,
+    submitted_at: Timestamp,
 ) -> Result<TrustedTriggerFireSubmitOutcome, TriggerError> {
     let run_id = match &response.turn_submission {
         Some(brassclaw_turns::SubmitTurnResponse::Accepted { run_id, .. }) => *run_id,

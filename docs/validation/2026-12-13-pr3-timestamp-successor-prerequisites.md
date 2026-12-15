@@ -100,3 +100,30 @@ and
 This establishes a binary-adapter prerequisite only. Actual production clock,
 database/scheduler and vendored-worker/checkpoint migration, downstream caller
 acceptance and removal of the Chrono advisory remain open.
+
+## Existing Timestamp reuse by Conversations and Outbound
+
+The two consumers now name the existing Host API `Timestamp` alias instead of
+repeating its identical Chrono type. Conversations keeps Chrono as a development
+dependency; Outbound already has that development dependency. Their public data,
+JSON, SQL decoding, clocks, Host API alias and root lockfile remain unchanged.
+The normal graph has 35 direct Chrono parents instead of 37; both consumers still
+receive Chrono transitively. This preparation does not resolve its advisory.
+
+Private Linux run [49438964484](https://github.com/chtugha/brassclaw/actions/runs/49438964484),
+head `569064255c09e9d9b4bcd0be318c0ebe86067a3b`, qualifies the five exact product
+files against published parent `fe1b483a72ff0c3aebf33641ebdd892c61bbc30f`.
+All 113 actual tests pass: Conversations library 8, inbound contract 50,
+filesystem contract 3, Outbound library 30 and outbound-policy contract 22;
+none fail or are ignored. Strict all-target/all-feature Clippy for both packages
+and the actual dependency-boundary case pass. This uses Rust 1.100.1 and the
+ordinary optimized test profile with debug assertions and overflow checks.
+Sources and actual program hashes remain unchanged through the run. No live
+PostgreSQL-server execution or native runtime qualification is claimed.
+
+R1174 failed before compilation because its Cargo-tree collector did not strip
+ANSI colors. R1175 corrects only that collector; product bytes and test selection
+are identical. Both final notifications are received and sessions end. Actual
+program identities, selections and results are retained in
+`target/validation/pr3-timestamp-consumers-linux-r1175/verified-remote-result.json`;
+remote artifact `16833042657` retains the five programs and logs.
