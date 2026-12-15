@@ -447,3 +447,47 @@ The original failed CI log remains under `target/validation/pr3-ci-watch-r1218/`
 `2628f043b545acac5b8d2f5f34e05ab4aec8e8aed4c982465ba64a925e1dff3c`.
 The b72406fc8 matrix and the separate private runtime diagnostic continue; this
 local correction does not change their original results.
+
+## Private completion timeout diagnostic R1217
+
+[Run 49497064711](https://github.com/chtugha/brassclaw/actions/runs/49497064711)
+qualifies a test-only diagnostic candidate based on the exact failed public
+`03270665ecc8872711c6feb19a0c6857908a42f8`, not the later Auth/removal changes.
+The two complete previously failed callers pass: the original Pure aggregate
+case (all five scenarios) in 54.75 seconds, and the actual cold-process original
+ACK/readback case in 41.83 seconds. The adjacent borrowed/conflicting-plan and
+lost-COMMIT/no-source-reexecution cases also pass, in 17.67 and 30.07 seconds.
+All four actual cases have zero failures/ignores, and strict Composition
+library/test Clippy passes. Every own process group and temporary PostgreSQL
+instance settles. A targeted pass does not reproduce or causally repair the two
+full-matrix failures; they remain open pending actual failure evidence.
+
+The only source changes add a five-second, failure-only metadata read from the
+fixture's own database after its original watchdog expires. It records work,
+preparation/terminal/delivery presence and backend wait categories, without SQL
+text, task values, tokens, execution or reconstructed completion proof. The
+600-second aggregate watchdog, captured Factory policy timeout, successful
+execution paths and real assertions remain unchanged. The successful cases do
+not exercise the timeout-only SQL branch. No runtime workaround or production
+settlement change is introduced.
+
+The exact three test files match private head
+`180110da38a8a7ea0ce01c244516a7ebaff78072`. The ordinary Composition libtest uses
+opt1/debug1, assertions, overflow checks and the seven selected ordinary
+features; SHA-256
+`08c236c423f09e9a5b8b6918fc179f1ffebe07c2bb89e88667fb0d15f7f4e6fb`.
+The separately built actual native worker has SHA-256
+`336fdb87e4868507a090ae64adfe37f41d0924d2e7b0ef706e548e4f4c39e47a`
+and is selected by its exact Cargo artifact path, without a substitute worker.
+Source and both programs remain unchanged. The 1,576-name library inventory is
+not a claim that the full library ran. Native exact-source rustfmt and scoped
+whitespace checks pass; no native Composition build is claimed here.
+
+The verified report and compressed actual job log remain in
+`target/validation/pr3-private-timeouts-linux-r1217/`: 232,887 logical log bytes,
+SHA-256 `ec6aeb1755cb4bcd1d27e4f34e776a5567585e2ec03448cf87befffac3f566ed`.
+Job `152377680595` retains artifact `16859694868`, 218,513,335 bytes, with GitHub
+digest `bb349391844a8169ccf7fdf46cd8b5b7c8c503148cf05064dd45a4a9ebad72ad`.
+The archive is not downloaded or independently rehashed. The qualification-only
+workflow/helper are not adopted. The Screen command exits zero, its final message
+is accepted and received, and its session ends in the recorded socket directory.

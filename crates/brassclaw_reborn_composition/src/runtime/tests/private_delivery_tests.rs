@@ -259,9 +259,12 @@ async fn private_delivery_cold_process_reads_only_original_ack() {
         .private_completion_waiter(run)
         .unwrap();
     submit_prefix(&runtime, id).await;
-    tokio::time::timeout(timeout(&runtime).await, factory_pause.reached.notified())
-        .await
-        .unwrap();
+    let reached =
+        tokio::time::timeout(timeout(&runtime).await, factory_pause.reached.notified()).await;
+    if reached.is_err() {
+        crate::runtime::test_pg::describe_private_timeout(&rig.pool, &[id]).await;
+    }
+    reached.unwrap();
     let detail =
         serde_json::to_value(runtime.inspect_prefix_job("base-prompt", id).await.unwrap()).unwrap();
     assert_eq!(detail["delivery_pending"], true);
