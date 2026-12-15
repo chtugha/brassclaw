@@ -276,6 +276,27 @@ pub async fn read_in_transaction(
     queue_id: Uuid,
 ) -> Result<Option<RetainedQueueReview>, SubmissionStoreError> {
     super::require_snapshot(tx).await?;
+    read_with_subject(tx, queue_id, None).await
+}
+
+/// Reuse this owner's fully checked original from the same open transaction.
+/// The queue seal still receives every identity, canonical-byte, checksum,
+/// membership and actual projection check; this only avoids restoring the same
+/// retained component graph a second time during an identical retry.
+pub async fn read_from_checked_in_transaction(
+    tx: &Transaction<'_>,
+    queue_id: Uuid,
+    checked: &super::CheckedReviewSubmission<'_, '_>,
+) -> Result<Option<RetainedQueueReview>, SubmissionStoreError> {
+    checked.require_transaction(tx)?;
+    read_with_subject(tx, queue_id, Some(checked.subject())).await
+}
+
+async fn read_with_subject(
+    tx: &Transaction<'_>,
+    queue_id: Uuid,
+    checked: Option<&RetainedReviewSubmission>,
+) -> Result<Option<RetainedQueueReview>, SubmissionStoreError> {
     let Some(row)=tx.query_opt("SELECT submission_id,component_id,binding_bytes,checksum FROM reborn_component_review_queue_bindings WHERE queue_id=$1",&[&queue_id]).await.map_err(database)? else {return Ok(None)};
     let bytes: String = row.get(2);
     let checksum: String = row.get(3);
@@ -285,11 +306,22 @@ pub async fn read_in_transaction(
     // Serde's struct rejects duplicate/unknown fields; PostgreSQL TEXT and the
     // existing ingress/revision owners remain the technical transport limits.
     let binding = decode_binding(&bytes)?;
-    let subject = super::PgReviewSubmissionStore::read_in_transaction(tx, binding.submission_id)
-        .await?
-        .ok_or(SubmissionStoreError::Invalid)?;
-    let (candidate, base) = root(&subject, row.get(1))?;
-    require_request_membership(tx, &binding, &subject).await?;
+    let restored;
+    let subject = match checked {
+        Some(subject) => subject,
+        None => {
+            restored =
+                super::PgReviewSubmissionStore::read_in_transaction(tx, binding.submission_id)
+                    .await?
+                    .ok_or(SubmissionStoreError::Invalid)?;
+            &restored
+        }
+    };
+    if binding.submission_id != subject.id {
+        return Err(SubmissionStoreError::Invalid);
+    }
+    let (candidate, base) = root(subject, row.get(1))?;
+    require_request_membership(tx, &binding, subject).await?;
 
     if encode_binding(&binding).map_err(|_| SubmissionStoreError::Invalid)? != bytes
         || binding.queue_id != queue_id

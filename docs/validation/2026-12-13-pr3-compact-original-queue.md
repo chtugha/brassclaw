@@ -74,3 +74,44 @@ actually received, and its recorded Screen session ends. Private qualification
 workflow/helper changes stay out of the PR. This bounded package still needs
 the later combined exact-head PR matrix; it does not retroactively change b9's
 failure or establish all runtime/approval/cutover gates.
+
+## Same-transaction original subject reuse
+
+An identical queue retry already restores its complete immutable review subject
+under the authoring transaction. The queue reader now accepts that existing
+owner's `CheckedReviewSubmission` from the exact same still-open transaction,
+instead of restoring its graph again. The caller cannot construct or mutate
+that token. Queue identity, subject identity/checksum, exact canonical bytes,
+whole-byte SHA, request membership and actual SQL projection checks remain.
+Readers without the token retain their complete historical restoration path.
+Neither the two-second authoring budget nor any size/transport limit changes.
+
+[Private qualification run 49447294440](https://github.com/chtugha/brassclaw/actions/runs/49447294440),
+head `80a926e3b4d46579efaedfae748e585fa32d7dd3`, passes eight actual PostgreSQL
+callers with the public CI feature shape and ordinary optimized test profile:
+the failed near-limit escaped historical `/1` original, large compact `/2`,
+wrong-subject/CAS, operator retry/Q2 historical readback, lost COMMIT ACK, joint
+subject, foreign payload and upgrade/native-refusal cases. The wrong-subject
+case additionally accepts the correct checked original and rejects both another
+original and another actual transaction. Every selected case reports one pass,
+zero failures/ignores, and no remaining owned process group, server or postmaster.
+The large historical case takes 15.44 seconds including fixture setup/cleanup;
+this is not the authoring-transaction duration or a cross-runner performance bound.
+
+Strict Composition library/test Clippy, strict all-target/all-feature Skills
+Clippy, both existing queue wire-encoding tests and the actual dependency-boundary
+case pass. The three source files and actual test program remain unchanged
+through the case run. Native exact-source formatting also passes. The program
+SHA-256 is `d486f034721a71fa8edc8100fe23fe558c46cb47f0b9498be88c332c88db7e6f`.
+Artifact `16838431469` retains the actual programs, source identities and case
+logs (archive SHA-256 `d38b51e45cb3240a3cad24cec7d679c63149486107c7868488afc7e3e5dfe24e`). A worker artifact is retained but these
+store/operator cases establish no Monty execution or new Q1/approval result.
+
+The local watcher exits one after its GitHub connection resets during later
+Clippy checks. That Screen failure is retained, its final message is received
+and its session ends. Independent exact-head readback confirms the same original
+remote run completes successfully; no build or test is rerun. Scoped records
+are in `target/validation/pr3-checked-queue-linux-r1192/verified-remote-result.json`.
+The complete published `fe1b483a72` matrix remains red as recorded separately;
+this candidate's targeted pass does not retroactively qualify that matrix or
+prove the separate Source-seal deadline has been repaired.
