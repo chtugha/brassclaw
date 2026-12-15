@@ -149,7 +149,11 @@ impl PgAuthProductServices {
         let interaction_bytes =
             serde_json::to_value(&pending).map_err(|_| AuthProductError::BackendUnavailable)?;
         let write: Result<(), AuthProductError> = async {
-            let mut client = self.pool.get().await.map_err(pool_err)?;
+            // Readback must never borrow a cancelled or unacknowledged
+            // transaction from the pool, including when its only slot is used.
+            let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+                self.pool.get().await.map_err(pool_err)?,
+            );
             let transaction = client.transaction().await.map_err(db_err)?;
             // Same lock order as publication: flow, interaction, account. Read
             // the candidate account before entering; verify it under lock last.
@@ -197,7 +201,9 @@ impl PgAuthProductServices {
             if request.expires_at <= Utc::now() {
                 return Err(AuthProductError::UnknownOrExpiredFlow);
             }
-            transaction.commit().await.map_err(db_err)
+            transaction.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
+            Ok(())
         }
         .await;
         match write {
@@ -212,3 +218,7 @@ impl PgAuthProductServices {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "pg_auth_manual_setup_tests.rs"]
+mod tests;
