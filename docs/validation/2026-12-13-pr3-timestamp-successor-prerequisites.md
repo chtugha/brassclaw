@@ -214,3 +214,67 @@ Trust's direct Chrono dependency moves to development dependencies. The Host
 API alias, wire representation, SQL adapters and lockfile remain unchanged;
 Chrono is still transitive and its advisory remains open. This is a connected
 clock/error-boundary prerequisite, not a maintained Timestamp or worker cutover.
+
+Linux R1239 independently passes the same 43 Trust tests, five production
+caller cases and actual current-manifest boundary case, plus both scoped strict
+Clippy checks. It builds the exact `e96735969` source snapshot on the authorized
+`brassclaw2` host with Rust 1.98.0. Its full snapshot archive SHA-256 is
+`72c07536cb27fc8c298f3bad62b9d5bd7f131df22190a43cafc3fe21b56b3dec`.
+The normal graph confirms Trust has no direct Chrono edge. No PostgreSQL test
+or broader runtime/worker acceptance is claimed.
+
+The R1239 envelope nevertheless fails: its final protection check detects that
+the new architecture executable replaced an older qualified executable at the
+same target filename. R1240 preserves all three new passed programs before
+attempting recovery. Cargo initially reports the newer-root executable as fresh
+for the old root; R1241 forces only the unchanged old test source to recompile.
+That reconstruction has a different hash, so the earlier binary is **not**
+reported as restored. Its original sources/logs and the other three protected
+Threads programs remain available and unchanged. No tests are repeated during
+recovery. R1242 collects the passed current-source results with this historical
+artifact loss explicitly disclosed in
+`validation/pr3-trust-clock-linux-r1242/verified-scoped-result.json` on the native
+target. The current programs remain separately retained on the test host.
+
+## Shared checked conversion and Audit producer failure policy
+
+The pure checked SystemTime conversion and its two boundary tests move from
+Trust into the existing Host API timestamp owner. `Timestamp` remains the
+identical Chrono alias; the shared helper reads no clock and chooses no service
+failure policy. Trust retains its checked evaluation and one-observation mutation
+contract. Approval audit skips an unrepresentable timestamp without changing an
+already persisted approval/denial or issued lease. The Memory audit adapter
+returns its existing sink error without appending a fabricated audit envelope.
+That adapter emits facts after memory effects; this is not a rollback guarantee.
+Projection's direct Chrono edge moves to development dependencies. No SQL,
+lockfile, public clock service, worker or serialized timestamp format changes.
+
+Native R1243 passes 34 Host API library tests, 41 Trust tests and the actual
+current-manifest dependency-boundary case, with strict all-target Clippy for
+both packages. The two conversion tests moved between these owners; they are
+not additional Trust cases. The ordinary optimized programs retain debug
+assertions, overflow checks and verified native unwind sections. Prior Trust
+and Host API programs are copied and hash-verified before any output overwrite.
+
+Linux R1244 qualifies the exact nine-file candidate against parent
+`e96735969a99db6e7cf6d51a85e951c8afd0bbe9`, reusing the verified immutable
+R1239 archive plus the exact changed files in a fresh source directory. Its
+120 actual tests pass: Host API library 34, Trust library 41, Approval library
+1, approval-resolution contract 14, Projection library 25, memory significant
+events contract 2, memory prompt-safety contract 2 and dependency-boundary case
+1. Neither failures nor ignored cases occur. The new Approval case covers both
+approve and deny with an unavailable audit clock; the new Memory case covers
+both sink methods. Existing producer contracts use in-memory stores and durable
+log references, not a live PostgreSQL server.
+
+Strict all-target Clippy passes for all four affected packages. Rust 1.98.0
+builds the actual Linux programs in the ordinary optimized test profile with
+debug assertions and overflow checks; every selected changed-root executable
+is freshly compiled. Selected-prefix prior programs are preserved before
+compilation, and accepted programs receive separate immutable copies. Source
+and retained-program hashes stay unchanged. Owning process groups settle,
+both final notifications are received and both Screen sessions end. Actual
+manifests, programs and logs remain under native target
+`validation/pr3-shared-clock-native-r1243/` and
+`validation/pr3-shared-clock-linux-r1244/`, and test-host `evidence-r1244/`.
+Chrono remains transitive; this does not resolve its advisory or the full CI.

@@ -26,9 +26,11 @@ use brassclaw_memory::{
     PromptWriteSafetyEventSink,
 };
 use brassclaw_turns::EventCursor as TurnEventCursor;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+#[cfg(test)]
+mod audit_clock_tests;
 
 pub use brassclaw_events::EventCursor;
 
@@ -508,11 +510,17 @@ pub enum AuditProjectionError {
 #[derive(Clone)]
 pub struct DurableMemoryAuditSink {
     audit: Arc<dyn AuditSink>,
+    clock: fn() -> Option<Timestamp>,
 }
 
 impl DurableMemoryAuditSink {
     pub fn new(audit: Arc<dyn AuditSink>) -> Self {
-        Self { audit }
+        Self {
+            audit,
+            clock: || {
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            },
+        }
     }
 }
 
@@ -531,7 +539,9 @@ impl MemorySignificantEventSink for DurableMemoryAuditSink {
         &self,
         event: MemorySignificantEvent,
     ) -> Result<(), MemoryEventSinkError> {
-        let record = memory_significant_audit(event)?;
+        let timestamp =
+            (self.clock)().ok_or_else(|| memory_audit_error("memory audit clock unavailable"))?;
+        let record = memory_significant_audit(event, timestamp)?;
         self.audit
             .emit_audit(record)
             .await
@@ -545,7 +555,9 @@ impl PromptWriteSafetyEventSink for DurableMemoryAuditSink {
         &self,
         event: PromptWriteSafetyEvent,
     ) -> Result<(), MemoryEventSinkError> {
-        let record = prompt_write_safety_audit(event)?;
+        let timestamp =
+            (self.clock)().ok_or_else(|| memory_audit_error("memory audit clock unavailable"))?;
+        let record = prompt_write_safety_audit(event, timestamp)?;
         self.audit
             .emit_audit(record)
             .await
@@ -555,6 +567,7 @@ impl PromptWriteSafetyEventSink for DurableMemoryAuditSink {
 
 fn memory_significant_audit(
     event: MemorySignificantEvent,
+    timestamp: Timestamp,
 ) -> Result<AuditEnvelope, MemoryEventSinkError> {
     let audit_context = resolve_memory_audit_context(&event.scope, event.audit_context.as_ref())?;
     let resource_scope = audit_context.resource_scope;
@@ -562,7 +575,7 @@ fn memory_significant_audit(
         event_id: AuditEventId::new(),
         correlation_id: audit_context.correlation_id,
         stage: AuditStage::After,
-        timestamp: Utc::now(),
+        timestamp,
         tenant_id: resource_scope.tenant_id,
         user_id: resource_scope.user_id,
         agent_id: resource_scope.agent_id,
@@ -592,6 +605,7 @@ fn memory_significant_audit(
 
 fn prompt_write_safety_audit(
     event: PromptWriteSafetyEvent,
+    timestamp: Timestamp,
 ) -> Result<AuditEnvelope, MemoryEventSinkError> {
     let audit_context = resolve_memory_audit_context(&event.scope, event.audit_context.as_ref())?;
     let resource_scope = audit_context.resource_scope;
@@ -602,7 +616,7 @@ fn prompt_write_safety_audit(
             PromptWriteSafetyEventKind::Rejected => AuditStage::Denied,
             _ => AuditStage::After,
         },
-        timestamp: Utc::now(),
+        timestamp,
         tenant_id: resource_scope.tenant_id,
         user_id: resource_scope.user_id,
         agent_id: resource_scope.agent_id,

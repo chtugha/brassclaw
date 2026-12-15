@@ -7,8 +7,8 @@
 //! runs.
 #![allow(dead_code)] // Scaffolding; some items kept for future use.
 
-use brassclaw_host_api::Timestamp;
-use std::time::{SystemTime, UNIX_EPOCH};
+use brassclaw_host_api::{Timestamp, checked_timestamp_from_system_time};
+use std::time::SystemTime;
 
 use crate::TrustError;
 
@@ -24,27 +24,8 @@ pub(crate) struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> Result<Timestamp, TrustError> {
-        timestamp_from_system_time(SystemTime::now())
+        checked_timestamp_from_system_time(SystemTime::now()).ok_or(TrustError::ClockUnavailable)
     }
-}
-
-fn timestamp_from_system_time(value: SystemTime) -> Result<Timestamp, TrustError> {
-    let (negative, elapsed) = match value.duration_since(UNIX_EPOCH) {
-        Ok(elapsed) => (false, elapsed),
-        Err(error) => (true, error.duration()),
-    };
-    let seconds = i64::try_from(elapsed.as_secs()).map_err(|_| TrustError::ClockUnavailable)?;
-    let nanos = elapsed.subsec_nanos();
-    let (seconds, nanos) = if negative {
-        let seconds = seconds
-            .checked_neg()
-            .and_then(|seconds| seconds.checked_sub(i64::from(nanos != 0)))
-            .ok_or(TrustError::ClockUnavailable)?;
-        (seconds, if nanos == 0 { 0 } else { 1_000_000_000 - nanos })
-    } else {
-        (seconds, nanos)
-    };
-    Timestamp::from_timestamp(seconds, nanos).ok_or(TrustError::ClockUnavailable)
 }
 
 /// Test fixture: a clock that returns a fixed timestamp on every call.
@@ -66,51 +47,5 @@ impl FixedClock {
 impl Clock for FixedClock {
     fn now(&self) -> Result<Timestamp, TrustError> {
         Ok(self.instant)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn checked_wall_clock_preserves_epoch_and_fractional_negative_instants() {
-        let offsets = [
-            Duration::ZERO,
-            Duration::from_nanos(1),
-            Duration::from_nanos(999_999_999),
-            Duration::from_secs(1),
-            Duration::new(1, 123_456_789),
-            Duration::new(1_800_000_000, 987_654_321),
-        ];
-        for offset in offsets {
-            for value in [UNIX_EPOCH + offset, UNIX_EPOCH - offset] {
-                let expected: chrono::DateTime<chrono::Utc> = value.into();
-                assert_eq!(timestamp_from_system_time(value).unwrap(), expected);
-            }
-        }
-    }
-
-    #[test]
-    fn checked_wall_clock_refuses_values_outside_the_timestamp_range() {
-        for seconds in [
-            chrono::DateTime::<chrono::Utc>::MIN_UTC.timestamp() - 1,
-            chrono::DateTime::<chrono::Utc>::MAX_UTC.timestamp() + 1,
-        ] {
-            let offset = Duration::from_secs(seconds.unsigned_abs());
-            let value = if seconds < 0 {
-                UNIX_EPOCH.checked_sub(offset)
-            } else {
-                UNIX_EPOCH.checked_add(offset)
-            };
-            // Platforms may already reject this value at the SystemTime boundary.
-            if let Some(value) = value {
-                assert_eq!(
-                    timestamp_from_system_time(value),
-                    Err(TrustError::ClockUnavailable)
-                );
-            }
-        }
     }
 }
