@@ -249,3 +249,58 @@ collector exits zero for complete collection. Both final notifications are
 accepted and received, and both Screen sessions end in their recorded socket.
 Later local dependency and Timestamp changes have their own scoped evidence;
 they do not retrospectively qualify this head or resolve either current failure.
+
+## Complete eight-partition result on b039c84d34
+
+[Tests run 49453594461](https://github.com/chtugha/brassclaw/actions/runs/49453594461)
+finishes without agent cancellation. All eight actual partition inventories
+cover **1,844 unique Composition names exactly once: 1,837 pass, zero fail and
+seven existing cases remain ignored**.
+
+| Partition | Pass | Fail | Ignore |
+| --- | ---: | ---: | ---: |
+| 0/8 | 231 | 0 | 0 |
+| 1/8 | 230 | 0 | 1 |
+| 2/8 | 229 | 0 | 2 |
+| 3/8 | 230 | 0 | 1 |
+| 4/8 | 229 | 0 | 1 |
+| 5/8 | 230 | 0 | 0 |
+| 6/8 | 230 | 0 | 0 |
+| 7/8 | 228 | 0 | 2 |
+
+Both preceding failed callers pass in this complete matrix: the near-limit
+historical original-queue retry in partition 3 and the full acknowledged L01
+bytes/nodes/pairs case in partition 2. Queue retry reuses the fully checked
+subject in its transaction. The Source case passes without a Source-domain SQL
+successor in this head; this pass does not establish a causal or all-load fix
+for the earlier intermittent seal deadline.
+
+All six exact-head PR workflows finish with **76 checks: 63 successful,
+nine failed and four skipped**, including aggregates. Native Monty Composition
+passes on Linux and macOS. Production panic scanning, formatting and the full
+Clippy jobs pass. Both Control jobs reject their stale independent lock before
+running tests; the aggregate Tests check consequently fails despite the green
+Composition partitions. The subsequent lock correction has separate complete
+Linux/macOS qualification in the [independent-lock receipt](2026-12-13-pr3-monty-leaf-locks.md)
+and is not in this head. No workflow is cancelled.
+
+[E2E run 49453594367](https://github.com/chtugha/brassclaw/actions/runs/49453594367)
+reports Features 11 pass/six fail, Auth 26 pass/22 fail/seven existing skip,
+and Engine 21 pass/29 fail with zero fixture setup errors. The failed Auth and
+Engine case names exactly match the preceding complete matrix. Core passes.
+Legacy extension cleanup/hosted refresh and guided Auth/task-dispatch gaps remain
+visible. These cannot be qualified by changing only URLs or restoring obsolete
+chat-token/implicit-Skill behavior. The user-authorized tenant-wide cleanup scope
+preserves reusable/shared/system accounts.
+
+[Code Style run 49453594463](https://github.com/chtugha/brassclaw/actions/runs/49453594463)
+fails only through cargo-deny Chrono RUSTSEC-2026-0543; bans, licenses and sources
+pass. No advisory waiver is added.
+
+Exact inventories, final checks, totals and all eight compressed original logs
+remain in `target/validation/pr3-ci-watch-r1194/`. The CI watcher exits one for
+the actual red matrix; the inventory collector exits zero for complete
+collection. Both final notifications are accepted and received, and both
+recorded Screen sessions end. The later checked Control lock and two-root
+current-queue reader require their own combined-head PR matrix; their scoped
+passes do not retrospectively change this result.
