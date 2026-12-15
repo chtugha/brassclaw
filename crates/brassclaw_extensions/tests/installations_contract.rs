@@ -416,7 +416,31 @@ async fn installation_generation_survives_updates_and_rejects_stale_reinstallati
         .upsert_manifest_and_installation(manifest("sha256:abc"), replacement.clone())
         .await
         .unwrap();
-    assert!(store.upsert_installation(original).await.is_err());
+    assert!(store.upsert_installation(original.clone()).await.is_err());
+    assert_eq!(
+        store
+            .get_installation(replacement.installation_id())
+            .await
+            .unwrap(),
+        Some(replacement.clone())
+    );
+    store
+        .delete_installation(replacement.installation_id())
+        .await
+        .unwrap();
+    assert!(store.upsert_installation(original.clone()).await.is_err());
+    assert!(
+        store
+            .upsert_manifest_and_installation(manifest("sha256:abc"), original)
+            .await
+            .is_err()
+    );
+    // The last incarnation can still be restored by existing lifecycle
+    // compensation, without reviving an earlier removed incarnation.
+    store
+        .upsert_manifest_and_installation(manifest("sha256:abc"), replacement.clone())
+        .await
+        .unwrap();
     assert_eq!(
         store
             .get_installation(replacement.installation_id())

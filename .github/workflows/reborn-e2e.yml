@@ -55,10 +55,13 @@ jobs:
       - name: Run actual legacy upgrade, generations and lifecycle callers
         run: python3 scripts/ci/qualify-installation-generation.py
       - name: Extension contracts and adapter callers
+        if: always() && steps.compile.outcome == 'success'
         run: cargo test --locked -p brassclaw_extensions -p brassclaw_product_adapter_registry --all-targets -- --nocapture
       - name: Architecture boundary acceptance
+        if: always() && steps.compile.outcome == 'success'
         run: cargo test --locked -p brassclaw_architecture --all-targets -- --nocapture
       - name: Strict Extensions callers
+        if: always() && steps.compile.outcome == 'success'
         run: cargo clippy --locked -p brassclaw_extensions -p brassclaw_product_adapter_registry --all-targets -- -D warnings
       - name: Strict affected Composition test Clippy
         if: always() && steps.compile.outcome == 'success'

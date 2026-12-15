@@ -669,6 +669,7 @@ struct InMemoryState {
     manifests: HashMap<ExtensionId, ExtensionManifestRecord>,
     installations: HashMap<ExtensionInstallationId, ExtensionInstallation>,
     generations: HashMap<ExtensionInstallationGeneration, (ExtensionInstallationId, ExtensionId)>,
+    last_generations: HashMap<ExtensionInstallationId, ExtensionInstallationGeneration>,
 }
 
 impl InMemoryState {
@@ -692,16 +693,18 @@ impl InMemoryState {
                 current.extension_id != installation.extension_id
                     || current.generation != Some(generation)
             })
-            || self
-                .generations
-                .get(&generation)
-                .is_some_and(|retained| retained != &identity)
+            || self.generations.get(&generation).is_some_and(|retained| {
+                retained != &identity
+                    || self.last_generations.get(&installation.installation_id) != Some(&generation)
+            })
         {
             return Err(ExtensionInstallationError::InvalidInstallation {
                 reason: "installation generation differs from its retained identity".into(),
             });
         }
         self.generations.insert(generation, identity);
+        self.last_generations
+            .insert(installation.installation_id.clone(), generation);
         Ok(())
     }
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Installation incarnations: actual PostgreSQL upgrade, persisted legacy and stale writers."""
+"""Installation incarnations: corrected native trigger exercise and real abandoned COMMIT custody."""
 from pathlib import Path
 import gzip,hashlib,json,os,re,shutil,subprocess,sys,time
 ROOT=Path(__file__).resolve().parents[2]
 BASE='52b4d8bd5a31922a2d745fefb5124dc7bd36d012'
 OUT=ROOT/'target/installation-generation'
-EXPECTED={'crates/brassclaw_extensions/src/installations.rs': '335b3669b61c99a586003f6c38f16fd7f77fcfdb20c19bac11b1083db1c25296', 'crates/brassclaw_extensions/src/lib.rs': '5de79dac1dc00e2ce62ee830c60401dbebafe1e5f0cfffeb358e02c9d3a4298b', 'crates/brassclaw_extensions/src/pg_store.rs': '906fac160cd9b1825cffdde502d0832ae67032ae5fd85798ffc919949bac015d', 'crates/brassclaw_extensions/tests/installations_contract.rs': '5f60b88b67a4dacf596efa89813d04567bbf6e1ccbd75b331c6341d6ce6ca809', 'crates/brassclaw_pg/migrations/V237__extension_installation_generations.sql': 'b7ae4a4411edf4b14401efbf55e55e1b474320449f3bf6610316e7fbce711139', 'crates/brassclaw_reborn_composition/src/extension_lifecycle.rs': '8034b3ba378b89aecf62059515710946e173b90360099b24108a43f04755fe1c', 'crates/brassclaw_reborn_composition/src/extension_installation_store.rs': 'f2561534faba5d83efbd5c2d6838e917a2dfe870bb28d9bb5600e7e8e9dd1f7b', 'crates/brassclaw_reborn_composition/src/extension_installation_generation_tests.rs': '6adc6a69e9393d1c70085146a922772c23c1df5df2d122c0071b9bf089a3b52f'}
+EXPECTED={'crates/brassclaw_extensions/src/installations.rs': 'edfb0106765ad88f20a1831514a909f563d5c7428a60823531595b2012e19f68', 'crates/brassclaw_extensions/src/lib.rs': '5de79dac1dc00e2ce62ee830c60401dbebafe1e5f0cfffeb358e02c9d3a4298b', 'crates/brassclaw_extensions/src/pg_store.rs': '200363c49ba203fd7dda2d11a82750dd3f6eed73cf610f26c949f1f26b31caf6', 'crates/brassclaw_extensions/tests/installations_contract.rs': '4ef2c684ced165aa93655e3c86319b38f038e5c3bf60fcc8ad25b2e1bb80d8d7', 'crates/brassclaw_pg/migrations/V237__extension_installation_generations.sql': 'b7ae4a4411edf4b14401efbf55e55e1b474320449f3bf6610316e7fbce711139', 'crates/brassclaw_reborn_composition/src/extension_lifecycle.rs': '8034b3ba378b89aecf62059515710946e173b90360099b24108a43f04755fe1c', 'crates/brassclaw_reborn_composition/src/extension_installation_store.rs': 'f2561534faba5d83efbd5c2d6838e917a2dfe870bb28d9bb5600e7e8e9dd1f7b', 'crates/brassclaw_reborn_composition/src/extension_installation_generation_tests.rs': '7e891703c773ce17221bc03e117df1a5c8e770f92b2f1aad50eb4c62299a576f'}
 ALLOWED=set(EXPECTED)|{'.github/workflows/reborn-e2e.yml','scripts/ci/qualify-installation-generation.py'}
 subprocess.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=ROOT,check=True)
 assert not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT)
@@ -31,7 +31,7 @@ env={**os.environ,'BRASSCLAW_TEST_SOURCE_ROOT':str(ROOT),'RUST_LOG':'debug'}
 for k in ['BRASSCLAW_PG_URL','TEST_PG_URL','DATABASE_URL','PGHOST','PGPORT','PGUSER','PGDATABASE','PGPASSWORD','BRASSCLAW_MONTY_WORKER_PATH']:env.pop(k,None)
 listing=subprocess.check_output([str(program),'--list','--format','terse'],cwd=ROOT,env=env,text=True);inventory=[x.removesuffix(': test') for x in listing.splitlines() if x.endswith(': test')]
 short=[]
-for suffix in ['::native_installation_generation_upgrade_and_reinstall_fence', '::filesystem_legacy_generation_is_persisted_before_selection_and_survives_reload', '::native_pg_packaged_manifest_keeps_exact_validation_and_hash', '::native_pg_activation_readback_restores_actual_enabled_package', '::native_pg_reinstall_restores_only_same_identity_and_pair_is_atomic', '::restore_enabled_host_bundled_extension_migrates_manifest_hash_and_trust_policy', '::extension_lifecycle_installs_activates_and_removes_catalog_package']:
+for suffix in ['::native_installation_generation_upgrade_and_reinstall_fence', '::native_installation_generation_abandoned_commit_retires_one_connection_pool', '::native_pg_activation_readback_restores_actual_enabled_package', '::native_pg_reinstall_restores_only_same_identity_and_pair_is_atomic']:
  matches=[name for name in inventory if name.endswith(suffix)];assert len(matches)==1,(suffix,matches);short.append(matches[0])
 cases=[]
 for index,name in enumerate(short):

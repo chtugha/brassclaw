@@ -156,7 +156,9 @@ async fn native_installation_generation_upgrade_and_reinstall_fence() {
     for sql in [
         "UPDATE brassclaw_extension_installation_generations SET extension_id='changed'",
         "DELETE FROM brassclaw_extension_installation_generations",
-        "TRUNCATE brassclaw_extension_installation_generations",
+        // Without CASCADE, PostgreSQL's foreign-key precheck refuses the
+        // statement before our immutable-original trigger can be exercised.
+        "TRUNCATE brassclaw_extension_installation_generations CASCADE",
         "UPDATE brassclaw_extensions SET generation='00000000-0000-0000-0000-000000000000'",
         "UPDATE brassclaw_extensions SET name='different'",
     ] {
@@ -173,6 +175,18 @@ async fn native_installation_generation_upgrade_and_reinstall_fence() {
             "{sql}"
         );
     }
+    let remaining = client
+        .query_one(
+            "SELECT generation,removed_at IS NULL FROM brassclaw_extensions WHERE id=$1",
+            &[&id.as_str()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        remaining.get::<_, Uuid>(0),
+        fresh.installation.generation().unwrap().as_uuid()
+    );
+    assert!(remaining.get::<_, bool>(1));
     // Explicit immediate constraints must also allow a valid first insert;
     // rollback removes both its current row and retained identity atomically.
     let tx = client.transaction().await.unwrap();
@@ -206,4 +220,138 @@ async fn native_installation_generation_upgrade_and_reinstall_fence() {
     client.execute("UPDATE brassclaw_extensions SET config=jsonb_set(config-'generation','{installation_id}','\"different\"'::jsonb) WHERE id=$1", &[&id.as_str()]).await.unwrap();
     drop(client);
     assert!(store.get_installation(id).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_installation_generation_abandoned_commit_retires_one_connection_pool() {
+    use brassclaw_pg::test_support::{AckBoundary, AckCutRule, AckCutTransport, AckHoldEnd};
+    use secrecy::ExposeSecret;
+    use std::time::Duration;
+    let timeout = Duration::from_secs(30);
+    let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+    let catalog = AvailableExtensionCatalog::from_first_party_assets().unwrap();
+    let plan = prepare_install(catalog.search("").next().unwrap()).unwrap();
+    let expected = plan.installation.clone();
+    let id = expected.installation_id().clone();
+    let manifest = plan.manifest_record.clone();
+    let transport = AckCutTransport::start(
+        rig.url.expose_secret(),
+        vec![AckCutRule::next_commit(1).hold()],
+    )
+    .await
+    .unwrap();
+    transport.pool.resize(1);
+    let old_pid: i32 = transport
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let mut ticket = transport.arm_hold(1, old_pid).unwrap();
+    let writer = PgExtensionInstallationStore::new(transport.pool.clone(), "generation-ack")
+        .with_canonical_manifests(vec![manifest.clone()]);
+    let caller = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+        writer
+            .upsert_manifest_and_installation(plan.manifest_record, plan.installation)
+            .await
+    }));
+    let held = tokio::time::timeout(timeout, ticket.wait_held())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.backend_pid, old_pid);
+    assert_eq!(held.boundary, AckBoundary::Commit);
+    let observer = rig.pool.get().await.unwrap();
+    assert!(
+        observer
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1)",
+                &[&old_pid]
+            )
+            .await
+            .unwrap()
+            .get::<_, bool>(0),
+        "the actual ACK hold must leave the backend open until caller disposal"
+    );
+    let committed: Uuid = observer.query_one("SELECT generation FROM brassclaw_extensions WHERE id=$1 AND tenant_id='generation-ack'", &[&id.as_str()]).await.unwrap().get(0);
+    assert_eq!(committed, expected.generation().unwrap().as_uuid());
+    drop(observer);
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    assert_eq!(
+        tokio::time::timeout(timeout, ticket.wait_closed())
+            .await
+            .unwrap()
+            .unwrap(),
+        AckHoldEnd::PeerClosed
+    );
+    assert!(
+        ticket.release().await.is_err(),
+        "no test-transport release may substitute for physical connection retirement"
+    );
+    let new_pid: i32 = tokio::time::timeout(timeout, async {
+        transport
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get(0)
+    })
+    .await
+    .expect("the one-connection pool must release the abandoned slot");
+    assert_ne!(new_pid, old_pid);
+    tokio::time::timeout(timeout, async {
+        loop {
+            let live: bool = rig
+                .pool
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1)",
+                    &[&old_pid],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            if !live {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the original physical PostgreSQL connection must end");
+    let recovered = PgExtensionInstallationStore::new(transport.pool.clone(), "generation-ack")
+        .with_canonical_manifests(vec![manifest.clone()]);
+    assert_eq!(
+        tokio::time::timeout(timeout, recovered.get_installation(&id))
+            .await
+            .unwrap()
+            .unwrap(),
+        Some(expected.clone())
+    );
+    recovered
+        .upsert_manifest_and_installation(manifest, expected)
+        .await
+        .unwrap();
+    let client = transport.pool.get().await.unwrap();
+    assert_eq!(
+        client
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap()
+            .get::<_, i32>(0),
+        new_pid,
+        "a confirmed subsequent commit must recycle its connection"
+    );
+    assert_eq!(client.query_one("SELECT count(*) FROM brassclaw_extension_installation_generations WHERE installation_id=$1 AND tenant_id='generation-ack'", &[&id.as_str()]).await.unwrap().get::<_, i64>(0), 1, "readback/retry must retain the original installation generation");
+    drop(client);
+    transport.shutdown().await.unwrap();
 }

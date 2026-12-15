@@ -287,13 +287,19 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         installation: ExtensionInstallation,
     ) -> Result<(), ExtensionInstallationError> {
         validate_installation_against_one_manifest(&manifest, &installation)?;
-        let mut client = self.pool.get().await.map_err(map_pool)?;
+        // A cancelled or unacknowledged explicit transaction must not return
+        // its connection to the pool. Reuse the shared native custody owner.
+        let mut client = brassclaw_pg::transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(map_pool)?,
+        );
         let transaction = client.transaction().await.map_err(map_pg)?;
         write_manifest(&*transaction, &self.tenant_id, &manifest).await?;
         // Explicit install/restore may revive this same tenant/extension only.
         // Failure rolls back the manifest as well, including identity conflicts.
         write_installation(&*transaction, &self.tenant_id, &installation, true).await?;
-        transaction.commit().await.map_err(map_pg)
+        transaction.commit().await.map_err(map_pg)?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     async fn list_installations(
