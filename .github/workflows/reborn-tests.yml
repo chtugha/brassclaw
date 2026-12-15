@@ -352,6 +352,9 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      # Native image retention compares the signed copy to the running cdhash.
+      # Intel's linker does not add the ad-hoc signature by default (ARM does).
+      CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: "-C link-arg=-Wl,-adhoc_codesign"
       ANTHROPIC_API_KEY: ""
       OPENAI_API_KEY: ""
     steps:
