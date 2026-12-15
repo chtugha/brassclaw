@@ -179,3 +179,38 @@ is reused. Source and program hashes remain stable through the batch. The
 canonical target retains `validation/pr3-audit-clock-native-r1232/` with the
 reviewed patch, source hashes, actual Cargo artifacts, logs and `completed.json`.
 The final notification is received and the Screen session has ended.
+
+## Checked Trust clock and invalidation custody
+
+The Trust clock now returns a checked `Result<Timestamp, TrustError>`.
+Unrepresentable wall-clock observations fail evaluation before source lookup
+or mutation. `mutate_with` captures one observation before invoking its
+closure and reuses it through both policy decisions and synchronous grant
+invalidation. A second clock failure after commit can no longer interrupt
+that publication. Ordinary later evaluations acquire their own time. The
+production host-runtime caller maps clock failure to its existing sanitized
+authorization refusal before dispatch, including requests carrying valid
+grants and a forged privileged decision.
+
+Native R1237/R1238 qualify the exact eight-file candidate against parent
+`e76458338fa951de9466549fb419b08f8436a4ff`. All 43 Trust library tests and five
+production Trust caller tests pass, with no failures or ignores. They include
+both sides of the Unix epoch, fractional negative instants, range refusal,
+mutation refusal before its closure, and a one-observation revocation whose
+next clock read fails. The actual dependency-boundary case and strict Trust
+all-target / Host Runtime library-and-selected-caller Clippy also pass.
+
+R1237 successfully builds both ordinary optimized native programs and runs
+the 43 Trust cases, then stops at the disk-reserve guard before executing the
+Host Runtime cases. After inspected package-only Reborn and LLM cache cleanup,
+R1238 reuses both unchanged programs and executes only the five outstanding
+caller cases, lint and boundary check. No compiled program is deleted by that
+cleanup; protected evidence hashes remain unchanged. The final notifications
+are received and both Screen sessions end. Actual source manifests, Cargo
+artifacts, native unwind-section checks and logs are retained under the canonical
+target's `validation/pr3-trust-clock-native-r1237/` and `r1238/` directories.
+
+Trust's direct Chrono dependency moves to development dependencies. The Host
+API alias, wire representation, SQL adapters and lockfile remain unchanged;
+Chrono is still transitive and its advisory remains open. This is a connected
+clock/error-boundary prerequisite, not a maintained Timestamp or worker cutover.

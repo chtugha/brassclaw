@@ -1218,6 +1218,7 @@ fn trust_provenance_label(provenance: &TrustProvenance) -> &'static str {
 
 fn trust_error_label(error: &TrustError) -> &'static str {
     match error {
+        TrustError::ClockUnavailable => "clock_unavailable",
         TrustError::InvariantViolation { .. } => "invariant_violation",
     }
 }

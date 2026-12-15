@@ -1107,7 +1107,9 @@ fn t14d_mutate_with_surfaces_missing_source_kind() {
         },
     );
 
-    let TrustError::InvariantViolation { reason } = result.unwrap_err();
+    let TrustError::InvariantViolation { reason } = result.unwrap_err() else {
+        panic!("expected missing-source invariant violation");
+    };
     assert!(
         reason.contains("AdminConfig"),
         "missing-source error must name the type — got: {reason}"
@@ -1725,4 +1727,127 @@ fn evaluate_uses_injected_clock_for_evaluated_at() {
     assert_eq!(first.evaluated_at, frozen);
     assert_eq!(second.evaluated_at, frozen);
     assert_eq!(first.evaluated_at, second.evaluated_at);
+}
+
+#[test]
+fn unavailable_clock_prevents_evaluation_and_mutation_before_sources_change() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct SwitchClock(Arc<AtomicBool>);
+    impl crate::Clock for SwitchClock {
+        fn now(&self) -> Result<brassclaw_host_api::Timestamp, TrustError> {
+            if self.0.load(Ordering::SeqCst) {
+                Err(TrustError::ClockUnavailable)
+            } else {
+                Ok(Utc::now())
+            }
+        }
+    }
+
+    let unavailable = Arc::new(AtomicBool::new(true));
+    let admin = AdminConfig::with_entries([admin_entry_for_test(
+        pkg("operator_blessed"),
+        PackageSource::Bundled,
+        effective_first_party_for_test(),
+        vec![EffectKind::ReadFilesystem],
+    )]);
+    let policy = HostTrustPolicy::with_clock(
+        vec![Box::new(admin)],
+        Box::new(SwitchClock(unavailable.clone())),
+    )
+    .unwrap();
+    let probe = input(
+        bundled_identity("operator_blessed", None),
+        RequestedTrustClass::FirstPartyRequested,
+    );
+    assert_eq!(policy.evaluate(&probe), Err(TrustError::ClockUnavailable));
+
+    let bus = InvalidationBus::new();
+    let store = FakeGrantStore::new();
+    bus.register(store.clone());
+    let mut closure_called = false;
+    let result = policy.mutate_with(
+        &bus,
+        probe.identity.clone(),
+        BTreeSet::new(),
+        probe.requested_trust,
+        |m| {
+            closure_called = true;
+            m.admin_remove(&pkg("operator_blessed"), &PackageSource::Bundled)
+        },
+    );
+    assert_eq!(result, Err(TrustError::ClockUnavailable));
+    assert!(!closure_called);
+    assert!(store.invalidations().is_empty());
+    unavailable.store(false, Ordering::SeqCst);
+    assert_eq!(
+        policy.evaluate(&probe).unwrap().effective_trust,
+        effective_first_party_for_test()
+    );
+}
+
+#[test]
+fn mutation_uses_one_checked_observation_through_synchronous_invalidation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct OneObservation {
+        calls: Arc<AtomicUsize>,
+        instant: brassclaw_host_api::Timestamp,
+    }
+    impl crate::Clock for OneObservation {
+        fn now(&self) -> Result<brassclaw_host_api::Timestamp, TrustError> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(self.instant)
+            } else {
+                Err(TrustError::ClockUnavailable)
+            }
+        }
+    }
+    let instant = "2026-04-28T12:00:00.123Z".parse().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let admin = AdminConfig::with_entries([admin_entry_for_test(
+        pkg("operator_blessed"),
+        PackageSource::Bundled,
+        effective_first_party_for_test(),
+        vec![EffectKind::ReadFilesystem],
+    )]);
+    let policy = HostTrustPolicy::with_clock(
+        vec![Box::new(admin)],
+        Box::new(OneObservation {
+            calls: calls.clone(),
+            instant,
+        }),
+    )
+    .unwrap();
+    let bus = InvalidationBus::new();
+    let store = FakeGrantStore::new();
+    bus.register(store.clone());
+    let identity = bundled_identity("operator_blessed", None);
+    policy
+        .mutate_with(
+            &bus,
+            identity.clone(),
+            BTreeSet::new(),
+            RequestedTrustClass::FirstPartyRequested,
+            |m| m.admin_remove(&pkg("operator_blessed"), &PackageSource::Bundled),
+        )
+        .unwrap();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let changes = store.invalidations();
+    assert_eq!(
+        changes.len(),
+        1,
+        "revocation must be published before mutation returns"
+    );
+    assert_eq!(changes[0].identity, identity);
+    assert_eq!(changes[0].previous, effective_first_party_for_test());
+    assert_eq!(changes[0].current, EffectiveTrustClass::sandbox());
+    assert!(changes[0].authority_ceiling_reduced());
+    assert_eq!(changes[0].effective_at, instant);
+    assert_eq!(
+        policy.evaluate(&input(identity, RequestedTrustClass::ThirdParty)),
+        Err(TrustError::ClockUnavailable)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
