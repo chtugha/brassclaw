@@ -385,7 +385,10 @@ pub(super) async fn failed_build_keeps_invalidation(
         crate::prefix_job_definitions::Origin::Private { .. }
     ));
     assert!(
-        tokio::time::timeout(RUNTIME_SEND_TIMEOUT, waiter.wait())
+        // This is private native Work, not the public message-send poll. Give
+        // its original terminal the same watchdog as the other native private
+        // drivers; cancelling this waiter early cannot prove a failed build.
+        tokio::time::timeout(Duration::from_secs(60), waiter.wait())
             .await
             .unwrap()
             .is_err()
