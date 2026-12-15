@@ -1303,6 +1303,8 @@ impl RecipeLookup for PgRecipeLibrary {
 /// `tenant_id` and `agent_id` are fixed at construction time.
 #[cfg(feature = "postgres")]
 pub(crate) struct PgRecipeStoreFacade {
+    #[cfg(all(test, feature = "skills-db"))]
+    submission_io_for_tests: Option<brassclaw_resources::PgResourceStoreSettings>,
     #[cfg(feature = "skills-db")]
     catalogue: Option<Arc<crate::installed_monty_catalogue::InstalledMontyCatalogue>>,
     inner: PgRecipeStore,
@@ -1324,6 +1326,8 @@ impl PgRecipeStoreFacade {
     ) -> Self {
         let queue_store = ValidationQueueStore::new(Arc::clone(&pool));
         Self {
+            #[cfg(all(test, feature = "skills-db"))]
+            submission_io_for_tests: None,
             #[cfg(feature = "skills-db")]
             catalogue: None,
             tool_skills: crate::pg_tool_skill_store::PgToolSkillStore::new(Arc::clone(&pool)),
@@ -1340,6 +1344,18 @@ impl PgRecipeStoreFacade {
         catalogue: Arc<crate::installed_monty_catalogue::InstalledMontyCatalogue>,
     ) -> Self {
         self.catalogue = Some(catalogue);
+        self
+    }
+
+    /// Configure only the explicit non-global storage fixture with an actual
+    /// acknowledged policy. This adds no Source workflow or production override.
+    #[cfg(all(test, feature = "skills-db"))]
+    pub(crate) fn with_submission_io_for_tests(
+        mut self,
+        settings: brassclaw_resources::PgResourceStoreSettings,
+    ) -> Self {
+        assert!(self.catalogue.is_none());
+        self.submission_io_for_tests = Some(settings.validate().unwrap());
         self
     }
 
@@ -1634,6 +1650,18 @@ impl brassclaw_product_workflow::RecipeStore for PgRecipeStoreFacade {
                 request,
                 catalogue,
                 preparation,
+            )
+            .await;
+        }
+        #[cfg(test)]
+        if let Some(settings) = self.submission_io_for_tests {
+            return crate::pg_review_submission::submit_with_io_for_tests(
+                &self.inner.pool,
+                actor,
+                &self.tenant_id,
+                &self.agent_id,
+                request,
+                settings,
             )
             .await;
         }

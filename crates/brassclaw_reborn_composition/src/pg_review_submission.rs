@@ -167,6 +167,31 @@ pub(crate) async fn submit(
     ))
     .await
 }
+/// Same original storage/HTTP fixture profile, with a policy captured from the
+/// actual acknowledged settings owner. No fake catalogue or Source result.
+#[cfg(all(feature = "skills-db", test))]
+pub(crate) async fn submit_with_io_for_tests(
+    pool: &Arc<PgPool>,
+    actor: &str,
+    tenant: &str,
+    agent: &str,
+    request: SubmitComponentReviewRequest,
+    settings: brassclaw_resources::PgResourceStoreSettings,
+) -> Result<ComponentReviewSubmissionReceipt, RecipeStoreError> {
+    Box::pin(submit_inner(
+        pool,
+        SubmissionIdentity {
+            actor,
+            tenant,
+            agent,
+        },
+        request,
+        SubmissionIo::capture(settings)?,
+        None,
+        None,
+    ))
+    .await
+}
 #[cfg(all(feature = "skills-db", test))]
 pub(crate) async fn submit_with_catalogue(
     pool: &Arc<PgPool>,

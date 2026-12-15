@@ -534,21 +534,62 @@ async fn original_queue_upgrade_preserves_old_pending_bytes_without_backfill() {
         .unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn original_queue_escaped_source_near_revision_limit_roundtrips_without_seal_quota() {
     large_escaped_original_roundtrip(true).await;
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn original_queue_compact_carrier_retains_large_original_without_duplicate_storage() {
     large_escaped_original_roundtrip(false).await;
 }
 
 #[cfg(test)]
 async fn large_escaped_original_roundtrip(historical: bool) {
+    use brassclaw_product_workflow::MontyMemoryMode;
     use brassclaw_skills::component_revision::REVISION_LIMITS;
-    let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
-    let app = super::tests::app(rig.pool.clone());
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    rig.configure_runtime_memory(MontyMemoryMode::Manual).await;
+    let home = tempfile::tempdir().unwrap();
+    let sc = scope();
+    let runtime = Box::pin(crate::build_reborn_runtime(
+        crate::RebornRuntimeInput::from_services(
+            rig.build_input(sc.user_id.as_str(), home.path())
+                .with_tenant_id(sc.tenant_id.clone())
+                .with_runtime_policy(crate::local_dev_runtime_policy().unwrap()),
+        )
+        .with_identity(crate::RebornRuntimeIdentity {
+            tenant_id: sc.tenant_id.clone(),
+            agent_id: sc.agent_id.clone(),
+            source_binding_id: "large-original-source".into(),
+            reply_target_binding_id: "large-original-reply".into(),
+        }),
+    ))
+    .await
+    .unwrap();
+    // This max-size storage fixture is not a two-second timing assertion.
+    // Capture the acknowledged finite operator policy without switching this
+    // original-storage fixture into a new Source qualification workflow.
+    // Keep the compatibility default and deadline-specific cases unchanged.
+    let settings = runtime.webui_monty_settings_store();
+    let current = settings.get("default", "default").await.unwrap();
+    let mut limits = current.execution_limits;
+    limits.resource_store_timeout_millis = limits.response_timeout_millis;
+    let update = serde_json::from_value(json!({
+        "expected_revision":current.revision,"execution_limits":limits,
+    }))
+    .unwrap();
+    let acknowledged = settings
+        .upsert("default", "default", &update)
+        .await
+        .unwrap();
+    let io = runtime
+        .installed_catalogue
+        .resource_store_settings
+        .snapshot()
+        .unwrap();
+    assert_eq!(io.revision, acknowledged.revision);
+    let app = super::tests::app_with_submission_io(rig.pool.clone(), Some(io));
     let component = Uuid::new_v4();
     let operation = Uuid::new_v4();
     let line = "# source: \"quoted\" \\directory\\file \"tail\"\n";
@@ -570,7 +611,6 @@ async fn large_escaped_original_roundtrip(historical: bool) {
     // A real migrated row may also carry formatter output, which is not
     // revision input and has no 64-MiB combined-seal policy. Keep this on the
     // server side: do not broaden the existing HTTP/revision input contract.
-    let sc = scope();
     let store = ValidationQueueStore::new(rig.pool.clone());
     let client = rig.pool.get().await.unwrap();
     client.execute("INSERT INTO reborn_python_code(id,tenant_id,user_id,agent_id,project_id,name,description,content,consumer_tags) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
@@ -644,6 +684,7 @@ async fn large_escaped_original_roundtrip(historical: bool) {
     let ((status, receipt), io) =
         observe_submission_io(super::tests::send(&app, "POST", URI, Some(&input), true)).await;
     eprintln!("large original historical={historical}; original I/O: {io}");
+    assert_eq!(io["policy_revision"], acknowledged.revision);
     assert!(
         status.is_success(),
         "{status}: {receipt}; original I/O: {io}"
@@ -686,6 +727,8 @@ async fn large_escaped_original_roundtrip(historical: bool) {
     let (status, retry) = super::tests::send(&app, "POST", URI, Some(&input), true).await;
     assert!(status.is_success());
     assert_eq!(receipt, retry);
+    drop(app);
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
