@@ -24,6 +24,9 @@ use crate::installations::{
 };
 use crate::{ExtensionId, ManifestSource};
 
+#[path = "pg_removals.rs"]
+mod removals;
+
 fn map_pool(e: deadpool_postgres::PoolError) -> ExtensionInstallationError {
     ExtensionInstallationError::InvalidInstallation {
         reason: e.to_string(),
@@ -214,6 +217,24 @@ impl PgExtensionInstallationStore {
 
 #[async_trait]
 impl ExtensionInstallationStore for PgExtensionInstallationStore {
+    async fn claim_removal(
+        &self,
+        request: crate::ExtensionRemovalRequest,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        self.claim_removal_original(request).await
+    }
+
+    async fn advance_removal(
+        &self,
+        scope: brassclaw_host_api::ResourceScope,
+        removal_id: uuid::Uuid,
+        expected_revision: u64,
+        progress: crate::ExtensionRemovalProgress,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        self.advance_removal_original(scope, removal_id, expected_revision, progress)
+            .await
+    }
+
     async fn list_manifests(
         &self,
     ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError> {

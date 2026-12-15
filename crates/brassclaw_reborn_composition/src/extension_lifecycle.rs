@@ -1097,6 +1097,10 @@ fn compensation_failure(
 #[path = "extension_installation_generation_tests.rs"]
 mod installation_generation_tests;
 
+#[cfg(all(test, feature = "postgres", feature = "skills-db"))]
+#[path = "extension_removal_tests.rs"]
+mod removal_tests;
+
 #[cfg(test)]
 mod tests {
     use super::hosted_mcp_test_support::HostedMcpDiscoveryEgress;

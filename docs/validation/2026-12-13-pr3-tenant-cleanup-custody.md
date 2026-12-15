@@ -197,3 +197,76 @@ and the recorded session ends.
 This prerequisite adds no authenticated automatic uninstall hook, durable Removing
 journal, pending-Auth retirement or late-publication generation fence. Those remain
 necessary before public removal can claim tenant-wide credential completion.
+
+## Retained removal original and progress
+
+The existing installation store now retains one removal original per selected
+tenant/installation/generation. Its first transaction captures the complete
+authenticated initiator scope and original installation, assigns a server-side
+operation UUID and disables that incarnation. Repeated claims read this original
+before inspecting the reusable current installation id. A different tenant or
+unselected generation cannot claim it.
+
+V238 protects original fields and monotone revision/cursor/phase progress.
+Reactivation, restoration and a fresh reinstall remain blocked while Removing.
+Finishing requires all declared owner confirmations and atomically tombstones the
+same disabled incarnation. These confirmation inputs are persisted results of
+the owning services, not Auth permission flags or public request-body fields.
+The new methods perform no credential cleanup, issuer call or runtime dispatch.
+Unsupported stores refuse before disabling/deleting anything; the filesystem
+backend does not gain a removal journal from this change.
+
+The existing retention sweep skips unfinished removal tombstones and can collect
+settled ones. The original and retained generation survive collection, so an old
+retry still returns its own result after deletion and same-id reinstall. A real
+held-COMMIT test verifies physical connection disposal through the existing
+`TransactionClient`, replacement with a one-slot pool and original readback.
+
+### Native store contracts
+
+R1212 passes **119 Extensions tests, zero failed/ignored**, including an actual
+unsupported-backend call that leaves its installation unchanged. Strict
+Extensions all-targets Clippy passes. The source remains unchanged across both
+commands; five actual program identities, source hashes and the settled log are
+retained in `target/validation/pr3-removal-original-native-r1212.json`.
+These are native compile/contract checks, not native PostgreSQL acceptance.
+
+### Linux actual callers
+
+[Run 49482109272](https://github.com/chtugha/brassclaw/actions/runs/49482109272)
+passes **six exact actual PostgreSQL cases, zero failed/ignored**. It also passes
+**138 Extensions/Registry tests**, **33 architecture tests**, strict
+Extensions/Registry all-targets Clippy and strict Composition library/test Clippy.
+Every own test process group and temporary PostgreSQL instance settles. The ten
+product source hashes match the publication candidate; actual source and program
+bytes remain unchanged throughout the packet.
+
+| Actual PostgreSQL case | Result |
+| --- | --- |
+| Original scope/selection, stale cursor refusal, actual unfinished/settled retention sweep, same-id reinstall and old retry | Pass, 2.60 s |
+| Concurrent actual claims share one original and disabled installation | Pass, 2.49 s |
+| Held COMMIT ACK, aborted actual claimant, physical backend retirement and replacement original readback | Pass, 2.45 s |
+| Previous-schema generation upgrade/refusal with the tracked V238 successor | Pass, 2.40 s |
+| Existing manifest/installation pair held-COMMIT connection retirement | Pass, 2.43 s |
+| Existing same-identity reinstall and atomic pair | Pass, 2.42 s |
+
+The private qualification head is `17c001ec84b2cb352a18589fff5d2b838735e0a0`,
+based on public `03270665ecc8872711c6feb19a0c6857908a42f8`. The actual libtest
+SHA-256 is `e14f87e48aa88218c381f008b6d4ae1dba5cc15a3d7743cb3a12a2c1f877de78`,
+with opt1/debug1, assertions, overflow checks and the seven ordinary selected
+features retained. Its 1,579-name library inventory is not a claim that every
+library case ran in this six-case packet.
+
+The verified report and compressed actual job log remain in
+`target/validation/pr3-removal-original-linux-r1213/`: 249,398 logical log bytes,
+SHA-256 `f0ad379dd43e840aa12d07536a4304767d7023cd168e6e1b9c1b059f2a3954fe`.
+Job `152327887890` retains artifact `16854275346`, 196,462,111 bytes, with GitHub
+digest `51a80de4009670e36317ffb6f4bb9da371728828ca65c2437bbd5ce6375c383b`.
+The archive was not downloaded or independently rehashed. The qualification-only
+workflow/helper are not adopted. The Screen command exits zero, its final message
+is accepted and received, and the recorded session ends.
+
+The store tests supply synthetic owner-confirmation inputs to exercise persistence;
+they do not execute or qualify tenant Auth cleanup. Auth original retirement,
+late-publication generation fencing and authenticated lifecycle/UI/CLI wiring
+remain required before public automatic uninstall can finish through this journal.

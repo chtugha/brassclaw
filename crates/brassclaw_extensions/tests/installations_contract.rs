@@ -484,6 +484,49 @@ async fn legacy_installation_is_bound_once_by_store_and_nil_generation_is_reject
 }
 
 #[tokio::test]
+async fn unsupported_durable_removal_refuses_without_disabling_or_deleting() {
+    use brassclaw_extensions::{ExtensionRemovalProgress, ExtensionRemovalRequest};
+    use brassclaw_host_api::{InvocationId, ResourceScope, UserId};
+    let store = std::sync::Arc::new(InMemoryExtensionInstallationStore::default());
+    let original = installation("sha256:abc");
+    store.upsert_manifest(manifest("sha256:abc")).await.unwrap();
+    store.upsert_installation(original.clone()).await.unwrap();
+    let scope = ResourceScope::local_default(
+        UserId::new("removal-operator").unwrap(),
+        InvocationId::new(),
+    )
+    .unwrap();
+    assert!(
+        store
+            .claim_removal(ExtensionRemovalRequest {
+                scope: scope.clone(),
+                installation_id: original.installation_id().clone(),
+                generation: original.generation().unwrap(),
+            })
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .advance_removal(
+                scope,
+                uuid::Uuid::new_v4(),
+                1,
+                ExtensionRemovalProgress::Finish,
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .get_installation(original.installation_id())
+            .await
+            .unwrap(),
+        Some(original)
+    );
+}
+
+#[tokio::test]
 async fn enabled_installations_sort_by_updated_at_desc_then_id() {
     let older = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
         .unwrap()

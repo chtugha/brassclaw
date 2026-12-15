@@ -388,6 +388,7 @@ mod installations;
 mod lifecycle;
 pub mod pg_store;
 mod registry;
+mod removals;
 pub mod unified_store;
 pub mod v2;
 
@@ -420,6 +421,9 @@ pub use lifecycle::{
 };
 pub use pg_store::PgExtensionInstallationStore;
 pub use registry::{ExtensionRegistry, SharedExtensionRegistry};
+pub use removals::{
+    ExtensionRemoval, ExtensionRemovalPhase, ExtensionRemovalProgress, ExtensionRemovalRequest,
+};
 pub use unified_store::{
     ExtensionClass, NewUnifiedExtension, PayloadUpdate, PgUnifiedExtensionStore, UnifiedExtension,
     UnifiedExtensionStore, UnifiedStoreError, ValidationStatusUpdate, project_as_manifest_v2,
