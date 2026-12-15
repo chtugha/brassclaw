@@ -278,3 +278,35 @@ manifests, programs and logs remain under native target
 `validation/pr3-shared-clock-native-r1243/` and
 `validation/pr3-shared-clock-linux-r1244/`, and test-host `evidence-r1244/`.
 Chrono remains transitive; this does not resolve its advisory or the full CI.
+
+## Native ProductAdapter reception clock and shared timestamp fields
+
+The existing native runner now checks its wall-clock observation before stamping
+trusted inbound context. Unrepresentable time returns the sanitized, retryable
+`ClockUnavailable` before workflow submission or immediate protocol ACK. It
+releases the admission permit, so the original unacknowledged delivery can retry
+after clock recovery. The injected observation callback remains private; adapters
+gain no trusted-time constructor or authority. Inbound/outbound fields reuse the
+identical Host API `Timestamp`, with unchanged serialization, and the Adapter's
+direct Chrono dependency moves to development dependencies.
+
+Linux R1247 qualifies the five-file candidate against parent `c6f81f0e9` using the
+verified immutable source archive plus exact overlays. All 173 actual cases pass:
+Adapter library 111, adapter contract 21, review findings 16, slash command 5,
+registry contract 13, manifest ingestion 6 and dependency boundary 1. The new
+runner case checks both synchronous and immediate-ACK methods, zero workflow
+submissions or tracked tasks after clock refusal, released admission and normal
+retry after recovery. These are native runner/trait contracts with recording
+workflow implementations, not live protocol HTTP or guided Auth acceptance.
+
+Strict all-target/all-feature Clippy passes for Adapters and its Registry
+consumer. Rust 1.98.0 builds each actual selected program freshly in the ordinary
+optimized profile with debug assertions and overflow checks. Previous selected
+programs are copied before compilation; accepted programs are retained separately.
+Source and program hashes remain unchanged and owning groups settle. The final
+notification is received and the Screen session ends. Native exact-source
+format/diff review and applicable unchanged Host API conversion evidence are
+reused; this batch adds no macOS Adapter compilation. The independent acceptance
+is retained under native target `validation/pr3-adapter-clock-linux-r1247/accepted.json`
+and test-host `evidence-r1247/`. Chrono remains transitive, and the dependency gate
+and public uninstall remain open.
