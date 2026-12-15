@@ -312,3 +312,47 @@ is accepted and received, and its session ends in the recorded socket directory.
 This establishes initial metadata-transaction custody only. Pending issuer/refresh
 retirement, installation-generation fences and connected tenant-wide public
 uninstall remain open as described above.
+
+## Manual credential-publication transaction custody
+
+The existing native manual-submit owner now uses the same `TransactionClient`
+for all three actual publication/recovery COMMIT branches. A failed, cancelled
+or unacknowledged transaction discards the physical connection; only an
+acknowledged COMMIT recycles it. Original input matching, first expiry, flow,
+interaction and credential-account identity remain unchanged.
+
+[Run 49493890755](https://github.com/chtugha/brassclaw/actions/runs/49493890755)
+passes **six actual PostgreSQL cases, zero failed/ignored**, and strict
+Composition library/test Clippy. The new held-publication-COMMIT case aborts and
+joins the actual caller after the server committed, observes peer closure and
+retirement of its original backend PID, then recovers through a one-slot pool.
+The identical original input returns the same completed flow and account; its
+actual SecretStore material matches, and flow/interaction bytes, first expiry
+and the single account remain unchanged. A new acknowledged setup recycles the
+replacement connection. The changed shared initial-setup interruption case and
+four existing lost-ACK, changed-input, occupied-output and independent concurrent
+publication cases also pass. All own process groups and temporary PostgreSQL
+instances settle. Unchanged Auth/architecture contracts and strict Auth Clippy
+reuse the preceding R1214 evidence; this packet does not rerun them.
+
+The exact two product files match private head
+`8330797b20e21199338ac9edab7d2fac5aeff2e0`, based on checked local
+`d20cb058b2f1dbbab57622e04a8d51328df8446e`. Native exact-source rustfmt and
+scoped whitespace review pass; no native Composition build is claimed here.
+The actual Linux program SHA-256 is
+`6e17ffd35764f0128b4c85bb36f66eb2e39c670b1e3790335cb30c4c66cdd6f1`,
+with opt1/debug1, assertions, overflow checks and the seven ordinary selected
+features. Its 1,581-name inventory is not a full-library execution claim.
+
+The verified report and compressed actual job log remain in
+`target/validation/pr3-manual-submit-linux-r1215/`: 209,474 logical log bytes,
+SHA-256 `2bac14e6cad5aafa6e952aa6911b43d282f950c3e3cd87a5f642cf60b2bb7ec2`.
+Job `152366972750` retains artifact `16859860728`, 196,907,816 bytes, with GitHub
+digest `dd46b973e63557e1c3b4fbd35c54743f4d52681f12b021161ab686407d201c52`.
+The archive was not downloaded or independently rehashed. The qualification-only
+workflow/helper are not adopted. The Screen command exits zero, its final message
+is accepted and received, and its session ends in the recorded socket directory.
+
+This confirms manual publication/readback custody, not installation-generation
+publication fencing, pending issuer/refresh retirement or public automatic
+uninstall. Those connected Auth/lifecycle obligations remain open.

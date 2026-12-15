@@ -418,7 +418,9 @@ impl PgAuthProductServices {
     ) -> Result<(SecretSubmitResult, Option<AuthFlowRecord>), AuthProductError> {
         validate_secret(&request)?;
         let original = original_handle(request.interaction_id)?;
-        let mut client = self.pool.get().await.map_err(pool_err)?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
         let transaction = client.transaction().await.map_err(db_err)?;
         if let Some(metadata) = self
             .secret_store
@@ -437,6 +439,7 @@ impl PgAuthProductServices {
                 )
                 .await?;
             transaction.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
             return Ok(result);
         }
         // Match callback publication's lock order: flow before account. The
@@ -480,6 +483,7 @@ impl PgAuthProductServices {
                 )
                 .await?;
             transaction.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
             return Ok(result);
         }
         if let Some((document, _)) = &flow {
@@ -605,6 +609,7 @@ impl PgAuthProductServices {
             callback::save_flow(&transaction, document, *revision).await?;
         }
         transaction.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
         // Never clean a new or preceding secret after an unknown commit. Both
         // exact generations remain retained for their existing owner references.
         Ok((publication.result(), publication.flow))
