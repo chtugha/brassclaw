@@ -127,3 +127,27 @@ are identical. Both final notifications are received and sessions end. Actual
 program identities, selections and results are retained in
 `target/validation/pr3-timestamp-consumers-linux-r1175/verified-remote-result.json`;
 remote artifact `16833042657` retains the five programs and logs.
+
+## Existing Timestamp reuse by Threads preview DTOs
+
+The two preview `updated_at` fields now use the same existing Host API alias.
+Threads retains Chrono only as a development dependency; its normal PostgreSQL
+adapter feature, actual timestamp representation, clocks, JSON and root lockfile
+are unchanged. Chrono remains transitive, so this is not advisory remediation.
+
+R1191 qualifies the exact two-file candidate on the authorized `brassclaw2` SSH
+test host, reusing the owned checkout and target after the prior run settled.
+The checkout starts from published `fe1b483a72ff0c3aebf33641ebdd892c61bbc30f`
+with the twelve exact already checked product/configuration files from local
+parent `294b74504c127752339f2b200ceba182898c9267`. Rust 1.98.0 builds the actual
+all-feature library and two existing contract programs in the ordinary optimized
+test profile with debug assertions and overflow checks. All 99 tests pass:
+library 41, session contract 43 and filesystem-service contract 15, with no
+failures or ignored cases. Strict all-target/all-feature Threads Clippy and the
+actual current-manifest dependency-boundary case pass. Native exact-source
+rustfmt also passes. Source and program hashes remain unchanged through the run;
+owned command groups settle, the final Screen notification is received and its
+session ends. Exact identities and selections are retained under
+`target/validation/pr3-thread-timestamp-linux-r1191/verified-remote-result.json`.
+The filesystem service contracts use a mounted in-memory backend; this does not
+establish OS-disk durability, live PostgreSQL or native runtime acceptance.

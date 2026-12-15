@@ -1,5 +1,4 @@
-use brassclaw_host_api::{CapabilityId, InvocationId};
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::{CapabilityId, InvocationId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 const CAPABILITY_DISPLAY_SUMMARY_MAX_BYTES: usize = 2 * 1024;
@@ -37,7 +36,7 @@ pub struct CapabilityDisplayPreviewEnvelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl CapabilityDisplayPreviewEnvelope {
@@ -153,7 +152,7 @@ pub struct CapabilityDisplayPreviewEnvelopeInput {
     pub output_bytes: Option<u64>,
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 fn validate_optional_display_text(
