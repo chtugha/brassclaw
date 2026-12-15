@@ -419,7 +419,7 @@ pub use installations::{
 pub use lifecycle::{
     ExtensionLifecycleEvent, ExtensionLifecycleEventSink, ExtensionLifecycleService,
 };
-pub use pg_store::PgExtensionInstallationStore;
+pub use pg_store::{PgExtensionInstallationStore, SelectedInstallationUnavailable};
 pub use registry::{ExtensionRegistry, SharedExtensionRegistry};
 pub use removals::{
     ExtensionRemoval, ExtensionRemovalPhase, ExtensionRemovalProgress, ExtensionRemovalRequest,

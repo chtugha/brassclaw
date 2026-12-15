@@ -27,6 +27,11 @@ use crate::{ExtensionId, ManifestSource};
 #[path = "pg_removals.rs"]
 mod removals;
 
+#[path = "pg_generation_guard.rs"]
+mod generation_guard;
+
+pub use generation_guard::SelectedInstallationUnavailable;
+
 fn map_pool(e: deadpool_postgres::PoolError) -> ExtensionInstallationError {
     ExtensionInstallationError::InvalidInstallation {
         reason: e.to_string(),
