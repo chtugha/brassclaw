@@ -258,6 +258,8 @@ impl InstalledMontyCatalogue {
         );
         let written = crate::bootstrap_evidence::io::bounded_for(
             self.resource_store_settings.as_ref(), "source-work-seal", id, async {
+                #[cfg(all(test, feature = "skills-db"))]
+                crate::pg_review_submission_io::native_stage("source_seal_started");
                 let mut client = crate::bootstrap_evidence::io::acquire(&self.pool).await.map_err(invalid)?;
                 let tx = client.build_transaction().isolation_level(IsolationLevel::RepeatableRead).start().await.map_err(invalid)?;
                 tx.query_one("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
@@ -273,9 +275,17 @@ impl InstalledMontyCatalogue {
                     { return Err(invalid("Source pending original is no longer current")) }
                     self.require_source_selection(&tx,&pending.selected).await?;
                     self.verify_original(&tx,&current.request).await.map_err(invalid)?;
+                    #[cfg(test)]
+                    crate::pg_review_submission_io::native_stage("source_seal_original_verified");
                     self.retain_private_definition(&tx,&definition,&store,&current).await?;
+                    #[cfg(test)]
+                    crate::pg_review_submission_io::native_stage("source_seal_definition_retained");
                 }
+                #[cfg(test)]
+                crate::pg_review_submission_io::native_stage("source_seal_commit_started");
                 tx.commit().await.map_err(invalid)?;
+                #[cfg(test)]
+                crate::pg_review_submission_io::native_stage("source_seal_commit_finished");
                 client.recycle_after_commit();
                 Ok(())
             },

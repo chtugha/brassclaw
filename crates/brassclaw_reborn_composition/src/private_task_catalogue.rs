@@ -856,6 +856,8 @@ impl InstalledMontyCatalogue {
         state: &brassclaw_turns::private_work::PrivateWorkState,
     ) -> Result<(), RebornBuildError> {
         definition.verify_retained_root(tx).await?;
+        #[cfg(test)]
+        crate::pg_review_submission_io::native_stage("private_definition_root_verified");
         use futures::{TryStreamExt, pin_mut};
         use tokio_postgres::types::{ToSql, Type};
         let work_id = state.request.work_id();
@@ -867,6 +869,8 @@ impl InstalledMontyCatalogue {
             (&bytes, Type::TEXT),
             (&digest_bytes, Type::BYTEA),
         ];
+        #[cfg(test)]
+        crate::pg_review_submission_io::native_stage("private_definition_insert_started");
         let rows = tx
             .query_typed_raw(
                 crate::private_work_definition::PRIVATE_DEFINITION_INSERT,
@@ -892,6 +896,8 @@ impl InstalledMontyCatalogue {
             }
             inserted = true;
         }
+        #[cfg(test)]
+        crate::pg_review_submission_io::native_stage("private_definition_insert_finished");
         // A returned row identifies our checked INSERT, not its later COMMIT.
         // A competing original returns no row and still needs exact full bytes.
         if !inserted {
@@ -909,6 +915,8 @@ impl InstalledMontyCatalogue {
                 return Err(invalid("private preparation original conflicts"));
             }
         }
+        #[cfg(test)]
+        crate::pg_review_submission_io::native_stage("private_definition_state_seal_started");
         store
             .seal_private_work_in_transaction(
                 tx,
