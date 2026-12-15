@@ -414,13 +414,16 @@ async fn private_delivery_lost_commit_ack_does_not_reexecute_source_compiler() {
         .private_completion_waiter(run)
         .unwrap();
     submit_prefix(&runtime, id).await;
-    tokio::time::timeout(timeout(&runtime).await, pause.reached.notified())
+    // This waits for the complete native driver to reach/settle the private
+    // delivery, rather than one preparation-policy response. Match Fixture.drive.
+    let driver_watchdog = Duration::from_secs(60);
+    tokio::time::timeout(driver_watchdog, pause.reached.notified())
         .await
         .unwrap();
     transport.arm(1).unwrap();
     pause.release.notify_one();
     assert!(
-        tokio::time::timeout(timeout(&runtime).await, waiter.wait())
+        tokio::time::timeout(driver_watchdog, waiter.wait())
             .await
             .unwrap()
             .is_ok(),
