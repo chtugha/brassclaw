@@ -856,6 +856,70 @@ async fn original_queue_v1_projection_inventories_every_current_class_column() {
 }
 
 #[tokio::test]
+async fn original_queue_agreement_ignores_only_actual_only_fields() {
+    let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+    let client = rig.pool.get().await.unwrap();
+    for class in [0_i16, 1, 2, 3, 13, 21, 22, 23] {
+        let fields: Vec<String> = client
+            .query_one("SELECT review_queue_fields($1::smallint)", &[&class])
+            .await
+            .unwrap()
+            .get(0);
+        assert!(!fields.is_empty());
+        let mut document = serde_json::Map::new();
+        for field in &fields {
+            document.insert(field.clone(), json!(true));
+        }
+        document.insert(
+            "shared_extension_metadata".into(),
+            json!({"nested":[1,null]}),
+        );
+        let document = Value::Object(document);
+        let mut original = document.clone();
+        original["actual_only_cache"] = json!("\\\"derived cache".repeat(32_768));
+        let mut missing = original.clone();
+        missing.as_object_mut().unwrap().remove(&fields[0]);
+        let mut different = original.clone();
+        different[&fields[0]] = json!(false);
+        let mut metadata = original.clone();
+        metadata["shared_extension_metadata"] = json!({"nested":[2,null]});
+        let mut explicit_null = original.clone();
+        explicit_null[&fields[0]] = Value::Null;
+        for (actual, expected) in [
+            (original, true),
+            (missing, false),
+            (different, false),
+            (metadata, false),
+            (explicit_null, false),
+        ] {
+            // Ask the actual migrated SQL predicate about both inputs. This
+            // guards the Rust reader's reduction contract against future SQL
+            // changes; it does not replace the ordinary queue-reader cases.
+            let result = client
+                .query_one(
+                    "SELECT review_queue_agrees($1::smallint,$2::jsonb,$3::jsonb),
+                 review_queue_agrees($1::smallint,$2::jsonb,
+                   (SELECT COALESCE(jsonb_object_agg(key,value),'{}'::jsonb)
+                    FROM jsonb_each($3::jsonb) WHERE $2::jsonb ? key))",
+                    &[&class, &document, &actual],
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                result.get::<_, Option<bool>>(0),
+                Some(expected),
+                "class {class}"
+            );
+            assert_eq!(
+                result.get::<_, Option<bool>>(1),
+                Some(expected),
+                "class {class}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn original_queue_tool_skill_and_binding_capture_rejects_missing_and_mismatched_metadata() {
     use brassclaw_skills::{
         review_submission_store::FunctionReviewPartnerDraft,

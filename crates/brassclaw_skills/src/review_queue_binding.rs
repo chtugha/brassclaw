@@ -339,15 +339,11 @@ async fn read_with_subject(
         .draft()
         .document();
     let class = i16::try_from(candidate.class_code).map_err(|_| SubmissionStoreError::Invalid)?;
+    let reviewed = agreement_document(document, &binding.reviewed_bytes)?;
     let row = tx
         .query_one(
             "SELECT review_queue_agrees($1::smallint,$2::jsonb,$3::jsonb)",
-            &[
-                &class,
-                document,
-                &serde_json::from_str::<serde_json::Value>(&binding.reviewed_bytes)
-                    .map_err(|_| SubmissionStoreError::Invalid)?,
-            ],
+            &[&class, document, &reviewed],
         )
         .await
         .map_err(database)?;
@@ -361,9 +357,58 @@ async fn read_with_subject(
     }))
 }
 
+fn agreement_document(
+    document: &serde_json::Value,
+    reviewed_bytes: &str,
+) -> Result<serde_json::Value, SubmissionStoreError> {
+    let mut reviewed: serde_json::Value =
+        serde_json::from_str(reviewed_bytes).map_err(|_| SubmissionStoreError::Invalid)?;
+    // review_queue_agrees requires every class field in document, then compares
+    // those fields and every other key shared with document (V232). Additional
+    // actual-only fields cannot affect that predicate. Keep the same full JSON
+    // decoder/refusals and all shared keys, including arbitrary metadata; avoid
+    // re-encoding/transferring large derived caches absent from the revision.
+    // The complete seal, canonical bytes and whole-byte hash remain above.
+    if let (Some(expected), Some(actual)) = (document.as_object(), reviewed.as_object_mut()) {
+        actual.retain(|key, _| expected.contains_key(key));
+    }
+    Ok(reviewed)
+}
+
 #[cfg(test)]
 mod encoding_tests {
     use super::*;
+
+    #[test]
+    fn agreement_preserves_every_shared_value_and_original_json_refusal() {
+        let document = serde_json::json!({"content":"original", "extra":null,
+            "nested":{"values":[1,null,"quoted\\\"value"]}});
+        let actual = serde_json::json!({"content":"changed", "extra":false,
+            "nested":{"values":[2,null,"different"]},
+            "formatted_content":"derived\\\"cache".repeat(32_768)});
+        let bytes = actual.to_string();
+        let compared = agreement_document(&document, &bytes).unwrap();
+        assert_eq!(
+            compared,
+            serde_json::json!({"content":"changed", "extra":false,
+            "nested":{"values":[2,null,"different"]}})
+        );
+        assert!(compared.to_string().len() * 100 < bytes.len());
+        // Missing and null stay distinct; a class field absent from the actual
+        // carrier is not supplied from the expected revision.
+        assert_eq!(
+            agreement_document(&document, "{}").unwrap(),
+            serde_json::json!({})
+        );
+        for raw in ["null", "[]", "1", "\"scalar\""] {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap();
+            assert_eq!(agreement_document(&document, raw).unwrap(), value);
+            assert_eq!(agreement_document(&value, &bytes).unwrap(), actual);
+        }
+        for invalid in ["", "{", "{} trailing", "{\"ignored\":1e999}"] {
+            assert!(agreement_document(&document, invalid).is_err());
+        }
+    }
 
     #[test]
     fn original_and_overlay_bindings_preserve_exact_historical_wire_bytes() {

@@ -153,3 +153,46 @@ were accepted, received and their sessions ended. Detailed results remain in
 `target/validation/pr3-current-queue-two-roots-linux-r1199/`.
 Only the reader, regression and this receipt enter the PR. The large L01 Source
 pair has no queue rows: this reuse does not establish a Source-seal deadline fix.
+
+
+## Reduce the retained reader's comparison transfer
+
+The complete published `b2a628022` matrix executes 1,853 unique Composition
+names exactly once: 1,845 pass, one fails and seven existing cases are ignored.
+The failure is the large historical `/1` original's authoring deadline, after
+`checked_queue_read_started` and before commit. The previous two runtime
+completion failures pass in this matrix; that does not establish a causal repair.
+The original 76 checks finish with 63 successes, eight failures, four skips and
+one cancelled macOS Control job that never acquired a hosted runner.
+
+The retained queue reader still decodes and retains the complete original,
+compares canonical bytes, checks the whole-byte hash, subject and membership,
+and invokes the unchanged native `review_queue_agrees` predicate. For that
+comparison only, it now sends actual-object keys present in the retained
+revision document. The SQL predicate compares required class fields and every
+shared key; actual-only derived caches cannot affect it. Arbitrary shared
+metadata remains, missing/null remain distinct, and the original full JSON
+decoder still rejects malformed or out-of-range values before reduction.
+No stored bytes, migration, guard, approval, size limit or deadline changes.
+
+[Private run 49515863172](https://github.com/chtugha/brassclaw/actions/runs/49515863172),
+head `7e600694a1728d28c2ed0fecef030ed2ca09aafb`, passes ten actual PostgreSQL
+callers: large historical/current originals, all-eight-class native predicate
+parity, field inventory, wrong subject/transaction/CAS, upgrade/72 native guard
+comparisons, original operator/Q2 readback, both changed roots, lost commit ACK
+and Tool/Skill/binding metadata refusals. Each selected case passes with no
+failures/ignores and all its own processes/PostgreSQL resources settled. Three
+Skills codec/refusal tests and strict affected Skills/Composition Clippy pass.
+The actual Composition test program uses ordinary opt1/debug1 with assertions
+and overflow checks; its SHA-256 is
+`8c7489aebf9ea71e42e358731f45e885cafea85de58dff899e55637883af9eed`.
+Actual sources and programs remain unchanged throughout the run. The job log
+contains 229,575 bytes, SHA-256
+`1f08e693dbe538db243dbb3e024c22ce93526b8bdf341381619348b1a2e3ce09`.
+Detailed evidence is in `target/validation/pr3-queue-agreement-linux-r1224/verified-remote-result.json`.
+This targeted pass is not a combined-head CI pass or a measured all-load
+stability guarantee. Local formatting and whitespace pass; native compilation
+was not started because its actual free space was below the required reserve.
+The original local observers ended during a daemon restart; their incomplete
+notifications are not reported as delivered. Remote results were independently
+collected from the same original jobs without rerunning tests.
