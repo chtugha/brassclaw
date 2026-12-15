@@ -426,3 +426,24 @@ macOS actual log: 93,617 logical bytes, SHA-256
 The reports, exact job metadata and compressed logs remain in
 `target/validation/pr3-installer-retry-linux-r1216/` and
 `target/validation/pr3-installer-retry-macos-r1216/` respectively.
+
+## Follow-up test-file boundary after publication b72406fc8
+
+The new combined-head Panic check
+[job 152388410290](https://github.com/chtugha/brassclaw/actions/runs/49500154568)
+reports 55 assertions/unwraps in the shared helper of
+`pg_auth_manual_setup_tests.rs`. The parent already includes this module only
+under `#[cfg(test)]`; the standalone file now also declares `#![cfg(test)]` so
+its complete test-only boundary is explicit to both Rust and the existing scanner.
+No scanner rule, safety exemption, test body or production behavior changes.
+
+The unchanged scanner's 11 self-tests and the actual full PR merge-base scan
+against `86ee91b341ae1f735510bc73bd4f12c0cd0313c8` pass locally, as do exact-file
+rustfmt and scoped whitespace checks. The already qualified R1215 test bodies
+are byte-identical after removing only the new inner guard and its blank line;
+no additional PostgreSQL execution is claimed for this annotation-only change.
+The original failed CI log remains under `target/validation/pr3-ci-watch-r1218/`:
+42,786 logical bytes, SHA-256
+`2628f043b545acac5b8d2f5f34e05ab4aec8e8aed4c982465ba64a925e1dff3c`.
+The b72406fc8 matrix and the separate private runtime diagnostic continue; this
+local correction does not change their original results.

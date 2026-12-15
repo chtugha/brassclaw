@@ -1,4 +1,6 @@
 //! Actual initial Auth metadata publication, interrupted at its COMMIT reply.
+#![cfg(test)]
+
 use super::*;
 use brassclaw_auth::{AuthContinuationRef, AuthSurface};
 use brassclaw_host_api::{InvocationId, ResourceScope, UserId};
