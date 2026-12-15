@@ -395,3 +395,73 @@ The unavailable-clock injection covers memory and filesystem callers, not
 PostgreSQL. Legacy Vec adapters and filesystem read filtering retain their
 existing fail-closed limits. This does not implement public uninstall, replace
 ordinary v3 live Tool policy, remove transitive Chrono or resolve full CI.
+
+R1251's first admitted manifest names `e6ca3f3f9` plus its exact pending workflow
+and Authorization overlays. By final independent acceptance, the unchanged
+workflow is committed as `4dcc6e852`; the fixture correction is the only later
+test-source delta. The parent recorded for the final candidate is therefore
+`4dcc6e852`, not a claim that the first compiler invocation ran after that commit.
+
+Native macOS R1258 subsequently qualifies committed `eb388c346` through the same
+four package caller sets: all 185 selected cases pass, including the eight real
+dedicated PostgreSQL tests, with no failed or ignored cases. Strict
+Authorization/Capabilities all-target/all-feature Clippy, independent Control
+locked/offline metadata and the normal dependency-edge check pass. Linux's
+unchanged dependency-boundary evidence is reused; no additional native
+Architecture execution is counted. The ordinary optimized native programs
+retain debug assertions, overflow checks and verified unwind sections.
+
+Independent native acceptance verifies all 10,334 admitted source entries, 22
+selected programs and 17 prior protected program copies. The manifest includes
+the pending Composition runtime-clock files, but this batch does not compile
+Composition or establish acceptance of those changes. Own PostgreSQL fixtures
+and child groups settle before cleanup. The success notification is received
+and its Screen session ends. Native evidence is retained under
+`validation/pr3-authorization-clock-native-r1258/accepted.json`.
+
+Before that native batch, only 2,033 single-link code-generation object files
+from an old, fully linked Composition program are removed to recover capacity.
+Its executable remains byte-identical; shared objects, libraries and validation
+evidence remain intact. The concrete cleanup receipt is
+`/private/tmp/pr3-closed-composition-objects-r1257.json`.
+
+## Checked runtime Credential source eligibility
+
+The existing Product Auth runtime selector, final source resolver and captured
+task source use Host API's checked wall-clock conversion for Configured accounts
+with finite access deadlines. An unavailable observation returns the existing
+technical backend error before returning a secret source, rather than requesting
+another Auth flow. One candidate-list decision retains one lazy observation;
+non-expiring accounts need none. Raw account snapshots and original task
+selections remain unchanged, and the Secret owner retains its independent final
+lease/consume checks. No public Auth DTO, database schema or dependency changes.
+
+Linux R1256 qualifies the exact pending candidate over parent `eb388c346`.
+All 26 selected cases pass without failures or ignored cases: 22 actual runtime
+Credential module cases and four existing connected requirement/source callers.
+Three new regressions exercise unavailable-clock refusal and recovery, one
+candidate-list observation, non-expiring accounts, final resolver refusal and
+preservation of the original captured account after a newer selection publishes.
+The connected cases use actual memory/filesystem Auth and Secrets owners and
+dedicated native PostgreSQL requirement/claim callers. Strict Composition
+all-target/all-feature Clippy with warnings denied passes. Exact-source rustfmt
+uses the package's Rust 2024 edition and passes.
+
+The freshly compiled Rust 1.98.0 library test program retains optimization level
+1, debug information, debug assertions, overflow checks and verified ELF unwind
+sections. Its retained SHA-256 is
+`b895a5a411d11c2e3a280b4d0a344632b0c3ec06135a532ed8576eea3f4d0ba5`.
+Independent post-run acceptance verifies all 10,334 admitted source entries,
+bytes, modes and links, the unchanged qualified base, the retained program,
+actual unique schedule and every test summary. No pre-existing executable
+Composition program is present in that remote target at admission; the
+preservation inventory is empty, not a reconstruction of historical binaries.
+Own child groups and PostgreSQL fixtures end before temporary resources are
+removed. The success notification is received and the Screen session ends.
+
+Native target `validation/pr3-runtime-credential-clock-linux-r1256/accepted.json`
+retains the independent receipt; test-host `evidence-r1256/` retains the exact
+source manifest, runner, program, compiler/lint logs and fixture-end receipt.
+This establishes Linux caller acceptance only. It does not claim a new macOS
+Composition build, unavailable-clock PostgreSQL injection, public uninstall,
+guided Auth retry, full CI success or removal of transitive Chrono.

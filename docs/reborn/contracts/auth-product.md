@@ -323,6 +323,17 @@ a later staged selection. Unknown historical records stay readable; a copied
 account field or raw JSON token never becomes authenticated expiry or authority.
 Technical expiry remains effective independently of discretionary token budgets.
 
+Runtime account selection, its final source resolver and captured-task source
+resolution use Host API's checked wall-clock conversion. When a Configured
+account has a finite access deadline and the observation is unavailable, these
+callers return a technical backend failure before returning its secret source;
+they do not reinterpret that failure as missing credentials or request another
+Auth flow. One candidate-list decision retains one observation. Non-expiring
+accounts need no clock for this predicate, and revoked/inactive status keeps
+its precedence. Capture still retains original account/generation metadata
+independently of current eligibility; clock recovery never selects a newer head.
+The Secret owner retains its independent final lease/consume expiry checks.
+
 ### Runtime Credential Consumers
 
 Product-auth accounts are the account-selection and recovery authority for

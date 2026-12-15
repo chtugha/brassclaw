@@ -32,6 +32,7 @@ pub(crate) struct CapturedAccountUsage {
     previous: Option<CredentialRequirementSelection>,
     captured: CapturedAccount,
     accounts: Arc<dyn CredentialAccountRecordSource>,
+    clock: super::RuntimeExpiryClock,
 }
 
 impl std::fmt::Debug for CapturedAccountUsage {
@@ -116,6 +117,7 @@ impl CapturedAccountUsage {
             previous,
             captured,
             accounts,
+            clock: super::runtime_expiry_observation,
         })
     }
 
@@ -179,7 +181,9 @@ impl CapturedAccountUsage {
             .ok_or(CredentialStageError::AuthRequired)?;
         verify_identity(selection, &current).map_err(|_| CredentialStageError::Backend)?;
         if current.access_secret.as_ref() != Some(&source.handle)
-            || current.effective_status() != CredentialAccountStatus::Configured
+            || super::runtime_account_status(&current, self.clock)
+                .map_err(|_| CredentialStageError::Backend)?
+                != CredentialAccountStatus::Configured
             || !current.is_authorized_for_requester(Some(request.requester_extension))
             || !self
                 .requirement
