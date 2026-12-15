@@ -93,6 +93,21 @@ jobs:
           python3 tests/screen/test_deferred_notifications.py
           bash scripts/ci/test-classify-test-scope.sh
           python3 .github/scripts/test-pr-labeler.py
+
+  # Independent setup must not consume the installer's five-minute budget:
+  # Modal's CBOR dependency may need a source build on Intel macOS.
+  modal-polling:
+    name: Original Modal result polling (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
       - name: Install Python for original Modal result polling tests
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -938,6 +953,7 @@ jobs:
     needs:
       - changes
       - installer
+      - modal-polling
       - native-settings-browser
       - native-memory-gate
       - monty-upgrade-gate
@@ -975,6 +991,7 @@ jobs:
           fi
 
           require_success "installer" "${{ needs.installer.result }}"
+          require_success "modal-polling" "${{ needs.modal-polling.result }}"
 
           for flag in \
             "${{ needs.changes.outputs.docs_only }}" \
