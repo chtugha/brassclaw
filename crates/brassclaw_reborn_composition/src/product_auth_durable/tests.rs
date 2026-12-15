@@ -63,6 +63,63 @@ fn account_label() -> CredentialAccountLabel {
     CredentialAccountLabel::new("Alice Google").unwrap()
 }
 
+#[tokio::test]
+async fn filesystem_owner_refuses_native_managed_metadata_without_downgrading_it() {
+    use crate::auth_flow_custody::SelectedManualInstallation;
+    use crate::manual_token_flow::RebornManualTokenFlowService;
+    use brassclaw_extensions::{ExtensionInstallationGeneration, ExtensionInstallationId};
+    let filesystem = test_filesystem();
+    let service = test_service(filesystem, Arc::new(InMemorySecretStore::new()));
+    let scope = test_scope();
+    let identity = brassclaw_auth::ManualTokenSetupIdentity::default();
+    let flow = service
+        .request_original_manual_token_flow(
+            identity,
+            ManualTokenSetupRequest {
+                requirement_setup: None,
+                scope: scope.clone(),
+                provider: google_provider(),
+                label: account_label(),
+                continuation: AuthContinuationRef::SetupOnly,
+                update_binding: None,
+                expires_at: Utc::now() + Duration::minutes(5),
+            },
+        )
+        .await
+        .unwrap();
+    let (mut document, snapshot) = service
+        .read_flow_document(&scope, flow.id)
+        .await
+        .unwrap()
+        .unwrap();
+    // Controlled unsupported stored shape, never a successful native selection
+    // or permission. The existing CAS filesystem owner must retain it verbatim
+    // and refuse instead of rebuilding an unpinned flow from public metadata.
+    document.manual_installation = Some(SelectedManualInstallation {
+        kind: "manual-installation-generation/1".into(),
+        tenant_id: scope.resource.tenant_id.clone(),
+        installation_id: ExtensionInstallationId::new("native-original-fixture").unwrap(),
+        generation: ExtensionInstallationGeneration::from_uuid(uuid::Uuid::new_v4()).unwrap(),
+        extension_id: ExtensionId::new("native-original-fixture").unwrap(),
+    });
+    service
+        .write_flow_document(&document, snapshot.cas())
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .recover_original_manual_token_flow(&scope, identity)
+            .await
+            .unwrap_err(),
+        AuthProductError::BackendUnavailable
+    );
+    let stored: Option<(crate::auth_flow_custody::StoredAuthFlow, AuthRecordSnapshot)> = service
+        .read_record(&scope.resource, &flow_path(&scope, flow.id))
+        .await
+        .unwrap();
+    assert_eq!(stored.unwrap().0, document);
+}
+
 async fn fs_callback_flow<F: RootFilesystem + 'static>(
     service: &FilesystemAuthProductServices<F>,
     scope: &AuthProductScope,

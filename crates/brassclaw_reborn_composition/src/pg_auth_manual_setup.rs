@@ -24,6 +24,7 @@ impl PgAuthProductServices {
         identity: ManualTokenSetupIdentity,
         scope: &AuthProductScope,
         requested: Option<&ManualTokenSetupRequest>,
+        selected: Option<&manual_installation::SelectedManualInstallation>,
     ) -> Result<Option<AuthFlowRecord>, AuthProductError> {
         let client = self.pool.get().await.map_err(pool_err)?;
         // One statement snapshot cannot observe half of an atomic creation or
@@ -52,6 +53,15 @@ impl PgAuthProductServices {
             serde_json::from_value(pending).map_err(|_| AuthProductError::BackendUnavailable)?;
         let document: StoredAuthFlow =
             serde_json::from_value(flow).map_err(|_| AuthProductError::BackendUnavailable)?;
+        if let Some(original) = &pending.selected_installation {
+            original.verify(scope, pending.requirement_setup.as_deref())?;
+        }
+        if document.manual_installation != pending.selected_installation {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if selected.is_some() && pending.selected_installation.as_ref() != selected {
+            return Err(AuthProductError::BackendConflict);
+        }
         if !scope_matches(scope, &pending.scope) || !scope_matches(scope, &document.flow.scope) {
             return Err(AuthProductError::CrossScopeDenied);
         }
@@ -100,7 +110,7 @@ impl PgAuthProductServices {
         scope: &AuthProductScope,
         identity: ManualTokenSetupIdentity,
     ) -> Result<Option<AuthFlowRecord>, AuthProductError> {
-        self.read_native_manual_setup_original(identity, scope, None)
+        self.read_native_manual_setup_original(identity, scope, None, None)
             .await
     }
 
@@ -109,8 +119,23 @@ impl PgAuthProductServices {
         identity: ManualTokenSetupIdentity,
         request: ManualTokenSetupRequest,
     ) -> Result<AuthFlowRecord, AuthProductError> {
+        self.request_native_manual_setup_selected(identity, request, None)
+            .await
+    }
+
+    pub(super) async fn request_native_manual_setup_selected(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: ManualTokenSetupRequest,
+        selected: Option<manual_installation::SelectedManualInstallation>,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
         if let Some(original) = self
-            .read_native_manual_setup_original(identity, &request.scope, Some(&request))
+            .read_native_manual_setup_original(
+                identity,
+                &request.scope,
+                Some(&request),
+                selected.as_ref(),
+            )
             .await?
         {
             return Ok(original);
@@ -128,9 +153,11 @@ impl PgAuthProductServices {
         } else {
             None
         };
-        let document = StoredAuthFlow::new(flow.clone(), snapshot.clone())?
+        let mut document = StoredAuthFlow::new(flow.clone(), snapshot.clone())?
             .with_requirement_setup(request.requirement_setup.clone())?;
+        document.manual_installation = selected.clone();
         let pending = StoredManualTokenInteraction {
+            selected_installation: selected.clone(),
             requirement_setup: request.requirement_setup.clone(),
             id: identity.interaction_id,
             setup_flow_id: Some(identity.flow_id),
@@ -155,7 +182,10 @@ impl PgAuthProductServices {
                 self.pool.get().await.map_err(pool_err)?,
             );
             let transaction = client.transaction().await.map_err(db_err)?;
-            // Same lock order as publication: flow, interaction, account. Read
+            if let Some(selected) = &selected {
+                selected.lock(self, &transaction, &request.scope).await?;
+            }
+            // Same order as publication: installation, flow, interaction, account. Read
             // the candidate account before entering; verify it under lock last.
             let inserted = transaction
                 .execute(
@@ -211,9 +241,14 @@ impl PgAuthProductServices {
             Err(write_error) => {
                 // Original conflict/commit loss never starts a replacement or
                 // deletes either record. The winner's first expiry stays fixed.
-                self.read_native_manual_setup_original(identity, &request.scope, Some(&request))
-                    .await?
-                    .ok_or(write_error)
+                self.read_native_manual_setup_original(
+                    identity,
+                    &request.scope,
+                    Some(&request),
+                    selected.as_ref(),
+                )
+                .await?
+                .ok_or(write_error)
             }
         }
     }

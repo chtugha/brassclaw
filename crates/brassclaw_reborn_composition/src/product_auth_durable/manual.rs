@@ -279,6 +279,7 @@ impl ManualOriginal {
         Some(crate::auth_flow_custody::StoredAuthFlow {
             flow: self.pending_flow.clone()?,
             auth_custody: *self.pending_custody.clone()?,
+            manual_installation: None,
             fs_callback_publication: None,
         })
     }

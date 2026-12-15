@@ -33,7 +33,8 @@ fn access_handle(
 
 impl ManualPublication {
     fn verify_flow_custody(&self, document: &StoredAuthFlow) -> Result<(), AuthProductError> {
-        if document.auth_custody.requirement_setup != self.interaction.requirement_setup
+        if document.manual_installation != self.interaction.selected_installation
+            || document.auth_custody.requirement_setup != self.interaction.requirement_setup
             || document.auth_custody.update_account_snapshot
                 != self.interaction.update_account_snapshot
         {
@@ -75,7 +76,12 @@ impl ManualPublication {
         scope: &AuthProductScope,
         interaction: AuthInteractionId,
     ) -> Result<(), AuthProductError> {
+        if let Some(selected) = &self.interaction.selected_installation {
+            selected.verify(scope, self.interaction.requirement_setup.as_deref())?;
+        }
         if !matches!(self.kind.as_str(), ORIGINAL_KIND | LEGACY_ORIGINAL_KIND)
+            || (self.kind == LEGACY_ORIGINAL_KIND
+                && self.interaction.selected_installation.is_some())
             || self.interaction.id != interaction
             || !scope_matches(scope, &self.interaction.scope)
             || self.interaction.consumed_at.is_some()
@@ -442,7 +448,13 @@ impl PgAuthProductServices {
             client.recycle_after_commit();
             return Ok(result);
         }
-        // Match callback publication's lock order: flow before account. The
+        let selected_installation = self
+            .selected_manual_installation(&transaction, scope, request.interaction_id)
+            .await?;
+        if let Some(selected) = &selected_installation {
+            selected.lock(self, &transaction, scope).await?;
+        }
+        // Installation precedes flow and account locks. The
         // interaction row serializes independent owners, not a process mutex.
         let mut flow = manual_flow(&transaction, scope, request.interaction_id).await?;
         if expected_flow.is_some()
@@ -501,6 +513,11 @@ impl PgAuthProductServices {
         let mut pending: StoredManualTokenInteraction =
             serde_json::from_value(row.get(0)).map_err(|_| AuthProductError::BackendUnavailable)?;
         let revision: i64 = row.get(1);
+        if pending.selected_installation != selected_installation {
+            // A selection first observed after acquiring Auth locks cannot
+            // establish the installation-first ordering required for a write.
+            return Err(AuthProductError::BackendConflict);
+        }
         if pending.id != request.interaction_id || !scope_matches(scope, &pending.scope) {
             return Err(AuthProductError::CrossScopeDenied);
         }
@@ -534,7 +551,8 @@ impl PgAuthProductServices {
         let account = prepare_account(&pending, expected_account.as_ref(), now)?;
         let target = access_handle(account.id, pending.id)?;
         if let Some((document, _)) = &mut flow {
-            if document.flow.provider != pending.provider
+            if document.manual_installation != pending.selected_installation
+                || document.flow.provider != pending.provider
                 || document.flow.continuation != pending.continuation
                 || document.flow.update_binding != pending.update_binding
                 || document.auth_custody.update_account_snapshot != pending.update_account_snapshot

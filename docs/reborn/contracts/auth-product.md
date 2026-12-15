@@ -433,6 +433,20 @@ reselects a current account or resurrects cancellation. A mismatched pair fails
 before credential publication. Independent arbitrary lower ports cannot claim
 shared custody: their original-operation defaults remain unavailable.
 
+The opt-in native `request_original_installed_manual_token_flow` operation is
+under qualification. It accepts a server-selected existing `ExtensionInstallation`
+and retains its exact tenant, installation, extension and generation in both
+original metadata records. Initial setup and fresh private/account publication
+take the existing installation store's same-transaction lifecycle fence before
+Auth locks. A missing or mismatched half is a conflict, not unmanaged provenance.
+Already confirmed raw/reference originals retain their historical result after
+removal; they never republish an account or replay an effect. Other backends
+refuse this new managed operation and filesystem readers must not silently
+rewrite its native metadata without a fence. Existing historical/unmanaged
+operations are outside this opt-in claim. The public extension adapter has not
+yet selected this operation; OAuth/DCR writers and tenant-wide public uninstall
+remain unconnected and require their own connected acceptance.
+
 Raw submission still proves the supplied original input. Reference continuation
 accepts no token and requires an actual confirmed original publication and matching
 completed flow; intent or selected metadata alone is insufficient. It resumes the

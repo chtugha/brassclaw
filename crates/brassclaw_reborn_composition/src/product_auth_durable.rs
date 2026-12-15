@@ -188,6 +188,14 @@ where
         {
             return Err(AuthProductError::CrossScopeDenied);
         }
+        if document
+            .as_ref()
+            .is_some_and(|(document, _)| document.manual_installation.is_some())
+        {
+            // A native managed original cannot be downgraded by an unsupported
+            // filesystem reader which has no atomic installation fence.
+            return Err(AuthProductError::BackendUnavailable);
+        }
         Ok(document)
     }
     async fn read_flow(
@@ -258,6 +266,7 @@ where
             &crate::auth_flow_custody::StoredAuthFlow {
                 flow: flow.clone(),
                 auth_custody: custody,
+                manual_installation: None,
                 fs_callback_publication: None,
             },
             cas,

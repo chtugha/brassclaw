@@ -10,7 +10,21 @@ pub(crate) struct StoredAuthFlow {
     #[serde(default, skip_serializing_if = "AuthFlowCustody::is_empty")]
     pub(crate) auth_custody: AuthFlowCustody,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) manual_installation: Option<SelectedManualInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fs_callback_publication: Option<FilesystemCallbackPublication>,
+}
+
+/// Internal original metadata using the existing installation owner's IDs.
+/// A missing historical field never establishes unmanaged provenance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SelectedManualInstallation {
+    pub(crate) kind: String,
+    pub(crate) tenant_id: brassclaw_host_api::TenantId,
+    pub(crate) installation_id: brassclaw_extensions::ExtensionInstallationId,
+    pub(crate) generation: brassclaw_extensions::ExtensionInstallationGeneration,
+    pub(crate) extension_id: brassclaw_host_api::ExtensionId,
 }
 
 /// Local CAS-only publication decision. This is never success or another issuer
@@ -71,6 +85,7 @@ impl StoredAuthFlow {
         }
         Ok(Self {
             flow,
+            manual_installation: None,
             auth_custody: AuthFlowCustody {
                 device_login: None,
                 update_account_snapshot: snapshot,

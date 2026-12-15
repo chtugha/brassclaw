@@ -42,6 +42,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         let document = StoredAuthFlow {
             flow,
             auth_custody,
+            manual_installation: None,
             fs_callback_publication: None,
         };
         if let Err(error) = self

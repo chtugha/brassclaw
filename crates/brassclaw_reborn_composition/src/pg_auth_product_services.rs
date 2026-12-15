@@ -75,6 +75,8 @@ mod device;
 mod filesystem_migration;
 #[path = "pg_auth_manual.rs"]
 mod manual;
+#[path = "pg_auth_manual_installation.rs"]
+mod manual_installation;
 #[path = "pg_auth_manual_setup.rs"]
 mod manual_setup;
 #[path = "pg_auth_oauth_setup.rs"]
@@ -666,6 +668,8 @@ fn db_err(_e: tokio_postgres::Error) -> AuthProductError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredManualTokenInteraction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_installation: Option<manual_installation::SelectedManualInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     requirement_setup: Option<Box<brassclaw_auth::CredentialRequirementSetup>>,
     id: AuthInteractionId,
     scope: AuthProductScope,
@@ -1092,6 +1096,7 @@ impl brassclaw_auth::AuthInteractionService for PgAuthProductServices {
             None
         };
         let interaction = StoredManualTokenInteraction {
+            selected_installation: None,
             requirement_setup: request.requirement_setup,
             id: AuthInteractionId::new(),
             scope: request.scope.clone(),
@@ -1611,6 +1616,20 @@ impl RebornManualTokenFlowService for PgAuthProductServices {
         request: ManualTokenSetupRequest,
     ) -> Result<AuthFlowRecord, AuthProductError> {
         self.request_native_manual_setup_original(identity, request)
+            .await
+    }
+
+    async fn request_original_installed_manual_token_flow(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: ManualTokenSetupRequest,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
+        let selected = manual_installation::SelectedManualInstallation::from_selection(
+            &request,
+            installation,
+        )?;
+        self.request_native_manual_setup_selected(identity, request, Some(selected))
             .await
     }
 

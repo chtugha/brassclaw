@@ -3,7 +3,13 @@
 Source parent: `3749e8a707b5b906246bcb6fca03ed8fb733ab65`, with the seven
 reviewed Extensions/lock/contract paths in this commit. The native R1265 and
 Linux R1264 admitted source maps identify the exact tested bytes. This receipt
-and the final status sentence in the contract are documentation-only follow-ups.
+is an ordinary documentation follow-up. The final status sentence in the
+Extensions contract is also embedded in the packaged reference; its changed
+bytes required separate reference retention/integrity acceptance. R1275 passed
+both existing native packaged-reference cases using the actual R1274 executable,
+worker and offline oracle. Its independent acceptance verified exact source and
+reference bytes. Earlier failed prerequisite runs remain failed; this separate
+acceptance does not broaden the guard's behavioral evidence.
 
 The existing native installation store locks the exact tenant, installation,
 extension and generation in the caller's transaction, then separately checks
