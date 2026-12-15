@@ -1031,7 +1031,6 @@ dependencies = [
  "async-trait",
  "brassclaw_host_api",
  "brassclaw_turns",
- "chrono",
  "hex",
  "hmac 0.12.1",
  "http",
@@ -1258,7 +1257,6 @@ name = "brassclaw_trust"
 version = "0.1.0"
 dependencies = [
  "brassclaw_host_api",
- "chrono",
  "serde",
  "thiserror 2.0.21",
 ]

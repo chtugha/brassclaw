@@ -310,3 +310,30 @@ reused; this batch adds no macOS Adapter compilation. The independent acceptance
 is retained under native target `validation/pr3-adapter-clock-linux-r1247/accepted.json`
 and test-host `evidence-r1247/`. Chrono remains transitive, and the dependency gate
 and public uninstall remain open.
+
+## Independent Control lockfile after checked-clock publication
+
+The first `5423b3f85` Linux Contained Monty job stops before compilation: its
+`cargo build --manifest-path tests/monty_control/Cargo.toml --locked --bins`
+detects two stale direct dependency edges. Trust and ProductAdapters now use
+Chrono only in their own development dependencies, which are not dependencies
+of this independent Control workspace. Remove those two `chrono` entries from
+its existing lockfile. Parsed before/after comparison verifies that every package
+version, checksum and other dependency edge is unchanged. The other three
+independent test workspaces contain neither affected package and are unchanged.
+
+Native R1248 passes full `cargo metadata --locked --offline` resolution: 562
+packages, with no lockfile mutation and the canonical native target retained.
+The admitted immutable Linux source passes `cargo metadata --locked` filtered
+to `x86_64-unknown-linux-gnu`: 490 platform-relevant packages, the same corrected
+lockfile and neither stale normal edge. Earlier offline attempts stopped on
+missing cached source archives; the final locked invocation downloads those
+archives without changing the resolution. Both the admitted source and its
+qualified R1247 base remain unchanged. The final notification is received and
+the Screen session ends. Evidence is retained in native target
+`validation/pr3-control-lock-r1248/` and test-host `evidence-r1248/`.
+
+This verifies dependency resolution, not another runtime or Control test pass.
+The already qualified clock code is unchanged; the next exact-head CI must run
+the actual locked build and retained Control cases. Chrono remains transitive,
+and the advisory gate remains unresolved.
