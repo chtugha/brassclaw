@@ -127,8 +127,17 @@ impl PgAuthProductServices {
         &self,
         identity: ManualTokenSetupIdentity,
         request: ManualTokenSetupRequest,
-        selected: Option<manual_installation::SelectedManualInstallation>,
+        installation: Option<brassclaw_extensions::ExtensionInstallation>,
     ) -> Result<AuthFlowRecord, AuthProductError> {
+        let selected = installation
+            .as_ref()
+            .map(|installation| {
+                manual_installation::SelectedManualInstallation::from_selection(
+                    &request,
+                    installation,
+                )
+            })
+            .transpose()?;
         if let Some(original) = self
             .read_native_manual_setup_original(
                 identity,
@@ -182,8 +191,21 @@ impl PgAuthProductServices {
                 self.pool.get().await.map_err(pool_err)?,
             );
             let transaction = client.transaction().await.map_err(db_err)?;
-            if let Some(selected) = &selected {
-                selected.lock(self, &transaction, &request.scope).await?;
+            if let Some(installation) = &installation {
+                // The initial selector may have waited behind a same-generation
+                // manifest migration. Compare the actual locked row before any
+                // new Auth metadata. Original recovery above never reselects.
+                brassclaw_extensions::PgExtensionInstallationStore::new(
+                    self.pool.clone(),
+                    request.scope.resource.tenant_id.as_str(),
+                )
+                .lock_selected_installation_manifest(
+                    &transaction,
+                    &request.scope.resource,
+                    installation,
+                )
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?;
             }
             // Same order as publication: installation, flow, interaction, account. Read
             // the candidate account before entering; verify it under lock last.

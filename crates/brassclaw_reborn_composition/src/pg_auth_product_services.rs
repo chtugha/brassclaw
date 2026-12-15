@@ -1625,11 +1625,7 @@ impl RebornManualTokenFlowService for PgAuthProductServices {
         request: ManualTokenSetupRequest,
         installation: &brassclaw_extensions::ExtensionInstallation,
     ) -> Result<AuthFlowRecord, AuthProductError> {
-        let selected = manual_installation::SelectedManualInstallation::from_selection(
-            &request,
-            installation,
-        )?;
-        self.request_native_manual_setup_selected(identity, request, Some(selected))
+        self.request_native_manual_setup_selected(identity, request, Some(installation.clone()))
             .await
     }
 

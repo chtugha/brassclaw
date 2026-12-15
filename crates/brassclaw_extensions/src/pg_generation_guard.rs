@@ -1,6 +1,8 @@
 //! A lifecycle fence within the caller's existing native transaction.
 use super::{PgExtensionInstallationStore, installation_from_row};
-use crate::{ExtensionId, ExtensionInstallationGeneration, ExtensionInstallationId};
+use crate::{
+    ExtensionId, ExtensionInstallation, ExtensionInstallationGeneration, ExtensionInstallationId,
+};
 use brassclaw_host_api::ResourceScope;
 use tokio_postgres::Transaction;
 
@@ -27,6 +29,55 @@ impl PgExtensionInstallationStore {
         generation: ExtensionInstallationGeneration,
         extension_id: &ExtensionId,
     ) -> Result<(), SelectedInstallationUnavailable> {
+        self.lock_selected_installation_original(
+            transaction,
+            scope,
+            installation_id,
+            generation,
+            extension_id,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Fence a new admission against the exact initially selected manifest.
+    /// A same-generation package upgrade is distinct from removal/reinstall.
+    /// Already accepted originals use their retained contracts and the generation
+    /// fence above; this check does not reselect or invalidate those originals.
+    pub async fn lock_selected_installation_manifest(
+        &self,
+        transaction: &Transaction<'_>,
+        scope: &ResourceScope,
+        selected: &ExtensionInstallation,
+    ) -> Result<(), SelectedInstallationUnavailable> {
+        if selected.manifest_ref().manifest_hash().is_none() {
+            return Err(SelectedInstallationUnavailable);
+        }
+        let actual = self
+            .lock_selected_installation_original(
+                transaction,
+                scope,
+                selected.installation_id(),
+                selected
+                    .generation()
+                    .ok_or(SelectedInstallationUnavailable)?,
+                selected.extension_id(),
+            )
+            .await?;
+        if actual.manifest_ref() != selected.manifest_ref() {
+            return Err(SelectedInstallationUnavailable);
+        }
+        Ok(())
+    }
+
+    async fn lock_selected_installation_original(
+        &self,
+        transaction: &Transaction<'_>,
+        scope: &ResourceScope,
+        installation_id: &ExtensionInstallationId,
+        generation: ExtensionInstallationGeneration,
+        extension_id: &ExtensionId,
+    ) -> Result<ExtensionInstallation, SelectedInstallationUnavailable> {
         if scope.tenant_id.as_str() != self.tenant_id {
             return Err(SelectedInstallationUnavailable);
         }
@@ -74,6 +125,6 @@ impl PgExtensionInstallationStore {
         {
             return Err(SelectedInstallationUnavailable);
         }
-        Ok(())
+        Ok(installation)
     }
 }

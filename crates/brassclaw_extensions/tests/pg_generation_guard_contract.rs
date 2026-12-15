@@ -368,3 +368,102 @@ async fn guard_checks_tenant_exact_identity_and_retained_incarnation() {
         .unwrap();
     tx.rollback().await.unwrap();
 }
+
+#[tokio::test]
+async fn initial_manifest_guard_observes_actual_same_generation_migration_after_waiting() {
+    let f = Fixture::new().await;
+    let replacement_hash = ManifestHash::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+    let successor_manifest = ExtensionManifestRecord::from_toml(
+        f.manifest.raw_toml(),
+        ManifestSource::HostBundled,
+        &HostPortCatalog::empty(),
+        Some(replacement_hash.clone()),
+    )
+    .unwrap();
+    let successor = f
+        .installation
+        .with_manifest_ref(
+            ExtensionManifestRef::new(
+                f.installation.extension_id().clone(),
+                Some(replacement_hash),
+            ),
+            chrono::Utc::now(),
+        )
+        .unwrap();
+    assert_eq!(successor.generation(), f.installation.generation());
+    let holder = f.native.pool.get().await.unwrap();
+    let holder_pid: i32 = holder
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    holder.batch_execute("CREATE FUNCTION test_hold_manifest_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1279001); RETURN NEW; END $$; CREATE TRIGGER z_test_hold_manifest BEFORE UPDATE ON brassclaw_extensions FOR EACH ROW EXECUTE FUNCTION test_hold_manifest_update(); SELECT pg_advisory_lock(1279001);").await.unwrap();
+    let store =
+        PgExtensionInstallationStore::new(f.native.pool.clone(), f.scope.tenant_id.as_str())
+            .with_canonical_manifests(vec![successor_manifest.clone()]);
+    let expected_successor = successor.clone();
+    let migration = tokio::spawn(async move {
+        store
+            .upsert_manifest_and_installation(successor_manifest, successor)
+            .await
+    });
+    let migration_pid = actual_blocked_backend(&f.native.pool, holder_pid).await;
+    let pool = f.native.pool.clone();
+    let store = f.store.clone();
+    let scope = f.scope.clone();
+    let selected = f.installation.clone();
+    let admission = tokio::spawn(async move {
+        let mut client = TransactionClient::from_client(pool.get().await.unwrap());
+        let tx = client.transaction().await.unwrap();
+        let result = store
+            .lock_selected_installation_manifest(&tx, &scope, &selected)
+            .await;
+        tx.rollback().await.unwrap();
+        result
+    });
+    actual_blocked_backend(&f.native.pool, migration_pid).await;
+    assert!(
+        holder
+            .query_one("SELECT pg_advisory_unlock(1279001)", &[])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+    );
+    tokio::time::timeout(Duration::from_secs(10), migration)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), admission)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+    let mut client = f.client().await;
+    let tx = client.transaction().await.unwrap();
+    // An accepted old original keeps its generation; a new initial admission
+    // accepts the actual successor manifest instead of silently using the old.
+    f.store
+        .lock_selected_installation(
+            &tx,
+            &f.scope,
+            f.installation.installation_id(),
+            f.generation(),
+            f.installation.extension_id(),
+        )
+        .await
+        .unwrap();
+    f.store
+        .lock_selected_installation_manifest(&tx, &f.scope, &expected_successor)
+        .await
+        .unwrap();
+    assert!(
+        f.store
+            .lock_selected_installation_manifest(&tx, &f.scope, &f.installation)
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+}

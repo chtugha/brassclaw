@@ -405,3 +405,90 @@ async fn managed_initial_metadata_holds_installation_before_the_actual_removal_o
 async fn managed_raw_publication_holds_installation_and_recovers_only_the_original_result() {
     publication_serializes_removal(true).await;
 }
+
+#[tokio::test]
+async fn managed_initial_manifest_mismatch_refuses_new_metadata_but_keeps_original_setup() {
+    let f = Fixture::new().await;
+    let reference = ExtensionManifestRef::new(
+        f.installation.extension_id().clone(),
+        Some(
+            brassclaw_extensions::ManifestHash::new(format!("sha256:{}", "b".repeat(64))).unwrap(),
+        ),
+    );
+    let mismatched = f
+        .installation
+        .with_manifest_ref(reference, Utc::now())
+        .unwrap();
+    assert_eq!(mismatched.generation(), f.installation.generation());
+    assert_eq!(
+        f.auth
+            .request_original_installed_manual_token_flow(
+                f.identity,
+                f.request.clone(),
+                &mismatched,
+            )
+            .await
+            .unwrap_err(),
+        AuthProductError::BackendUnavailable
+    );
+    let missing_manifest = f
+        .installation
+        .with_manifest_ref(
+            ExtensionManifestRef::new(f.installation.extension_id().clone(), None),
+            Utc::now(),
+        )
+        .unwrap();
+    assert_eq!(
+        f.auth
+            .request_original_installed_manual_token_flow(
+                ManualTokenSetupIdentity::default(),
+                f.request.clone(),
+                &missing_manifest,
+            )
+            .await
+            .unwrap_err(),
+        AuthProductError::BackendUnavailable
+    );
+    let client = f.native.pool.get().await.unwrap();
+    for table in [
+        "brassclaw_product_auth_flows",
+        "brassclaw_product_auth_interactions",
+    ] {
+        assert_eq!(
+            client
+                .query_one(&format!("SELECT count(*) FROM {table}"), &[])
+                .await
+                .unwrap()
+                .get::<_, i64>(0),
+            0
+        );
+    }
+    drop(client);
+    assert!(f.original_metadata().await.is_none());
+    let original = f.setup().await.unwrap();
+    // Same-incarnation catalogue changes cannot replace an already accepted
+    // setup. Only first admission checks the selected manifest; actual raw
+    // publication continues to use the retained generation/effect custody.
+    assert_eq!(
+        f.auth
+            .request_original_installed_manual_token_flow(
+                f.identity,
+                f.request.clone(),
+                &mismatched,
+            )
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        f.auth
+            .request_original_installed_manual_token_flow(
+                ManualTokenSetupIdentity::default(),
+                f.request.clone(),
+                &mismatched,
+            )
+            .await
+            .unwrap_err(),
+        AuthProductError::BackendUnavailable
+    );
+}
