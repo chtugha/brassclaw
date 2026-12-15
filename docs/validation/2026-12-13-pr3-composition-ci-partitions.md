@@ -344,3 +344,85 @@ The final workflow/check inventory and eight exact partition reports with their
 compressed actual job logs are retained in `target/validation/pr3-ci-watch-r1200/`.
 This completed public head does not include the later private installation
 generation prerequisite or establish automatic tenant-wide uninstall completion.
+
+## Complete eight-partition result on 03270665e
+
+[Original Tests attempt 1](https://github.com/chtugha/brassclaw/actions/runs/49480679541/attempts/1)
+executes **1,848 unique Composition names exactly once: 1,839 pass, two fail and
+seven existing cases remain ignored**. Discovery, disjoint selection and complete
+coverage are verified across all eight actual job logs, including failed targets.
+
+| Partition | Actual job | Pass | Fail | Ignore |
+| --- | --- | ---: | ---: | ---: |
+| 0/8 | 152323415491 | 231 | 0 | 0 |
+| 1/8 | 152323415322 | 231 | 0 | 0 |
+| 2/8 | 152323415410 | 229 | 1 | 1 |
+| 3/8 | 152323415458 | 230 | 0 | 1 |
+| 4/8 | 152323415445 | 230 | 0 | 1 |
+| 5/8 | 152323415349 | 230 | 0 | 1 |
+| 6/8 | 152323415398 | 229 | 1 | 1 |
+| 7/8 | 152323415397 | 229 | 0 | 2 |
+
+The two reached failures are:
+
+- `native_original_behavior_plan_bounds_complete_case_sets_before_copying`:
+  `pure_behavior_aggregate_tests.rs:130` unwraps an elapsed completion waiter.
+  Modes 0 and 1 complete; the escaped-string scenario 2 begins before the
+  existing 600-second workflow watchdog expires. This is not a two-second
+  Source-authoring budget failure.
+- `private_delivery_cold_process_reads_only_original_ack`:
+  `private_delivery_tests.rs:264` unwraps an elapsed wait for the real Factory
+  settlement pause, before the child original-readback assertions. Its current
+  fixture derives that wait from the actual preparation response policy.
+
+Neither cause is established by these logs. Earlier complete or targeted passes
+do not repair these failures. A later diagnostic experiment must preserve actual
+worker execution, original custody and existing deadlines; a SQL status snapshot
+cannot manufacture a completion proof.
+
+All six original exact-head workflows finish with **76 checks: 61 successful,
+ten failed, four skipped and one cancelled**, including aggregates. Both original
+Linux/macOS Control and native Monty Composition jobs pass. The ten failures are
+the two Composition partitions, Tests aggregate, three Python E2E jobs and their
+aggregate, cargo-deny and Code Style aggregate, plus the Linux Installer.
+Features remains 11 pass/six fail, Auth 26 pass/22 fail/seven existing skip, and
+Engine 21 pass/29 fail. All three failed-name sets match the preceding head.
+The known Chrono advisory remains unresolved and cargo-deny remains failed.
+
+The CI watcher exits one for this actual red matrix; the complete-inventory
+collector exits zero. Both final notifications are accepted and received, and
+both recorded Screen sessions end. Final original workflow/check inventories,
+all eight exact reports and compressed actual logs remain in
+`target/validation/pr3-ci-watch-r1210/`. Later targeted retries retain their own
+meaning and do not rewrite these original totals.
+
+### Targeted Installer retries on the same head
+
+The original Linux Installer passes its script checks, then fails during the
+pinned Modal 1.6.3 SDK download with `Broken pipe`; the matrix's macOS job is
+cancelled. The Linux rerun is requested only after the original workflow ends.
+[Linux job 152371376930](https://github.com/chtugha/brassclaw/actions/runs/49480679541/job/152371376930)
+in attempt 2 passes the complete Installer job, including the three actual
+Modal SDK polling tests without cloud jobs.
+
+GitHub rejects retrying the old attempt-1 macOS job id after attempt 2. Inspection
+finds its current copied cancelled entry, `152371379030`; the targeted retry of
+that actual attempt-2 entry is accepted.
+[macOS job 152372794113](https://github.com/chtugha/brassclaw/actions/runs/49480679541/job/152372794113)
+in attempt 3 also passes its complete Installer job and the three SDK polling
+tests. No complete failed-workflow rerun or unmodified Composition rerun is
+requested to reach the Installer jobs.
+
+GitHub creates new-ID carryover entries for other outcomes in later attempts.
+Those copies do not establish another execution of the successful or failed
+Composition cases. The overall workflow remains failed through the two original
+Composition failures. Both targeted Screen monitors exit zero, their final
+notifications are accepted and received, and their recorded sessions end.
+
+Linux actual log: 87,996 logical bytes, SHA-256
+`6d35929cd827e2f5da19dc89ee42541f89341b5a170ca4008c097717e80486c0`.
+macOS actual log: 93,617 logical bytes, SHA-256
+`e11e22f981629e31b85552ca8287d55a5caad48d7963151e4cb74f3debb7c7b9`.
+The reports, exact job metadata and compressed logs remain in
+`target/validation/pr3-installer-retry-linux-r1216/` and
+`target/validation/pr3-installer-retry-macos-r1216/` respectively.
