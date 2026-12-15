@@ -12,7 +12,10 @@ production behavior or checker rule is removed or exempted. The actual existing
 scanner now passes the complete branch against `origin/main`; its 11 existing
 self-tests and rustfmt checks also pass. The previously accepted clock behavior
 is unchanged, so it was not rerun solely for these redundant configuration
-attributes. Hosted acceptance remains pending the next PR update.
+attributes. On published head `7f0c4a6c4d9dbff8b65e57c07c5fb750e2619221`,
+the actual [hosted panic gate](https://github.com/chtugha/brassclaw/actions/runs/49656522332/job/152943471906)
+also passes. This establishes that checker result, not full Code Style or CI
+success; cargo-deny still rejects Chrono separately.
 
 The exact decoded failed log and its hash are retained in the existing
 `pr3-ci-watch-r1259/closed-style-e2e-log-custody.json` evidence. The advisory
