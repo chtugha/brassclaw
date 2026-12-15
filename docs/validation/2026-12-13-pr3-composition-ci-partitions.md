@@ -127,3 +127,62 @@ eight partition receipts. The failed Screen exits one, its final notification
 is accepted and actually received, and its session ends in its recorded socket
 directory. Remaining repairs require their own caller acceptance and a later
 complete PR matrix.
+
+## Complete eight-partition result on dc02f787b9
+
+[Tests run 49411831380](https://github.com/chtugha/brassclaw/actions/runs/49411831380)
+finishes without agent cancellation. Its eight completed selection records cover
+all **1,842 unique Composition names exactly once: 1,832 pass, three fail and
+seven existing cases remain ignored**. Per-partition pass/fail/ignore totals are:
+
+| Partition | Pass | Fail | Ignore |
+| --- | ---: | ---: | ---: |
+| 0 | 231 | 0 | 0 |
+| 1 | 230 | 0 | 1 |
+| 2 | 228 | 0 | 2 |
+| 3 | 229 | 0 | 1 |
+| 4 | 227 | 2 | 1 |
+| 5 | 230 | 0 | 0 |
+| 6 | 230 | 0 | 0 |
+| 7 | 227 | 1 | 2 |
+
+Partition 7 completes its library target in 3,916.28 seconds. Its single failure
+is the lost-COMMIT-acknowledgement delivery test: the outer waiter expires while
+waiting for the native driver to reach its private settlement pause, before
+the transport is armed to cut the acknowledgement. This result does not prove a
+failure to reconcile a cut acknowledgement or a replay of the source compiler.
+The two partition-4 failures are the authored-Catalogue failed-build terminal
+waiter and the private same-ID capture/reconstruction/fallback terminal waiter.
+Their later targeted watchdog corrections have separate evidence; they do not
+retroactively turn these three failures into passes.
+
+The large escaped original queue case actually belongs to partition 3 on this
+head and passes with its unchanged two-second authoring budget. The private
+fallback case belongs to partition 4 and fails. A partition number from a
+different inventory cannot establish the result of either case. The preceding
+Sempai-startup shutdown failure does not recur on this head; its nonrecurrence
+does not identify the cause of the historical intermittent failure.
+
+Across all six exact-head PR workflows, **76 checks finish: 59 successful,
+13 failed and four skipped**, including aggregate checks. Both native Monty
+Composition platform jobs actually pass; this head has no macOS capacity
+cancellation. Two independent Monty targets fail their locked-dependency check
+before running tests, and the panic scanner flags two test-only helper bodies.
+The later lock/helper corrections are qualified separately. Cargo-deny still
+rejects unmaintained Chrono; it is not waived.
+
+Separately, Features reports 11 passes/six failures, Auth 26 passes/22 failures/
+seven existing skips, and Engine 21 passes/29 failures with zero fixture setup
+errors. The reached legacy scenario failures remain visible; successful setup
+or history checks do not qualify guided Auth or task dispatch.
+
+Exact inventories, final checks and cross-checked totals are retained in
+`target/validation/pr3-ci-watch-r1162/composition-complete.json`, `result.json`
+and the eight `partN-completed.json` receipts. Large raw logs are retained as
+compressed `partN-raw.log.gz` files where collected through the CLI; the
+partition-7 uncompressed-log SHA-256 is
+`7a142d59b2947e89f388d26413eba83d724b91fcfbbd087a6ee4143655f58d44`.
+The failed Screen exits one with no signal or helper error, its final message
+is accepted and actually received, and its session ends in its recorded socket
+directory. New source corrections require their own caller acceptance and a
+later complete combined-head PR matrix.
