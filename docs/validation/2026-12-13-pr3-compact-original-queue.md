@@ -196,3 +196,29 @@ was not started because its actual free space was below the required reserve.
 The original local observers ended during a daemon restart; their incomplete
 notifications are not reported as delivered. Remote results were independently
 collected from the same original jobs without rerunning tests.
+
+## Native macOS queue callers
+
+After Screen supervision and local capacity were restored, R1230 passes the
+three Skills codec/refusal tests and strict affected Skills Clippy. R1236 then
+passes three actual native PostgreSQL callers: the large historical `/1`
+original, the compact current original and all-eight-class native agreement
+parity. Each executes once, with zero failures or ignores; own process groups,
+PostgreSQL processes and postmaster files are confirmed absent afterwards.
+
+The compiled source is `0d91f5527610f4ac0e534e872b5d6a052d565f54`; its two queue
+implementation/test files are identical to published `c4e22c302` and the qualified
+R1224 candidate. The separate Audit clock-argument change is included in this
+native build. The program uses default/PostgreSQL/root-provider/skills-db/test-support
+features and ordinary opt1/debug1 with assertions and overflow checks. SHA-256:
+`979854cbf2499e15c67264f58b5281c93fa1cee93fccb4bf0d97012ac91df021`.
+
+R1233 successfully compiles that program, then stops at the capacity guard
+before executing any test or starting PostgreSQL. After preserving executable
+evidence and reviewing package-only Engine/Workflow cache cleanup, R1236 reuses
+the exact program without recompilation. Sources and program hashes remain
+unchanged. Both final notifications are received and both sessions end. Actual
+artifacts, source manifest and cleanup records remain in the canonical target's
+`validation/pr3-queue-native-pg-r1233/`; actual execution results are in
+`validation/pr3-queue-native-pg-r1236/result.json`. These three callers do not
+replace full macOS Control/native Monty CI execution or establish all-load stability.
