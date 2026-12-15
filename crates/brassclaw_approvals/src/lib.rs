@@ -287,6 +287,7 @@ where
         decision: ApprovalDecisionKind,
     ) {
         self.emit_audit_best_effort(brassclaw_host_api::AuditEnvelope::approval_resolved(
+            Timestamp::from(std::time::SystemTime::now()),
             scope,
             request,
             resolved_by,

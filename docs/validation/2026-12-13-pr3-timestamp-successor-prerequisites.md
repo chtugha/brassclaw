@@ -151,3 +151,31 @@ session ends. Exact identities and selections are retained under
 `target/validation/pr3-thread-timestamp-linux-r1191/verified-remote-result.json`.
 The filesystem service contracts use a mounted in-memory backend; this does not
 establish OS-disk durability, live PostgreSQL or native runtime acceptance.
+
+## Producer-owned Audit clock
+
+Audit's neutral Host API builders now receive an explicit `Timestamp`. The
+existing approval resolver takes the same fresh system-clock observation at
+its owning service boundary. It retains best-effort emission, redaction and
+approval/denial outcomes. All existing Event and Projection callers pass their
+own timestamp. The Host API alias, serialized fields, manifests, SQL adapters
+and lockfile remain unchanged; this does not remove Chrono or resolve its
+advisory.
+
+Native macOS R1232 validates the exact six-file candidate against parent
+`c4e22c302441c19d7d5b6c504eb23ce0cfbf06e8`. The existing programs pass with no
+failures or ignored cases: Host API contract 55, approval-resolution contract
+14, durable-log contract 34 and replay-projection contract 52. This includes
+the actual approval producer's approve/deny and failed-audit-sink paths and
+an exact caller-supplied historical wire timestamp. The current-manifest
+dependency-boundary case and strict all-target Clippy for all four affected
+packages also pass. No database or changed projection-shape acceptance is
+claimed. The test implementations are the existing in-memory/reference logs
+and resolver fixtures, not a production persistence backend.
+
+The four caller programs are rebuilt in the ordinary optimized test profile
+with debug assertions and overflow checks; the unchanged architecture program
+is reused. Source and program hashes remain stable through the batch. The
+canonical target retains `validation/pr3-audit-clock-native-r1232/` with the
+reviewed patch, source hashes, actual Cargo artifacts, logs and `completed.json`.
+The final notification is received and the Screen session has ended.

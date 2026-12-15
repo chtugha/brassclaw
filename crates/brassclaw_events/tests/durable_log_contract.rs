@@ -605,6 +605,7 @@ async fn durable_audit_log_appends_and_replays() {
     .expect("local default execution context");
 
     let denied = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         brassclaw_host_api::AuditStage::Denied,
         ActionSummary::from_action(&Action::Dispatch {
@@ -645,6 +646,7 @@ async fn approval_audit_records_partition_by_stream_key() {
         reusable_scope: None,
     };
     let alice_audit = AuditEnvelope::approval_resolved(
+        chrono::Utc::now(),
         &alice_scope,
         &alice_request,
         Principal::User(alice_scope.user_id.clone()),
@@ -663,6 +665,7 @@ async fn approval_audit_records_partition_by_stream_key() {
         reusable_scope: None,
     };
     let bob_audit = AuditEnvelope::approval_resolved(
+        chrono::Utc::now(),
         &bob_scope,
         &bob_request,
         Principal::User(bob_scope.user_id.clone()),
@@ -720,6 +723,7 @@ async fn approval_audit_envelope_serialization_excludes_raw_reason_and_fingerpri
     };
 
     let envelope = AuditEnvelope::approval_resolved(
+        chrono::Utc::now(),
         &scope,
         &request,
         Principal::User(scope.user_id.clone()),
@@ -756,6 +760,7 @@ async fn best_effort_audit_sink_captures_records() {
     )
     .expect("local default execution context");
     let record = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         brassclaw_host_api::AuditStage::Denied,
         ActionSummary::from_action(&Action::Dispatch {
@@ -784,6 +789,7 @@ async fn durable_audit_sink_appends_records_to_durable_log() {
     )
     .expect("local default execution context");
     let record = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         brassclaw_host_api::AuditStage::Denied,
         ActionSummary::from_action(&Action::Dispatch {

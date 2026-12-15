@@ -962,6 +962,10 @@ Rules:
 
 ## 17. Audit envelope
 
+Audit constructors receive the producer-owned `Timestamp` explicitly. The neutral
+contract builder does not acquire a system clock. Audit field names, timestamp
+serialization and the existing best-effort emission policy remain unchanged.
+
 ```rust
 pub struct AuditEnvelope {
     pub event_id: AuditEventId,

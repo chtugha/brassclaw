@@ -38,6 +38,7 @@ async fn replay_audit_projection_preserves_valid_capability_targets() {
     };
 
     log.append(AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         AuditStage::Denied,
         ActionSummary::from_action(&action),
@@ -73,6 +74,7 @@ async fn replay_audit_projection_does_not_expose_unsafe_action_targets() {
     };
 
     log.append(AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         AuditStage::Denied,
         ActionSummary::from_action(&action),
@@ -108,6 +110,7 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
         estimated_resources: Default::default(),
     };
     let mut safe_audit = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -121,6 +124,7 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
     log.append(safe_audit).await.unwrap();
 
     let mut unsafe_audit = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -134,6 +138,7 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
     log.append(unsafe_audit).await.unwrap();
 
     let mut duplicate_audit = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -287,6 +292,7 @@ async fn event_stream_manager_surfaces_domain_rebase_for_stale_resume_cursors() 
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -349,6 +355,7 @@ async fn event_stream_manager_resume_without_cursor_returns_initial_snapshots() 
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -537,6 +544,7 @@ async fn event_stream_manager_audit_resume_returns_updates_for_valid_cursor() {
 
     let first = audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx,
             AuditStage::Before,
             ActionSummary::from_action(&action),
@@ -546,6 +554,7 @@ async fn event_stream_manager_audit_resume_returns_updates_for_valid_cursor() {
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -591,6 +600,7 @@ async fn event_stream_manager_audit_resume_rebases_stale_cursor_to_snapshot() {
 
     audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -661,6 +671,7 @@ async fn event_stream_manager_resume_snapshot_serialization_remains_metadata_onl
 
     audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -698,6 +709,7 @@ async fn event_stream_manager_routes_audit_projection_and_preserves_no_exposure_
 
     audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -737,6 +749,7 @@ async fn event_stream_manager_rejects_cross_scope_audit_resume_cursors() {
 
     audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx_a,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -746,6 +759,7 @@ async fn event_stream_manager_rejects_cross_scope_audit_resume_cursors() {
         .unwrap();
     let foreign_entry = audit_log
         .append(AuditEnvelope::denied(
+            chrono::Utc::now(),
             &ctx_b,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
