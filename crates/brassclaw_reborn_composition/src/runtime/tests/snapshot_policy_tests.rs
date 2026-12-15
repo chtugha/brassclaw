@@ -129,9 +129,7 @@ async fn send(app: &Router, method: &str, uri: &str, body: Option<&Value>) -> (S
     .await;
     let response = response.unwrap();
     let status = response.status();
-    if !status.is_success() {
-        eprintln!("original submission I/O: {original_io}");
-    }
+    eprintln!("original submission status={status}; I/O: {original_io}");
     let bytes = to_bytes(response.into_body(), 512 * 1024 * 1024)
         .await
         .unwrap();
@@ -1739,3 +1737,6 @@ async fn native_l01_v212_upgrade_preserves_legacy_row_and_preexisting_v4_subject
         &[&fresh,&candidate.exact_bytes(),&hex::encode(candidate.checksum())]).await.unwrap_err();
     assert_eq!(error.code().unwrap().code(), "23514");
 }
+
+#[path = "source_definition_guard_tests.rs"]
+mod source_definition_guard_tests;

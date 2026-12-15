@@ -7,6 +7,8 @@ use brassclaw_turns::private_work::PrivateWorkState;
 #[cfg(test)]
 pub(crate) struct SourcePreparationPause {
     id: Uuid,
+    seal: bool,
+    pub(crate) definition: tokio::sync::Mutex<Option<(String, [u8; 32])>>,
     pub(crate) reached: tokio::sync::Notify,
     pub(crate) release: tokio::sync::Notify,
 }
@@ -48,8 +50,20 @@ impl InstalledMontyCatalogue {
     /// author COMMIT and before capture construction; supplies no evidence.
     #[cfg(test)]
     pub(crate) async fn pause_source_preparation(&self, id: Uuid) -> Arc<SourcePreparationPause> {
+        self.pause_source_at(id, false).await
+    }
+    /// Pause the actual producer after construction and before its SQL seal.
+    /// Only tests can retain these generated fixture bytes; this grants no ACK.
+    #[cfg(test)]
+    pub(crate) async fn pause_source_seal(&self, id: Uuid) -> Arc<SourcePreparationPause> {
+        self.pause_source_at(id, true).await
+    }
+    #[cfg(test)]
+    async fn pause_source_at(&self, id: Uuid, seal: bool) -> Arc<SourcePreparationPause> {
         let pause = Arc::new(SourcePreparationPause {
             id,
+            seal,
+            definition: tokio::sync::Mutex::new(None),
             reached: tokio::sync::Notify::new(),
             release: tokio::sync::Notify::new(),
         });
@@ -252,12 +266,28 @@ impl InstalledMontyCatalogue {
                 capture_checksum: decode_checksum(capture.checksum())?,
             },
         })?;
+        #[cfg(test)]
+        {
+            let pause = self
+                .source_preparation_pause
+                .lock()
+                .await
+                .take_if(|pause| pause.id == id && pause.seal);
+            if let Some(pause) = pause {
+                *pause.definition.lock().await =
+                    Some((definition.bytes().into(), definition.checksum()));
+                pause.reached.notify_one();
+                pause.release.notified().await;
+            }
+        }
         let store = PgTurnStateStore::new(
             self.pool.clone(),
             pending.state.request.context().tenant_id.as_str(),
         );
         let written = crate::bootstrap_evidence::io::bounded_for(
             self.resource_store_settings.as_ref(), "source-work-seal", id, async {
+                #[cfg(all(test, feature = "skills-db"))]
+                crate::pg_review_submission_io::native_stage("source_seal_started");
                 let mut client = crate::bootstrap_evidence::io::acquire(&self.pool).await.map_err(invalid)?;
                 let tx = client.build_transaction().isolation_level(IsolationLevel::RepeatableRead).start().await.map_err(invalid)?;
                 tx.query_one("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
@@ -273,9 +303,17 @@ impl InstalledMontyCatalogue {
                     { return Err(invalid("Source pending original is no longer current")) }
                     self.require_source_selection(&tx,&pending.selected).await?;
                     self.verify_original(&tx,&current.request).await.map_err(invalid)?;
+                    #[cfg(test)]
+                    crate::pg_review_submission_io::native_stage("source_seal_original_verified");
                     self.retain_private_definition(&tx,&definition,&store,&current).await?;
+                    #[cfg(test)]
+                    crate::pg_review_submission_io::native_stage("source_seal_definition_retained");
                 }
+                #[cfg(test)]
+                crate::pg_review_submission_io::native_stage("source_seal_commit_started");
                 tx.commit().await.map_err(invalid)?;
+                #[cfg(test)]
+                crate::pg_review_submission_io::native_stage("source_seal_commit_finished");
                 client.recycle_after_commit();
                 Ok(())
             },
@@ -340,7 +378,7 @@ impl SourceReviewPreparation {
                 .source_preparation_pause
                 .lock()
                 .await
-                .take_if(|pause| pause.id == id);
+                .take_if(|pause| pause.id == id && !pause.seal);
             if let Some(pause) = pause {
                 pause.reached.notify_one();
                 pause.release.notified().await;
