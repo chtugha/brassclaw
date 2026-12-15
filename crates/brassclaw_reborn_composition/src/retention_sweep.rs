@@ -103,7 +103,12 @@ pub async fn run_sweep(pool: &Arc<PgPool>) -> Result<(), Box<dyn std::error::Err
         .execute(
             "DELETE FROM brassclaw_extensions \
              WHERE removed_at IS NOT NULL \
-               AND removed_at < now() - ($1::bigint * interval '1 day')",
+               AND removed_at < now() - ($1::bigint * interval '1 day') \
+               AND NOT EXISTS (SELECT 1 FROM brassclaw_extension_removals r \
+                   WHERE r.tenant_id=brassclaw_extensions.tenant_id \
+                     AND r.installation_id=brassclaw_extensions.id \
+                     AND r.generation=brassclaw_extensions.generation \
+                     AND r.phase='removing')",
             &[&DEFAULT_EXTENSIONS_REMOVED_DAYS],
         )
         .await?;

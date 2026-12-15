@@ -503,6 +503,34 @@ impl<'de> Deserialize<'de> for ExtensionInstallation {
 /// newest-updated order with a deterministic installation-id tie-breaker.
 #[async_trait]
 pub trait ExtensionInstallationStore: Send + Sync {
+    /// Retain the selected incarnation and authenticated original initiator,
+    /// atomically disabling it before returning. Repeated claims read that
+    /// original before inspecting a reusable current installation id.
+    /// Backends without durable removal custody refuse before any effect.
+    async fn claim_removal(
+        &self,
+        _request: crate::ExtensionRemovalRequest,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        Err(ExtensionInstallationError::InvalidInstallation {
+            reason: "durable installation removal is unavailable".into(),
+        })
+    }
+
+    /// Advance only after the actual owning service has confirmed settlement.
+    /// A stale revision or unknown acknowledgement requires original readback;
+    /// it is never permission to replay credential or issuer effects.
+    async fn advance_removal(
+        &self,
+        _scope: brassclaw_host_api::ResourceScope,
+        _removal_id: Uuid,
+        _expected_revision: u64,
+        _progress: crate::ExtensionRemovalProgress,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        Err(ExtensionInstallationError::InvalidInstallation {
+            reason: "durable installation removal is unavailable".into(),
+        })
+    }
+
     async fn list_manifests(
         &self,
     ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError>;
@@ -572,6 +600,25 @@ impl<T> ExtensionInstallationStore for Arc<T>
 where
     T: ExtensionInstallationStore + ?Sized,
 {
+    async fn claim_removal(
+        &self,
+        request: crate::ExtensionRemovalRequest,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        (**self).claim_removal(request).await
+    }
+
+    async fn advance_removal(
+        &self,
+        scope: brassclaw_host_api::ResourceScope,
+        removal_id: Uuid,
+        expected_revision: u64,
+        progress: crate::ExtensionRemovalProgress,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        (**self)
+            .advance_removal(scope, removal_id, expected_revision, progress)
+            .await
+    }
+
     async fn list_manifests(
         &self,
     ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError> {
