@@ -26,6 +26,41 @@ pub(crate) async fn pg_rig() -> Arc<PgRig> {
     rig_from_server(server)
 }
 
+/// Failure-only metadata from this fixture's own database. This cannot create
+/// a completion proof, resume work or widen the caller's execution watchdog.
+pub(crate) async fn describe_private_timeout(pool: &PgPool, ids: &[uuid::Uuid]) {
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let client = pool.get().await.map_err(|_| "pool_unavailable")?;
+        let row = client
+            .query_one(
+                "SELECT jsonb_build_object(
+                  'work',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                    'work_id',t.work_id,'status',t.status,
+                    'run_id',t.execution_run_id,
+                    'claim_generation',t.private_claim_generation,
+                    'claim_attempts',t.private_claim_attempts,
+                    'cancel_revision',t.private_cancel_revision,
+                    'lease_deadline',t.private_lease_deadline,
+                    'prepared',EXISTS(SELECT 1 FROM brassclaw_monty_private_preparations p
+                        WHERE p.work_id=t.work_id),
+                    'terminal',EXISTS(SELECT 1 FROM brassclaw_monty_private_terminals p
+                        WHERE p.work_id=t.work_id),
+                    'delivered',EXISTS(SELECT 1 FROM brassclaw_monty_private_deliveries p
+                        WHERE p.work_id=t.work_id)))
+                    FROM brassclaw_turns t WHERE t.work_id=ANY($1)), '[]'::jsonb),
+                  'backend_waits',COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                    'state',state,'wait_kind',wait_event_type,'wait_event',wait_event))
+                    FROM pg_stat_activity WHERE datname=current_database()),'[]'::jsonb))",
+                &[&ids],
+            )
+            .await
+            .map_err(|_| "metadata_query_unavailable")?;
+        Ok::<serde_json::Value, &str>(row.get(0))
+    })
+    .await;
+    eprintln!("Private completion timeout metadata: {result:?}");
+}
+
 /// Genuine previous-schema fixture; ordinary runtime startup performs upgrade.
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 pub(crate) async fn pg_rig_at_version(version: u32) -> Arc<PgRig> {

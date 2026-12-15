@@ -125,10 +125,12 @@ async fn native_original_behavior_plan_bounds_complete_case_sets_before_copying(
                 .unwrap();
         }
         for waiter in waiters {
-            tokio::time::timeout(WATCHDOG, waiter.wait())
-                .await
-                .unwrap()
-                .unwrap();
+            let completed = tokio::time::timeout(WATCHDOG, waiter.wait()).await;
+            if completed.is_err() {
+                eprintln!("Original aggregate completion expired in scenario {mode}");
+                crate::runtime::test_pg::describe_private_timeout(&rig.pool, &ids).await;
+            }
+            completed.unwrap().unwrap();
         }
         let mut projected = Vec::new();
         for (id, size) in ids.iter().zip(&sizes) {
