@@ -16,12 +16,13 @@ use async_trait::async_trait;
 use brassclaw_host_api::{AgentId, ProjectId, TenantId, Timestamp, UserId};
 use brassclaw_turns::TurnRunId;
 use chrono::{SecondsFormat, Utc};
-use cron::Schedule;
+use cron_schedule::Schedule;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use ulid::Ulid;
 
+mod cron_schedule;
 mod postgres;
 mod trusted_submit;
 mod worker;
@@ -357,7 +358,7 @@ impl TriggerSchedule {
 
     pub fn next_slot_after(&self, after: Timestamp) -> Result<Option<Timestamp>, TriggerError> {
         match self {
-            Self::Cron { expression } => Ok(parse_cron_schedule(expression)?.after(&after).next()),
+            Self::Cron { expression } => Ok(parse_cron_schedule(expression)?.next_after(after)),
         }
     }
 }
@@ -1353,10 +1354,9 @@ fn normalize_cron_expression(expression: &str) -> Result<String, TriggerError> {
 
 fn parse_cron_schedule(expression: &str) -> Result<Schedule, TriggerError> {
     let normalized = normalize_cron_expression(expression)?;
-    let schedule =
-        Schedule::from_str(&normalized).map_err(|error| TriggerError::InvalidSchedule {
-            reason: format!("invalid cron expression: {error}"),
-        })?;
+    let schedule = Schedule::parse(&normalized).ok_or_else(|| TriggerError::InvalidSchedule {
+        reason: "invalid cron expression: Invalid expression: Invalid cron expression.".to_string(),
+    })?;
     reject_sub_minute_cadence(&schedule)?;
     Ok(schedule)
 }
@@ -1372,13 +1372,12 @@ fn reject_sub_minute_seconds_field(field: &str) -> Result<(), TriggerError> {
 }
 
 fn reject_sub_minute_cadence(schedule: &Schedule) -> Result<(), TriggerError> {
-    let mut upcoming = schedule.upcoming(Utc);
-    let Some(first) = upcoming.next() else {
+    let Some(first) = schedule.next_after(Utc::now()) else {
         return Err(TriggerError::InvalidSchedule {
             reason: "cron expression has no upcoming fire time".to_string(),
         });
     };
-    let Some(second) = upcoming.next() else {
+    let Some(second) = schedule.next_after(first) else {
         return Ok(());
     };
     if (second - first).num_seconds() < MIN_FIRE_CADENCE.as_secs() as i64 {
