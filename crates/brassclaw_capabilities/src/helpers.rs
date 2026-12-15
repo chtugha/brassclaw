@@ -272,6 +272,7 @@ pub(crate) fn resume_context_mismatch_kind(
 
 pub(crate) fn capability_lease_error_kind(error: &CapabilityLeaseError) -> &'static str {
     match error {
+        CapabilityLeaseError::ClockUnavailable => "ClockUnavailable",
         CapabilityLeaseError::UnknownLease { .. } => "UnknownLease",
         CapabilityLeaseError::ExpiredLease { .. } => "ExpiredLease",
         CapabilityLeaseError::ExhaustedLease { .. } => "ExhaustedLease",

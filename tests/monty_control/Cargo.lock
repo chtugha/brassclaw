@@ -514,7 +514,6 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_pg",
  "brassclaw_trust",
- "chrono",
  "deadpool-postgres",
  "serde",
  "serde_json",

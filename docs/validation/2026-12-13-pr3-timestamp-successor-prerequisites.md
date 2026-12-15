@@ -337,3 +337,61 @@ This verifies dependency resolution, not another runtime or Control test pass.
 The already qualified clock code is unchanged; the next exact-head CI must run
 the actual locked build and retained Control cases. Chrono remains transitive,
 and the advisory gate remains unresolved.
+
+## Checked Authorization expiry and retained lease callers
+
+Authorization now obtains expiry observations through the existing Host API
+checked SystemTime conversion. An unavailable clock produces a technical denial
+for expiring grants and a typed `ClockUnavailable` lease failure before status
+or invocation-count mutation. Memory, filesystem CAS and PostgreSQL locked-row
+guards retain their existing ordering. Lease-backed dispatch/spawn uses checked
+lookups; default trait adapters preserve stricter legacy grant overrides.
+Capabilities projects the new error without converting it into approval.
+Authorization's direct Chrono edge moves to development dependencies. The
+independent Control lockfile removes only that normal edge; all versions,
+checksums and other edges are unchanged.
+
+Linux R1251–R1255 qualifies the exact candidate against parent
+`4dcc6e852968a3d34e4edb1e54bb2b97d079b292`. There are 186 distinct passing
+cases: Authorization 78 (including eight actual PostgreSQL cases), Capabilities
+88, Approval resolution 14, Host Runtime production trust 5 and dependency
+boundary 1. Five new regressions cover real memory/filesystem refusal and
+recovery, expiring versus non-expiring grants, one observation per decision and
+preservation of a stricter legacy grant override. Existing caller contracts
+cover the connected dispatch, spawn, resume and approval consumers.
+
+Intermediate failures remain recorded. R1251 stops before tests when the
+Architecture executable is unexpectedly reused. R1253 freshly compiles that
+target, then finds an invalid virtual root in the new filesystem fixture after
+39 contract/PostgreSQL and seven library passes. R1254 changes only that fixture,
+freshly compiles its library and repeats only the failed case; all subsequent
+consumer cases pass. Its Architecture invocation fails before metadata because
+the isolated HOME hides Rustup configuration. R1255 repeats only Architecture
+with the original toolchain paths supplied explicitly, then passes strict
+all-target/all-feature Clippy for Authorization and Capabilities. Successful
+unchanged cases are reused, not counted as new executions.
+
+Rust 1.98.0 builds the selected programs in the ordinary optimized profile with
+debug assertions and overflow checks. Independent acceptance verifies 10,333
+source entries including modes and links, 23 selected program copies, four prior
+protected programs and the earlier library executable for its seven reused
+passes. The Architecture program reads R1251's manifest directory; its case
+checks Cargo metadata only, and all relevant manifest/lock/configuration inputs
+are identical to the corrected R1254 source. This is current dependency-graph
+evidence, not a claim that the executable was rebuilt in R1254.
+
+Native locked/offline Control metadata passes with 562 resolved packages;
+Linux locked metadata also passes, and Authorization has no normal direct
+Chrono edge. Native source review and applicable shared conversion evidence
+are reused; no new macOS compilation is claimed. Dedicated temporary PostgreSQL
+fixtures and child groups end before their resources are removed. Final
+notifications are received and the Screen sessions end. Actual logs, source and
+program identities remain in native target
+`validation/pr3-authorization-clock-linux-r1255/accepted.json` and referenced
+R1251/R1253/R1254 records, with test-host `evidence-r1251/`, `evidence-r1253/`,
+`evidence-r1254/` and `evidence-r1255/`.
+
+The unavailable-clock injection covers memory and filesystem callers, not
+PostgreSQL. Legacy Vec adapters and filesystem read filtering retain their
+existing fail-closed limits. This does not implement public uninstall, replace
+ordinary v3 live Tool policy, remove transitive Chrono or resolve full CI.
