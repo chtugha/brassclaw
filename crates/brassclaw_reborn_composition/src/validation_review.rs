@@ -138,15 +138,37 @@ impl ValidationQueueStore {
         if expected_state == super::STATE_Q1_PASSED && rows.len() != 1 {
             return Ok(false);
         }
+        if rows.is_empty() {
+            return Ok(true);
+        }
+        // A joint Skill/code original has several queue rows but one immutable
+        // subject. Verify its complete graph once in this same snapshot, then
+        // keep every per-row seal, membership and live projection check below.
+        #[cfg(all(test, feature = "skills-db"))]
+        crate::pg_review_submission_io::native_stage("current_queue_subject_read_started");
+        let checked = brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_checked_in_transaction(
+            tx, submission_id,
+        )
+        .await
+        .map_err(|error| map_original_store(error, Uuid::nil()))?
+        .ok_or(ValidationQueueError::InvalidPayload { component_id: Uuid::nil() })?;
+        #[cfg(all(test, feature = "skills-db"))]
+        crate::pg_review_submission_io::native_stage("current_queue_subject_read_finished");
         for row in rows {
             let queue_id: Uuid = row.get(0);
+            #[cfg(all(test, feature = "skills-db"))]
+            crate::pg_review_submission_io::native_stage("current_queue_binding_read_started");
             let original =
-                brassclaw_skills::review_submission_store::queue::read_in_transaction(tx, queue_id)
-                    .await
-                    .map_err(|error| map_original_store(error, Uuid::nil()))?
-                    .ok_or(ValidationQueueError::InvalidPayload {
-                        component_id: Uuid::nil(),
-                    })?;
+                brassclaw_skills::review_submission_store::queue::read_from_checked_in_transaction(
+                    tx, queue_id, &checked,
+                )
+                .await
+                .map_err(|error| map_original_store(error, Uuid::nil()))?
+                .ok_or(ValidationQueueError::InvalidPayload {
+                    component_id: Uuid::nil(),
+                })?;
+            #[cfg(all(test, feature = "skills-db"))]
+            crate::pg_review_submission_io::native_stage("current_queue_binding_read_finished");
             let Some(current)=tx.query_opt("SELECT tenant_id,user_id,agent_id,project_id,component_id,component_class,state,review_queue_bytes(q)
                 FROM reborn_validation_queue q WHERE id=$1",&[&queue_id]).await.map_err(map_pg)? else {return Ok(false);};
             if current.get::<_, i16>(6) != expected_state

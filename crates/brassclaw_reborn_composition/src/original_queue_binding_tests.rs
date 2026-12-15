@@ -1673,3 +1673,186 @@ async fn original_queue_storage_upgrade_preserves_binding_and_native_guard_refus
             .unwrap()
     );
 }
+#[tokio::test]
+async fn original_queue_two_changed_roots_require_both_current_projections() {
+    use brassclaw_skills::{
+        review_submission_store::FunctionReviewPartnerDraft,
+        revision_store::PgComponentRevisionStore,
+    };
+    let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+    let sc = scope();
+    let code = Uuid::new_v4();
+    let usage = Uuid::new_v4();
+    let revisions = PgComponentRevisionStore::new(rig.pool.clone());
+    let (tool, binding) = super::function_tests::prerequisites(&revisions).await;
+    let association = super::function_tests::skill(
+        usage,
+        code,
+        binding.uuid,
+        tool.uuid,
+        "Joint original queue fixture",
+    );
+    let association: Value = serde_json::from_str(association.exact_bytes()).unwrap();
+    let client = rig.pool.get().await.unwrap();
+    client.execute(
+        "INSERT INTO reborn_python_code(id,tenant_id,user_id,agent_id,project_id,name,description,content,consumer_tags) VALUES($1,$2,$3,$4,$5,'joint-current-code','Two changed unapproved roots',$6,$7)",
+        &[&code,&sc.tenant_id,&sc.user_id,&sc.agent_id,&sc.project_id,&"def retain(inputs):\n    return inputs['text']\n",&vec!["02:orchestrator".to_string()]],
+    ).await.unwrap();
+    client.execute(
+        "INSERT INTO reborn_skills(id,tenant_id,user_id,agent_id,project_id,name,description,body,class_code) VALUES($1,$2,$3,$4,$5,'joint-current-skill','Two changed unapproved roots','Original exact usage',1)",
+        &[&usage,&sc.tenant_id,&sc.user_id,&sc.agent_id,&sc.project_id],
+    ).await.unwrap();
+    let code_bytes: String = client
+        .query_one(
+            "SELECT review_component_bytes(to_jsonb(c)) FROM reborn_python_code c WHERE id=$1",
+            &[&code],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let usage_bytes: String = client
+        .query_one(
+            "SELECT review_component_bytes(to_jsonb(c)) FROM reborn_skills c WHERE id=$1",
+            &[&usage],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    drop(client);
+    let make = |id, class, bytes: &str, dependencies: Vec<Uuid>, association: Value| {
+        ComponentRevisionDraft::from_json(
+            &json!({
+                "format":"component-revision/1", "uuid":id, "class_code":class,
+                "document":serde_json::from_str::<Value>(bytes).unwrap(),
+                "dependencies":dependencies, "association":association,
+            })
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let code_draft = make(code, 22, &code_bytes, vec![], Value::Null);
+    let usage_draft = make(
+        usage,
+        1,
+        &usage_bytes,
+        vec![code, binding.uuid, tool.uuid],
+        association["association"].clone(),
+    );
+    let store = ValidationQueueStore::new(rig.pool.clone());
+    store.submit(&sc, code, 22, None).await.unwrap();
+    store.submit(&sc, usage, 1, None).await.unwrap();
+    let rows = store.list(&sc, None).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let code_queue = rows.iter().find(|r| r.component_id == code).unwrap().id;
+    let usage_queue = rows.iter().find(|r| r.component_id == usage).unwrap().id;
+    let original = ReviewSubmissionDraft::new_function(
+        Uuid::new_v4(),
+        "operator",
+        usage_draft,
+        None,
+        vec![tool, binding],
+        0,
+        FunctionReviewPartnerDraft::Changed {
+            candidate: Box::new(code_draft),
+            base: None,
+            expected_previous_version: 0,
+        },
+    )
+    .unwrap();
+    let mut client = rig.pool.get().await.unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .start()
+        .await
+        .unwrap();
+    let subject = ValidationQueueStore::submit_original_in_transaction(
+        &tx,
+        &original,
+        &[
+            (sc.clone(), usage, usage_queue),
+            (sc.clone(), code, code_queue),
+        ],
+        &[usage_queue, code_queue],
+        "existing_queue",
+    )
+    .await
+    .unwrap();
+    assert!(subject.function_partner.is_some_and(|p| p.changed));
+    tx.commit().await.unwrap();
+    drop(client);
+    let retained = rig.pool.get().await.unwrap().query(
+        "SELECT binding_bytes FROM reborn_component_review_queue_bindings WHERE submission_id=$1 ORDER BY queue_id",&[&subject.id],
+    ).await.unwrap().into_iter().map(|r|r.get::<_,String>(0)).collect::<Vec<_>>();
+    assert_eq!(retained.len(), 2);
+    // Fresh transactions exercise the real two-row reader after each edit.
+    // The edits concern only these unapproved fixture rows; retained originals
+    // and their native deferred guards are never rewritten or disabled.
+    for (stage, expected) in [(0, true), (1, false), (2, true), (3, false)] {
+        let mut client = rig.pool.get().await.unwrap();
+        match stage {
+            1 => {
+                client
+                    .execute(
+                        "UPDATE reborn_python_code SET content='changed after capture' WHERE id=$1",
+                        &[&code],
+                    )
+                    .await
+                    .unwrap();
+            }
+            2 => {
+                let doc: Value = serde_json::from_str(&code_bytes).unwrap();
+                client
+                    .execute(
+                        "UPDATE reborn_python_code SET content=$2 WHERE id=$1",
+                        &[&code, &doc["content"].as_str().unwrap()],
+                    )
+                    .await
+                    .unwrap();
+            }
+            3 => {
+                client
+                    .execute(
+                        "UPDATE reborn_skills SET body='changed after capture' WHERE id=$1",
+                        &[&usage],
+                    )
+                    .await
+                    .unwrap();
+            }
+            _ => {}
+        }
+        let tx = client
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .read_only(true)
+            .start()
+            .await
+            .unwrap();
+        assert_eq!(
+            ValidationQueueStore::original_queue_is_current(&tx, subject.id)
+                .await
+                .unwrap(),
+            expected,
+            "joint current projection stage {stage}"
+        );
+        // Two pending roots never become a single-root Q2 approval subject.
+        assert!(
+            !ValidationQueueStore::original_q2_queue_is_current(&tx, subject.id)
+                .await
+                .unwrap()
+        );
+        let after = tx.query("SELECT binding_bytes FROM reborn_component_review_queue_bindings WHERE submission_id=$1 ORDER BY queue_id",&[&subject.id]).await.unwrap().into_iter().map(|r|r.get::<_,String>(0)).collect::<Vec<_>>();
+        assert_eq!(after, retained);
+        assert_eq!(
+            tx.query_one(
+                "SELECT count(*) FROM reborn_validation_queue WHERE id=ANY($1) AND state=1",
+                &[&vec![code_queue, usage_queue]]
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+            2
+        );
+        tx.commit().await.unwrap();
+    }
+}

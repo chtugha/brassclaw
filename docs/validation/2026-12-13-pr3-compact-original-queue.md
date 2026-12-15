@@ -115,3 +115,41 @@ are in `target/validation/pr3-checked-queue-linux-r1192/verified-remote-result.j
 The complete published `fe1b483a72` matrix remains red as recorded separately;
 this candidate's targeted pass does not retroactively qualify that matrix or
 prove the separate Source-seal deadline has been repaired.
+
+## Current projection of a two-root function original
+
+The existing current-queue reader restored the same immutable subject graph
+separately for every bound queue row. It now obtains one fully checked subject
+in the same PostgreSQL transaction and passes that checked value to each existing
+binding reader. Every per-row identity, checksum, root/base membership, exact
+queue bytes and live component projection check remains. Empty Q1 queues and
+the single-row Q2 restriction retain their existing behavior. No approval or
+freshness grant is inferred from this reuse.
+
+[Run 49454174035](https://github.com/chtugha/brassclaw/actions/runs/49454174035)
+qualified private `fd4789f92245caa4ec6a0cb8c04cf9d9f490856c`: **eight actual
+PostgreSQL/worker cases passed**, zero failed or ignored, with strict Composition
+library/test Clippy. They cover L01, Source originals/cancellation/substitution,
+queue identity, unchanged partner context and operator retry/history. These
+cases alone do not cover two changed-root queue rows.
+
+[Run 49459933479](https://github.com/chtugha/brassclaw/actions/runs/49459933479)
+qualified private `20d9037b45cc9215032d3b05d39e70b27e8ccab0` with the identical
+reader and one new **actual PostgreSQL two-changed-root regression**. Both queue
+bindings commit through native guards. The fresh current projection succeeds
+only when both captured component rows agree; changing either root makes it
+false. Restoring only the test's own unapproved code row makes it true again.
+The retained binding bytes and pending states stay unchanged, and the pair is
+never treated as a single-row Q2 subject. This case and strict affected
+Composition library/test Clippy passed. It runs no worker or Q1/Q2 action.
+
+The latter actual test program SHA-256 is
+`892be8a9155e181f325973d7c03954a675346ec7ad5cef758b7ab05176a635bf`.
+Both batches use ordinary opt1/debug1 profiles with assertions and overflow
+checks, and the public feature configuration. Sources/programs stayed unchanged;
+all own process groups and PostgreSQL instances settled. Both Screen completions
+were accepted, received and their sessions ended. Detailed results remain in
+`target/validation/pr3-current-queue-linux-r1195/` and
+`target/validation/pr3-current-queue-two-roots-linux-r1199/`.
+Only the reader, regression and this receipt enter the PR. The large L01 Source
+pair has no queue rows: this reuse does not establish a Source-seal deadline fix.
