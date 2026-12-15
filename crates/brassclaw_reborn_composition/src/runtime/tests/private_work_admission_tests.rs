@@ -1444,7 +1444,9 @@ async fn private_same_id_capture_race_ready_reconstruction_and_worker_fallback_k
         .unwrap();
     tx.commit().await.unwrap();
     drop(client);
-    let result = tokio::time::timeout(Duration::from_secs(30), waiter.wait())
+    // The fallback claimant executes the same real private Work as drive()
+    // above. Its terminal must have that driver's 60-second watchdog too.
+    let result = tokio::time::timeout(Duration::from_secs(60), waiter.wait())
         .await
         .unwrap()
         .unwrap();
