@@ -270,3 +270,45 @@ The store tests supply synthetic owner-confirmation inputs to exercise persisten
 they do not execute or qualify tenant Auth cleanup. Auth original retirement,
 late-publication generation fencing and authenticated lifecycle/UI/CLI wiring
 remain required before public automatic uninstall can finish through this journal.
+
+## Initial manual Auth transaction custody
+
+The existing native original manual-setup owner now uses the shared
+`TransactionClient` for its atomic flow/interaction publication. Cancellation,
+failure or an unacknowledged COMMIT retires the physical connection before
+original readback. Only an acknowledged COMMIT returns it to the pool. The
+request, stored formats, first expiry and immutable original identities remain
+unchanged; this does not add installation-generation publication fencing.
+
+[Run 49488030130](https://github.com/chtugha/brassclaw/actions/runs/49488030130)
+passes **four actual PostgreSQL cases, zero failed/ignored**, plus **125 Auth
+tests**, **33 architecture tests** and both strict Auth all-targets and Composition
+library/test Clippy gates. The new held-COMMIT case aborts and joins only the
+actual caller, observes peer closure and retirement of the original backend PID,
+then confirms replacement with a one-slot pool. Retrying preserves the exact
+original flow/interaction bytes and first expiry without account effects; a new
+acknowledged setup recycles the replacement connection. Three affected existing
+setup/readback/refusal cases also pass. All own test groups and temporary
+PostgreSQL instances settle.
+
+The exact two product files match private head
+`553c0f7025efae4e5614298f0437e3be335e6d42`, based on checked local
+`fb8772488e6bf9b548169a1ed9e16fedd4c81728`. Native exact-source rustfmt and
+scoped whitespace review pass; no native Composition build is claimed for this
+packet. The actual Linux program SHA-256 is
+`baf824d7e30294629732903ee641f6851d366be54569d5387dd87e0c19d9e2ed`,
+with opt1/debug1, assertions, overflow checks and the seven ordinary selected
+features. Its 1,580-name inventory does not imply execution of the full library.
+
+The verified report and compressed actual job log remain in
+`target/validation/pr3-manual-commit-linux-r1214/`: 241,055 logical bytes,
+SHA-256 `edac4064e6dbba28dca04bfa40e995c166f3f14962904fb913c3ea2d2bd90131`.
+Job `152347496696` retains artifact `16855923001`, 196,794,599 bytes, with GitHub
+digest `97564cb932b1a5277a5ca2abbe8d70adf1b7eac2ce71d77e948e940c1bf83468`.
+The archive was not downloaded or independently rehashed. The qualification-only
+workflow/helper are not adopted. The Screen command exits zero, its final message
+is accepted and received, and its session ends in the recorded socket directory.
+
+This establishes initial metadata-transaction custody only. Pending issuer/refresh
+retirement, installation-generation fences and connected tenant-wide public
+uninstall remain open as described above.
