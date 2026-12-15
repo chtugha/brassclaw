@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use super::*;
 use brassclaw_auth::{
     CredentialAccountLabel, CredentialAccountService, InMemoryAuthProductServices,

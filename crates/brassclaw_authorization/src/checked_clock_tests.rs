@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use super::*;
 use brassclaw_host_api::{
     CapabilitySet, CorrelationId, ExtensionId, GrantConstraints, MountAlias, MountGrant,
