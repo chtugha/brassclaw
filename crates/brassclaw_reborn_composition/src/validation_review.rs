@@ -617,13 +617,17 @@ impl ValidationQueueStore {
                         && row.get::<_, String>(1) == request_kind =>
                 {
                     for queue_id in &original_ids {
+                        #[cfg(all(test, feature = "skills-db"))]
+                        crate::pg_review_submission_io::native_stage("checked_queue_read_started");
                         let binding =
-                            brassclaw_skills::review_submission_store::queue::read_in_transaction(
-                                tx, *queue_id,
+                            brassclaw_skills::review_submission_store::queue::read_from_checked_in_transaction(
+                                tx, *queue_id, &subject,
                             )
                             .await
                             .map_err(|error| map_original_store(error, component_id))?
                             .ok_or(ValidationQueueError::ReviewChanged { component_id })?;
+                        #[cfg(all(test, feature = "skills-db"))]
+                        crate::pg_review_submission_io::native_stage("checked_queue_read_finished");
                         if binding.submission_id() != subject.subject().id
                             || binding.subject_checksum() != subject.subject().checksum
                         {

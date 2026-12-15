@@ -158,6 +158,43 @@ async fn original_queue_a_cannot_certify_b_or_changed_cas() {
         .unwrap();
     let wrong=brassclaw_skills::review_submission_store::PgReviewSubmissionStore::read_validator_subject_in_transaction(&tx,retained.id,brassclaw_skills::component_revision::REVISION_LIMITS).await.unwrap().unwrap();
     assert!(review.original().unwrap().require_subject(&wrong).is_err());
+    let queue_id = review.original().unwrap().queue_id();
+    let checked_a = PgReviewSubmissionStore::read_checked_in_transaction(&tx, operation)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        queue::read_from_checked_in_transaction(&tx, queue_id, &checked_a)
+            .await
+            .unwrap()
+            .unwrap()
+            .submission_id(),
+        operation
+    );
+    let checked_b = PgReviewSubmissionStore::read_checked_in_transaction(&tx, retained.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        queue::read_from_checked_in_transaction(&tx, queue_id, &checked_b)
+            .await
+            .is_err()
+    );
+    // Even the correct original cannot authorize reuse in another transaction.
+    let mut other_client = rig.pool.get().await.unwrap();
+    let other = other_client
+        .build_transaction()
+        .isolation_level(IsolationLevel::RepeatableRead)
+        .start()
+        .await
+        .unwrap();
+    assert!(
+        queue::read_from_checked_in_transaction(&other, queue_id, &checked_a)
+            .await
+            .is_err()
+    );
+    other.rollback().await.unwrap();
+    drop(other_client);
     tx.commit().await.unwrap();
     drop(client);
     assert_eq!(
@@ -606,6 +643,7 @@ async fn large_escaped_original_roundtrip(historical: bool) {
     }
     let ((status, receipt), io) =
         observe_submission_io(super::tests::send(&app, "POST", URI, Some(&input), true)).await;
+    eprintln!("large original historical={historical}; original I/O: {io}");
     assert!(
         status.is_success(),
         "{status}: {receipt}; original I/O: {io}"
