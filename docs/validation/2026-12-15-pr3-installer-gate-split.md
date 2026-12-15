@@ -26,5 +26,12 @@ joining the moved steps and removing only the new required aggregate dependency
 produces exactly the published workflow. Every other parsed field is unchanged.
 The evidence is `target/validation/pr3-installer-gate-split-r1252.json`.
 
-Actual hosted execution of the split jobs is pending. The failed original job
-does not certify current-head Installer/Modal polling acceptance.
+Actual hosted execution passes on published head
+`3749e8a707b5b906246bcb6fca03ed8fb733ab65`: both
+[Linux Installer](https://github.com/chtugha/brassclaw/actions/runs/49620899659/job/152815575875)
+and [Intel macOS Installer](https://github.com/chtugha/brassclaw/actions/runs/49620899659/job/152815575826),
+and both [Linux Modal polling](https://github.com/chtugha/brassclaw/actions/runs/49620899659/job/152815575098)
+and [Intel macOS Modal polling](https://github.com/chtugha/brassclaw/actions/runs/49620899659/job/152815576208)
+conclude successfully. The original complete 78-check result and independent
+collection remain in native target `validation/pr3-ci-watch-r1259/`.
+This establishes the four split gates, not full CI success or a cloud execution.

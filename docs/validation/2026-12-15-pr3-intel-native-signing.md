@@ -1,11 +1,18 @@
 # Intel native Composition image identity
 
-The original `e6ca3f3f9` CI attempt is complete. All eight Composition partitions
-pass: 1,854 distinct scheduled names, 1,847 passed, zero failed and seven existing
-ignored cases. The full matrix has 76 checks: 63 successful, eight failed, four
-skipped and one canceled. The Tests workflow concludes canceled; the other
-completed workflow outcomes remain separately recorded. These counts do not
-claim full CI success.
+On published head `3749e8a707b5b906246bcb6fca03ed8fb733ab65`, the
+[actual Intel native Composition job](https://github.com/chtugha/brassclaw/actions/runs/49620899659/job/152815773831)
+passes every required command: ten PostgreSQL selection, five retained execution,
+eight native Q1 and 24 model-host compatibility cases. All 47 names are distinct;
+none fails or is ignored. The retained/running-image checks remain enabled.
+
+Independent collection verifies the complete decoded Intel log SHA-256 and all
+four summaries. Exact logs, per-partition schedules and `checked-summary-3749.json`
+remain in native target `validation/pr3-ci-watch-r1259/`. All six workflows and
+78 checks are terminal: 64 successful, ten failed and four skipped. The eight
+Composition partitions schedule 1,857 distinct names: 1,848 passed, two failed
+and seven existing ignored. The queue-storage and cold-delivery failures, E2E
+migration and Style failures remain separate; this is not green combined CI.
 
 The [Intel native Composition job](https://github.com/chtugha/brassclaw/actions/runs/49597879032/job/152733286016)
 builds the worker and passes all ten actual PostgreSQL intent-selection tests.
@@ -40,7 +47,7 @@ Intel execution is unavailable on this local host because Rosetta is absent;
 this experiment does not claim Intel Rust/Composition execution.
 
 Static workflow validation passes actionlint and exact parsed comparison with
-parent `c93a9909b`, removing only the new environment variable. Hosted Intel
-execution remains required to confirm the diagnosis and the complete native
-Composition gate. The installer/Modal budget split, E2E migration and Chrono
-audit remain separate issues; none is declared resolved by this change.
+parent `c93a9909b`, removing only the new environment variable. The hosted Intel
+result above confirms the complete native Composition gate. The installer/Modal
+budget split has its own acceptance receipt. E2E migration and the Chrono audit
+remain open and are not resolved by the image-signing change.
