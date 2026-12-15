@@ -28,21 +28,32 @@ impl FilesystemExtensionInstallationStore {
             }
         })?;
         let inner = InMemoryExtensionInstallationStore::default();
+        let mut imported_legacy = false;
         match filesystem.read_file(&state_path).await {
             Ok(bytes) => {
                 let state: WireState =
                     serde_json::from_slice(&bytes).map_err(invalid_installation_error)?;
+                imported_legacy = state
+                    .installations
+                    .iter()
+                    .any(|row| row.generation().is_none());
                 state.load_into(&inner).await?;
             }
             Err(FilesystemError::NotFound { .. }) | Err(FilesystemError::MountNotFound { .. }) => {}
             Err(error) => return Err(invalid_installation_error(error)),
         }
-        Ok(Self {
+        let store = Self {
             filesystem,
             state_path,
             inner,
             save_lock: Mutex::new(()),
-        })
+        };
+        if imported_legacy {
+            // Return no selected generation until its legacy binding has been
+            // persisted. A failed or unknown write fails this load closed.
+            store.save_snapshot().await?;
+        }
+        Ok(store)
     }
 
     async fn save_snapshot(&self) -> Result<(), ExtensionInstallationError> {

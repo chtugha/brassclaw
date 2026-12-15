@@ -65,7 +65,26 @@ fn installation_from_row(row: Row) -> Result<ExtensionInstallation, ExtensionIns
         "activation_state".into(),
         Value::String(row.get("activation_state")),
     );
-    serde_json::from_value(payload).map_err(map_json)
+    let generation: uuid::Uuid = row.get("generation");
+    if let Some(value) = fields.get("generation").filter(|value| !value.is_null()) {
+        let captured: super::ExtensionInstallationGeneration =
+            serde_json::from_value(value.clone()).map_err(map_json)?;
+        if captured.as_uuid() != generation {
+            return Err(ExtensionInstallationError::InvalidInstallation {
+                reason: "installation payload differs from its retained generation".into(),
+            });
+        }
+    }
+    fields.insert("generation".into(), Value::String(generation.to_string()));
+    let installation: ExtensionInstallation = serde_json::from_value(payload).map_err(map_json)?;
+    if installation.installation_id().as_str() != row.get::<_, String>("id")
+        || installation.extension_id().as_str() != row.get::<_, String>("name")
+    {
+        return Err(ExtensionInstallationError::InvalidInstallation {
+            reason: "installation payload differs from its persisted identity".into(),
+        });
+    }
+    Ok(installation)
 }
 
 async fn write_manifest(
@@ -97,7 +116,21 @@ async fn write_installation(
     installation: &ExtensionInstallation,
     restore_removed: bool,
 ) -> Result<(), ExtensionInstallationError> {
-    let payload = serde_json::to_value(installation).map_err(map_json)?;
+    let generation = installation
+        .generation()
+        .ok_or_else(|| ExtensionInstallationError::InvalidInstallation {
+            reason: "installation generation has not been retained".into(),
+        })?
+        .as_uuid();
+    let mut payload = serde_json::to_value(installation).map_err(map_json)?;
+    // Keep the existing config wire readable by retained consumers. The
+    // persistence-owned column binds legacy and current payloads alike.
+    payload
+        .as_object_mut()
+        .ok_or_else(|| ExtensionInstallationError::InvalidInstallation {
+            reason: "installation payload is not an object".into(),
+        })?
+        .remove("generation");
     let activation = activation_str(installation.activation_state());
     let version = installation
         .manifest_ref()
@@ -107,15 +140,17 @@ async fn write_installation(
     let affected = client
         .execute(
             "INSERT INTO brassclaw_extensions \
-         (id, tenant_id, user_id, name, version, activation_state, config) \
-         VALUES ($1, $2, $2, $3, $4, $5, $6) \
+         (id, tenant_id, user_id, name, version, activation_state, config, generation) \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, $8) \
          ON CONFLICT (id) DO UPDATE \
          SET activation_state = excluded.activation_state, \
              version = excluded.version, config = excluded.config, \
-             removed_at = NULL, updated_at = now() \
+             removed_at = NULL, updated_at = now(), generation = excluded.generation \
          WHERE brassclaw_extensions.tenant_id = excluded.tenant_id \
            AND brassclaw_extensions.name = excluded.name \
-           AND (brassclaw_extensions.removed_at IS NULL OR $7)",
+           AND (brassclaw_extensions.removed_at IS NULL OR $7) \
+           AND (brassclaw_extensions.generation = excluded.generation \
+                OR ($7 AND brassclaw_extensions.removed_at IS NOT NULL))",
             &[
                 &installation.installation_id().as_str(),
                 &tenant_id,
@@ -124,6 +159,7 @@ async fn write_installation(
                 &activation,
                 &payload,
                 &restore_removed,
+                &generation,
             ],
         )
         .await
@@ -266,7 +302,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let rows = client
             .query(
-                "SELECT config, activation_state FROM brassclaw_extensions \
+                "SELECT id, name, config, activation_state, generation FROM brassclaw_extensions \
                  WHERE tenant_id = $1 AND removed_at IS NULL \
                  ORDER BY updated_at DESC, id",
                 &[&self.tenant_id],
@@ -282,7 +318,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let rows = client
             .query(
-                "SELECT config, activation_state FROM brassclaw_extensions \
+                "SELECT id, name, config, activation_state, generation FROM brassclaw_extensions \
                  WHERE tenant_id = $1 AND activation_state = 'enabled' \
                    AND removed_at IS NULL \
                  ORDER BY updated_at DESC, id",
@@ -300,7 +336,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         let client = self.pool.get().await.map_err(map_pool)?;
         let row = client
             .query_opt(
-                "SELECT config, activation_state FROM brassclaw_extensions \
+                "SELECT id, name, config, activation_state, generation FROM brassclaw_extensions \
                  WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL",
                 &[&installation_id.as_str(), &self.tenant_id],
             )

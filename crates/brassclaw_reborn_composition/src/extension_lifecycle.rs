@@ -950,15 +950,12 @@ fn prepare_manifest_migration(
         &contracts,
     )
     .map_err(map_extension_installation_error)?;
-    let installation = ExtensionInstallation::new(
-        existing.installation_id().clone(),
-        existing.extension_id().clone(),
-        existing.activation_state(),
-        ExtensionManifestRef::new(existing.extension_id().clone(), Some(manifest_hash)),
-        existing.credential_bindings().to_vec(),
-        chrono::Utc::now(),
-    )
-    .map_err(map_extension_installation_error)?;
+    let installation = existing
+        .with_manifest_ref(
+            ExtensionManifestRef::new(existing.extension_id().clone(), Some(manifest_hash)),
+            chrono::Utc::now(),
+        )
+        .map_err(map_extension_installation_error)?;
     Ok(ExtensionInstallPlan {
         manifest_record,
         installation,
@@ -1095,6 +1092,10 @@ fn compensation_failure(
         ),
     }
 }
+
+#[cfg(all(test, feature = "postgres", feature = "skills-db"))]
+#[path = "extension_installation_generation_tests.rs"]
+mod installation_generation_tests;
 
 #[cfg(test)]
 mod tests {
