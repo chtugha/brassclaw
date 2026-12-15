@@ -103,3 +103,97 @@ call is exempted and the checker is unchanged. All 11 checker self-tests and the
 whole-PR production panic scan passed locally after this correction. This
 attribute changes no test body or runtime behavior; R980's native evidence is
 reused. The original hosted failure remains attributable to job `151580767756`.
+
+## Installation incarnation prerequisite
+
+The reusable package/installation id cannot identify which installation an old
+removal or Auth original selected. The existing installation owner now assigns a
+non-nil UUID generation to new installations, retains it across activation and
+manifest successors, and gives a genuine remove/reinstall a fresh generation.
+The generation is a selector, never tenant or credential-cleanup authority.
+This is persistence/lifecycle support for the existing operator-management path,
+not a new runtime Recipe, Skill, Rust Tool or cleanup service.
+
+V237 backfills existing PostgreSQL rows once without rewriting their config,
+original user, version, creation time or prior migration history. Immutable
+generation history survives current-row retention. Native guards reject changing
+a live installation's generation/identity and reusing a retired generation.
+The AFTER trigger retains the actual `ON CONFLICT` result, rather than a discarded
+proposal, and precedes immediate foreign-key checks. Current readers validate
+config identity against the physical row. Config writes omit the added field so
+retained config readers keep their existing wire format.
+
+The in-memory owner retains generation history for its lifetime. The filesystem
+wrapper persists a newly bound legacy generation before returning the store and
+keeps that current generation across reload. This is **not** a durable filesystem
+removal journal or persistence of every deleted generation. Existing same-instance
+rollback remains possible; final removal custody must separately prevent it after
+irreversible credential effects. The explicit PostgreSQL manifest/installation
+transaction reuses `TransactionClient`, recycling only after confirmed COMMIT.
+
+### Native evidence
+
+R1203 passed all 118 Extensions tests across five actual programs. After adding
+the stale-generation-after-successor-deletion guard, R1204 passed the 25 affected
+library/installation-contract cases. R1206 passed all 19 Registry adapter tests;
+its subsequent Clippy command was refused before Cargo by the native disk floor.
+R1207 passed strict Extensions/Registry all-targets Clippy after the documented
+targeted compiler-cache cleanup. R1209 passed that same strict gate after the
+transaction-custody correction. These are native compile/contract results, not
+native Composition/PostgreSQL runtime acceptance. The production panic scanner
+also accepts the exact eight product paths in private candidate `c07beedf4`.
+
+### Linux qualification
+
+The [R1202 packet](https://github.com/chtugha/brassclaw/actions/runs/49470857526)
+compiled the actual Composition library, passed six of seven selected cases and
+passed strict Composition library/test Clippy. The upgrade case failed at its
+TRUNCATE assertion: PostgreSQL's foreign-key precheck returned `0A000` before the
+immutable-history trigger could return `23514`. Later assertions in that case
+were not reached. Extensions/Registry/architecture gates were skipped after the
+failure and are not counted as passes. Every owned test process group and
+temporary PostgreSQL instance settled.
+
+The corrected [R1208 packet](https://github.com/chtugha/brassclaw/actions/runs/49476536163)
+uses `TRUNCATE ... CASCADE` in its dedicated test database to exercise that trigger.
+It also tests actual caller cancellation while a real COMMIT acknowledgement is
+held: the one-slot pool must retire the original physical connection, allow
+replacement readback of the committed generation, retain one original and recycle
+a subsequent confirmed commit. Activation/reinstall callers and the previously
+skipped contract, architecture and strict lint gates remain required. This packet
+finishes successfully with **four actual PostgreSQL cases passed, zero failed,
+zero ignored**, plus **137 Extensions/Registry tests** and **33 architecture
+tests**, all passed. Both strict Extensions/Registry all-targets Clippy and
+Composition library/test Clippy pass. All candidate inputs and actual program
+bytes remain unchanged, and every owned test process group and temporary
+PostgreSQL instance settles.
+
+| Actual PostgreSQL case | Result |
+| --- | --- |
+| Tracked V236 upgrade, rerun stability, retired-generation/identity guards, immediate constraints and config-reader refusal | Pass, 2.58 s |
+| Held COMMIT ACK, aborted actual caller, original physical backend disposal, one-slot replacement/readback and confirmed-commit recycling | Pass, 2.49 s |
+| Original enabled packaged-manifest activation readback | Pass, 2.49 s |
+| Same-identity reinstall and atomic manifest/installation pair | Pass, 2.46 s |
+
+The private qualification head is `c07beedf4c983494bc6ce86611b8cbc489a4265c`,
+based on public `52b4d8bd5a31922a2d745fefb5124dc7bd36d012`. Its eight product
+source hashes match the Root candidate. The actual libtest SHA-256 is
+`beef684dc49d8b8148755233df12d272a43081fbfe89c0f267bce997d6223204`,
+with opt1/debug1, assertions and overflow checks and all seven ordinary selected
+features retained. Its inventory is 1,576 library cases; only the four exact
+selected cases are claimed as run here. The six unchanged R1202 passes retain
+their earlier scope rather than being counted as new executions.
+
+`target/validation/pr3-installation-generation-custody-linux-r1208/` retains the
+verified report and compressed actual job log (247,102 logical bytes, SHA-256
+`09024b7ffd97ea57fbd999b719b6c7e060778c58fc630e11e92dac017e75dc73`).
+Job `152309386246` retains artifact `16851282105`, 196,032,842 bytes, with GitHub
+digest `484cd240c821facb7484964a024b3bee3f28538c015b7530135b6498d3238ac9`;
+the complete archive was not downloaded or independently rehashed. The private
+workflow/helper are qualification-only and are not adopted into the public PR.
+The Screen command exits zero; its final notification is accepted and received,
+and the recorded session ends.
+
+This prerequisite adds no authenticated automatic uninstall hook, durable Removing
+journal, pending-Auth retirement or late-publication generation fence. Those remain
+necessary before public removal can claim tenant-wide credential completion.

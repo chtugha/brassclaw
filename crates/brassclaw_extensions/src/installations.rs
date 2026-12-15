@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 use tokio::sync::RwLock;
+use uuid::Uuid;
 
 use crate::{ExtensionManifestV2, HostApiContractRegistry, ManifestSource, ManifestV2Error};
 
@@ -315,10 +316,45 @@ impl ExtensionHealthSnapshot {
     }
 }
 
+/// A durable installation incarnation, distinct from its reusable package id.
+/// A presented generation is a selector; the persistence owner must still
+/// verify its tenant, installation and lifecycle state before allowing effects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct ExtensionInstallationGeneration(Uuid);
+
+impl ExtensionInstallationGeneration {
+    pub fn from_uuid(value: Uuid) -> Result<Self, ExtensionInstallationError> {
+        if value.is_nil() {
+            return Err(ExtensionInstallationError::InvalidInstallation {
+                reason: "installation generation must not be nil".into(),
+            });
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_uuid(self) -> Uuid {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for ExtensionInstallationGeneration {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::from_uuid(Uuid::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExtensionInstallation {
     installation_id: ExtensionInstallationId,
     extension_id: ExtensionId,
+    // Historical wire records remain readable. A durable store must bind a
+    // legacy record once before returning a generation for removal selection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generation: Option<ExtensionInstallationGeneration>,
     activation_state: ExtensionActivationState,
     manifest_ref: ExtensionManifestRef,
     credential_bindings: Vec<ExtensionCredentialBinding>,
@@ -345,6 +381,7 @@ impl ExtensionInstallation {
         Ok(Self {
             installation_id,
             extension_id,
+            generation: Some(ExtensionInstallationGeneration(Uuid::new_v4())),
             activation_state,
             manifest_ref,
             credential_bindings,
@@ -359,6 +396,29 @@ impl ExtensionInstallation {
 
     pub fn extension_id(&self) -> &ExtensionId {
         &self.extension_id
+    }
+
+    pub fn generation(&self) -> Option<ExtensionInstallationGeneration> {
+        self.generation
+    }
+
+    /// A manifest successor is still the same installed incarnation. A real
+    /// remove/reinstall uses `new` and receives a fresh generation instead.
+    pub fn with_manifest_ref(
+        &self,
+        manifest_ref: ExtensionManifestRef,
+        updated_at: DateTime<Utc>,
+    ) -> Result<Self, ExtensionInstallationError> {
+        let mut successor = Self::new(
+            self.installation_id.clone(),
+            self.extension_id.clone(),
+            self.activation_state,
+            manifest_ref,
+            self.credential_bindings.clone(),
+            updated_at,
+        )?;
+        successor.generation = self.generation;
+        Ok(successor)
     }
 
     pub fn activation_state(&self) -> ExtensionActivationState {
@@ -402,6 +462,8 @@ impl<'de> Deserialize<'de> for ExtensionInstallation {
         struct Wire {
             installation_id: ExtensionInstallationId,
             extension_id: ExtensionId,
+            #[serde(default)]
+            generation: Option<ExtensionInstallationGeneration>,
             activation_state: ExtensionActivationState,
             manifest_ref: ExtensionManifestRef,
             credential_bindings: Vec<ExtensionCredentialBinding>,
@@ -421,6 +483,7 @@ impl<'de> Deserialize<'de> for ExtensionInstallation {
         Ok(Self {
             installation_id: wire.installation_id,
             extension_id: wire.extension_id,
+            generation: wire.generation,
             activation_state: wire.activation_state,
             manifest_ref: wire.manifest_ref,
             credential_bindings: wire.credential_bindings,
@@ -605,6 +668,45 @@ pub struct InMemoryExtensionInstallationStore {
 struct InMemoryState {
     manifests: HashMap<ExtensionId, ExtensionManifestRecord>,
     installations: HashMap<ExtensionInstallationId, ExtensionInstallation>,
+    generations: HashMap<ExtensionInstallationGeneration, (ExtensionInstallationId, ExtensionId)>,
+    last_generations: HashMap<ExtensionInstallationId, ExtensionInstallationGeneration>,
+}
+
+impl InMemoryState {
+    fn retain_generation(
+        &mut self,
+        installation: &mut ExtensionInstallation,
+    ) -> Result<(), ExtensionInstallationError> {
+        // Legacy import is bound once by the store, never by deserialization
+        // or a read. Durable wrappers must persist this before exposure.
+        let generation = *installation
+            .generation
+            .get_or_insert_with(|| ExtensionInstallationGeneration(Uuid::new_v4()));
+        let identity = (
+            installation.installation_id.clone(),
+            installation.extension_id.clone(),
+        );
+        if self
+            .installations
+            .get(&installation.installation_id)
+            .is_some_and(|current| {
+                current.extension_id != installation.extension_id
+                    || current.generation != Some(generation)
+            })
+            || self.generations.get(&generation).is_some_and(|retained| {
+                retained != &identity
+                    || self.last_generations.get(&installation.installation_id) != Some(&generation)
+            })
+        {
+            return Err(ExtensionInstallationError::InvalidInstallation {
+                reason: "installation generation differs from its retained identity".into(),
+            });
+        }
+        self.generations.insert(generation, identity);
+        self.last_generations
+            .insert(installation.installation_id.clone(), generation);
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -647,10 +749,11 @@ impl ExtensionInstallationStore for InMemoryExtensionInstallationStore {
     async fn upsert_manifest_and_installation(
         &self,
         manifest: ExtensionManifestRecord,
-        installation: ExtensionInstallation,
+        mut installation: ExtensionInstallation,
     ) -> Result<(), ExtensionInstallationError> {
         validate_installation_against_one_manifest(&manifest, &installation)?;
         let mut inner = self.inner.write().await;
+        inner.retain_generation(&mut installation)?;
         inner
             .manifests
             .insert(manifest.extension_id().clone(), manifest);
@@ -702,10 +805,11 @@ impl ExtensionInstallationStore for InMemoryExtensionInstallationStore {
 
     async fn upsert_installation(
         &self,
-        installation: ExtensionInstallation,
+        mut installation: ExtensionInstallation,
     ) -> Result<(), ExtensionInstallationError> {
         let mut inner = self.inner.write().await;
         validate_installation_against_manifest(&inner.manifests, &installation)?;
+        inner.retain_generation(&mut installation)?;
         inner
             .installations
             .insert(installation.installation_id().clone(), installation);
@@ -721,6 +825,7 @@ impl ExtensionInstallationStore for InMemoryExtensionInstallationStore {
         let InMemoryState {
             manifests,
             installations,
+            ..
         } = &mut *inner;
         let installation = installations.get_mut(installation_id).ok_or_else(|| {
             ExtensionInstallationError::InstallationNotFound {

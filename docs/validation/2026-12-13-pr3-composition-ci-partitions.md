@@ -304,3 +304,43 @@ collection. Both final notifications are accepted and received, and both
 recorded Screen sessions end. The later checked Control lock and two-root
 current-queue reader require their own combined-head PR matrix; their scoped
 passes do not retrospectively change this result.
+
+## Complete eight-partition result on 52b4d8bd5
+
+[Tests run 49467963706](https://github.com/chtugha/brassclaw/actions/runs/49467963706)
+finishes successfully without cancellation, including both original Control jobs
+and both native Linux/macOS Monty Composition jobs. All eight actual Composition
+partitions cover **1,845 unique names exactly once: 1,838 pass, zero fail and seven
+existing cases remain ignored**. This includes the new current-queue two-root
+regression, rather than assuming the preceding 1,844-name inventory is unchanged.
+
+| Partition | Actual job | Pass | Fail | Ignore |
+| --- | --- | ---: | ---: | ---: |
+| 0/8 | 152281316945 | 230 | 0 | 1 |
+| 1/8 | 152281316934 | 230 | 0 | 1 |
+| 2/8 | 152281316953 | 230 | 0 | 1 |
+| 3/8 | 152281317002 | 230 | 0 | 1 |
+| 4/8 | 152281316965 | 229 | 0 | 2 |
+| 5/8 | 152281316989 | 230 | 0 | 0 |
+| 6/8 | 152281316935 | 230 | 0 | 0 |
+| 7/8 | 152281316952 | 229 | 0 | 1 |
+
+All six exact-head PR workflows finish with **76 checks: 66 successful, six failed
+and four skipped**, including aggregates. The six remaining failures are the
+three Features/Auth/Engine Python jobs, their E2E aggregate, cargo-deny and its
+Code Style aggregate. Tests, classification, scope labels and regression checks
+pass. Both previously failing independent Control locks now pass in ordinary
+public CI, not only in their private qualification packet.
+
+[E2E run 49467963637](https://github.com/chtugha/brassclaw/actions/runs/49467963637)
+reports Features 11 pass/six fail, Auth 26 pass/22 fail/seven existing skip and
+Engine 21 pass/29 fail with zero fixture setup errors. All three failed-name sets
+exactly match `b039c84d34`; no case is removed or relabelled to manufacture a pass.
+Core passes. The legacy extension/Auth/task workflows still require current-path
+functional migration. [Code Style run 49467963634](https://github.com/chtugha/brassclaw/actions/runs/49467963634)
+still fails through Chrono RUSTSEC-2026-0543; bans, licenses and sources pass.
+
+The final workflow/check inventory and eight exact partition reports with their
+compressed actual job logs are retained in `target/validation/pr3-ci-watch-r1200/`.
+This completed public head does not include the later private installation
+generation prerequisite or establish automatic tenant-wide uninstall completion.
