@@ -273,9 +273,17 @@ impl InstalledMontyCatalogue {
                     { return Err(invalid("Source pending original is no longer current")) }
                     self.require_source_selection(&tx,&pending.selected).await?;
                     self.verify_original(&tx,&current.request).await.map_err(invalid)?;
+                    #[cfg(test)]
+                    crate::pg_review_submission_io::native_stage("source_seal_original_verified");
                     self.retain_private_definition(&tx,&definition,&store,&current).await?;
+                    #[cfg(test)]
+                    crate::pg_review_submission_io::native_stage("source_seal_definition_retained");
                 }
+                #[cfg(test)]
+                crate::pg_review_submission_io::native_stage("source_seal_commit_started");
                 tx.commit().await.map_err(invalid)?;
+                #[cfg(test)]
+                crate::pg_review_submission_io::native_stage("source_seal_commit_finished");
                 client.recycle_after_commit();
                 Ok(())
             },
