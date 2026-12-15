@@ -186,3 +186,66 @@ The failed Screen exits one with no signal or helper error, its final message
 is accepted and actually received, and its session ends in its recorded socket
 directory. New source corrections require their own caller acceptance and a
 later complete combined-head PR matrix.
+
+## Complete eight-partition result on fe1b483a72
+
+[Tests run 49437621645](https://github.com/chtugha/brassclaw/actions/runs/49437621645)
+finishes without agent cancellation. All eight actual partition inventories
+cover **1,844 unique Composition names exactly once: 1,835 pass, two fail and
+seven existing cases remain ignored**. Their observed totals are:
+
+| Partition | Pass | Fail | Ignore |
+| --- | ---: | ---: | ---: |
+| 0/8 | 231 | 0 | 0 |
+| 1/8 | 230 | 0 | 1 |
+| 2/8 | 228 | 1 | 2 |
+| 3/8 | 229 | 1 | 1 |
+| 4/8 | 229 | 0 | 1 |
+| 5/8 | 230 | 0 | 0 |
+| 6/8 | 230 | 0 | 0 |
+| 7/8 | 228 | 0 | 2 |
+
+The three preceding failed native-driver callers now pass in this complete
+matrix: authored-Catalogue failed-build terminal observation, private same-ID
+capture/reconstruction/fallback, and lost-COMMIT-acknowledgement delivery.
+Partitions 4 and 7 are green. Their targeted watchdog corrections retain their
+separate development evidence and unchanged effect/readback assertions.
+
+The two current failures concern different original-store deadlines:
+
+- Partition 2: `native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_reduction`
+  returns HTTP 503 after acknowledged authoring COMMIT. Its captured revision-2
+  observation identifies `source-work-seal` deadline followed by Source-completion
+  error. A passive private stage-diagnostic candidate is being examined; this
+  receipt claims no Source-seal fix.
+- Partition 3: `original_queue_escaped_source_near_revision_limit_roundtrips_without_seal_quota`
+  returns HTTP 503 with `authoring_transaction` deadline before COMMIT starts.
+  The initial checked-original read finishes after 227 ms. Historical `/1`
+  binding readback remains in scope; no authoring timeout or size ceiling is
+  increased. A private same-transaction subject-reuse candidate has a separate
+  qualification run and is not included in this published head.
+
+Across all six exact-head PR workflows, **76 checks finish: 63 successful,
+nine failed and four skipped**, including aggregate checks. Both actual native
+Monty Composition platform jobs pass. Both native control/upgrade lock checks,
+production panic scanning and full-feature workspace Clippy pass. There are no
+macOS capacity cancellations in this result. Code Style remains red because
+cargo-deny rejects Chrono RUSTSEC-2026-0543; its bans, licenses and sources pass.
+
+[E2E run 49437621433](https://github.com/chtugha/brassclaw/actions/runs/49437621433)
+retains the independent current scenario outcomes: Features 11 pass/six fail,
+Auth 26 pass/22 fail/seven existing skip, Engine 21 pass/29 fail with zero fixture
+setup errors. Core passes. Unmigrated extension cleanup, hosted OAuth refresh,
+implicit Skill/install, approval and legacy chat/auth assertions remain visible;
+setup/history passes do not certify those workflows.
+
+Exact inventories, final checks, log identities and totals are retained in
+`target/validation/pr3-ci-watch-r1170/composition-complete.json`, `result.json`
+and all eight `partN-completed.json` receipts with compressed original job logs.
+The partition-7 logical log SHA-256 is
+`32daab96d18672f42501884bcaffc450c42f021a3083f4564ad1cc348289bff4`.
+The CI watcher exits one for the actual red matrix; the independent inventory
+collector exits zero for complete collection. Both final notifications are
+accepted and received, and both Screen sessions end in their recorded socket.
+Later local dependency and Timestamp changes have their own scoped evidence;
+they do not retrospectively qualify this head or resolve either current failure.
