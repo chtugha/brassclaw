@@ -57,3 +57,28 @@ original policy and source: bans, licenses and sources pass; its sole error is
 the existing `RUSTSEC-2026-0543` Chrono advisory. Overall exit 1 is retained.
 `target/validation/pr3-trigger-cron-dependency-r1189/result.json` records that
 separate result; its final notification is received and session ends.
+
+## Root CLI shim drops its unused calendar dependency
+
+Source inspection finds the only remaining `cron` Rust consumer in the Trigger
+comparison tests. The obsolete root routine dependency and its single root
+lock edge are removed. Package versions/checksums and every other lock record
+remain unchanged; the development oracle stays available.
+
+R1190 admits the complete checked Alias/Trigger source into the isolated checkout
+and compares the actual root normal graphs before/after: default packages
+555→554, all-feature packages 593→592. Only `cron 0.13.0` disappears; all remaining
+package versions and feature-context profiles are identical. The existing actual
+architecture program evaluates these exact current manifests: one boundary case
+passes, none fail or are ignored. Its source/program and owned command groups
+settle unchanged; notification receipt and session end are confirmed.
+
+Native `cargo tree --offline --locked --invert chrono --workspace --edges normal
+--depth 1` independently confirms 34 normal direct Chrono parents and no normal
+`cron` calendar. No root Rust implementation or feature declaration changes.
+This is dependency/feature invariance evidence, not fresh product compilation or
+an advisory fix. The unchanged package inventory/policy reuses R1189's separate
+license/source/ban checks and retains its Chrono advisory limitation.
+The new lock SHA-256 is
+`bc8e95adb4957e77b0c8b4ed6e5cc3bc490df9573de7bb8a1cceac91d3529241`;
+details are in `target/validation/pr3-root-cron-linux-r1190/verified-remote-result.json`.

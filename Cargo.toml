@@ -131,9 +131,6 @@ axum = { version = "0.8", features = ["ws"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "cors", "set-header", "catch-panic"] }
 
-# Cron scheduling for routines
-cron = "0.13"
-
 # JSON Schema validation (workspace document metadata).
 # default-features disabled to avoid pulling a second `reqwest` major version
 # for remote $ref resolution (we only validate against in-memory schemas).
