@@ -54,3 +54,49 @@ vendored Monty date/time/checkpoint compatibility still require their owning
 implementations and acceptance. A JSON comparison is not SQL or checkpoint
 compatibility. The public alias and production dependencies are unchanged;
 these scoped results do not make the dependency gate or the full PR green.
+
+## Binary PostgreSQL compatibility prerequisite
+
+The private candidate's SQL adapter is compared with the actual
+`postgres-types` Chrono implementation, preserving binary microseconds relative
+to J2000 and truncation toward zero. It does not substitute a timestamp text
+cast, which can round differently. The production Host API alias, manifests,
+lockfile and database callers remain unchanged; this adapter exists only in
+the private integration-test module, not as a new persistence dependency of the
+shared authority crate.
+
+[Run 49432402389](https://github.com/chtugha/brassclaw/actions/runs/49432402389)
+passes the actual dedicated temporary PostgreSQL case: twelve original and
+successor writes preserve identical stored instants and binary bytes, twelve
+historical columns survive successor updates, and two server range refusals
+match. The client connection and its task finish; the fixture stops its own
+server and verifies no remaining process or postmaster file before deleting
+only its temporary resources. Its overall workflow nevertheless fails: the
+separate comparison fixture incorrectly assumes every value the old driver
+can encode must also decode within its original year range. Strict Clippy is
+skipped in that failed run. These outcomes retain their separate meanings.
+
+[Run 49433003128](https://github.com/chtugha/brassclaw/actions/runs/49433003128)
+corrects that comparison fixture without changing the candidate, driver
+dependencies, production sources or actual SQL case. The one binary test now
+passes all 150 encoding/decoding comparisons, thirteen range vectors, ten
+malformed byte lengths and four wrong SQL types. It explicitly requires the
+one shared old-driver decode refusal at `+262142-12-31T23:59:60.5Z`; a different
+refusal or mismatched acceptance fails. Strict Host API all-target Clippy also
+passes. The already successful actual SQL case is reused, not rerun or counted
+as a second new database execution. Both test programs use the ordinary
+optimized test profile with debug assertions and overflow checks.
+
+The candidate SHA-256 remains
+`56f50b1bacb2bd3e179c5530dd789dce709dd16a5834061c57890add522c066a`;
+the corrected binary-test program is
+`3554d6f9fd01742ecd3ccf6bb0db00b111d0055ce3ca62776f06e476ec7437bb`.
+The first failed and second successful Screen envelopes are each received and
+their sessions end. Scoped results, actual compiler identities and confirmed
+fixture cleanup are retained under
+`target/validation/pr3-timestamp-postgres-linux-r1171/verified-sql-result.json`
+and
+`target/validation/pr3-timestamp-postgres-binary-linux-r1173/verified-binary-result.json`.
+This establishes a binary-adapter prerequisite only. Actual production clock,
+database/scheduler and vendored-worker/checkpoint migration, downstream caller
+acceptance and removal of the Chrono advisory remain open.
