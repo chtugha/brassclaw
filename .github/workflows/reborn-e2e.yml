@@ -4,18 +4,20 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: timestamp-arithmetic-${{ github.ref }}
+  group: timestamp-postgres-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  timestamp-arithmetic:
+  timestamp-postgres:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Install native PostgreSQL runtime
+        run: sudo apt-get update && sudo apt-get install -y postgresql
       - name: Admit exact private source and unchanged public timestamp callers
-        run: python3 scripts/ci/qualify-timestamp-arithmetic.py --preflight
+        run: python3 scripts/ci/qualify-timestamp-postgres.py --preflight
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: "1.96.0"
@@ -24,16 +26,16 @@ jobs:
         with:
           key: pr3-host-api-timestamp-wire
           save-if: false
-      - name: Compare original arithmetic and clock conversion with the actual candidate
+      - name: Compare original binary driver bytes and actual PostgreSQL custody
         run: |
           python3 -c 'import shutil; u=shutil.disk_usage("."); assert u.free>=max(15*1024**3,(u.total+9)//10)'
-          python3 scripts/ci/qualify-timestamp-arithmetic.py
+          python3 scripts/ci/qualify-timestamp-postgres.py
       - name: Strict Host API all-target Clippy
         run: cargo clippy --locked -p brassclaw_host_api --all-targets -- -D warnings
       - name: Upload actual programs and scoped results
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: timestamp-arithmetic-${{ github.run_id }}
-          path: target/timestamp-arithmetic-qualification
+          name: timestamp-postgres-${{ github.run_id }}
+          path: target/timestamp-postgres-qualification
           if-no-files-found: error
