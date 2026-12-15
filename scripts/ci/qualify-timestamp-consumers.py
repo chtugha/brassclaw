@@ -23,6 +23,7 @@ if sys.argv[1:]==['--preflight']:
 assert not OUT.exists();OUT.mkdir(parents=True)
 command(['rustc','--version'],'rustc.log')
 trees=command(['cargo','tree','--locked','--workspace','--invert','chrono','--edges','normal','--depth','1'],'normal-chrono-parents.log').decode()
+trees=re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]','',trees)
 parents=[l for l in trees.splitlines() if re.match(r'[├└]── ',l)]
 assert len(parents)==35 and not any('brassclaw_conversations ' in l or 'brassclaw_outbound ' in l for l in parents)
 cases=[]
