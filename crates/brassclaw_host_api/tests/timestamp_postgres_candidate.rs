@@ -54,6 +54,7 @@ fn postgres_binary_precision_range_and_refusal_match_original_driver() {
         "23:59:60.5",
     ];
     let mut compared = 0;
+    let mut decode_refusals = 0;
     for date in dates {
         for time in times {
             let raw = format!("{date}T{time}Z");
@@ -61,12 +62,22 @@ fn postgres_binary_precision_range_and_refusal_match_original_driver() {
             let successor: Timestamp = raw.parse().unwrap();
             assert_eq!(wire(&successor), wire(&original), "{raw}");
             let bytes = wire(&original);
-            let old = DateTime::<Utc>::from_sql(&Type::TIMESTAMPTZ, &bytes).unwrap();
-            let new = Timestamp::from_sql(&Type::TIMESTAMPTZ, &bytes).unwrap();
-            assert_eq!(canonical(&new), canonical(&old), "decode {raw}");
+            let old = DateTime::<Utc>::from_sql(&Type::TIMESTAMPTZ, &bytes);
+            let new = Timestamp::from_sql(&Type::TIMESTAMPTZ, &bytes);
+            assert_eq!(new.is_ok(), old.is_ok(), "decode acceptance {raw}");
+            match (new, old) {
+                (Ok(new), Ok(old)) => assert_eq!(canonical(&new), canonical(&old), "decode {raw}"),
+                (Err(_), Err(_)) => {
+                    assert_eq!(raw, "+262142-12-31T23:59:60.5Z");
+                    decode_refusals += 1;
+                }
+                _ => panic!("mismatched decode acceptance: {raw}"),
+            }
             compared += 1;
         }
     }
+    assert_eq!(decode_refusals, 1);
+    println!("matched original decode refusals: {decode_refusals}");
     let min: DateTime<Utc> = "-262143-01-01T00:00:00Z".parse().unwrap();
     let max: DateTime<Utc> = "+262142-12-31T23:59:59.999999Z".parse().unwrap();
     let min = i64::from_be_bytes(wire(&min).try_into().unwrap());
