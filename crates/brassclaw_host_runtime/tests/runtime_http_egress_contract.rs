@@ -36,6 +36,9 @@ use std::{
 };
 use tempfile::tempdir;
 
+#[cfg(feature = "test-support")]
+#[path = "runtime_http_egress_contract/native_gmail.rs"]
+mod native_gmail;
 #[path = "runtime_http_egress_contract/original_custody.rs"]
 mod original_custody;
 #[path = "runtime_http_egress_contract/sensitive_save.rs"]

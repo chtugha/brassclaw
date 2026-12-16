@@ -1,8 +1,10 @@
+mod assets;
 mod credential;
 mod handlers;
 mod manifest;
 mod network;
 
+pub use assets::{GMAIL_MANIFEST, gmail_input_schema};
 pub use credential::{
     GoogleCredential, GoogleCredentialError, GoogleCredentialResolver, google_provider_id,
 };
@@ -16,7 +18,7 @@ pub use handlers::{
     GMAIL_REPLY_TO_MESSAGE_CAPABILITY_ID, GMAIL_SEND_MESSAGE_CAPABILITY_ID,
     GMAIL_TRASH_MESSAGE_CAPABILITY_ID, GsuiteCredentialDispatchReason, GsuiteCredentialStageError,
     GsuiteCredentialStageRequest, GsuiteCredentialStager, GsuiteDispatchError,
-    GsuiteDispatchRequest, GsuiteDispatchResult, GsuiteExecutor,
+    GsuiteDispatchRequest, GsuiteDispatchResult, GsuiteExecutor, dispatch_staged_gmail,
 };
 pub use manifest::{
     CALENDAR_EXTENSION_ID, GMAIL_EXTENSION_ID, GSUITE_OUTPUT_BYTES_LIMIT, GSUITE_PROVIDER_SCOPES,

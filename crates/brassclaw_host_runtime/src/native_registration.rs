@@ -30,11 +30,11 @@ impl NativeImplementationRef {
 pub enum NativeRegistrationError {
     #[error(transparent)]
     Image(#[from] crate::NativeImageError),
-    #[error("native builtin registration or declaration is incomplete")]
+    #[error("native linked registration or declaration is incomplete")]
     Declaration,
 }
 
-/// Only the concrete builtin constructor issues these registrations. Arbitrary
+/// Only concrete linked constructors issue these registrations. Arbitrary
 /// with_handler/insert_handler calls cannot inherit their artifact provenance.
 pub(crate) struct NativeBuiltinRegistration {
     image: Arc<NativeExecutableImage>,
@@ -52,9 +52,28 @@ impl NativeBuiltinRegistration {
         if descriptor.runtime != RuntimeKind::FirstParty
             || descriptor.provider.as_str() != "builtin"
             || !descriptor.id.as_str().starts_with("builtin.")
-            || !input_schema.is_object()
-            || jsonschema::validator_for(&input_schema).is_err()
         {
+            return Err(NativeRegistrationError::Declaration);
+        }
+        Self::from_linked_contract(image, descriptor, input_schema)
+    }
+
+    pub(crate) fn for_gmail(
+        image: Arc<NativeExecutableImage>,
+        capability: &brassclaw_host_api::CapabilityId,
+    ) -> Result<Self, NativeRegistrationError> {
+        // Derive the declaration/schema from the linked canonical package;
+        // a caller-supplied descriptor or reference cannot mint provenance.
+        let (descriptor, schema) = crate::native_gmail::linked_contract(capability)?;
+        Self::from_linked_contract(image, descriptor, schema)
+    }
+
+    fn from_linked_contract(
+        image: Arc<NativeExecutableImage>,
+        descriptor: CapabilityDescriptor,
+        input_schema: Value,
+    ) -> Result<Self, NativeRegistrationError> {
+        if !input_schema.is_object() || jsonschema::validator_for(&input_schema).is_err() {
             return Err(NativeRegistrationError::Declaration);
         }
         // This Rust trait is an in-process interface in the verified linked

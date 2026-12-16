@@ -1348,6 +1348,30 @@ async fn build_local_dev(
     .map_err(|error| RebornBuildError::InvalidConfig {
         reason: format!("GSuite first-party handlers are invalid: {error}"),
     })?;
+    if cfg!(feature = "skills-db") {
+        let preparation = brassclaw_monty_host::utility::UtilityLimits::from_execution(
+            native_registration_limits,
+        )
+        .map_err(|_| RebornBuildError::InvalidConfig {
+            reason: "native Gmail registration preparation limits are invalid".into(),
+        })?;
+        let verification = brassclaw_host_runtime::NativeVerificationLimits::new(
+            preparation.bounds.max_stdout_bytes,
+            preparation.process.response_timeout,
+        )
+        .map_err(|error| RebornBuildError::InvalidConfig {
+            reason: format!("native Gmail verification limits are invalid: {error}"),
+        })?;
+        brassclaw_host_runtime::register_native_gmail_first_party_handlers(
+            &mut first_party_registry,
+            preparation.max_native_artifact_bytes,
+            verification,
+        )
+        .await
+        .map_err(|error| RebornBuildError::InvalidConfig {
+            reason: format!("native Gmail registration failed: {error}"),
+        })?;
+    }
     register_bundled_web_access_first_party_handlers(&mut first_party_registry).map_err(
         |error| RebornBuildError::InvalidConfig {
             reason: format!("web access first-party handlers are invalid: {error}"),

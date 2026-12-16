@@ -76,6 +76,9 @@ use brassclaw_turns::TurnRunId;
 use chrono::{DateTime, Datelike, TimeZone, Utc};
 use serde_json::{Value, json};
 
+#[path = "first_party_builtin_tools/native_gmail.rs"]
+mod native_gmail;
+
 #[tokio::test]
 async fn retained_builtin_handle_still_obeys_each_live_instance_policy_revision() {
     use brassclaw_authorization::{
