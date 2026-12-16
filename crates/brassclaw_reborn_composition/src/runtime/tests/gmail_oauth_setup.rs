@@ -133,10 +133,32 @@ async fn webui_v2_gmail_oauth_setup_complete_allows_activation() {
     let rig = super::super::test_pg::pg_rig().await;
     let _guard = rig.lock_db().await;
     let home = tempfile::tempdir().unwrap();
+    // The local installation store and the public Runtime must use the same
+    // authenticated tenant. The shared helper only overrides Runtime identity;
+    // its default build-input tenant is a different installation namespace.
+    let tenant = "gmail-oauth-tenant";
     let runtime = Arc::new(
-        super::build_runtime(&rig, "gmail-oauth", home.path(), None)
-            .await
-            .unwrap(),
+        crate::build_reborn_runtime(
+            crate::RebornRuntimeInput::from_services(
+                rig.build_input("gmail-oauth", home.path())
+                    .with_tenant_id(tenant)
+                    .with_runtime_policy(super::local_dev_runtime_policy())
+                    .with_runtime_process_binding(crate::RebornRuntimeProcessBinding::None),
+            )
+            .with_identity(crate::RebornRuntimeIdentity {
+                tenant_id: tenant.into(),
+                agent_id: "gmail-oauth-agent".into(),
+                source_binding_id: "gmail-oauth-source".into(),
+                reply_target_binding_id: "gmail-oauth-reply".into(),
+            })
+            .with_runner_settings(crate::runtime_input::TurnRunnerSettings {
+                heartbeat_interval: std::time::Duration::from_secs(60),
+                poll_interval: std::time::Duration::from_secs(60),
+            })
+            .with_model_gateway_override(Arc::new(super::UnusedModelGateway)),
+        )
+        .await
+        .unwrap(),
     );
     let secrets = runtime.services.secret_store();
     let provider = Arc::new(crate::oauth_gate::GoogleOAuthGateProvider::new(
