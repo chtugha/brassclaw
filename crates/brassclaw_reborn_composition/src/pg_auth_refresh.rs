@@ -368,6 +368,45 @@ impl PgAuthProductServices {
         let action_revision: i64 = row.get(1);
         let before_action = action.clone();
         let before_account = account.clone();
+        if account.ownership == CredentialOwnership::ExtensionOwned
+            && account == action.expected_account
+            && action.needs_publication()
+            && matches!(
+                action.outcome,
+                brassclaw_auth::CredentialRefreshOutcome::Returned(_)
+                    | brassclaw_auth::CredentialRefreshOutcome::Unknown(_)
+                    | brassclaw_auth::CredentialRefreshOutcome::UnusableReturn(_)
+            )
+        {
+            // Account equality alone cannot detect replacement under the same
+            // refresh handle. Keep the selected encrypted input fenced through
+            // account/receipt publication, without consuming it or repeating I/O.
+            // A changed account instead follows the existing Superseded path.
+            let source = action
+                .source
+                .as_ref()
+                .ok_or(AuthProductError::BackendUnavailable)?;
+            source.verify(&brassclaw_auth::OAuthProviderRefreshRequest {
+                refresh_id: action.original.id,
+                provider: action.expected_account.provider.clone(),
+                scope: action.expected_account.scope.clone(),
+                account_id: action.expected_account.id,
+                refresh_secret: action
+                    .expected_account
+                    .refresh_secret
+                    .clone()
+                    .ok_or(AuthProductError::BackendConflict)?,
+                scopes: action.expected_account.scopes.clone(),
+            })?;
+            let selected = self
+                .secret_store
+                .lock_record_reference_in_transaction(transaction, &source.scope, &source.handle)
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?;
+            if selected.as_deref() != Some(source.record_reference.as_str()) {
+                return Err(AuthProductError::BackendConflict);
+            }
+        }
         action.publish(&mut account, Utc::now())?;
         if action == before_action {
             return Ok((Some(action), false));

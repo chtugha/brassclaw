@@ -1168,6 +1168,21 @@ impl PgSecretStore {
         )))
     }
 
+    /// Authenticate and fence an encrypted generation until the caller's
+    /// transaction ends. This neither rewrites legacy bytes nor issues a lease;
+    /// the reference is storage integrity metadata, never dispatch authority.
+    pub async fn lock_record_reference_in_transaction(
+        &self,
+        transaction: &tokio_postgres::Transaction<'_>,
+        scope: &ResourceScope,
+        handle: &SecretHandle,
+    ) -> Result<Option<String>, SecretStoreError> {
+        self.lock_secret_records(transaction, &[(scope, handle)])
+            .await?;
+        self.inspect_record_reference_in_transaction(transaction, scope, handle)
+            .await
+    }
+
     /// Effect-free metadata in the caller's existing transaction. Does not lock,
     /// upgrade legacy rows, issue leases or claim issuer validity.
     pub async fn inspect_runtime_metadata_in_transaction(

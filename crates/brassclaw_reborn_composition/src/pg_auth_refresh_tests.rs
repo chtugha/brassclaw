@@ -972,6 +972,207 @@ mod durable_refresh_custody {
             .get(0)
     }
 
+    #[cfg(test)]
+    fn owned_account_request(scope: AuthProductScope, name: &str) -> NewCredentialAccount {
+        let mut account = account_request(scope, name);
+        account.ownership = CredentialOwnership::ExtensionOwned;
+        account.owner_extension =
+            Some(brassclaw_host_api::ExtensionId::new("refresh-owned").unwrap());
+        account
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn native_owned_refresh_retains_returned_result_when_source_generation_changes() {
+        let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        run_auth_migrations(&rig.pool).await.unwrap();
+        let first = service(&rig.pool);
+        let owner = owner_scope();
+        let account = first
+            .create_account(owned_account_request(owner.clone(), "owned-generation"))
+            .await
+            .unwrap();
+        let request =
+            CredentialRefreshRequest::new(owner.clone(), account.provider.clone(), account.id)
+                .for_extension(account.owner_extension.clone().unwrap());
+        let action = dispatched(
+            first
+                .begin_refresh(prepared(&rig.pool, &account, &request).await)
+                .await
+                .unwrap(),
+        );
+        let source = action.source.as_ref().unwrap();
+        first
+            .secret_store
+            .put(
+                source.scope.clone(),
+                source.handle.clone(),
+                "replacement refresh".into(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            first
+                .complete_refresh(CredentialRefreshCompletion {
+                    outcome: returned(&action, true),
+                    dispatched: action.clone(),
+                })
+                .await,
+            Err(AuthProductError::BackendConflict)
+        ));
+        let restarted = service(&rig.pool);
+        let stored = restarted.refresh_action(&request).await.unwrap().unwrap();
+        assert_eq!(stored.outcome, returned(&action, true));
+        assert_eq!(stored.publication, CredentialRefreshPublication::Pending);
+        assert!(stored.published_account.is_none());
+        assert_eq!(account_revision(&rig.pool, &account).await, 0);
+        assert_eq!(
+            restarted
+                .get_account(
+                    CredentialAccountLookupRequest::new(owner.clone(), account.id)
+                        .for_extension(account.owner_extension.clone().unwrap())
+                )
+                .await
+                .unwrap(),
+            Some(account.clone())
+        );
+        // Reinstalling the same plaintext is a new encrypted generation, not
+        // permission to publish the retained issuer response against it.
+        restarted
+            .secret_store
+            .put(
+                source.scope.clone(),
+                source.handle.clone(),
+                "native refresh fixture material".into(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(
+            restarted
+                .secret_store
+                .record_reference(&source.scope, &source.handle)
+                .await
+                .unwrap(),
+            Some(source.record_reference.clone())
+        );
+        assert!(matches!(
+            restarted.reconcile_refresh(&request).await,
+            Err(AuthProductError::BackendConflict)
+        ));
+        assert_eq!(
+            restarted.refresh_action(&request).await.unwrap(),
+            Some(stored)
+        );
+        assert_eq!(account_revision(&rig.pool, &account).await, 0);
+        // An explicitly changed account can still supersede the old result;
+        // the failed source check must not trap normal revocation custody.
+        let revoked = restarted
+            .update_status(&owner, account.id, CredentialAccountStatus::Revoked)
+            .await
+            .unwrap();
+        let superseded = restarted
+            .reconcile_refresh(&request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            superseded.publication,
+            CredentialRefreshPublication::Superseded
+        );
+        assert_eq!(superseded.outcome, returned(&action, true));
+        assert!(superseded.published_account.is_none());
+        assert_eq!(
+            restarted
+                .get_account(
+                    CredentialAccountLookupRequest::new(owner, account.id)
+                        .for_extension(account.owner_extension.clone().unwrap())
+                )
+                .await
+                .unwrap(),
+            Some(revoked)
+        );
+        assert_eq!(account_revision(&rig.pool, &account).await, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn native_owned_refresh_holds_source_generation_until_publication_commit() {
+        let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        run_auth_migrations(&rig.pool).await.unwrap();
+        let first = service(&rig.pool);
+        let owner = owner_scope();
+        let account = first
+            .create_account(owned_account_request(owner.clone(), "owned-lock"))
+            .await
+            .unwrap();
+        let request = CredentialRefreshRequest::new(owner, account.provider.clone(), account.id)
+            .for_extension(account.owner_extension.clone().unwrap());
+        let action = dispatched(
+            first
+                .begin_refresh(prepared(&rig.pool, &account, &request).await)
+                .await
+                .unwrap(),
+        );
+        let mut result_client = rig.pool.get().await.unwrap();
+        let result_transaction = result_client.transaction().await.unwrap();
+        first
+            .record_refresh_result_in_transaction(
+                &result_transaction,
+                CredentialRefreshCompletion {
+                    outcome: returned(&action, true),
+                    dispatched: action.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        result_transaction.commit().await.unwrap();
+        drop(result_client);
+        let mut client = rig.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let (published, changed) = first
+            .reconcile_refresh_action_in_transaction(&transaction, &action.original)
+            .await
+            .unwrap();
+        assert!(changed);
+        let published = published.unwrap();
+        assert!(published.receipt().unwrap().confirmed_refresh());
+        let source = action.source.clone().unwrap();
+        let store = service(&rig.pool).secret_store;
+        let writer = tokio::spawn(async move {
+            store
+                .put(source.scope, source.handle, "concurrent replacement".into())
+                .await
+        });
+        // Observe the actual writer waiting in this dedicated PG fixture,
+        // rather than inferring a lock from a delayed task or a sleep.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let observer = rig.pool.get().await.unwrap();
+            loop {
+                let waiting: bool = observer.query_one(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE '%pg_advisory_xact_lock%')",
+                    &[],
+                ).await.unwrap().get(0);
+                if waiting { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert!(!writer.is_finished());
+        transaction.commit().await.unwrap();
+        writer.await.unwrap().unwrap();
+        assert_eq!(
+            first.refresh_action(&request).await.unwrap(),
+            Some(published)
+        );
+        assert_eq!(account_revision(&rig.pool, &account).await, 1);
+        let source = action.source.unwrap();
+        assert_ne!(
+            first
+                .secret_store
+                .record_reference(&source.scope, &source.handle)
+                .await
+                .unwrap(),
+            Some(source.record_reference)
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_original_refresh_claim_survives_independent_owners_and_restart() {
         let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
