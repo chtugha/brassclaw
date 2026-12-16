@@ -467,3 +467,159 @@ async fn initial_manifest_guard_observes_actual_same_generation_migration_after_
     );
     tx.rollback().await.unwrap();
 }
+
+#[tokio::test]
+async fn retained_removal_refuses_conventional_activation_restore_and_delete() {
+    use brassclaw_extensions::ExtensionRemovalProgress;
+    let f = Fixture::new().await;
+    let original = f.store.claim_removal(f.removal()).await.unwrap();
+    let id = f.installation.installation_id();
+    for state in [
+        ExtensionActivationState::Installed,
+        ExtensionActivationState::Disabled,
+        ExtensionActivationState::Enabled,
+    ] {
+        assert!(f.store.set_activation_state(id, state).await.is_err());
+        assert_eq!(
+            f.store
+                .get_installation(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .activation_state(),
+            ExtensionActivationState::Disabled
+        );
+    }
+    assert!(
+        f.store
+            .upsert_installation(f.installation.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        f.store
+            .upsert_manifest_and_installation(f.manifest.clone(), f.installation.clone())
+            .await
+            .is_err()
+    );
+    assert!(f.store.delete_installation(id).await.is_err());
+    assert_eq!(f.store.claim_removal(f.removal()).await.unwrap(), original);
+    let held = f.store.get_installation(id).await.unwrap().unwrap();
+    assert_eq!(held.generation(), f.installation.generation());
+    assert_eq!(held.activation_state(), ExtensionActivationState::Disabled);
+    // This declarative fixture has no Auth originals/accounts, runtime, files or
+    // external effects. Advancing its actual empty owners does not qualify the
+    // connected public Auth/filesystem cleanup workflow.
+    let mut removal = original;
+    for progress in [
+        ExtensionRemovalProgress::Accounts { next_account: None },
+        ExtensionRemovalProgress::AuthOriginalsSettled,
+        ExtensionRemovalProgress::FilesRemoved,
+        ExtensionRemovalProgress::Finish,
+    ] {
+        removal = f
+            .store
+            .advance_removal(
+                f.scope.clone(),
+                removal.removal_id(),
+                removal.revision(),
+                progress,
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(removal.phase(), ExtensionRemovalPhase::Removed);
+    assert!(f.store.get_installation(id).await.unwrap().is_none());
+    assert!(
+        f.store
+            .upsert_manifest_and_installation(f.manifest.clone(), f.installation.clone())
+            .await
+            .is_err()
+    );
+    let successor = ExtensionInstallation::new(
+        id.clone(),
+        f.installation.extension_id().clone(),
+        ExtensionActivationState::Installed,
+        f.installation.manifest_ref().clone(),
+        vec![],
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    assert_ne!(successor.generation(), f.installation.generation());
+    f.store
+        .upsert_manifest_and_installation(f.manifest.clone(), successor.clone())
+        .await
+        .unwrap();
+    f.store
+        .set_activation_state(id, ExtensionActivationState::Enabled)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.store
+            .get_installation(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .generation(),
+        successor.generation()
+    );
+    assert!(
+        f.store
+            .upsert_installation(f.installation.clone())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn activation_waiter_observes_committed_removal_after_its_row_wait() {
+    let f = Fixture::new().await;
+    let holder = f.native.pool.get().await.unwrap();
+    let holder_pid: i32 = holder
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    // Hold only the real removal owner's final row mutation. Both competing
+    // actions below are actual store calls; this trigger changes no result.
+    holder.batch_execute("CREATE FUNCTION test_hold_removal_disable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.activation_state='disabled' AND OLD.activation_state<>'disabled' THEN PERFORM pg_advisory_xact_lock(1279359); END IF; RETURN NEW; END $$; CREATE TRIGGER z_test_hold_removal_disable BEFORE UPDATE ON brassclaw_extensions FOR EACH ROW EXECUTE FUNCTION test_hold_removal_disable(); SELECT pg_advisory_lock(1279359);").await.unwrap();
+    let store = f.store.clone();
+    let request = f.removal();
+    let removing = tokio::spawn(async move { store.claim_removal(request).await });
+    let remover = actual_blocked_backend(&f.native.pool, holder_pid).await;
+    let store = f.store.clone();
+    let id = f.installation.installation_id().clone();
+    let activating = tokio::spawn(async move {
+        store
+            .set_activation_state(&id, ExtensionActivationState::Enabled)
+            .await
+    });
+    actual_blocked_backend(&f.native.pool, remover).await;
+    holder
+        .query_one("SELECT pg_advisory_unlock(1279359)", &[])
+        .await
+        .unwrap();
+    let removal = tokio::time::timeout(Duration::from_secs(10), removing)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(10), activating)
+            .await
+            .unwrap()
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(removal.phase(), ExtensionRemovalPhase::Removing);
+    assert_eq!(
+        f.store
+            .get_installation(f.installation.installation_id())
+            .await
+            .unwrap()
+            .unwrap()
+            .activation_state(),
+        ExtensionActivationState::Disabled
+    );
+    assert_eq!(f.store.claim_removal(f.removal()).await.unwrap(), removal);
+}

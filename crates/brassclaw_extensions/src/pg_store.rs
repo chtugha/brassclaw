@@ -119,7 +119,7 @@ async fn write_manifest(
 }
 
 async fn write_installation(
-    client: &(impl GenericClient + Sync),
+    client: &tokio_postgres::Transaction<'_>,
     tenant_id: &str,
     installation: &ExtensionInstallation,
     restore_removed: bool,
@@ -175,6 +175,40 @@ async fn write_installation(
     if affected != 1 {
         return Err(ExtensionInstallationError::InvalidInstallation {
             reason: "installation write rejected for removed or conflicting identity".into(),
+        });
+    }
+    ensure_generation_mutable(
+        client,
+        tenant_id,
+        installation.installation_id(),
+        generation,
+    )
+    .await
+}
+
+/// The write above already owns this incarnation's row lock. Read removal
+/// custody in a separate post-wait statement before committing: a predicate in
+/// the UPDATE/UPSERT statement can retain a snapshot from before its row wait.
+/// The transaction rolls every provisional row/manifest mutation back on refusal.
+async fn ensure_generation_mutable(
+    transaction: &tokio_postgres::Transaction<'_>,
+    tenant_id: &str,
+    installation_id: &ExtensionInstallationId,
+    generation: uuid::Uuid,
+) -> Result<(), ExtensionInstallationError> {
+    let removed = transaction
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM brassclaw_extension_removals
+         WHERE tenant_id=$1 AND installation_id=$2 AND generation=$3)",
+            &[&tenant_id, &installation_id.as_str(), &generation],
+        )
+        .await
+        .map_err(map_pg)?
+        .try_get::<_, bool>(0)
+        .map_err(map_pg)?;
+    if removed {
+        return Err(ExtensionInstallationError::InvalidInstallation {
+            reason: "installation generation belongs to a retained removal original".into(),
         });
     }
     Ok(())
@@ -322,7 +356,7 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         write_manifest(&*transaction, &self.tenant_id, &manifest).await?;
         // Explicit install/restore may revive this same tenant/extension only.
         // Failure rolls back the manifest as well, including identity conflicts.
-        write_installation(&*transaction, &self.tenant_id, &installation, true).await?;
+        write_installation(&transaction, &self.tenant_id, &installation, true).await?;
         transaction.commit().await.map_err(map_pg)?;
         client.recycle_after_commit();
         Ok(())
@@ -384,8 +418,14 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         &self,
         installation: ExtensionInstallation,
     ) -> Result<(), ExtensionInstallationError> {
-        let client = self.pool.get().await.map_err(map_pool)?;
-        write_installation(&**client, &self.tenant_id, &installation, false).await
+        let mut client = brassclaw_pg::transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(map_pool)?,
+        );
+        let transaction = client.transaction().await.map_err(map_pg)?;
+        write_installation(&transaction, &self.tenant_id, &installation, false).await?;
+        transaction.commit().await.map_err(map_pg)?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     async fn set_activation_state(
@@ -394,21 +434,25 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         state: ExtensionActivationState,
     ) -> Result<(), ExtensionInstallationError> {
         let state_str = activation_str(state);
-        let client = self.pool.get().await.map_err(map_pool)?;
-        let changed = client
-            .execute(
-                "UPDATE brassclaw_extensions \
-                 SET activation_state = $1, updated_at = now() \
-                 WHERE id = $2 AND tenant_id = $3 AND removed_at IS NULL",
+        let mut client = brassclaw_pg::transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(map_pool)?,
+        );
+        let transaction = client.transaction().await.map_err(map_pg)?;
+        let row = transaction
+            .query_opt(
+                "UPDATE brassclaw_extensions SET activation_state=$1,updated_at=now()
+             WHERE id=$2 AND tenant_id=$3 AND removed_at IS NULL RETURNING generation",
                 &[&state_str, &installation_id.as_str(), &self.tenant_id],
             )
             .await
-            .map_err(map_pg)?;
-        if changed != 1 {
-            return Err(ExtensionInstallationError::InstallationNotFound {
+            .map_err(map_pg)?
+            .ok_or_else(|| ExtensionInstallationError::InstallationNotFound {
                 installation_id: installation_id.clone(),
-            });
-        }
+            })?;
+        ensure_generation_mutable(&transaction, &self.tenant_id, installation_id, row.get(0))
+            .await?;
+        transaction.commit().await.map_err(map_pg)?;
+        client.recycle_after_commit();
         Ok(())
     }
 
@@ -416,17 +460,27 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
         &self,
         installation_id: &ExtensionInstallationId,
     ) -> Result<(), ExtensionInstallationError> {
-        // Soft-delete per §4.11.
-        let client = self.pool.get().await.map_err(map_pool)?;
-        client
-            .execute(
-                "UPDATE brassclaw_extensions \
-                 SET removed_at = now(), updated_at = now() \
-                 WHERE id = $1 AND tenant_id = $2 AND removed_at IS NULL",
+        // The conventional soft-delete cannot bypass a retained removal's
+        // confirmed owning-service phases. Only advance_removal(Finish) may
+        // tombstone an incarnation already claimed by that owner.
+        let mut client = brassclaw_pg::transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(map_pool)?,
+        );
+        let transaction = client.transaction().await.map_err(map_pg)?;
+        if let Some(row) = transaction
+            .query_opt(
+                "UPDATE brassclaw_extensions SET removed_at=now(),updated_at=now()
+             WHERE id=$1 AND tenant_id=$2 AND removed_at IS NULL RETURNING generation",
                 &[&installation_id.as_str(), &self.tenant_id],
             )
             .await
-            .map_err(map_pg)?;
+            .map_err(map_pg)?
+        {
+            ensure_generation_mutable(&transaction, &self.tenant_id, installation_id, row.get(0))
+                .await?;
+        }
+        transaction.commit().await.map_err(map_pg)?;
+        client.recycle_after_commit();
         Ok(())
     }
 
