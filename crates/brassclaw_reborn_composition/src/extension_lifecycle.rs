@@ -105,6 +105,17 @@ pub(crate) async fn restore_extension_lifecycle_state(
         .await
         .map_err(map_extension_installation_error)?
     {
+        if installation_store
+            .removal_for_installation(&installation)
+            .await
+            .map_err(map_extension_installation_error)?
+            .is_some()
+        {
+            // Removing is monotone. Do not refresh its manifest/assets, install
+            // a runtime or publish capabilities during startup. The existing
+            // removal owner retains progress and decides subsequent cleanup.
+            continue;
+        }
         let package_ref = LifecyclePackageRef::new(
             LifecyclePackageKind::Extension,
             installation.extension_id().as_str(),
@@ -1163,6 +1174,89 @@ mod tests {
         LifecycleProductSurfaceContext, LifecycleReadinessBlocker,
     };
     use brassclaw_trust::{HostTrustPolicy, InvalidationBus, TrustPolicy};
+
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn native_pg_startup_does_not_materialize_a_removing_installation() {
+        use brassclaw_extensions::{ExtensionRemovalRequest, PgExtensionInstallationStore};
+
+        let database = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        let (_dir, root, port, registry, _) =
+            extension_management_port_fixture_with_catalog_and_service(
+                AvailableExtensionCatalog::from_first_party_assets().unwrap(),
+                ExtensionLifecycleService::new(ExtensionRegistry::new()),
+            );
+        let reference = LifecyclePackageRef::new(LifecyclePackageKind::Extension, "gmail").unwrap();
+        let plan = prepare_install(port.catalog.resolve(&reference).unwrap()).unwrap();
+        let store = Arc::new(
+            PgExtensionInstallationStore::new(database.pool.clone(), "removing-startup")
+                .with_canonical_manifests(vec![plan.manifest_record.clone()]),
+        );
+        let installation = plan.installation;
+        store
+            .upsert_manifest_and_installation(plan.manifest_record, installation.clone())
+            .await
+            .unwrap();
+        let original = store
+            .claim_removal(ExtensionRemovalRequest {
+                scope: ResourceScope {
+                    tenant_id: TenantId::new("removing-startup").unwrap(),
+                    user_id: UserId::new("original-remover").unwrap(),
+                    agent_id: None,
+                    project_id: None,
+                    thread_id: None,
+                    invocation_id: InvocationId::new(),
+                },
+                installation_id: installation.installation_id().clone(),
+                generation: installation.generation().unwrap(),
+            })
+            .await
+            .unwrap();
+        let assets = root.join("system/extensions/gmail");
+        assert!(!assets.exists());
+        // A restart uses a newly composed store and empty runtime/registry. The
+        // row remains listed as Disabled; hiding it in enumeration is no fix.
+        let reopened: Arc<dyn ExtensionInstallationStore> = Arc::new(
+            PgExtensionInstallationStore::new(database.pool.clone(), "removing-startup"),
+        );
+        let rows = reopened.list_installations().await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].activation_state(),
+            ExtensionActivationState::Disabled
+        );
+        restore_extension_lifecycle_state(
+            &port.catalog,
+            &port.filesystem,
+            &reopened,
+            &port.lifecycle_service,
+            &port.active_extensions,
+        )
+        .await
+        .unwrap();
+        assert!(!assets.exists());
+        assert!(
+            port.lifecycle_service
+                .lock()
+                .await
+                .registry()
+                .get_extension(installation.extension_id())
+                .is_none()
+        );
+        assert!(
+            registry
+                .snapshot()
+                .get_extension(installation.extension_id())
+                .is_none()
+        );
+        assert_eq!(
+            reopened
+                .removal_for_installation(&installation)
+                .await
+                .unwrap(),
+            Some(original)
+        );
+    }
 
     #[cfg(feature = "postgres")]
     #[tokio::test]
@@ -3437,6 +3531,14 @@ mod tests {
 
     #[async_trait]
     impl ExtensionInstallationStore for DeleteInstallationFailingStore {
+        async fn removal_for_installation(
+            &self,
+            installation: &ExtensionInstallation,
+        ) -> Result<Option<brassclaw_extensions::ExtensionRemoval>, ExtensionInstallationError>
+        {
+            self.inner.removal_for_installation(installation).await
+        }
+
         async fn list_manifests(
             &self,
         ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError> {

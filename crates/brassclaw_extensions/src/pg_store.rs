@@ -256,6 +256,13 @@ impl PgExtensionInstallationStore {
 
 #[async_trait]
 impl ExtensionInstallationStore for PgExtensionInstallationStore {
+    async fn removal_for_installation(
+        &self,
+        installation: &ExtensionInstallation,
+    ) -> Result<Option<crate::ExtensionRemoval>, ExtensionInstallationError> {
+        self.read_installation_removal(installation).await
+    }
+
     async fn claim_removal(
         &self,
         request: crate::ExtensionRemovalRequest,

@@ -61,6 +61,24 @@ async fn read_removal(
 }
 
 impl PgExtensionInstallationStore {
+    pub(super) async fn read_installation_removal(
+        &self,
+        installation: &ExtensionInstallation,
+    ) -> Result<Option<ExtensionRemoval>, ExtensionInstallationError> {
+        let generation = installation.generation().ok_or_else(removal_error)?;
+        let client = self.pool.get().await.map_err(|_| removal_error())?;
+        let original = read_removal(&**client, &self.tenant_id, generation).await?;
+        if let Some(original) = &original
+            && (original.installation.installation_id() != installation.installation_id()
+                || original.installation.extension_id() != installation.extension_id())
+        {
+            return Err(removal_error());
+        }
+        // Do not look up the current reusable installation id. Old originals
+        // remain readable after retention or a successor incarnation appears.
+        Ok(original)
+    }
+
     pub(super) async fn advance_removal_original(
         &self,
         scope: brassclaw_host_api::ResourceScope,

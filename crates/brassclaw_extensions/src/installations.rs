@@ -503,6 +503,18 @@ impl<'de> Deserialize<'de> for ExtensionInstallation {
 /// newest-updated order with a deterministic installation-id tie-breaker.
 #[async_trait]
 pub trait ExtensionInstallationStore: Send + Sync {
+    /// Read retained removal custody for this exact incarnation without claiming
+    /// or advancing it. Absence is a store observation, not Auth permission or
+    /// proof that a later effect is still admissible. Unknown backends refuse.
+    async fn removal_for_installation(
+        &self,
+        _installation: &ExtensionInstallation,
+    ) -> Result<Option<crate::ExtensionRemoval>, ExtensionInstallationError> {
+        Err(ExtensionInstallationError::InvalidInstallation {
+            reason: "installation removal readback is unavailable".into(),
+        })
+    }
+
     /// Retain the selected incarnation and authenticated original initiator,
     /// atomically disabling it before returning. Repeated claims read that
     /// original before inspecting a reusable current installation id.
@@ -600,6 +612,13 @@ impl<T> ExtensionInstallationStore for Arc<T>
 where
     T: ExtensionInstallationStore + ?Sized,
 {
+    async fn removal_for_installation(
+        &self,
+        installation: &ExtensionInstallation,
+    ) -> Result<Option<crate::ExtensionRemoval>, ExtensionInstallationError> {
+        (**self).removal_for_installation(installation).await
+    }
+
     async fn claim_removal(
         &self,
         request: crate::ExtensionRemovalRequest,
@@ -758,6 +777,15 @@ impl InMemoryState {
 
 #[async_trait]
 impl ExtensionInstallationStore for InMemoryExtensionInstallationStore {
+    async fn removal_for_installation(
+        &self,
+        _installation: &ExtensionInstallation,
+    ) -> Result<Option<crate::ExtensionRemoval>, ExtensionInstallationError> {
+        // This backend has no removal-original writer: claim_removal refuses.
+        // It must not be used to recover native PostgreSQL removal custody.
+        Ok(None)
+    }
+
     async fn list_manifests(
         &self,
     ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError> {

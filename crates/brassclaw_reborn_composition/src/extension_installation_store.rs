@@ -68,6 +68,15 @@ impl FilesystemExtensionInstallationStore {
 
 #[async_trait]
 impl ExtensionInstallationStore for FilesystemExtensionInstallationStore {
+    async fn removal_for_installation(
+        &self,
+        installation: &ExtensionInstallation,
+    ) -> Result<Option<brassclaw_extensions::ExtensionRemoval>, ExtensionInstallationError> {
+        // This format delegates to the in-memory owner and has no persisted
+        // native removal originals or supported claim_removal operation.
+        self.inner.removal_for_installation(installation).await
+    }
+
     async fn list_manifests(
         &self,
     ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError> {

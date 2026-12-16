@@ -472,7 +472,21 @@ async fn initial_manifest_guard_observes_actual_same_generation_migration_after_
 async fn retained_removal_refuses_conventional_activation_restore_and_delete() {
     use brassclaw_extensions::ExtensionRemovalProgress;
     let f = Fixture::new().await;
+    assert!(
+        f.store
+            .removal_for_installation(&f.installation)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let original = f.store.claim_removal(f.removal()).await.unwrap();
+    assert_eq!(
+        f.store
+            .removal_for_installation(&f.installation)
+            .await
+            .unwrap(),
+        Some(original.clone())
+    );
     let id = f.installation.installation_id();
     for state in [
         ExtensionActivationState::Installed,
@@ -530,6 +544,13 @@ async fn retained_removal_refuses_conventional_activation_restore_and_delete() {
     }
     assert_eq!(removal.phase(), ExtensionRemovalPhase::Removed);
     assert!(f.store.get_installation(id).await.unwrap().is_none());
+    assert_eq!(
+        f.store
+            .removal_for_installation(&f.installation)
+            .await
+            .unwrap(),
+        Some(removal.clone())
+    );
     assert!(
         f.store
             .upsert_manifest_and_installation(f.manifest.clone(), f.installation.clone())
@@ -562,6 +583,20 @@ async fn retained_removal_refuses_conventional_activation_restore_and_delete() {
             .unwrap()
             .generation(),
         successor.generation()
+    );
+    assert!(
+        f.store
+            .removal_for_installation(&successor)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        f.store
+            .removal_for_installation(&f.installation)
+            .await
+            .unwrap(),
+        Some(removal)
     );
     assert!(
         f.store
