@@ -913,6 +913,9 @@ impl ReplProgress {
     /// Lets hosts read resource accounting — e.g. cumulative execution time
     /// to report as telemetry — at any suspension point without consuming the
     /// progress.
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     pub fn tracker(&self) -> &ResourceTracker {
         match self {
             Self::FunctionCall(call) => call.snapshot.repl.as_ref().expect("owned suspended REPL").tracker(),
@@ -1431,9 +1434,15 @@ pub struct ReplControlYield {
     snapshot: ReplSnapshot,
 }
 impl ReplControlYield {
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     pub fn tracker(&self) -> &ResourceTracker {
         self.snapshot.repl.as_ref().expect("owned suspended REPL").tracker()
     }
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     pub fn tracker_mut(&mut self) -> &mut ResourceTracker {
         &mut self.snapshot.repl.as_mut().expect("owned suspended REPL").heap.tracker
     }
@@ -1763,6 +1772,34 @@ mod prepared_seed_tests {
         let (repl, value) = complete(empty().feed_seed_start(seed, vec![], PrintWriter::Disabled).unwrap());
         assert_eq!(value, MontyObject::none());
         repl
+    }
+
+    #[test]
+    fn original_timedelta_dump_preserves_stored_dictionary_and_set_keys() {
+        // Actual old interpreter output, captured before changing its duration
+        // representation. See tests/fixtures/timedelta-original-bc05.md. Loading
+        // arbitrary untrusted snapshots is not an authenticated recovery path.
+        let original = include_bytes!("../tests/fixtures/timedelta-original-bc05.cbor");
+        let Session::Idle(restored) = Dump::load(original).unwrap().state else {
+            panic!("the retained original is an idle interpreter session");
+        };
+        let (repl, value) = complete(
+            restored
+                .feed_start("verify_original()", vec![], PrintWriter::Disabled)
+                .unwrap(),
+        );
+        assert_eq!(value, MontyObject::string("retained-timedelta-keys"));
+        // Re-encoding must preserve the same usable keys as the old writer.
+        let bytes = dump("timedelta-original.py", None, SessionRef::Idle(&repl)).unwrap();
+        let Session::Idle(restored) = Dump::load(&bytes).unwrap().state else {
+            panic!("the successor dump is still an idle interpreter session");
+        };
+        let (_, value) = complete(
+            restored
+                .feed_start("verify_original()", vec![], PrintWriter::Disabled)
+                .unwrap(),
+        );
+        assert_eq!(value, MontyObject::string("retained-timedelta-keys"));
     }
 
     #[test]

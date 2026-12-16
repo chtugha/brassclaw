@@ -159,11 +159,17 @@ impl FunctionCall {
     ///
     /// This allows modifying resource limits between execution phases,
     /// e.g. setting a time limit before resuming after an external function call.
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     pub fn tracker_mut(&mut self) -> &mut ResourceTracker {
         &mut self.snapshot.heap.as_mut().expect("owned suspended heap").tracker
     }
 
     /// Returns the resource tracker while execution is suspended.
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     #[must_use]
     pub fn tracker(&self) -> &ResourceTracker {
         &self.snapshot.heap.as_ref().expect("owned suspended heap").tracker
@@ -322,6 +328,9 @@ impl OsCall {
     }
 
     /// Returns the resource tracker while execution is suspended.
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     #[must_use]
     pub fn tracker(&self) -> &ResourceTracker {
         &self.snapshot.heap.as_ref().expect("owned suspended heap").tracker
@@ -414,6 +423,9 @@ impl NameLookup {
     }
 
     /// Returns the resource tracker while execution is suspended.
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     #[must_use]
     pub fn tracker(&self) -> &ResourceTracker {
         &self.snapshot.heap.as_ref().expect("owned suspended heap").tracker
@@ -688,6 +700,9 @@ impl ResolveFutures {
     }
 
     /// Returns the resource tracker while execution is suspended.
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     #[must_use]
     pub fn tracker(&self) -> &ResourceTracker {
         &self.heap.as_ref().expect("owned suspended heap").tracker
@@ -808,9 +823,15 @@ pub struct ControlYield {
 }
 
 impl ControlYield {
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     pub fn tracker(&self) -> &ResourceTracker {
         &self.snapshot.heap.as_ref().expect("owned suspended heap").tracker
     }
+    ///
+    /// # Panics
+    /// Panics if the internal suspended-state ownership invariant is violated.
     pub fn tracker_mut(&mut self) -> &mut ResourceTracker {
         &mut self.snapshot.heap.as_mut().expect("owned suspended heap").tracker
     }

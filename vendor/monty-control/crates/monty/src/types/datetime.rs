@@ -884,7 +884,7 @@ fn chrono_strptime_formats(fmt: &str) -> Vec<String> {
 
 /// `datetime + timedelta`
 pub(crate) fn py_add(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) -> Option<Value> {
-    let chrono_delta = timedelta::chrono_delta(delta);
+    let chrono_delta = timedelta::chrono_delta(delta)?;
 
     let next = if let Some(offset) = datetime.offset_seconds {
         let utc = to_utc_naive(datetime)?;
@@ -902,7 +902,7 @@ pub(crate) fn py_add(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) ->
 
 /// `datetime - timedelta`
 pub(crate) fn py_sub_timedelta(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) -> Option<Value> {
-    let chrono_delta = timedelta::chrono_delta(delta);
+    let chrono_delta = timedelta::chrono_delta(delta)?;
 
     let next = if let Some(offset) = datetime.offset_seconds {
         let utc = to_utc_naive(datetime)?;
