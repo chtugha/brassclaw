@@ -1,7 +1,7 @@
 //! Coherent catalogue of packaged workflows and explicitly activated authored
 //! workflows. Row labels never establish approval. Each ordinary task captures
 //! its immutable generation before matching or execution.
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
 use async_trait::async_trait;
 use brassclaw_engine::{
@@ -197,6 +197,7 @@ pub(crate) struct InstalledMontyCatalogue {
     captured_prefixes: std::sync::Mutex<BTreeMap<String, std::sync::Weak<TaskCatalogue>>>,
     tool_credential_sources:
         std::sync::OnceLock<Arc<crate::task_tool_credentials::ToolCredentialSourceOwner>>,
+    tool_auth: std::sync::OnceLock<Arc<crate::native_tool_auth::NativeToolAuthOwner>>,
     pub(crate) validator_service: std::sync::OnceLock<ValidatorServiceBridge>,
     child_tasks: child_tasks::ChildTasks,
     pub(crate) discovery_publication: tokio::sync::Mutex<()>,
@@ -230,6 +231,13 @@ pub(crate) struct InstalledMontyCatalogue {
 }
 
 impl InstalledMontyCatalogue {
+    pub(crate) fn bind_native_tool_auth(
+        &self,
+        owner: Arc<crate::native_tool_auth::NativeToolAuthOwner>,
+    ) -> Result<(), AgentLoopDriverError> {
+        self.tool_auth.set(owner).map_err(|_| failed())
+    }
+
     pub(crate) fn bind_tool_credential_sources(
         &self,
         owner: Arc<crate::task_tool_credentials::ToolCredentialSourceOwner>,
@@ -350,6 +358,7 @@ impl InstalledMontyCatalogue {
             pure_case: None,
             credential_policies: BTreeMap::new(),
             credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+            auth: None,
             mounts: MountView::default(),
             answers: native_answers::NativeToolAnswers::default(),
             model_responses: None,
@@ -1366,6 +1375,7 @@ impl InstalledMontyCatalogue {
             preparation_settings: std::sync::RwLock::new(None),
             captured_prefixes: std::sync::Mutex::new(BTreeMap::new()),
             tool_credential_sources: std::sync::OnceLock::new(),
+            tool_auth: std::sync::OnceLock::new(),
             validator_service: std::sync::OnceLock::new(),
             child_tasks: child_tasks::ChildTasks::default(),
             #[cfg(test)]
@@ -1874,6 +1884,7 @@ pub(crate) fn bootstrap_reply_tools(
         pure_case: None,
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
         mounts: MountView::default(),
         answers: native_answers::NativeToolAnswers::default(),
         model_responses: None,
@@ -2096,6 +2107,7 @@ pub(crate) fn model_recipe_candidate_tools(
         pure_case: None,
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
     }))
 }
 
@@ -2121,6 +2133,7 @@ fn bootstrap_builtin_tools(
         pure_case: None,
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
         mounts: MountView::default(),
         answers: native_answers::NativeToolAnswers::default(),
         model_responses: None,
@@ -2192,6 +2205,7 @@ pub(crate) fn original_pure_case_tools(
         pure_case: Some(crate::pure_case_execution::NativeCaseBinding { operation, policy }),
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
         mounts: MountView::default(),
         answers: native_answers::NativeToolAnswers::default(),
         model_responses: None,
@@ -2410,6 +2424,7 @@ struct SelectedTools {
     pure_case: Option<crate::pure_case_execution::NativeCaseBinding>,
     credential_policies: BTreeMap<String, Arc<PgSelectedToolPolicy>>,
     credentials: crate::task_tool_credentials::CapturedToolCredentials,
+    auth: Option<Arc<crate::native_tool_auth::NativeToolAuthOwner>>,
     mounts: MountView,
     // A lost answer commit retains the actual result; it cannot justify replay.
     answers: native_answers::NativeToolAnswers,
@@ -2576,63 +2591,107 @@ impl RetainedToolPort for SelectedTools {
                 Ok(received) => received,
                 Err(_) => return error(),
             };
-        let trust = TrustDecision {
-            effective_trust: EffectiveTrustClass::user_trusted(),
-            authority_ceiling: AuthorityCeiling {
-                allowed_effects: runtime.descriptor().effects.clone(),
-                max_resource_ceiling: None,
-            },
-            provenance: TrustProvenance::AdminConfig,
-            evaluated_at: chrono::Utc::now(),
-        };
         // Bind the captured family to this already journalled ORIGINAL native
         // invocation. A failed binding is retained as its answer; it cannot
         // abandon custody or cause a replacement dispatch/selection.
-        let native = self.runtime_for_invocation(
-            invocation.step_id(),
-            runtime,
-            &execution.resource_scope,
-            &invocation,
-        );
-        let answer = match native {
-            Err(_) => error(),
-            Ok(runtime) => match self
-                .host
-                .invoke_retained_tool(
-                    &runtime,
-                    RuntimeCapabilityRequest::new(
-                        execution,
-                        runtime.descriptor().id.clone(),
-                        ResourceEstimate::default(),
-                        arguments,
-                        trust,
-                    ),
+        // Metadata-only preflight precedes resource/secret preparation. The
+        // original port future and invocation stay live across this wait; the
+        // actual kernel invocation below is still made at most once.
+        let authentication = match self
+            .credentials
+            .missing_for_invocation(&self.host, &execution.resource_scope, runtime.descriptor())
+            .await
+        {
+            Err(_) => Err(error()),
+            Ok(missing) if missing.is_empty() => Ok(()),
+            Ok(missing) => {
+                let result = match &self.auth {
+                    Some(auth) => {
+                        auth.authenticate(
+                            &self.host,
+                            &execution.resource_scope,
+                            &self.credentials,
+                            &missing,
+                        )
+                        .await
+                    }
+                    None => Err(failed()),
+                };
+                result.map_err(|_| PortAnswer::TerminalError {
+                    reason_kind: "retained_tool_auth_required".into(),
+                })
+            }
+        };
+        let native = match authentication {
+            Err(answer) => Err(answer),
+            Ok(()) => self
+                .runtime_for_invocation(
+                    invocation.step_id(),
+                    runtime,
+                    &execution.resource_scope,
+                    &invocation,
                 )
-                .await
-            {
-                Ok(outcome) => native_answers::answer(outcome),
-                Err(host_error) => {
-                    if binding.capability_id() == brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID
-                        && let Some(case) = &self.pure_case
-                    {
-                        case.operation.dispatch_host_failure(host_error).await;
-                    }
-                    // A fenced call may already have a real kernel outcome.
-                    // Transfer that exact original to this invocation's journal,
-                    // never replace it with the generic cancellation response.
-                    // The cancelled Recipe still receives no successful answer.
-                    match received.acknowledge_withheld(&self.host).await {
-                        Ok(true) => return error(),
-                        Ok(false) => {}
-                        Err(_) => {
-                            return PortAnswer::TerminalError {
-                                reason_kind: "tool_answer_persistence_failed".into(),
-                            };
+                .map_err(|_| error())
+                .and_then(|runtime| {
+                    let observed =
+                        brassclaw_host_api::checked_timestamp_from_system_time(SystemTime::now())
+                            .ok_or_else(error)?;
+                    Ok((runtime, observed))
+                }),
+        };
+        let answer = match native {
+            Err(answer) => answer,
+            Ok((runtime, evaluated_at)) => {
+                // A human wait does not preserve old trust freshness. The real
+                // kernel still checks current policy and all dispatch limits.
+                let trust = TrustDecision {
+                    effective_trust: EffectiveTrustClass::user_trusted(),
+                    authority_ceiling: AuthorityCeiling {
+                        allowed_effects: runtime.descriptor().effects.clone(),
+                        max_resource_ceiling: None,
+                    },
+                    provenance: TrustProvenance::AdminConfig,
+                    evaluated_at,
+                };
+                match self
+                    .host
+                    .invoke_retained_tool(
+                        &runtime,
+                        RuntimeCapabilityRequest::new(
+                            execution,
+                            runtime.descriptor().id.clone(),
+                            ResourceEstimate::default(),
+                            arguments,
+                            trust,
+                        ),
+                    )
+                    .await
+                {
+                    Ok(outcome) => native_answers::answer(outcome),
+                    Err(host_error) => {
+                        if binding.capability_id()
+                            == brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID
+                            && let Some(case) = &self.pure_case
+                        {
+                            case.operation.dispatch_host_failure(host_error).await;
                         }
+                        // A fenced call may already have a real kernel outcome.
+                        // Transfer that exact original to this invocation's journal,
+                        // never replace it with the generic cancellation response.
+                        // The cancelled Recipe still receives no successful answer.
+                        match received.acknowledge_withheld(&self.host).await {
+                            Ok(true) => return error(),
+                            Ok(false) => {}
+                            Err(_) => {
+                                return PortAnswer::TerminalError {
+                                    reason_kind: "tool_answer_persistence_failed".into(),
+                                };
+                            }
+                        }
+                        error()
                     }
-                    error()
                 }
-            },
+            }
         };
         let answer = match received.receive(answer) {
             Ok(answer) => answer,

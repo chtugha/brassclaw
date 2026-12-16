@@ -92,6 +92,7 @@ impl CapturedMontyCatalogue for CapturedView {
             &host,
             self.owner.kernel.as_ref(),
             self.owner.tool_credential_sources.get().cloned(),
+            self.owner.tool_auth.get(),
             &programs,
         )
         .await?;
@@ -307,6 +308,7 @@ impl InstalledMontyCatalogue {
                 pure_case: None,
                 credential_policies,
                 credentials: credentials.clone(),
+                auth: self.tool_auth.get().cloned(),
                 mounts: self.memory_mounts.clone(),
                 answers: super::native_answers::NativeToolAnswers::default(),
                 model_responses,

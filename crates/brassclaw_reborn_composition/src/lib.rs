@@ -1257,6 +1257,9 @@ mod review_work_reconciliation;
 mod task_tool_credentials;
 
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod native_tool_auth;
+
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod authored_monty_catalogue;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod catalogue_source_export;

@@ -45,6 +45,129 @@ pub(crate) fn verify_gate_oauth_requirement(
 }
 
 impl RebornProductAuthServices {
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) fn has_native_tool_auth_owner(&self) -> bool {
+        let Some(owner) = &self.native_auth_owner else {
+            return false;
+        };
+        let flows: Arc<dyn AuthFlowManager> = owner.clone();
+        let accounts: Arc<dyn brassclaw_auth::CredentialAccountRecordSource> = owner.clone();
+        self.custody_state == RebornAuthCustodyState::Native
+            && Arc::ptr_eq(&flows, &self.flow_manager)
+            && Arc::ptr_eq(&accounts, &self.credential_account_record_source)
+    }
+
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) async fn capture_native_tool_installation(
+        &self,
+        requirement: &brassclaw_host_api::RuntimeCredentialAccountRequirement,
+    ) -> Result<brassclaw_extensions::ExtensionInstallation, AuthProductError> {
+        if !self.has_native_tool_auth_owner() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
+        self.extension_management
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .selected_credential_installation(requirement)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)
+    }
+
+    /// The task supplies its already captured selection and installation, not
+    /// a request to choose either from current heads when a Tool later waits.
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) async fn prepare_native_tool_oauth_original(
+        &self,
+        scope: AuthProductScope,
+        run: TurnRunId,
+        gate: brassclaw_auth::AuthGateRef,
+        setup: CredentialRequirementSetup,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
+        use brassclaw_host_api::{
+            RuntimeCredentialAccountSetup, RuntimeCredentialRequirementSource,
+        };
+        if !self.has_native_tool_auth_owner() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
+        let RuntimeCredentialRequirementSource::ProductAuthAccount {
+            provider,
+            setup: RuntimeCredentialAccountSetup::OAuth { scopes },
+        } = &setup.requirement().requirement().source
+        else {
+            return Err(AuthProductError::BackendUnavailable);
+        };
+        let provider = AuthProviderId::new(provider.as_str())?;
+        let scopes = scopes
+            .iter()
+            .cloned()
+            .map(ProviderScope::new)
+            .collect::<Result<Vec<_>, _>>()?;
+        setup.verify_oauth(&scope, &provider, &scopes)?;
+        let flow_id = AuthFlowId::from_uuid(scope.resource.invocation_id.as_uuid());
+        let selected =
+            crate::pg_auth_product_services::oauth_installation::selection(&scope, installation)?;
+        let continuation = AuthContinuationRef::TurnGateResume {
+            turn_run_ref: brassclaw_auth::TurnRunRef::new(run.to_string())?,
+            gate_ref: gate,
+        };
+        if provider.as_str() == brassclaw_auth::GOOGLE_PROVIDER_ID {
+            let request = GoogleSetupRequest {
+                scope,
+                flow_id,
+                account_label: CredentialAccountLabel::new("google")?,
+                requested_scopes: scopes,
+                continuation,
+                requirement_setup: Some(Box::new(setup)),
+                update_binding: None,
+                update_account_snapshot: None,
+                selected_installation: Some(selected),
+                deadline: OAuthSetupDeadline::GateDefault,
+            };
+            if let Some(original) = self
+                .flow_manager
+                .read_oauth_setup(&request.scope, flow_id)
+                .await?
+            {
+                request.verify(&original.original)?;
+                return Ok(original.flow);
+            }
+            let google = self
+                .oauth_gate_registry
+                .as_ref()
+                .ok_or(AuthProductError::BackendUnavailable)?
+                .google_provider()?;
+            return Ok(self
+                .native_auth_owner
+                .as_ref()
+                .ok_or(AuthProductError::BackendUnavailable)?
+                .prepare_installed_google_original(google, request, installation)
+                .await?
+                .flow);
+        }
+        let dcr = self
+            .dcr_oauth_registry
+            .as_ref()
+            .and_then(|registry| registry.provider(&provider))
+            .ok_or(AuthProductError::BackendUnavailable)?;
+        dcr.start_installed_registration(
+            &self.flow_manager,
+            DcrOriginalStart {
+                scope,
+                flow_id,
+                account_label: CredentialAccountLabel::new(provider.as_str())?,
+                provider_scopes: scopes,
+                continuation,
+                requirement_setup: Some(Box::new(setup)),
+                selected_installation: Some(selected),
+                update_binding: None,
+                deadline: OAuthSetupDeadline::GateDefault,
+            },
+            installation,
+        )
+        .await
+    }
+
     pub(crate) fn verify_gate_flow_owner(
         &self,
         manager: &Arc<dyn AuthFlowManager>,

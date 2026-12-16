@@ -771,6 +771,11 @@ impl OAuthDcrProviderRegistry {
         }
     }
 
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) fn provider(&self, provider: &AuthProviderId) -> Option<&Arc<OAuthDcrProvider>> {
+        self.providers.get(provider.as_str())
+    }
+
     pub(crate) async fn challenge_for_blocked_gate(
         &self,
         request: DcrGateChallengeRequest<'_>,

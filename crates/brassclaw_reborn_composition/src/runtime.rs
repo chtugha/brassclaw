@@ -3690,6 +3690,32 @@ pub async fn build_reborn_runtime(
         )))
     });
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    if let Some(auth) = services
+        .product_auth
+        .as_ref()
+        .filter(|auth| auth.custody_status().state == crate::auth::RebornAuthCustodyState::Native)
+    {
+        let sources = services.tool_credential_sources.as_deref().ok_or_else(|| {
+            RebornRuntimeError::InvalidArgument {
+                reason: "native Tool Auth requires its original credential source owner".into(),
+            }
+        })?;
+        let auth_owner = crate::native_tool_auth::NativeToolAuthOwner::new(
+            auth,
+            sources,
+            turn_state_store.clone(),
+            runner.poll_interval,
+        )
+        .map_err(|error| RebornRuntimeError::InvalidArgument {
+            reason: error.to_string(),
+        })?;
+        installed_catalogue
+            .bind_native_tool_auth(auth_owner)
+            .map_err(|error| RebornRuntimeError::InvalidArgument {
+                reason: error.to_string(),
+            })?;
+    }
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
     installed_catalogue
         .bind_child_runtime(
             composition.coordinator.clone(),

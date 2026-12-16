@@ -609,7 +609,10 @@ impl RuntimeChildTaskPort for ChildPort {
             .ok_or(Error::Fenced)?;
         // Capture the actual parent's family before the first await/admission.
         // Children never refill missing sources from today's global selection.
-        let credentials = captured.credentials.clone();
+        let credentials = captured
+            .credentials
+            .fork_for_child()
+            .map_err(|_| Error::Unavailable)?;
         // Validate the exact workflow and recursive inputs before any child
         // thread/admission effect. Parent ports are never reused by the child.
         captured

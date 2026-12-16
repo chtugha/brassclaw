@@ -2,7 +2,7 @@
 //! Metadata selection and service binding never grant dispatch authority.
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, Weak},
 };
 
 use async_trait::async_trait;
@@ -42,6 +42,10 @@ impl ToolCredentialSourceOwner {
     ) -> Self {
         Self { accounts, secrets }
     }
+
+    pub(crate) fn belongs_to(&self, auth: &crate::auth::RebornProductAuthServices) -> bool {
+        Arc::ptr_eq(&self.accounts, &auth.credential_account_record_source())
+    }
 }
 
 #[derive(Clone)]
@@ -55,9 +59,14 @@ pub(crate) struct ToolCredentialFamily {
     owner: Option<Arc<ToolCredentialSourceOwner>>,
     scope: Option<AuthProductScope>,
     usages: BTreeMap<String, CapturedAccountUsage>,
+    // Shared only by this task's recipe ports. Child admission takes a copy
+    // before its first await; an Auth completion never mutates a sibling view.
+    successors: Mutex<BTreeMap<String, CapturedAccountUsage>>,
+    installations: BTreeMap<String, crate::native_tool_auth::CapturedInstallation>,
     raw_usages: BTreeMap<String, BTreeMap<String, CapturedRawUsage>>,
 }
 
+#[derive(Clone)]
 struct CapturedRawUsage {
     declarations: Vec<RuntimeCredentialRequirement>,
     source: Option<RuntimeCredentialAccessSecret>,
@@ -130,10 +139,151 @@ fn failed() -> AgentLoopDriverError {
 }
 
 impl CapturedToolCredentials {
+    /// Read captured/current eligibility metadata before the sole kernel call.
+    /// This acquires no resource reservation, secret lease or Tool authority.
+    pub(crate) async fn missing_for_invocation(
+        &self,
+        host: &Arc<MontyTaskHost>,
+        scope: &ResourceScope,
+        descriptor: &brassclaw_host_api::CapabilityDescriptor,
+    ) -> Result<Vec<brassclaw_host_api::RuntimeCredentialAuthRequirement>, AgentLoopDriverError>
+    {
+        if descriptor.runtime_credentials.is_empty() {
+            return Ok(Vec::new());
+        }
+        let services = self.bind_invocation(host, scope)?;
+        let mut missing = Vec::new();
+        for declaration in &descriptor.runtime_credentials {
+            let RuntimeCredentialRequirementSource::ProductAuthAccount { provider, .. } =
+                &declaration.source
+            else {
+                // Raw-secret authoring keeps its existing failure contract; it
+                // cannot borrow another account's product-auth setup.
+                services
+                    .raw
+                    .resolve_source(RuntimeRawSecretRequest {
+                        scope,
+                        capability_id: &descriptor.id,
+                        handle: &declaration.handle,
+                    })
+                    .await
+                    .map_err(|_| failed())?;
+                continue;
+            };
+            let requirement = RuntimeCredentialAccountRequirement::new(
+                descriptor.provider.clone(),
+                declaration.clone(),
+            )
+            .map_err(|_| failed())?;
+            match services
+                .accounts
+                .resolve_access_secret(RuntimeCredentialAccountRequest {
+                    requirement: Some(&requirement),
+                    scope,
+                    provider,
+                    provider_scopes: &declaration.provider_scopes,
+                    requester_extension: requirement.requester_extension(),
+                })
+                .await
+            {
+                Ok(_) => {}
+                Err(CredentialStageError::AuthRequired) => {
+                    missing.push(brassclaw_host_api::RuntimeCredentialAuthRequirement {
+                        provider: provider.clone(),
+                        requester_extension: requirement.requester_extension().clone(),
+                        provider_scopes: declaration.provider_scopes.clone(),
+                        requirement: Some(requirement),
+                    })
+                }
+                Err(_) => return Err(failed()),
+            }
+        }
+        host.check_dispatch_open().map_err(|_| failed())?;
+        Ok(missing)
+    }
+
+    pub(crate) fn original_auth_setup(
+        &self,
+        scope: &AuthProductScope,
+        requirement: &RuntimeCredentialAccountRequirement,
+    ) -> Result<
+        (
+            brassclaw_auth::CredentialRequirementSetup,
+            Box<brassclaw_extensions::ExtensionInstallation>,
+        ),
+        AgentLoopDriverError,
+    > {
+        let Self::Captured(family) = self else {
+            return Err(failed());
+        };
+        let reference = requirement.reference().map_err(|_| failed())?;
+        let usages = family.selected_usages()?;
+        let usage = usages.get(&reference).ok_or_else(failed)?;
+        let crate::native_tool_auth::CapturedInstallation::Pinned(installation) =
+            family.installations.get(&reference).ok_or_else(failed)?
+        else {
+            return Err(failed());
+        };
+        let setup = brassclaw_auth::CredentialRequirementSetup::new(
+            scope,
+            requirement.clone(),
+            usage.previous().cloned(),
+        )
+        .map_err(|_| failed())?;
+        Ok((setup, installation.clone()))
+    }
+
+    pub(crate) async fn adopt_completed_original(
+        &self,
+        host: &Arc<MontyTaskHost>,
+        scope: AuthProductScope,
+        flow: brassclaw_auth::AuthFlowId,
+        setup: &brassclaw_auth::CredentialRequirementSetup,
+    ) -> Result<(), AgentLoopDriverError> {
+        let Self::Captured(family) = self else {
+            return Err(failed());
+        };
+        host.check_dispatch_open().map_err(|_| failed())?;
+        let expected = setup
+            .previous()
+            .map(brassclaw_auth::CredentialRequirementSelection::reference)
+            .transpose()
+            .map_err(|_| failed())?;
+        let requirement = setup.requirement();
+        let reference = requirement.reference().map_err(|_| failed())?;
+        let owner = family.owner.as_ref().ok_or_else(failed)?;
+        let successor = CapturedAccountUsage::from_completed_original(
+            owner.accounts.clone(),
+            scope,
+            flow,
+            requirement.clone(),
+            expected.as_ref(),
+        )
+        .await
+        .map_err(|_| failed())?;
+        host.check_dispatch_open().map_err(|_| failed())?;
+        let mut selected = family.successors.lock().map_err(|_| failed())?;
+        let current = selected
+            .get(&reference)
+            .or_else(|| family.usages.get(&reference))
+            .ok_or_else(failed)?;
+        let current = current
+            .previous()
+            .map(brassclaw_auth::CredentialRequirementSelection::reference)
+            .transpose()
+            .map_err(|_| failed())?;
+        if current != expected {
+            return Err(failed());
+        }
+        selected.insert(reference, successor);
+        Ok(())
+    }
+
     pub(crate) async fn capture(
         host: &Arc<MontyTaskHost>,
         kernel: &dyn MontyKernelSnapshot,
         owner: Option<Arc<ToolCredentialSourceOwner>>,
+        auth: Option<&Arc<crate::native_tool_auth::NativeToolAuthOwner>>,
         programs: &[Arc<InspectedRetainedProgram>],
     ) -> Result<Self, AgentLoopDriverError> {
         if host.check_dispatch_open().is_err() {
@@ -234,12 +384,17 @@ impl CapturedToolCredentials {
                 )
             });
             let mut usages = BTreeMap::new();
+            let mut installations = BTreeMap::new();
             let mut raw_usages: BTreeMap<String, BTreeMap<String, CapturedRawUsage>> =
                 BTreeMap::new();
             if !requirements.is_empty() || !raw_requirements.is_empty() {
                 let owner = owner.as_ref().ok_or_else(failed)?;
                 let scope = scope.as_ref().ok_or_else(failed)?;
                 for (reference, requirement) in requirements {
+                    let installation = match auth {
+                        Some(auth) => auth.capture_installation(&requirement).await,
+                        None => crate::native_tool_auth::CapturedInstallation::Unavailable,
+                    };
                     let usage = CapturedAccountUsage::capture(
                         owner.accounts.clone(),
                         owner.secrets.as_ref(),
@@ -248,6 +403,7 @@ impl CapturedToolCredentials {
                     )
                     .await
                     .map_err(|_| failed())?;
+                    installations.insert(reference.clone(), installation);
                     usages.insert(reference, usage);
                 }
                 for ((capability, handle), declarations) in raw_requirements {
@@ -269,6 +425,8 @@ impl CapturedToolCredentials {
                 owner,
                 scope,
                 usages,
+                successors: Mutex::new(BTreeMap::new()),
+                installations,
                 raw_usages,
             })))
         };
@@ -299,6 +457,9 @@ impl CapturedToolCredentials {
         let owner = family.owner.as_ref().ok_or_else(failed)?;
         let accounts = Arc::new(InvocationAccounts {
             family: family.clone(),
+            // Freeze the selected view for this one native invocation too.
+            // A later explicit Auth completion cannot change an in-flight call.
+            usages: family.selected_usages()?,
             host: Arc::downgrade(host),
             scope: scope.clone(),
         });
@@ -308,6 +469,31 @@ impl CapturedToolCredentials {
             raw: accounts.clone(),
             accounts,
         })
+    }
+
+    pub(crate) fn fork_for_child(&self) -> Result<Self, AgentLoopDriverError> {
+        Ok(match self {
+            Self::Captured(family) => Self::Captured(Arc::new(ToolCredentialFamily {
+                owner: family.owner.clone(),
+                scope: family.scope.clone(),
+                usages: family.selected_usages()?,
+                successors: Mutex::new(BTreeMap::new()),
+                installations: family.installations.clone(),
+                raw_usages: family.raw_usages.clone(),
+            })),
+            Self::Fenced => Self::Fenced,
+            Self::Uncaptured => Self::Uncaptured,
+        })
+    }
+}
+
+impl ToolCredentialFamily {
+    fn selected_usages(
+        &self,
+    ) -> Result<BTreeMap<String, CapturedAccountUsage>, AgentLoopDriverError> {
+        let mut selected = self.usages.clone();
+        selected.extend(self.successors.lock().map_err(|_| failed())?.clone());
+        Ok(selected)
     }
 }
 
@@ -325,6 +511,7 @@ fn scope_matches_host(host: &MontyTaskHost, scope: &ResourceScope) -> bool {
 
 struct InvocationAccounts {
     family: Arc<ToolCredentialFamily>,
+    usages: BTreeMap<String, CapturedAccountUsage>,
     host: Weak<MontyTaskHost>,
     scope: ResourceScope,
 }
@@ -407,7 +594,6 @@ impl RuntimeCredentialUseGuard for InvocationAccounts {
             .reference()
             .map_err(|_| CredentialStageError::Backend)?;
         if !self
-            .family
             .usages
             .get(&reference)
             .is_some_and(|usage| usage.owns_source(source))
@@ -443,15 +629,10 @@ impl RuntimeCredentialAccountResolver for InvocationAccounts {
             .reference()
             .map_err(|_| CredentialStageError::Backend)?;
         let usage = self
-            .family
             .usages
             .get(&reference)
             .ok_or(CredentialStageError::Backend)?;
-        let original = self
-            .family
-            .scope
-            .as_ref()
-            .ok_or(CredentialStageError::Backend)?;
+        let original = usage.original_scope();
         // A verified child inherits the actual parent's family object. Keep
         // its original logical account scope, while the exact child's native
         // invocation/target scope is checked above. Never widen the global

@@ -420,6 +420,217 @@ async fn installed_google_callback_publishes_through_the_selected_generation() {
     );
 }
 
+/// Protected original metadata only: this is not natural VM continuation or
+/// proof that a stale generation passes the real SecretStore's use checks.
+#[cfg(feature = "skills-db")]
+#[tokio::test]
+async fn installed_google_task_adoption_uses_original_flow_source_and_previous_selection() {
+    use crate::product_auth_runtime_credentials::captured::CapturedAccountUsage;
+    use brassclaw_auth::CredentialAccountRecordSource;
+    use brassclaw_host_runtime::RuntimeCredentialAccountRequest;
+
+    async fn complete(f: &Fixture, request: GoogleSetupRequest) -> AuthFlowRecord {
+        let setup = f.setup(request.clone()).await.unwrap();
+        let OAuthCallbackAdmission::Dispatch(dispatched) = f
+            .auth
+            .claim_oauth_callback(&request.scope, Fixture::callback(&setup.original))
+            .await
+            .unwrap()
+        else {
+            panic!("one actual original callback dispatch");
+        };
+        f.auth
+            .complete_oauth_callback(&request.scope, f.returned(&dispatched).await)
+            .await
+            .unwrap()
+    }
+
+    let f = Fixture::new().await;
+    let scope = f.request.scope.clone();
+    let usage = f
+        .request
+        .requirement_setup
+        .as_ref()
+        .unwrap()
+        .requirement()
+        .clone();
+    f.setup(f.request.clone()).await.unwrap();
+    assert!(
+        CapturedAccountUsage::from_completed_original(
+            f.auth.clone(),
+            scope.clone(),
+            f.request.flow_id,
+            usage.clone(),
+            None,
+        )
+        .await
+        .is_err(),
+        "pending Auth is not a completed source"
+    );
+    let first = complete(&f, f.request.clone()).await;
+    let first_selection = f
+        .auth
+        .requirement_selection_for_flow(&scope, first.id, &usage)
+        .await
+        .unwrap()
+        .unwrap();
+    let first_usage = CapturedAccountUsage::from_completed_original(
+        f.auth.clone(),
+        scope.clone(),
+        first.id,
+        usage.clone(),
+        None,
+    )
+    .await
+    .unwrap();
+    let brassclaw_host_api::RuntimeCredentialRequirementSource::ProductAuthAccount {
+        provider, ..
+    } = &usage.requirement().source
+    else {
+        panic!("canonical account usage");
+    };
+    let request = || RuntimeCredentialAccountRequest {
+        scope: &scope.resource,
+        requirement: Some(&usage),
+        provider,
+        provider_scopes: &usage.requirement().provider_scopes,
+        requester_extension: usage.requester_extension(),
+    };
+    let original_source = first_usage.resolve(request()).await.unwrap();
+
+    let mut next = f.request.clone();
+    next.flow_id = AuthFlowId::new();
+    next.requirement_setup = Some(Box::new(
+        CredentialRequirementSetup::new(&scope, usage.clone(), Some(first_selection.clone()))
+            .unwrap(),
+    ));
+    let second = complete(&f, next).await;
+    assert_eq!(
+        f.auth
+            .requirement_selection(&scope, &usage)
+            .await
+            .unwrap()
+            .unwrap()
+            .original_flow(),
+        second.id
+    );
+    let retained = CapturedAccountUsage::from_completed_original(
+        f.auth.clone(),
+        scope.clone(),
+        first.id,
+        usage.clone(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(retained.resolve(request()).await.unwrap(), original_source);
+    assert!(
+        CapturedAccountUsage::from_completed_original(
+            f.auth.clone(),
+            scope.clone(),
+            second.id,
+            usage.clone(),
+            None,
+        )
+        .await
+        .is_err(),
+        "another previous selection is not this task's successor"
+    );
+    let prior = first_selection.reference().unwrap();
+    let successor = CapturedAccountUsage::from_completed_original(
+        f.auth.clone(),
+        scope.clone(),
+        second.id,
+        usage.clone(),
+        Some(&prior),
+    )
+    .await
+    .unwrap();
+    let selected_source = successor.resolve(request()).await.unwrap();
+    assert_ne!(selected_source.handle, original_source.handle);
+
+    // A replacement encrypted generation does not rewrite the completed
+    // flow's protected source, even when the account metadata still exists.
+    f.auth
+        .secret_store
+        .put(
+            selected_source.scope.clone(),
+            selected_source.handle.clone(),
+            "later replacement".into(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(
+        f.auth
+            .secret_store
+            .record_reference(&selected_source.scope, &selected_source.handle)
+            .await
+            .unwrap()
+            .unwrap(),
+        selected_source.record_reference
+    );
+    let unchanged = CapturedAccountUsage::from_completed_original(
+        f.auth.clone(),
+        scope.clone(),
+        second.id,
+        usage.clone(),
+        Some(&prior),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unchanged.resolve(request()).await.unwrap(), selected_source);
+    let mut foreign = scope.clone();
+    foreign.resource.user_id = UserId::new("foreign-task-owner").unwrap();
+    assert!(
+        CapturedAccountUsage::from_completed_original(
+            f.auth.clone(),
+            foreign,
+            second.id,
+            usage.clone(),
+            Some(&prior),
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        CapturedAccountUsage::from_completed_original(
+            f.auth.clone(),
+            scope.clone(),
+            AuthFlowId::new(),
+            usage.clone(),
+            Some(&prior),
+        )
+        .await
+        .is_err()
+    );
+
+    // Actual old-format absence in this dedicated test database grants no
+    // current-secret fallback. It is not a fabricated positive approval.
+    let affected = f.native.pool.get().await.unwrap().execute(
+        "UPDATE brassclaw_product_auth_flows SET data=data #- '{auth_custody,requirement_source}' WHERE tenant_id=$1 AND id=$2",
+        &[&scope.resource.tenant_id.as_str(), &second.id.to_string()],
+    ).await.unwrap();
+    assert_eq!(affected, 1);
+    assert!(
+        f.auth
+            .requirement_selection_for_flow(&scope, second.id, &usage)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        CapturedAccountUsage::from_completed_original(
+            f.auth.clone(),
+            scope,
+            second.id,
+            usage,
+            Some(&prior),
+        )
+        .await
+        .is_err()
+    );
+}
+
 async fn waiting_on(pool: &brassclaw_pg::PgPool, blocker: i32) -> i32 {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let client=pool.get().await.unwrap();
