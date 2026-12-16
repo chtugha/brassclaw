@@ -20,6 +20,8 @@ const WATCHDOG: Duration = Duration::from_secs(600);
 mod behavior_aggregate;
 #[path = "pure_behavior_plan_tests.rs"]
 mod behavior_plans;
+#[path = "private_claim_custody_tests.rs"]
+mod claim_custody;
 async fn start(rig: &crate::runtime::test_pg::PgRig, home: &std::path::Path) -> RebornRuntime {
     rig.configure_runtime_memory(MontyMemoryMode::Manual).await;
     Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
