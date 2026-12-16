@@ -122,6 +122,7 @@ async fn native_standalone_oauth_lifetimes_use_live_policy_without_retiming_exac
         requirement_setup: None,
         update_binding: None,
         update_account_snapshot: None,
+        selected_installation: None,
         deadline: OAuthSetupDeadline::Exact(expiry),
     };
     let retained = google
@@ -384,6 +385,8 @@ async fn native_manual_setup_lifetimes_follow_acknowledged_settings_and_keep_ori
     let original = settings.get("default", "default").await.unwrap();
     let auth = runtime.services().product_auth.as_ref().unwrap().clone();
     let mut scope = sample_auth_scope();
+    scope.resource.tenant_id =
+        brassclaw_host_api::TenantId::new(runtime.webui_tenant_id()).unwrap();
     scope.surface = AuthSurface::Web;
     let mut limits = original.execution_limits;
     limits.manual_token_setup_ttl_secs = 30;
@@ -470,14 +473,49 @@ async fn native_manual_setup_lifetimes_follow_acknowledged_settings_and_keep_ori
         "concurrent creation retains one winning first expiry"
     );
 
+    // Native first admission uses the actual factory owner and canonical
+    // installed usage. Preserve every lifetime/retry assertion below.
+    let management = runtime
+        .services()
+        .local_runtime
+        .as_ref()
+        .unwrap()
+        .extension_management
+        .as_ref()
+        .unwrap()
+        .clone();
+    management
+        .install(
+            brassclaw_product_workflow::LifecyclePackageRef::new(
+                brassclaw_product_workflow::LifecyclePackageKind::Extension,
+                "nearai",
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let catalog =
+        crate::available_extensions::AvailableExtensionCatalog::from_first_party_assets().unwrap();
+    let requirement = catalog
+        .search("")
+        .find(|e| e.package.id.as_str() == "nearai")
+        .unwrap()
+        .summary()
+        .unwrap()
+        .credential_requirements
+        .into_iter()
+        .find_map(|r| r.runtime_requirement)
+        .unwrap();
+    assert!(matches!(
+        &requirement.requirement().source,
+        brassclaw_host_api::RuntimeCredentialRequirementSource::ProductAuthAccount {
+            setup: brassclaw_host_api::RuntimeCredentialAccountSetup::ManualToken,
+            ..
+        }
+    ));
     let adapter =
-        crate::webui_extension_credentials::ProductAuthExtensionCredentialSetup::new(auth.clone());
-    let requirement = crate::webui_extension_credentials::test_requirement(
-        "extension-lifetime-provider",
-        "extension-lifetime",
-        "access",
-        &[],
-    );
+        crate::webui_extension_credentials::ProductAuthExtensionCredentialSetup::new(auth.clone())
+            .with_extension_management(management);
     let extension = ExtensionCredentialPrepareRequest {
         scope: scope.clone(),
         requester_extension: requirement.requester_extension().clone(),
@@ -1342,6 +1380,7 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
         requirement_setup: None,
         update_binding: None,
         update_account_snapshot: None,
+        selected_installation: None,
         deadline: OAuthSetupDeadline::GateDefault,
     };
     let before = Utc::now();

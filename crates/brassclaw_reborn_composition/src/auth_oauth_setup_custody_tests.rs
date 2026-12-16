@@ -95,6 +95,7 @@ pub(crate) async fn verify_storage(
             requirement_setup: None,
             update_binding: None,
             update_account_snapshot: None,
+            selected_installation: None,
             authorization_url: OAuthAuthorizationUrl::new("https://accounts.google.com/authorize")
                 .unwrap(),
             opaque_state_hash: OpaqueStateHash::new("a".repeat(64)).unwrap(),

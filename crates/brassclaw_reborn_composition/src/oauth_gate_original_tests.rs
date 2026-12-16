@@ -219,6 +219,7 @@ pub(crate) async fn verify_native_private_runtime(
         requirement_setup: Some(Box::new(setup)),
         update_binding: binding,
         update_account_snapshot: None,
+        selected_installation: None,
         deadline: OAuthSetupDeadline::Exact(expiry),
     };
     let rejection = match backend {

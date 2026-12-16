@@ -26,11 +26,12 @@ pub(crate) struct GoogleSetupRequest {
     pub(crate) requirement_setup: Option<Box<CredentialRequirementSetup>>,
     pub(crate) update_binding: Option<CredentialAccountUpdateBinding>,
     pub(crate) update_account_snapshot: Option<CredentialAccount>,
+    pub(crate) selected_installation: Option<brassclaw_auth::OAuthSetupInstallation>,
     pub(crate) deadline: OAuthSetupDeadline,
 }
 
 impl GoogleSetupRequest {
-    fn verify(&self, original: &OAuthSetupOriginal) -> Result<(), AuthProductError> {
+    pub(crate) fn verify(&self, original: &OAuthSetupOriginal) -> Result<(), AuthProductError> {
         original.validate()?;
         let definition = &original.definition;
         if self.scope != definition.scope || self.flow_id != definition.flow_id {
@@ -43,12 +44,21 @@ impl GoogleSetupRequest {
             || self.requirement_setup != definition.requirement_setup
             || self.update_binding != definition.update_binding
             || self.update_account_snapshot != definition.update_account_snapshot
+            || (self.selected_installation.is_some()
+                && self.selected_installation != definition.selected_installation)
             || !self.deadline.matches_expiry(definition.expires_at)
         {
             return Err(AuthProductError::BackendConflict);
         }
         Ok(())
     }
+}
+
+/// Ephemeral host-owned material awaiting the native atomic first write.
+/// Never a public DTO, Debug value, durable alternate store or issuer request.
+pub(crate) struct PreparedGoogleSetup {
+    pub(crate) definition: OAuthSetupDefinition,
+    pub(crate) material: SecretString,
 }
 
 // Serialized only directly into encrypted SecretMaterial. Never Debug, a public
@@ -182,20 +192,13 @@ impl GoogleOAuthGateProvider {
         Ok(Some(original))
     }
 
-    pub(crate) async fn prepare_setup_original(
+    pub(crate) async fn prepare_setup_candidate(
         &self,
-        request: GoogleSetupRequest,
-    ) -> Result<OAuthSetupOriginal, AuthProductError> {
+        request: &GoogleSetupRequest,
+    ) -> Result<PreparedGoogleSetup, AuthProductError> {
         request
             .deadline
             .validate_continuation(&request.continuation)?;
-        if let Some(original) = self
-            .retained_setup_original(&request.scope, request.flow_id)
-            .await?
-        {
-            request.verify(&original)?;
-            return Ok(original);
-        }
         let expires_at = request
             .deadline
             .resolve_new(self.primitive_settings.as_ref())
@@ -223,6 +226,7 @@ impl GoogleOAuthGateProvider {
             requirement_setup: request.requirement_setup.clone(),
             update_binding: request.update_binding.clone(),
             update_account_snapshot: request.update_account_snapshot.clone(),
+            selected_installation: request.selected_installation.clone(),
             authorization_url: build_google_authorization_url(
                 self.client.client_id.as_str(),
                 self.client.redirect_uri.as_str(),
@@ -248,13 +252,42 @@ impl GoogleOAuthGateProvider {
             },
             hosted_domain_hint: self.client.hosted_domain_hint.clone(),
         };
+        Ok(PreparedGoogleSetup {
+            definition,
+            material: payload.encode()?,
+        })
+    }
+
+    pub(crate) async fn prepare_setup_original(
+        &self,
+        request: GoogleSetupRequest,
+    ) -> Result<OAuthSetupOriginal, AuthProductError> {
+        request
+            .deadline
+            .validate_continuation(&request.continuation)?;
+        if let Some(original) = self
+            .retained_setup_original(&request.scope, request.flow_id)
+            .await?
+        {
+            request.verify(&original)?;
+            return Ok(original);
+        }
+        // A managed first private input belongs to the native joint transaction.
+        // The generic SecretStore write cannot establish an installation fence.
+        if request.selected_installation.is_some() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
+        let PreparedGoogleSetup {
+            definition,
+            material,
+        } = self.prepare_setup_candidate(&request).await?;
         let handle = preparation_handle(request.flow_id)?;
         let result = self
             .secret_store
             .put_original(
                 request.scope.resource.clone(),
                 handle.clone(),
-                payload.encode()?,
+                material,
                 definition.preparation_context(),
             )
             .await;
@@ -472,7 +505,7 @@ impl GoogleOAuthGateProvider {
     }
 }
 
-fn preparation_handle(flow_id: AuthFlowId) -> Result<SecretHandle, AuthProductError> {
+pub(crate) fn preparation_handle(flow_id: AuthFlowId) -> Result<SecretHandle, AuthProductError> {
     SecretHandle::new(format!("google-oauth-setup-original-{flow_id}"))
         .map_err(|_| AuthProductError::BackendConflict)
 }

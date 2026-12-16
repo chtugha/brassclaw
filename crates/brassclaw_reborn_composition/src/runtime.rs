@@ -10592,6 +10592,14 @@ mod tests {
                 // Match the actual CLI/serve composition: installation and
                 // runtime callers must use the same explicitly selected tenant.
                 .with_tenant_id("runtime-webui-lifecycle-tenant")
+                .with_google_oauth_backend(
+                    crate::OAuthClientConfig::new(
+                        "installed-google-client",
+                        "https://app.example/api/reborn/product-auth/oauth/google/callback",
+                        Some("installed-google-private-client".into()),
+                    )
+                    .unwrap(),
+                )
                 .with_runtime_policy(local_dev_runtime_policy()),
         )
         .with_identity(RebornRuntimeIdentity {
@@ -10733,7 +10741,14 @@ mod tests {
                     Arc::new(Operator(caller.user_id.clone())),
                     Vec::new(),
                 )
-                .with_default_agent_id(caller.agent_id.clone().unwrap()),
+                .with_default_agent_id(caller.agent_id.clone().unwrap())
+                .with_google_oauth(
+                    brassclaw_auth::GoogleOAuthRouteConfig::new(
+                        "installed-google-client",
+                        "https://app.example/api/reborn/product-auth/oauth/google/callback",
+                    )
+                    .unwrap(),
+                ),
             )
             .unwrap();
             async fn request(
@@ -10759,6 +10774,125 @@ mod tests {
                 let value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
                 (status, value)
             }
+            // Same actual factory, canonical package projection, protected HTTP
+            // ingress and native Auth owner as manual setup. No issuer call is
+            // needed to prove atomic private client/PKCE preparation.
+            let google = &google_setup.secrets[0];
+            let RebornExtensionCredentialSetup::OAuth {
+                account_label,
+                scopes,
+                invocation_id: google_invocation,
+            } = &google.setup
+            else {
+                panic!("canonical Google usage must expose OAuth setup");
+            };
+            let google_flow = brassclaw_auth::AuthFlowId::new();
+            let google_path = "/api/webchat/v2/extensions/google-calendar/setup/oauth/start";
+            let google_request = serde_json::json!({
+                "action":"start", "flow_id":google_flow, "requirement":google.name,
+                "target":{"kind":"new"}, "provider":"google", "account_label":account_label,
+                "scopes":scopes, "invocation_id":google_invocation,
+                "expires_at":(Utc::now()+chrono::Duration::minutes(5)).to_rfc3339(),
+            });
+            assert_eq!(
+                request(&app, google_path, true, google_request.clone())
+                    .await
+                    .0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            let absent: bool = rig.pool.get().await.unwrap().query_one(
+                "SELECT NOT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &google_flow.to_string()],
+            ).await.unwrap().get(0);
+            assert!(absent);
+            bundle
+                .api
+                .install_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "google-calendar")
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let (google_status, google_first) =
+                request(&app, google_path, true, google_request.clone()).await;
+            assert_eq!(
+                google_status,
+                StatusCode::OK,
+                "Google setup: {google_first:?}"
+            );
+            assert!(google_first["authorization_url"].as_str().is_some());
+            let google_data: serde_json::Value = rig
+                .pool
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    "SELECT data FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2",
+                    &[&caller.tenant_id.as_str(), &google_flow.to_string()],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            let selected =
+                &google_data["auth_custody"]["oauth_setup"]["definition"]["selected_installation"];
+            assert_eq!(selected["tenant_id"], caller.tenant_id.as_str());
+            assert_eq!(selected["extension_id"], "google-calendar");
+            assert_eq!(selected["installation_id"], "google-calendar");
+            assert!(
+                uuid::Uuid::parse_str(selected["generation"].as_str().unwrap()).unwrap()
+                    != uuid::Uuid::nil()
+            );
+            let google_installations = brassclaw_extensions::PgExtensionInstallationStore::new(
+                rig.pool.clone(),
+                caller.tenant_id.as_str(),
+            );
+            let google_installed = google_installations
+                .get_installation(
+                    &brassclaw_extensions::ExtensionInstallationId::new("google-calendar").unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                selected["generation"],
+                serde_json::to_value(google_installed.generation().unwrap()).unwrap()
+            );
+            assert_eq!(
+                selected["manifest_hash"],
+                google_installed
+                    .manifest_ref()
+                    .manifest_hash()
+                    .unwrap()
+                    .as_str()
+            );
+            google_installations
+                .claim_removal(brassclaw_extensions::ExtensionRemovalRequest {
+                    scope: ResourceScope {
+                        tenant_id: caller.tenant_id.clone(),
+                        user_id: caller.user_id.clone(),
+                        agent_id: caller.agent_id.clone(),
+                        project_id: caller.project_id.clone(),
+                        thread_id: None,
+                        invocation_id: InvocationId::from_uuid(
+                            uuid::Uuid::parse_str(google_invocation).unwrap(),
+                        ),
+                    },
+                    installation_id: google_installed.installation_id().clone(),
+                    generation: google_installed.generation().unwrap(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                request(&app, google_path, true, google_request.clone()).await,
+                (StatusCode::OK, google_first)
+            );
+            let mut google_new = google_request.clone();
+            google_new["flow_id"] = brassclaw_auth::AuthFlowId::new().to_string().into();
+            assert_eq!(
+                request(&app, google_path, true, google_new).await.0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
             let base = "/api/webchat/v2/extensions/nearai/setup/manual-token";
             let identity = brassclaw_auth::ManualTokenSetupIdentity::default();
             let reference = serde_json::json!({"requirement":requirement.name,"identity":identity,"invocation_id":invocation_id});

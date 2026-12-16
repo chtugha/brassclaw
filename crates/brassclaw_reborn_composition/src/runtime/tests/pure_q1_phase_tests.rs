@@ -53,7 +53,7 @@ async fn queued(runtime: &RebornRuntime, key: &str) -> (Uuid, Uuid, SubmitPureBe
     (submission, component, request)
 }
 async fn confirmation(runtime: &RebornRuntime, id: Uuid) -> Value {
-    tokio::time::timeout(WATCHDOG, async {
+    let confirmed = tokio::time::timeout(WATCHDOG, async {
         loop {
             let mut client = runtime.installed_catalogue.pool.get().await.unwrap();
             let tx = client
@@ -78,8 +78,50 @@ async fn confirmation(runtime: &RebornRuntime, id: Uuid) -> Value {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
-    .await
-    .expect("actual queued Pure W and Factory confirmation must complete")
+    .await;
+    match confirmed {
+        Ok(value) => value,
+        Err(error) => {
+            // Preserve the actual failed workflow state for CI diagnosis. This
+            // read cannot admit/replay Work, manufacture Q1 or extend WATCHDOG.
+            let state = tokio::time::timeout(Duration::from_secs(5), async {
+                let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+                    runtime.installed_catalogue.pool.get().await.map_err(|e| e.to_string())?,
+                );
+                let tx = client.build_transaction()
+                    .isolation_level(IsolationLevel::RepeatableRead).read_only(true)
+                    .start().await.map_err(|e| e.to_string())?;
+                let row = tx.query_one(r#"
+SELECT json_build_object(
+ 'plans',(SELECT json_agg(p.plan_id) FROM reborn_pure_behavior_plans p WHERE p.submission_id=$1),
+ 'cases',(SELECT json_agg(json_build_object(
+    'id',pc.case_id,'ordinal',pc.ordinal,'inputs',pc.inputs_bytes::jsonb,
+    'bound_inputs',pc.bound_inputs_bytes::jsonb,'status',w.status,
+    'cancel_revision',w.private_cancel_revision,
+    'execution',EXISTS(SELECT 1 FROM reborn_original_pure_case_executions e WHERE e.case_id=pc.case_id),
+    'observation',EXISTS(SELECT 1 FROM reborn_original_pure_case_observations o WHERE o.case_id=pc.case_id),
+    'settlement',EXISTS(SELECT 1 FROM reborn_original_pure_case_settlements s WHERE s.case_id=pc.case_id),
+    'failures',(SELECT json_agg(json_build_object('phase',f.phase,'failure',f.failure_bytes::jsonb->'failure'))
+        FROM reborn_original_pure_case_failures f WHERE f.case_id=pc.case_id)
+  ) ORDER BY pc.export,pc.ordinal)
+  FROM reborn_pure_behavior_plan_cases pc JOIN reborn_pure_behavior_plans p USING(plan_id)
+  LEFT JOIN brassclaw_turns w ON w.work_id=pc.case_id AND w.record_kind='private_work'
+  WHERE p.submission_id=$1),
+ 'phase_work',(SELECT json_agg(json_build_object('id',w.work_id,'status',w.status,
+    'terminal',w.private_terminal_checksum IS NOT NULL)) FROM brassclaw_turns w
+    WHERE w.validator_submission_id=$1 AND w.record_kind='private_work')
+)
+"#, &[&id]).await.map_err(|e| e.to_string())?;
+                let state: Value = row.get(0);
+                tx.commit().await.map_err(|e| e.to_string())?;
+                client.recycle_after_commit();
+                Ok::<Value, String>(state)
+            }).await;
+            panic!(
+                "actual queued Pure W and Factory confirmation must complete: {error}; retained state: {state:?}"
+            );
+        }
+    }
 }
 async fn actual_counts(runtime: &RebornRuntime) -> (i64, i64, i64) {
     let row = runtime

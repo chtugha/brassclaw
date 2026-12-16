@@ -572,6 +572,11 @@ impl RebornProductAuthServicePorts {
             services.primitive_settings = original.primitive_settings.clone();
             services.dcr_oauth_registry = original.dcr_oauth_registry.clone();
             services.oauth_gate_registry = original.oauth_gate_registry.clone();
+            services.extension_management = original.extension_management.clone();
+            #[cfg(feature = "postgres")]
+            {
+                services.native_auth_owner = original.native_auth_owner.clone();
+            }
             #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
             {
                 services.native_codex = original.native_codex.clone();
@@ -621,6 +626,12 @@ pub struct RebornAuthCustodyStatus {
 #[derive(Clone)]
 pub struct RebornProductAuthServices {
     custody_state: RebornAuthCustodyState,
+    /// The same concrete Auth owner used by the trait ports, attached only by
+    /// native composition. No externally supplied port adopts another store.
+    #[cfg(feature = "postgres")]
+    native_auth_owner: Option<Arc<crate::pg_auth_product_services::PgAuthProductServices>>,
+    extension_management:
+        Option<Arc<crate::extension_lifecycle::RebornLocalExtensionManagementPort>>,
     /// Native ownership is either the actual coherent composed pair or
     /// unavailable; externally supplied/non-PG Auth never adopts another store.
     #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
@@ -689,6 +700,27 @@ impl std::fmt::Debug for RebornProductAuthServices {
 }
 
 impl RebornProductAuthServices {
+    #[cfg(feature = "postgres")]
+    pub(crate) fn with_native_auth_owner(
+        mut self,
+        owner: Arc<crate::pg_auth_product_services::PgAuthProductServices>,
+    ) -> Result<Self, AuthProductError> {
+        let flow_owner: Arc<dyn AuthFlowManager> = owner.clone();
+        if self.native_auth_owner.is_some() || !Arc::ptr_eq(&self.flow_manager, &flow_owner) {
+            return Err(AuthProductError::BackendConflict);
+        }
+        self.native_auth_owner = Some(owner);
+        Ok(self)
+    }
+
+    pub(crate) fn with_extension_management(
+        mut self,
+        management: Arc<crate::extension_lifecycle::RebornLocalExtensionManagementPort>,
+    ) -> Self {
+        self.extension_management = Some(management);
+        self
+    }
+
     pub(crate) fn with_custody_state(mut self, state: RebornAuthCustodyState) -> Self {
         self.custody_state = state;
         self
@@ -802,6 +834,9 @@ impl RebornProductAuthServices {
         ));
         Self {
             custody_state: RebornAuthCustodyState::External,
+            #[cfg(feature = "postgres")]
+            native_auth_owner: None,
+            extension_management: None,
             flow_manager,
             interaction_service,
             manual_token_flow_service,

@@ -734,6 +734,7 @@ mod tests {
                 requirement_setup: None,
                 update_binding: None,
                 update_account_snapshot: None,
+                selected_installation: None,
                 deadline: OAuthSetupDeadline::Exact(
                     chrono::Utc::now() + chrono::Duration::minutes(5),
                 ),

@@ -79,6 +79,8 @@ mod manual;
 mod manual_installation;
 #[path = "pg_auth_manual_setup.rs"]
 mod manual_setup;
+#[path = "pg_auth_oauth_installation.rs"]
+pub(crate) mod oauth_installation;
 #[path = "pg_auth_oauth_setup.rs"]
 mod oauth_setup;
 #[path = "pg_auth_refresh.rs"]

@@ -812,6 +812,23 @@ Rules:
   or silently creating a replacement flow. Deliberate new authorization uses new
   original IDs. Historical metadata lacking private client bytes remains readable
   but cannot dispatch with today's client.
+- Native installed Extension Google setup selects the unique canonical usage
+  and actual installation before first private preparation. Its
+  `oauth-setup-original/2` context retains tenant, installation ID, generation,
+  extension and manifest hash in the exact definition. The existing native
+  Auth/Secret owner writes the encrypted client/PKCE original and complete flow
+  in one transaction under that installation's generation/manifest fence.
+  Original recovery precedes current selection. Historical `/1` contexts keep
+  their exact absent field and original meaning; absence proves no unmanaged
+  provenance. A browser cannot provide installation authority.
+  Managed callback admission and final account/flow publication take the same
+  generation fence before flow/account locks. Returned outcome metadata is
+  recorded before final publication, so removal can block publication without
+  discarding the original or granting a second issuer call. This connected
+  candidate requires its native transaction and public-caller acceptance; it
+  does not establish DCR/non-Google/refresh installation binding, closure of
+  every late issuer material, public irreversible uninstall, browser-retained
+  pre-admission selection or complete guided Auth retry.
 - All routes project only adapter-safe DTOs (`CredentialAccountProjection`,
   `CredentialAccountListPage`, `CredentialRecoveryProjection`,
   `CredentialRefreshReport`, `SecretCleanupReport`). Raw secret handles,

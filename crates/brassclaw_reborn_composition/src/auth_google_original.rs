@@ -84,7 +84,12 @@ impl RebornProductAuthServices {
         {
             // Retry never fetches today's account, even after it was changed or
             // deleted. All other caller fields still undergo exact comparison.
-            request.update_account_snapshot = original.definition.update_account_snapshot;
+            request.update_account_snapshot = original.definition.update_account_snapshot.clone();
+            request.verify(&original)?;
+            return Ok(provider
+                .restore_setup_original(&self.flow_manager, original, None)
+                .await?
+                .flow);
         } else {
             if self
                 .flow_manager
@@ -110,6 +115,39 @@ impl RebornProductAuthServices {
                         .await?
                         .ok_or(AuthProductError::CredentialMissing)?,
                 );
+            }
+        }
+        if self.custody_state == RebornAuthCustodyState::Native
+            && let Some(setup) = &request.requirement_setup
+        {
+            let installation = self
+                .extension_management
+                .as_ref()
+                .ok_or(AuthProductError::BackendUnavailable)?
+                .selected_credential_installation(setup.requirement())
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?;
+            #[cfg(feature = "postgres")]
+            {
+                request.selected_installation = Some(
+                    crate::pg_auth_product_services::oauth_installation::selection(
+                        &request.scope,
+                        &installation,
+                    )?,
+                );
+                let owner = self
+                    .native_auth_owner
+                    .as_ref()
+                    .ok_or(AuthProductError::BackendUnavailable)?;
+                return Ok(owner
+                    .prepare_installed_google_original(provider.as_ref(), request, &installation)
+                    .await?
+                    .flow);
+            }
+            #[cfg(not(feature = "postgres"))]
+            {
+                let _ = installation;
+                return Err(AuthProductError::BackendUnavailable);
             }
         }
         let original = provider.prepare_setup_original(request).await?;

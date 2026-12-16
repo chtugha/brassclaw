@@ -29,6 +29,8 @@ mod client_material;
 mod original;
 use crate::oauth_provider_client::OAuthSetupDeadline;
 pub(crate) use original::GoogleSetupRequest;
+#[cfg(feature = "postgres")]
+pub(crate) use original::preparation_handle;
 #[cfg(all(test, feature = "postgres"))]
 pub(crate) use original::tests::verify_native_private_runtime;
 
@@ -223,6 +225,7 @@ impl GoogleOAuthGateProvider {
                 requirement_setup: None,
                 update_binding: None,
                 update_account_snapshot: None,
+                selected_installation: None,
                 deadline: OAuthSetupDeadline::GateDefault,
             })
             .await?;

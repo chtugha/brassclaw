@@ -115,8 +115,8 @@ pub use oauth::{
     pkce_s256_challenge, pkce_verifier_hash, scope_text,
 };
 pub use oauth_setup::{
-    OAuthSetupDefinition, OAuthSetupMaterialReference, OAuthSetupOriginal, OAuthSetupRetirement,
-    OAuthSetupState,
+    OAuthSetupDefinition, OAuthSetupInstallation, OAuthSetupMaterialReference, OAuthSetupOriginal,
+    OAuthSetupRetirement, OAuthSetupState,
 };
 pub use provider::{
     AuthProviderClient, OAuthAuthorizationCode, OAuthProviderCallbackRequest,

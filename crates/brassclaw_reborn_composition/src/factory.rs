@@ -1023,12 +1023,21 @@ async fn build_local_dev(
                         Arc::unwrap_or_clone(auth).with_custody_state(custody_state),
                     ))
                 } else {
+                    let native_auth_owner = Arc::clone(&pg_auth);
                     #[cfg(feature = "root-llm-provider")]
                     let native_codex_auth = Arc::clone(&pg_auth);
                     let auth_services = compose_durable_product_auth_services(
                         pg_auth,
                         turn_coordinator.clone(),
                         &provider_composition,
+                    );
+                    let auth_services = Arc::new(
+                        Arc::unwrap_or_clone(auth_services)
+                            .with_native_auth_owner(native_auth_owner)
+                            .map_err(|_| RebornBuildError::InvalidConfig {
+                                reason: "native Auth owner differs from composed flow services"
+                                    .into(),
+                            })?,
                     );
                     #[cfg(feature = "root-llm-provider")]
                     let auth_services = Arc::new(
@@ -1167,6 +1176,10 @@ async fn build_local_dev(
         extension_lifecycle_service,
         active_extensions,
     ));
+    let product_auth = Arc::new(
+        Arc::unwrap_or_clone(product_auth)
+            .with_extension_management(Arc::clone(&extension_management)),
+    );
     if let Some(local_runtime) = Arc::get_mut(&mut store_graph.local_runtime) {
         local_runtime.extension_management = Some(Arc::clone(&extension_management));
         local_runtime.runtime_http_egress = Some(product_auth_runtime_ports.runtime_http_egress());

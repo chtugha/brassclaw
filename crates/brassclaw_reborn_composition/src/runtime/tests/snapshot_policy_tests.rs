@@ -1134,6 +1134,25 @@ async fn native_l01_acknowledged_revision_profiles_keep_bytes_nodes_pairs_after_
     let home = tempfile::tempdir().unwrap();
     let runtime = start(&rig, home.path()).await;
     let application = app(&runtime).await;
+    // This case exercises retained byte/node/pair limits, including a large
+    // two-component Source seal, rather than the independent storage deadline.
+    // Capture a finite acknowledged fixture budget through the existing owner;
+    // production defaults and all size/reduction/original assertions stay put.
+    let settings = runtime.webui_monty_settings_store();
+    let before = settings.get("default", "default").await.unwrap();
+    let mut storage_profile = before.execution_limits;
+    storage_profile.resource_store_timeout_millis = 30_000;
+    settings
+        .upsert(
+            "default",
+            "default",
+            &serde_json::from_value(
+                json!({"expected_revision":before.revision,"execution_limits":storage_profile}),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     let original = acknowledge(&runtime, 32, 128 * 1024 * 1024, 64 * 1024 * 1024).await;
     let envelope = |id, class, document: Value| {
         json!({"format":"component-revision/1","uuid":id,"class_code":class,"document":document,"dependencies":[],"association":null}).to_string()

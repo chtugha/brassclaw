@@ -140,9 +140,13 @@ impl PgAuthProductServices {
         let selected = target(&initial);
         let mut client = self.pool.get().await.map_err(pool_err)?;
         let transaction = client.transaction().await.map_err(db_err)?;
-        // Use the same flow-before-account order as final publication.
+        // Installation -> flow -> account, matching manual and final OAuth
+        // publication. Original actions above remain readable after removal.
+        super::oauth_installation::lock_original_installation(self, &transaction, &initial).await?;
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
-        if target(&document) != selected {
+        if target(&document) != selected
+            || document.auth_custody.oauth_setup != initial.auth_custody.oauth_setup
+        {
             return Err(AuthProductError::BackendConflict);
         }
         let current = locked_account(&transaction, scope, selected).await?;
@@ -233,9 +237,22 @@ impl PgAuthProductServices {
             return Ok(initial);
         }
         let selected = initial.action.target_account_id();
+        let (initial_document, _) = self
+            .read_flow_document(scope, reference.flow_id)
+            .await?
+            .ok_or(AuthProductError::BackendUnavailable)?;
         let mut client = self.pool.get().await.map_err(pool_err)?;
         let transaction = client.transaction().await.map_err(db_err)?;
+        super::oauth_installation::lock_original_installation(
+            self,
+            &transaction,
+            &initial_document,
+        )
+        .await?;
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
+        if document.auth_custody.oauth_setup != initial_document.auth_custody.oauth_setup {
+            return Err(AuthProductError::BackendConflict);
+        }
         let locked = document
             .auth_custody
             .original_state(&document.flow, reference)?
