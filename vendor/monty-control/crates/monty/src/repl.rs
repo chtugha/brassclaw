@@ -1803,6 +1803,116 @@ mod prepared_seed_tests {
     }
 
     #[test]
+    fn original_calendar_dump_preserves_stored_dictionary_and_set_keys() {
+        // Actual old idle interpreter output; never regenerate with this writer.
+        // See tests/fixtures/calendar-original-bc05.md for captured provenance.
+        let original = include_bytes!("../tests/fixtures/calendar-original-bc05.cbor");
+        let Session::Idle(restored) = Dump::load(original).unwrap().state else {
+            panic!("the retained calendar original is an idle interpreter session");
+        };
+        assert_eq!(
+            dump("calendar-original.py", None, SessionRef::Idle(&restored))
+                .unwrap()
+                .as_slice(),
+            original.as_slice()
+        );
+        let (repl, value) = complete(
+            restored
+                .feed_start("verify_original()", vec![], PrintWriter::Disabled)
+                .unwrap(),
+        );
+        assert_eq!(value, MontyObject::string("retained-calendar-keys"));
+        let bytes = dump("calendar-original.py", None, SessionRef::Idle(&repl)).unwrap();
+        let Session::Idle(restored) = Dump::load(&bytes).unwrap().state else {
+            panic!("the successor calendar dump remains an idle interpreter session");
+        };
+        let (_, value) = complete(
+            restored
+                .feed_start("verify_original()", vec![], PrintWriter::Disabled)
+                .unwrap(),
+        );
+        assert_eq!(value, MontyObject::string("retained-calendar-keys"));
+    }
+
+    #[test]
+    fn clock_policy_reaches_real_datetime_and_time_consumers() {
+        use monty_types::{DateTimeSource, OsPolicy, SandboxTimeZone};
+        let policy = OsPolicy {
+            datetime: DateTimeSource::Fixed {
+                unix_seconds: 1_711_846_800,
+                microsecond: 123_456,
+            },
+            timezone: SandboxTimeZone::named("Europe/Berlin").unwrap(),
+            ..OsPolicy::default()
+        };
+        let code = r"from datetime import datetime, date, timezone
+import time
+assert time.time() == 1711846800.123456
+assert datetime.now().isoformat() == '2024-03-31T03:00:00.123456'
+assert datetime.now(timezone.utc).isoformat() == '2024-03-31T01:00:00.123456+00:00'
+assert date.today().isoformat() == '2024-03-31'
+assert time.localtime()[:6] == (2024, 3, 31, 3, 0, 0)
+assert time.gmtime()[:6] == (2024, 3, 31, 1, 0, 0)
+assert time.localtime().tm_isdst == 1
+assert time.timezone == -3600
+assert time.altzone == -7200
+assert time.daylight == 1
+assert time.tzname == ('CET', 'CEST')
+assert datetime(2024, 3, 31, 2, 30).timestamp() == 1711848600.0
+assert datetime(2024, 10, 27, 2, 30).timestamp() == 1729989000.0
+assert time.mktime((2024, 10, 27, 2, 30, 0, 0, 0, -1)) == 1729989000.0
+assert datetime(2024, 1, 1, tzinfo=timezone.utc).astimezone().isoformat() == '2024-01-01T01:00:00+01:00'
+'clock-consumers'
+";
+        let (_, value) = complete(
+            empty()
+                .with_os_policy(policy)
+                .feed_start(code, vec![], PrintWriter::Disabled)
+                .unwrap(),
+        );
+        assert_eq!(value, MontyObject::string("clock-consumers"));
+        for (unix_seconds, expected) in [
+            (-62_135_596_800, "0001-01-01T00:00:00.999999+00:00"),
+            (253_402_300_799, "9999-12-31T23:59:59.999999+00:00"),
+        ] {
+            let policy = OsPolicy {
+                datetime: DateTimeSource::Fixed {
+                    unix_seconds,
+                    microsecond: 999_999,
+                },
+                ..OsPolicy::default()
+            };
+            let (_, value) = complete(
+                empty()
+                    .with_os_policy(policy)
+                    .feed_start(
+                        "from datetime import datetime, timezone\ndatetime.now(timezone.utc).isoformat()",
+                        vec![],
+                        PrintWriter::Disabled,
+                    )
+                    .unwrap(),
+            );
+            assert_eq!(value, MontyObject::string(expected));
+        }
+        let policy = OsPolicy {
+            datetime: DateTimeSource::Fixed {
+                unix_seconds: 253_402_300_800,
+                microsecond: 0,
+            },
+            ..OsPolicy::default()
+        };
+        // Type methods support direct dispatch, not first-class attribute lookup.
+        let code = "from datetime import date, datetime\nimport time\ndef read_date():\n    return date.today()\ndef read_datetime():\n    return datetime.now()\ndef read_time():\n    return time.time()\nfor read in [read_date, read_datetime, read_time]:\n    try:\n        read()\n    except OverflowError:\n        pass\n    else:\n        raise AssertionError('unrepresentable clock accepted')\n'clock-refused'";
+        let (_, value) = complete(
+            empty()
+                .with_os_policy(policy)
+                .feed_start(code, vec![], PrintWriter::Disabled)
+                .unwrap(),
+        );
+        assert_eq!(value, MontyObject::string("clock-refused"));
+    }
+
+    #[test]
     fn prepared_seed_shares_code_with_fresh_heaps_and_retained_revisions() {
         fn require_send_sync<T: Send + Sync>() {}
         require_send_sync::<PreparedReplSeed>();
