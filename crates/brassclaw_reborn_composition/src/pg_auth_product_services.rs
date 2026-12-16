@@ -68,6 +68,8 @@ pub(crate) mod codex_refresh;
 mod codex_status;
 #[path = "pg_auth_dcr.rs"]
 mod dcr;
+#[path = "pg_auth_dcr_installation.rs"]
+mod dcr_installation;
 #[cfg(feature = "root-llm-provider")]
 #[path = "pg_auth_device.rs"]
 mod device;

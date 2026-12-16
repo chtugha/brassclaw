@@ -17,6 +17,18 @@ fn state(
         .ok_or(AuthProductError::BackendConflict)
 }
 
+fn refuse_installed_dcr_publication(document: &StoredAuthFlow) -> Result<(), AuthProductError> {
+    if document
+        .auth_custody
+        .dcr_registration
+        .as_ref()
+        .is_some_and(|action| action.original.selected_installation.is_some())
+    {
+        return Err(AuthProductError::BackendUnavailable);
+    }
+    Ok(())
+}
+
 fn verify_decision(
     document: &StoredAuthFlow,
     decision: &FilesystemCallbackPublication,
@@ -116,6 +128,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             .read_flow_document(scope, reference.flow_id)
             .await?
             .ok_or(AuthProductError::UnknownOrExpiredFlow)?;
+        refuse_installed_dcr_publication(&document)?;
         let current = match document.flow.update_binding.as_ref() {
             Some(binding) => Some(
                 self.read_account(scope, binding.account_id)
@@ -244,6 +257,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         if !original.action.needs_publication() {
             return Ok(original);
         }
+        refuse_installed_dcr_publication(&document)?;
         if document.fs_callback_publication.is_none() {
             if document.auth_custody.requirement_selection.is_some()
                 || document.auth_custody.requirement_source.is_some()

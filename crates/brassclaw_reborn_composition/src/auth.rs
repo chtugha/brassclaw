@@ -709,6 +709,10 @@ impl RebornProductAuthServices {
         if self.native_auth_owner.is_some() || !Arc::ptr_eq(&self.flow_manager, &flow_owner) {
             return Err(AuthProductError::BackendConflict);
         }
+        if let Some(registry) = &self.dcr_oauth_registry {
+            self.dcr_oauth_registry =
+                Some(Arc::new(registry.with_native_auth_owner(owner.clone())));
+        }
         self.native_auth_owner = Some(owner);
         Ok(self)
     }
@@ -972,10 +976,34 @@ impl RebornProductAuthServices {
         self
     }
 
+    /// Controlled DCR transport fixture; retain the exact factory owners and
+    /// continuation dispatcher without exposing a lower store or key handle.
+    #[cfg(test)]
+    pub(crate) fn with_dcr_egress_for_test(
+        self: &Arc<Self>,
+        egress: Arc<dyn brassclaw_host_api::RuntimeHttpEgress>,
+    ) -> Result<Arc<Self>, AuthProductError> {
+        let registry = self
+            .dcr_oauth_registry
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .with_egress_for_test(egress);
+        Ok(Arc::new(
+            RebornProductAuthServicePorts::from_composed(self.clone())
+                .into_services(self.continuation_dispatcher.clone())
+                .with_dcr_oauth_registry(Arc::new(registry)),
+        ))
+    }
+
     pub(crate) fn with_dcr_oauth_registry(
         mut self,
         registry: Arc<OAuthDcrProviderRegistry>,
     ) -> Self {
+        #[cfg(feature = "postgres")]
+        let registry = match &self.native_auth_owner {
+            Some(owner) => Arc::new(registry.with_native_auth_owner(owner.clone())),
+            None => registry,
+        };
         self.dcr_oauth_registry = Some(registry);
         self
     }
@@ -1793,6 +1821,32 @@ impl RebornProductAuthServices {
         let Some(registry) = &self.dcr_oauth_registry else {
             return Ok(None);
         };
+        // Recovery precedes current installation/manifest selection. Historical
+        // absence is neither a fresh selection nor evidence of being unmanaged.
+        let retained = self
+            .flow_manager
+            .get_flow(&request.scope, request.flow_id)
+            .await?
+            .is_some()
+            || registry
+                .retained_setup_preparation(&request.scope, request.flow_id, &request.provider)
+                .await?
+                .is_some();
+        let installation = if !retained
+            && self.custody_state == RebornAuthCustodyState::Native
+            && let Some(setup) = &request.requirement_setup
+        {
+            Some(
+                self.extension_management
+                    .as_ref()
+                    .ok_or(AuthProductError::BackendUnavailable)?
+                    .selected_credential_installation(setup.requirement())
+                    .await
+                    .map_err(|_| AuthProductError::BackendUnavailable)?,
+            )
+        } else {
+            None
+        };
         registry
             .start_setup_flow(
                 &self.flow_manager,
@@ -1806,6 +1860,7 @@ impl RebornProductAuthServices {
                     update_binding: request.update_binding,
                     expires_at: request.expires_at,
                 },
+                installation.as_ref(),
             )
             .await
     }

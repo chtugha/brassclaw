@@ -44,6 +44,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             existing.action.original.verify(&original)?;
             return Ok(existing);
         }
+        if original.selected_installation.is_some() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
         if original.expires_at <= Utc::now() {
             return self
                 .retire_dcr_preparation_owned(original, brassclaw_auth::DcrCleanupReason::Expired)
@@ -154,6 +157,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         if matches!(admission, DcrRegistrationAdmission::Original(_)) {
             return Ok(admission);
         }
+        if original.selected_installation.is_some() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
         crate::auth_dcr_custody::preparation(self.secret_store.as_ref(), original).await?;
         if let Err(error) = self.write_flow_document(&document, version.cas()).await {
             // A committed write with a lost acknowledgement MUST NOT regain
@@ -226,6 +232,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         // Reading an already committed original is independent of a later
         // input retirement. Only a new publication needs live output proofs.
         if before.action.publication == brassclaw_auth::DcrChallengePublication::Pending {
+            if original.selected_installation.is_some() {
+                return Err(AuthProductError::BackendUnavailable);
+            }
             crate::auth_dcr_custody::outputs(
                 self.secret_store.as_ref(),
                 &before.action,

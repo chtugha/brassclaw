@@ -69,8 +69,8 @@ pub use credential::{
 };
 pub use dcr::{
     DcrChallengePublication, DcrMaterialReference, DcrRegistrationAction, DcrRegistrationAdmission,
-    DcrRegistrationChallenge, DcrRegistrationCompletion, DcrRegistrationOriginal,
-    DcrRegistrationOutcome, DcrRegistrationState,
+    DcrRegistrationChallenge, DcrRegistrationCompletion, DcrRegistrationDefinition,
+    DcrRegistrationOriginal, DcrRegistrationOutcome, DcrRegistrationState,
 };
 pub use dcr_cleanup::{
     DcrCleanupAdmission, DcrCleanupClaim, DcrCleanupCompletion, DcrCleanupOutcome,

@@ -18,6 +18,7 @@ fn reference(handle: &str) -> DcrMaterialReference {
 fn original() -> DcrRegistrationOriginal {
     DcrRegistrationOriginal {
         requirement_setup: None,
+        selected_installation: None,
         scope: AuthProductScope::new(
             ResourceScope::local_default(UserId::new("dcr-user").unwrap(), InvocationId::new())
                 .unwrap(),
@@ -33,6 +34,134 @@ fn original() -> DcrRegistrationOriginal {
         pkce_verifier_hash: PkceVerifierHash::new("b".repeat(64)).unwrap(),
         expires_at: Utc::now() + Duration::minutes(5),
         preparation: reference("dcr-preparation"),
+    }
+}
+
+fn installed_original() -> DcrRegistrationOriginal {
+    use brassclaw_host_api::{
+        ExtensionId, NetworkScheme, NetworkTargetPattern, RuntimeCredentialAccountProviderId,
+        RuntimeCredentialAccountRequirement, RuntimeCredentialAccountSetup,
+        RuntimeCredentialRequirement, RuntimeCredentialRequirementSource, RuntimeCredentialTarget,
+    };
+    let mut value = original();
+    let extension = ExtensionId::new("notion").unwrap();
+    let requirement = RuntimeCredentialAccountRequirement::new(
+        extension.clone(),
+        RuntimeCredentialRequirement {
+            handle: SecretHandle::new("notion-account").unwrap(),
+            source: RuntimeCredentialRequirementSource::ProductAuthAccount {
+                provider: RuntimeCredentialAccountProviderId::new("notion").unwrap(),
+                setup: RuntimeCredentialAccountSetup::OAuth { scopes: vec![] },
+            },
+            provider_scopes: vec![],
+            audience: NetworkTargetPattern {
+                scheme: Some(NetworkScheme::Https),
+                host_pattern: "mcp.notion.com".into(),
+                port: None,
+            },
+            target: RuntimeCredentialTarget::Header {
+                name: "Authorization".into(),
+                prefix: Some("Bearer ".into()),
+            },
+            required: true,
+        },
+    )
+    .unwrap();
+    value.requirement_setup = Some(Box::new(
+        brassclaw_auth::CredentialRequirementSetup::new(&value.scope, requirement, None).unwrap(),
+    ));
+    value.selected_installation = Some(brassclaw_auth::OAuthSetupInstallation {
+        tenant_id: value.scope.resource.tenant_id.clone(),
+        installation_id: "notion-original".into(),
+        generation: uuid::Uuid::new_v4(),
+        extension_id: extension,
+        manifest_hash: "exact-manifest".into(),
+    });
+    value
+}
+
+#[test]
+fn installed_dcr_definition_preserves_legacy_contexts_without_a_fake_private_reference() {
+    let old = original();
+    let wire = serde_json::to_value(&old).unwrap();
+    assert!(wire.get("selected_installation").is_none());
+    assert_eq!(
+        serde_json::from_value::<DcrRegistrationOriginal>(wire).unwrap(),
+        old
+    );
+    let mut context = serde_json::to_value(&old).unwrap();
+    context.as_object_mut().unwrap().remove("preparation");
+    context["format"] = serde_json::json!("dcr-registration-preparation/1");
+    // Historical None requirement was never part of the encrypted /1 context.
+    context.as_object_mut().unwrap().remove("requirement_setup");
+    assert_eq!(old.preparation_context(), context);
+    let installed = installed_original();
+    let definition = installed.definition();
+    definition.validate().unwrap();
+    assert_eq!(
+        definition.preparation_context()["format"],
+        "dcr-registration-preparation/3"
+    );
+    assert!(
+        definition
+            .preparation_context()
+            .get("preparation")
+            .is_none()
+    );
+    assert_eq!(
+        definition
+            .clone()
+            .with_preparation(installed.preparation.clone())
+            .unwrap(),
+        installed
+    );
+    assert_eq!(definition.pending_flow(Utc::now()).unwrap().challenge, None);
+    let mut usage_only = installed.clone();
+    usage_only.selected_installation = None;
+    assert_eq!(
+        usage_only.preparation_context()["format"],
+        "dcr-registration-preparation/2"
+    );
+    let mut old_usage_context = serde_json::to_value(&usage_only).unwrap();
+    old_usage_context
+        .as_object_mut()
+        .unwrap()
+        .remove("preparation");
+    old_usage_context["format"] = serde_json::json!("dcr-registration-preparation/2");
+    assert_eq!(usage_only.preparation_context(), old_usage_context);
+    assert_ne!(
+        usage_only.preparation_context(),
+        installed.preparation_context()
+    );
+    assert!(
+        definition
+            .with_preparation(DcrMaterialReference {
+                handle: installed.preparation.handle,
+                reference: String::new()
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn installed_dcr_original_refuses_cross_scope_usage_and_invalid_installation_metadata() {
+    let first = installed_original();
+    for field in ["tenant", "extension", "generation", "id", "hash", "usage"] {
+        let mut bad = first.clone();
+        let selected = bad.selected_installation.as_mut().unwrap();
+        match field {
+            "tenant" => selected.tenant_id = brassclaw_host_api::TenantId::new("another").unwrap(),
+            "extension" => {
+                selected.extension_id = brassclaw_host_api::ExtensionId::new("another").unwrap()
+            }
+            "generation" => selected.generation = uuid::Uuid::nil(),
+            "id" => selected.installation_id.clear(),
+            "hash" => selected.manifest_hash.clear(),
+            _ => bad.requirement_setup = None,
+        }
+        assert!(bad.verify(&bad).is_err(), "{field}");
+        assert!(bad.pending_flow(Utc::now()).is_err(), "{field}");
+        assert_eq!(first.verify(&bad), Err(AuthProductError::BackendConflict));
     }
 }
 fn challenge() -> DcrRegistrationChallenge {

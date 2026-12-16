@@ -43,6 +43,7 @@ async fn cancellation_while_dcr_post_is_running_captures_return_and_cleans_same_
     let manager: Arc<dyn AuthFlowManager> =
         Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),
@@ -192,6 +193,7 @@ async fn malformed_client_reply_still_retains_and_cleans_valid_management_origin
     let manager: Arc<dyn AuthFlowManager> =
         Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),
@@ -242,6 +244,7 @@ async fn original(
     manager: &Arc<dyn AuthFlowManager>,
 ) -> DcrRegistrationState {
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: {
             let mut scope = sample_auth_scope();
@@ -472,6 +475,7 @@ async fn canceled_pre_dispatch_original_closes_all_local_names_without_issuer_ef
     let manager: Arc<dyn AuthFlowManager> =
         Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),

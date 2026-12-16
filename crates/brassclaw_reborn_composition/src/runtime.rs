@@ -10600,6 +10600,8 @@ mod tests {
                     )
                     .unwrap(),
                 )
+                .with_notion_dcr_oauth_backend("https://app.example", "Brassclaw")
+                .unwrap()
                 .with_runtime_policy(local_dev_runtime_policy()),
         )
         .with_identity(RebornRuntimeIdentity {
@@ -10734,8 +10736,52 @@ mod tests {
             else {
                 panic!("NEAR AI credential must use the manual-token ingress");
             };
+            #[derive(Debug, Default)]
+            struct ControlledDcrRegistration(std::sync::atomic::AtomicUsize);
+            #[async_trait]
+            impl brassclaw_host_api::RuntimeHttpEgress for ControlledDcrRegistration {
+                async fn execute(
+                    &self,
+                    request: brassclaw_host_api::RuntimeHttpEgressRequest,
+                ) -> Result<
+                    brassclaw_host_api::RuntimeHttpEgressResponse,
+                    brassclaw_host_api::RuntimeHttpEgressError,
+                > {
+                    use brassclaw_host_api::NetworkMethod;
+                    let (status, body) = match (request.method, request.url.as_str()) {
+                        (NetworkMethod::Get, "https://mcp.notion.com/mcp/.well-known/oauth-protected-resource") =>
+                            (200, br#"{"authorization_servers":["https://mcp.notion.com"]}"#.to_vec()),
+                        (NetworkMethod::Get, "https://mcp.notion.com/.well-known/oauth-authorization-server") =>
+                            (200, br#"{"authorization_endpoint":"https://mcp.notion.com/authorize","token_endpoint":"https://mcp.notion.com/token","registration_endpoint":"https://mcp.notion.com/register"}"#.to_vec()),
+                        (NetworkMethod::Post, "https://mcp.notion.com/register") => {
+                            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            (201, br#"{"client_id":"controlled-native-installed-notion"}"#.to_vec())
+                        }
+                        _ => panic!("unexpected controlled DCR issuer request"),
+                    };
+                    Ok(brassclaw_host_api::RuntimeHttpEgressResponse {
+                        status,
+                        headers: vec![],
+                        request_bytes: request.body.len() as u64,
+                        response_bytes: body.len() as u64,
+                        body,
+                        saved_body: None,
+                        redaction_applied: false,
+                    })
+                }
+            }
+            let dcr_issuer = Arc::new(ControlledDcrRegistration::default());
+            let mut auth_bundle = bundle.clone();
+            auth_bundle.product_auth = Some(
+                bundle
+                    .product_auth
+                    .as_ref()
+                    .unwrap()
+                    .with_dcr_egress_for_test(dcr_issuer.clone())
+                    .unwrap(),
+            );
             let app = crate::webui_v2_app(
-                bundle.clone(),
+                auth_bundle,
                 crate::WebuiServeConfig::new(
                     caller.tenant_id.clone(),
                     Arc::new(Operator(caller.user_id.clone())),
@@ -10777,6 +10823,136 @@ mod tests {
             // Same actual factory, canonical package projection, protected HTTP
             // ingress and native Auth owner as manual setup. No issuer call is
             // needed to prove atomic private client/PKCE preparation.
+            let notion = bundle
+                .api
+                .setup_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "notion").unwrap(),
+                    WebUiSetupExtensionRequest::default(),
+                )
+                .await
+                .unwrap();
+            let notion_secret = &notion.secrets[0];
+            let RebornExtensionCredentialSetup::OAuth {
+                account_label,
+                scopes,
+                invocation_id: notion_invocation,
+            } = &notion_secret.setup
+            else {
+                panic!("canonical DCR usage");
+            };
+            let missing_dcr = brassclaw_auth::AuthFlowId::new();
+            let dcr_request = serde_json::json!({"action":"start", "flow_id":missing_dcr,"requirement":notion_secret.name,
+                "target":{"kind":"new"},"provider":"notion","account_label":account_label,"scopes":scopes,
+                "invocation_id":notion_invocation,"expires_at":(Utc::now()+chrono::Duration::minutes(5)).to_rfc3339()});
+            assert_eq!(
+                request(
+                    &app,
+                    "/api/webchat/v2/extensions/notion/setup/oauth/start",
+                    true,
+                    dcr_request.clone()
+                )
+                .await
+                .0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            assert!(rig.pool.get().await.unwrap().query_one(
+                "SELECT NOT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(),&missing_dcr.to_string()],
+            ).await.unwrap().get::<_,bool>(0));
+            assert_eq!(dcr_issuer.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+            bundle
+                .api
+                .install_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "notion").unwrap(),
+                )
+                .await
+                .unwrap();
+            let dcr_path = "/api/webchat/v2/extensions/notion/setup/oauth/start";
+            let (dcr_status, dcr_first) = request(&app, dcr_path, true, dcr_request.clone()).await;
+            assert_eq!(dcr_status, StatusCode::OK);
+            assert!(dcr_first["authorization_url"].as_str().is_some());
+            assert_eq!(dcr_issuer.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+            let dcr_data: serde_json::Value = rig
+                .pool
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    "SELECT data FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2",
+                    &[&caller.tenant_id.as_str(), &missing_dcr.to_string()],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(
+                dcr_data["auth_custody"]["dcr_registration"]["publication"]["kind"],
+                "ready"
+            );
+            let dcr_pin =
+                &dcr_data["auth_custody"]["dcr_registration"]["original"]["selected_installation"];
+            assert_eq!(dcr_pin["tenant_id"], caller.tenant_id.as_str());
+            assert_eq!(dcr_pin["extension_id"], "notion");
+            assert_eq!(dcr_pin["installation_id"], "notion");
+            let dcr_installations = brassclaw_extensions::PgExtensionInstallationStore::new(
+                rig.pool.clone(),
+                caller.tenant_id.as_str(),
+            );
+            let dcr_installed = dcr_installations
+                .get_installation(
+                    &brassclaw_extensions::ExtensionInstallationId::new("notion").unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                dcr_pin["generation"],
+                serde_json::to_value(dcr_installed.generation().unwrap()).unwrap()
+            );
+            assert_eq!(
+                dcr_pin["manifest_hash"],
+                dcr_installed
+                    .manifest_ref()
+                    .manifest_hash()
+                    .unwrap()
+                    .as_str()
+            );
+            dcr_installations
+                .claim_removal(brassclaw_extensions::ExtensionRemovalRequest {
+                    scope: ResourceScope {
+                        tenant_id: caller.tenant_id.clone(),
+                        user_id: caller.user_id.clone(),
+                        agent_id: caller.agent_id.clone(),
+                        project_id: caller.project_id.clone(),
+                        thread_id: None,
+                        invocation_id: InvocationId::from_uuid(
+                            uuid::Uuid::parse_str(notion_invocation).unwrap(),
+                        ),
+                    },
+                    installation_id: dcr_installed.installation_id().clone(),
+                    generation: dcr_installed.generation().unwrap(),
+                })
+                .await
+                .unwrap();
+            let replay = request(&app, dcr_path, true, dcr_request.clone()).await;
+            assert_eq!(replay.0, StatusCode::OK);
+            assert!(
+                replay.1 == dcr_first,
+                "retained DCR setup changed after removal"
+            );
+            let mut new_dcr = dcr_request.clone();
+            let new_dcr_id = brassclaw_auth::AuthFlowId::new();
+            new_dcr["flow_id"] = new_dcr_id.to_string().into();
+            assert_eq!(
+                request(&app, dcr_path, true, new_dcr).await.0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            assert_eq!(dcr_issuer.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(rig.pool.get().await.unwrap().query_one(
+                "SELECT NOT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &new_dcr_id.to_string()],
+            ).await.unwrap().get::<_,bool>(0));
             let google = &google_setup.secrets[0];
             let RebornExtensionCredentialSetup::OAuth {
                 account_label,

@@ -146,6 +146,16 @@ impl PgAuthProductServices {
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
         if target(&document) != selected
             || document.auth_custody.oauth_setup != initial.auth_custody.oauth_setup
+            || document
+                .auth_custody
+                .dcr_registration
+                .as_ref()
+                .map(|action| &action.original)
+                != initial
+                    .auth_custody
+                    .dcr_registration
+                    .as_ref()
+                    .map(|action| &action.original)
         {
             return Err(AuthProductError::BackendConflict);
         }
@@ -250,7 +260,18 @@ impl PgAuthProductServices {
         )
         .await?;
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
-        if document.auth_custody.oauth_setup != initial_document.auth_custody.oauth_setup {
+        if document.auth_custody.oauth_setup != initial_document.auth_custody.oauth_setup
+            || document
+                .auth_custody
+                .dcr_registration
+                .as_ref()
+                .map(|action| &action.original)
+                != initial_document
+                    .auth_custody
+                    .dcr_registration
+                    .as_ref()
+                    .map(|action| &action.original)
+        {
             return Err(AuthProductError::BackendConflict);
         }
         let locked = document

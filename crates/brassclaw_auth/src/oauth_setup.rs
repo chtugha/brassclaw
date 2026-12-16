@@ -49,13 +49,18 @@ pub struct OAuthSetupInstallation {
 
 impl OAuthSetupInstallation {
     fn verify(&self, definition: &OAuthSetupDefinition) -> Result<(), AuthProductError> {
-        if self.tenant_id != definition.scope.resource.tenant_id {
+        self.verify_usage(&definition.scope, definition.requirement_setup.as_deref())
+    }
+
+    pub(crate) fn verify_usage(
+        &self,
+        scope: &AuthProductScope,
+        requirement_setup: Option<&CredentialRequirementSetup>,
+    ) -> Result<(), AuthProductError> {
+        if self.tenant_id != scope.resource.tenant_id {
             return Err(AuthProductError::CrossScopeDenied);
         }
-        let setup = definition
-            .requirement_setup
-            .as_deref()
-            .ok_or(AuthProductError::BackendConflict)?;
+        let setup = requirement_setup.ok_or(AuthProductError::BackendConflict)?;
         if self.generation.is_nil()
             || self.installation_id.trim().is_empty()
             || self.installation_id.chars().any(char::is_control)

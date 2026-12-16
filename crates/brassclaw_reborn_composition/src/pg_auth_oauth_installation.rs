@@ -39,12 +39,20 @@ pub(super) async fn lock_original_installation(
     transaction: &tokio_postgres::Transaction<'_>,
     document: &StoredAuthFlow,
 ) -> Result<(), AuthProductError> {
-    let Some(original) = document.auth_custody.oauth_setup.as_deref() else {
-        return Ok(());
+    let selected = if let Some(original) = document.auth_custody.oauth_setup.as_deref() {
+        original.validate()?;
+        original.definition.verify_flow(&document.flow)?;
+        original.definition.selected_installation.as_ref()
+    } else if let Some(action) = &document.auth_custody.dcr_registration {
+        document
+            .auth_custody
+            .dcr_original_state(&document.flow, &action.original)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        action.original.selected_installation.as_ref()
+    } else {
+        None
     };
-    original.validate()?;
-    original.definition.verify_flow(&document.flow)?;
-    let Some(selected) = &original.definition.selected_installation else {
+    let Some(selected) = selected else {
         return Ok(()); // Historical metadata is not installation provenance.
     };
     PgExtensionInstallationStore::new(owner.pool.clone(), selected.tenant_id.as_str())

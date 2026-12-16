@@ -50,7 +50,7 @@ mod cleanup;
 
 #[path = "oauth_dcr_original.rs"]
 mod original;
-use original::DcrOriginalStart;
+pub(crate) use original::DcrOriginalStart;
 
 use crate::auth_prompt::AuthChallengeView;
 use crate::oauth_dcr_protocol::{
@@ -77,6 +77,10 @@ struct CapturedDcrHttpLimits {
 #[path = "oauth_dcr_limits_tests.rs"]
 mod limits_tests;
 
+#[cfg(all(test, feature = "skills-db"))]
+#[path = "oauth_dcr_installation_tests.rs"]
+mod installation_tests;
+
 #[derive(Debug, Clone)]
 pub(crate) struct OAuthDcrProviderConfig {
     pub(crate) spec: HostOAuthProviderSpec,
@@ -99,6 +103,8 @@ pub(crate) struct OAuthDcrProvider {
     capability_id: CapabilityId,
     metadata_cache: Arc<RwLock<Option<CachedAuthorizationServerMetadata>>>,
     primitive_settings: Option<Arc<dyn brassclaw_host_runtime::HostPrimitiveSettingsSource>>,
+    #[cfg(feature = "postgres")]
+    native_auth_owner: Option<Arc<crate::pg_auth_product_services::PgAuthProductServices>>,
 }
 
 impl OAuthDcrProvider {
@@ -123,6 +129,8 @@ impl OAuthDcrProvider {
             capability_id,
             metadata_cache: Arc::new(RwLock::new(None)),
             primitive_settings: None,
+            #[cfg(feature = "postgres")]
+            native_auth_owner: None,
         })
     }
 
@@ -219,6 +227,7 @@ impl OAuthDcrProvider {
                     return Err(AuthProductError::BackendConflict);
                 }
                 DcrOriginalStart {
+                    selected_installation: None,
                     requirement_setup: None,
                     scope: auth_scope,
                     flow_id,
@@ -230,6 +239,7 @@ impl OAuthDcrProvider {
                 }
             }
             None => DcrOriginalStart {
+                selected_installation: None,
                 requirement_setup: None,
                 scope: auth_scope,
                 flow_id,
@@ -678,6 +688,42 @@ pub(crate) struct OAuthDcrProviderRegistry {
 }
 
 impl OAuthDcrProviderRegistry {
+    /// Test-only issuer boundary substitution. All actual native owners,
+    /// settings and obligation handling remain on their factory instances.
+    #[cfg(test)]
+    pub(crate) fn with_egress_for_test(&self, egress: Arc<dyn RuntimeHttpEgress>) -> Self {
+        Self {
+            providers: self
+                .providers
+                .iter()
+                .map(|(name, provider)| {
+                    let mut provider = provider.as_ref().clone();
+                    provider.egress = egress.clone();
+                    provider.metadata_cache = Arc::new(RwLock::new(None));
+                    (name.clone(), Arc::new(provider))
+                })
+                .collect(),
+        }
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) fn with_native_auth_owner(
+        &self,
+        owner: Arc<crate::pg_auth_product_services::PgAuthProductServices>,
+    ) -> Self {
+        Self {
+            providers: self
+                .providers
+                .iter()
+                .map(|(name, provider)| {
+                    let mut provider = provider.as_ref().clone();
+                    provider.native_auth_owner = Some(owner.clone());
+                    (name.clone(), Arc::new(provider))
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn new(providers: Vec<Arc<OAuthDcrProvider>>) -> Self {
         Self {
             providers: providers
@@ -796,6 +842,7 @@ impl OAuthDcrProviderRegistry {
         &self,
         flow_manager: &Arc<dyn AuthFlowManager>,
         request: DcrSetupFlowRequest,
+        installation: Option<&brassclaw_extensions::ExtensionInstallation>,
     ) -> Result<Option<brassclaw_auth::AuthFlowRecord>, AuthProductError> {
         let DcrSetupFlowRequest {
             requirement_setup,
@@ -810,20 +857,31 @@ impl OAuthDcrProviderRegistry {
         let Some(dcr_provider) = self.providers.get(provider.as_str()) else {
             return Ok(None);
         };
+        let start = DcrOriginalStart {
+            selected_installation: None,
+            requirement_setup,
+            flow_id,
+            scope,
+            account_label,
+            provider_scopes,
+            update_binding,
+            deadline: OAuthSetupDeadline::Exact(expires_at),
+            continuation: AuthContinuationRef::SetupOnly,
+        };
+        if let Some(installation) = installation {
+            #[cfg(feature = "postgres")]
+            return dcr_provider
+                .start_installed_registration(flow_manager, start, installation)
+                .await
+                .map(Some);
+            #[cfg(not(feature = "postgres"))]
+            {
+                let _ = installation;
+                return Err(AuthProductError::BackendUnavailable);
+            }
+        }
         dcr_provider
-            .start_original_registration(
-                flow_manager,
-                DcrOriginalStart {
-                    requirement_setup,
-                    flow_id,
-                    scope,
-                    account_label,
-                    provider_scopes,
-                    update_binding,
-                    deadline: OAuthSetupDeadline::Exact(expires_at),
-                    continuation: AuthContinuationRef::SetupOnly,
-                },
-            )
+            .start_original_registration(flow_manager, start)
             .await
             .map(Some)
     }
@@ -1242,6 +1300,7 @@ mod tests {
             .start_original_registration(
                 &flow_manager,
                 DcrOriginalStart {
+                    selected_installation: None,
                     requirement_setup: None,
                     flow_id: AuthFlowId::new(),
                     scope: sample_auth_scope(),
@@ -1298,6 +1357,7 @@ mod tests {
             .start_original_registration(
                 &flow_manager,
                 DcrOriginalStart {
+                    selected_installation: None,
                     requirement_setup: None,
                     flow_id: AuthFlowId::new(),
                     scope: sample_auth_scope(),
@@ -1435,6 +1495,7 @@ mod tests {
                 let label = CredentialAccountLabel::new("original notion").unwrap();
                 let expiry = Utc::now() + ChronoDuration::seconds(600);
                 let request = DcrOriginalStart {
+                    selected_installation: None,
                     requirement_setup: None,
                     flow_id,
                     scope: scope.clone(),

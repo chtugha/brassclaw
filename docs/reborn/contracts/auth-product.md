@@ -829,6 +829,24 @@ Rules:
   does not establish DCR/non-Google/refresh installation binding, closure of
   every late issuer material, public irreversible uninstall, browser-retained
   pre-admission selection or complete guided Auth retry.
+- Native installed Extension DCR setup uses that same captured installation
+  identity in `dcr-registration-preparation/3`. Historical `/1` and `/2`
+  contexts retain their exact shape and meaning. The safe candidate contains
+  no invented encrypted-generation reference. The existing native owner writes
+  the first private preparation and complete flow together, fencing the selected
+  generation and initial manifest. New registration admission takes the same
+  generation fence before the sole durable dispatch claim; unknown claim
+  acknowledgement never permits another registration POST.
+  Returned registration material/outcomes remain retainable after removal.
+  New private PKCE/client outputs, retained aliases and Ready challenge commit
+  together under the installation/flow locks. Callback admission and final
+  account publication use the same selected generation. Completed originals
+  remain readable after removal; selection grants no ownership or permission.
+  Filesystem owners refuse new installed DCR dispatch/publication rather than
+  treating missing support as unmanaged authority. This candidate needs native
+  transaction and caller acceptance. It does not close TurnGate/default setup,
+  other providers/refresh/generic late writers, public irreversible uninstall,
+  browser-retained pre-admission selection or natural guided Auth continuation.
 - All routes project only adapter-safe DTOs (`CredentialAccountProjection`,
   `CredentialAccountListPage`, `CredentialRecoveryProjection`,
   `CredentialRefreshReport`, `SecretCleanupReport`). Raw secret handles,

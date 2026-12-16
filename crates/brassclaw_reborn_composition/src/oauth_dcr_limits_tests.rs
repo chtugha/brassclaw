@@ -878,6 +878,7 @@ async fn native_dcr_http_limits_refresh_between_requests_and_do_not_spend_unboun
         .unwrap()
         .flow_manager();
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),
@@ -1172,6 +1173,7 @@ async fn native_dcr_gate_recovers_preparation_after_flow_insert_failure_without_
                     .start_original_registration(
                         &manager,
                         DcrOriginalStart {
+                            selected_installation: None,
                             requirement_setup: None,
                             scope: auth_scope.clone(),
                             flow_id,
@@ -1432,6 +1434,7 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
     .with_primitive_settings_source(Some(source));
     *dcr.metadata_cache.write().await = Some(metadata_fixture());
     let dcr_request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),

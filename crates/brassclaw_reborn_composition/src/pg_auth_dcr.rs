@@ -44,6 +44,11 @@ impl PgAuthProductServices {
             existing.action.original.verify(&original)?;
             return Ok(existing);
         }
+        if original.selected_installation.is_some() {
+            // Managed private input and flow commit together. A missing half
+            // cannot be repaired by adopting today's account snapshot.
+            return Err(AuthProductError::BackendConflict);
+        }
         if original.expires_at <= Utc::now() {
             return self
                 .retire_dcr_preparation_owned(original, brassclaw_auth::DcrCleanupReason::Expired)
@@ -148,6 +153,9 @@ impl PgAuthProductServices {
         if matches!(admission, DcrRegistrationAdmission::Original(_)) {
             return Ok(admission);
         }
+        if original.selected_installation.is_some() {
+            return self.claim_installed_dcr_original(original).await;
+        }
         crate::auth_dcr_custody::preparation(self.secret_store.as_ref(), original).await?;
         if let Err(error) = self.write_flow_document(&document, Some(version)).await {
             // A committed write with a lost acknowledgement MUST NOT regain
@@ -220,6 +228,9 @@ impl PgAuthProductServices {
         // Reading an already committed original is independent of a later
         // input retirement. Only a new publication needs live output proofs.
         if before.action.publication == brassclaw_auth::DcrChallengePublication::Pending {
+            if original.selected_installation.is_some() {
+                return Err(AuthProductError::BackendUnavailable);
+            }
             crate::auth_dcr_custody::outputs(
                 self.secret_store.as_ref(),
                 &before.action,
