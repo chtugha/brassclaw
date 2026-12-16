@@ -3,7 +3,10 @@
 mod reborn_support;
 mod support;
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     Json, Router,
@@ -21,7 +24,7 @@ use brassclaw_host_runtime::{
 use brassclaw_loop_support::{HostManagedModelMessageRole, HostManagedModelResponse};
 use brassclaw_turns::{TurnStatus, run_profile::LoopHostMilestoneKind};
 use reborn_support::{
-    harness::{RebornBinaryE2EHarness, assert_milestone_order},
+    harness::{HarnessWaitConfig, RebornBinaryE2EHarness, assert_milestone_order},
     model_replay::{
         RebornModelReplayStep, RebornScriptedProviderToolCall, RebornTraceReplayModelGateway,
     },
@@ -112,9 +115,27 @@ async fn reborn_trace_core_builtin_tools_parity() {
         .await
         .expect("submit text");
     harness
-        .wait_for_status(submitted.run_id, TurnStatus::Completed)
+        // This replay includes five actual Tool calls and four model steps,
+        // each with native PostgreSQL custody. The shared three-second default
+        // is too short when the CI runner executes several native rigs at once.
+        // Keep a bounded caller window below nextest's existing slow-test limit.
+        .wait_for_status_with_config(
+            submitted.run_id,
+            TurnStatus::Completed,
+            HarnessWaitConfig {
+                timeout: Duration::from_secs(20),
+                ..HarnessWaitConfig::default()
+            },
+        )
         .await
-        .expect("completed run");
+        .unwrap_or_else(|error| {
+            panic!(
+                "completed run: {error}; model_requests={} tool_invocations={} tool_results={}",
+                harness.model_requests().len(),
+                harness.capability_invocations().len(),
+                harness.capability_results().len(),
+            )
+        });
     harness
         .assert_final_reply("core builtins trace complete")
         .await
