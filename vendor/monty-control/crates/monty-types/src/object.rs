@@ -21,7 +21,6 @@ use std::{
 };
 
 use ReprPiece::{Child, Text};
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta as ChronoTimeDelta};
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 
@@ -1681,7 +1680,22 @@ impl fmt::Display for MontyFileHandle {
 }
 
 fn monty_datetime_local_micros(datetime: &MontyDateTime) -> Option<i64> {
-    monty_datetime_naive(datetime).map(|naive| naive.and_utc().timestamp_micros())
+    let days = calendar_days(datetime.year, datetime.month, datetime.day)?;
+    // Keep the historical carrier contract, including its non-Python leap
+    // representation. Python input validation is a separate boundary.
+    let fractional_limit = if datetime.second == 59 { 2_000_000 } else { 1_000_000 };
+    if datetime.hour >= 24 || datetime.minute >= 60 || datetime.second >= 60 || datetime.microsecond >= fractional_limit
+    {
+        return None;
+    }
+    Some(
+        (days * 86_400
+            + i64::from(datetime.hour) * 3_600
+            + i64::from(datetime.minute) * 60
+            + i64::from(datetime.second))
+            * 1_000_000
+            + i64::from(datetime.microsecond),
+    )
 }
 
 fn monty_datetime_raw_eq(a: &MontyDateTime, b: &MontyDateTime) -> bool {
@@ -1698,18 +1712,39 @@ fn monty_datetime_raw_eq(a: &MontyDateTime, b: &MontyDateTime) -> bool {
 
 fn monty_datetime_utc_micros(datetime: &MontyDateTime) -> Option<i64> {
     let offset_seconds = datetime.offset_seconds?;
-    let offset_delta = ChronoTimeDelta::try_seconds(i64::from(offset_seconds))?;
-    let utc = monty_datetime_naive(datetime)?.checked_sub_signed(offset_delta)?;
-    Some(utc.and_utc().timestamp_micros())
+    let local = monty_datetime_local_micros(datetime)?;
+    if offset_seconds == 0 {
+        return Some(local);
+    }
+    // Moving forward out of a represented leap second drops its extra second;
+    // moving backward counts that second before applying the whole offset.
+    let leap_adjustment = i64::from(datetime.microsecond >= 1_000_000 && offset_seconds < 0) * 1_000_000;
+    let utc = local - i64::from(offset_seconds) * 1_000_000 - leap_adjustment;
+    let first = calendar_days(-262_143, 1, 1)? * 86_400_000_000;
+    let end = (calendar_days(262_142, 12, 31)? + 1) * 86_400_000_000;
+    (first..end).contains(&utc).then_some(utc)
 }
 
-fn monty_datetime_naive(datetime: &MontyDateTime) -> Option<NaiveDateTime> {
-    let date = NaiveDate::from_ymd_opt(datetime.year, u32::from(datetime.month), u32::from(datetime.day))?;
-    let time = NaiveTime::from_hms_micro_opt(
-        u32::from(datetime.hour),
-        u32::from(datetime.minute),
-        u32::from(datetime.second),
-        datetime.microsecond,
-    )?;
-    Some(date.and_time(time))
+/// Proleptic Gregorian days from 1970-01-01. Preserve the existing raw carrier
+/// range, wider than Python's, so invalid-carrier fallback equality/hash and
+/// retained values do not change merely because the implementation changes.
+fn calendar_days(year: i32, month: u8, day: u8) -> Option<i64> {
+    if !(-262_143..=262_142).contains(&year) || !(1..=12).contains(&month) {
+        return None;
+    }
+    let leap = year.rem_euclid(4) == 0 && (year.rem_euclid(100) != 0 || year.rem_euclid(400) == 0);
+    let lengths = [31, 28 + u8::from(leap), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let index = usize::from(month - 1);
+    if day == 0 || day > lengths[index] {
+        return None;
+    }
+    let previous_year = i64::from(year) - 1;
+    let before_year = 365 * previous_year + previous_year.div_euclid(4) - previous_year.div_euclid(100)
+        + previous_year.div_euclid(400);
+    let before_month: i64 = lengths[..index].iter().map(|days| i64::from(*days)).sum();
+    Some(before_year + before_month + i64::from(day) - 719_163)
 }
+
+#[cfg(test)]
+#[path = "object_calendar_tests.rs"]
+mod calendar_tests;
