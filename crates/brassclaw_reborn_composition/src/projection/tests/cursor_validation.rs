@@ -94,10 +94,13 @@ async fn webui_event_stream_rejects_runtime_delivery_offset_above_item_payload_c
     let invocation_id = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            CapabilityId::new("script.echo").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                CapabilityId::new("script.echo").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -148,10 +151,13 @@ async fn webui_event_stream_rejects_legacy_partial_snapshot_offset_above_item_pa
     let invocation_id = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            CapabilityId::new("script.echo").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                CapabilityId::new("script.echo").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 

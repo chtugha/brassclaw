@@ -13,13 +13,10 @@ async fn coordinated_run_status_waits_for_turn_ack_after_model_completion() {
     {
         let resource = resource_scope(&tenant, &user, &agent, &thread, invocation);
         let capability = CapabilityId::new("loop.model").unwrap();
-        log.append(RuntimeEvent::model_started(
-            resource.clone(),
-            capability.clone(),
-        ))
-        .await
-        .unwrap();
-        log.append(RuntimeEvent::model_completed(resource, capability))
+        log.append(RuntimeEvent::model_started(resource.clone(), capability.clone()).unwrap())
+            .await
+            .unwrap();
+        log.append(RuntimeEvent::model_completed(resource, capability).unwrap())
             .await
             .unwrap();
     }
@@ -90,10 +87,13 @@ async fn webui_event_stream_resumes_after_serialized_projection_cursor() {
     let second_run = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::model_started(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, first_run),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, first_run),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -120,10 +120,13 @@ async fn webui_event_stream_resumes_after_serialized_projection_cursor() {
         .unwrap();
 
     event_log
-        .append(RuntimeEvent::model_started(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, second_run),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, second_run),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     let resumed = services
@@ -150,10 +153,13 @@ async fn webui_event_stream_resumes_mixed_batch_without_skipping_turn_event() {
     let turn_run = TurnRunId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::model_started(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, runtime_run),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, runtime_run),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -312,10 +318,13 @@ async fn webui_event_stream_tolerates_initial_turn_event_rebase() {
     let turn_cursor = TurnEventCursor(7);
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::model_started(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, runtime_run),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, runtime_run),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -674,16 +683,19 @@ async fn webui_event_stream_uses_request_actor_for_projection_scope() {
     let thread_id = ThreadId::new("webui-events-thread").unwrap();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::model_started(
-            resource_scope(
-                &tenant_id,
-                &owner_user_id,
-                &agent_id,
-                &thread_id,
-                InvocationId::new(),
-            ),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                resource_scope(
+                    &tenant_id,
+                    &owner_user_id,
+                    &agent_id,
+                    &thread_id,
+                    InvocationId::new(),
+                ),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 

@@ -1703,9 +1703,10 @@ fn map_audit_projection_error(
         EventError::InvalidReplayRequest { .. } => AuditProjectionError::InvalidRequest {
             reason: "invalid durable replay request",
         },
-        EventError::Serialize { .. } | EventError::Sink { .. } | EventError::DurableLog { .. } => {
-            AuditProjectionError::Source { operation }
-        }
+        EventError::TimestampOutOfRange
+        | EventError::Serialize { .. }
+        | EventError::Sink { .. }
+        | EventError::DurableLog { .. } => AuditProjectionError::Source { operation },
     }
 }
 
@@ -1726,8 +1727,9 @@ fn map_projection_error(
         EventError::InvalidReplayRequest { .. } => ProjectionError::InvalidRequest {
             reason: "invalid durable replay request",
         },
-        EventError::Serialize { .. } | EventError::Sink { .. } | EventError::DurableLog { .. } => {
-            ProjectionError::Source { operation }
-        }
+        EventError::TimestampOutOfRange
+        | EventError::Serialize { .. }
+        | EventError::Sink { .. }
+        | EventError::DurableLog { .. } => ProjectionError::Source { operation },
     }
 }

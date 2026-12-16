@@ -10,7 +10,8 @@
 //! # Layering
 //!
 //! - [`RuntimeEvent`] / [`RuntimeEventKind`] are the metadata-only event
-//!   shapes. Constructors collapse unsafe error detail into `Unclassified`.
+//!   shapes. Checked constructors return timestamp-range errors and collapse
+//!   unsafe error detail into `Unclassified`.
 //! - [`EventSink`] / [`AuditSink`] are best-effort delivery traits. Failures
 //!   are recorded but must not alter runtime or control-plane outcomes.
 //! - [`DurableEventLog`] / [`DurableAuditLog`] are explicit-error append-log

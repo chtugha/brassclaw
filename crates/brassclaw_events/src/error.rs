@@ -5,6 +5,8 @@ use crate::cursor::EventCursor;
 /// Event sink and durable-log error variants.
 #[derive(Debug, Error)]
 pub enum EventError {
+    #[error("event timestamp is outside the supported range")]
+    TimestampOutOfRange,
     #[error("event serialization failed: {reason}")]
     Serialize { reason: String },
     #[error("event sink failed: {reason}")]

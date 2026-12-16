@@ -59,13 +59,16 @@ async fn webui_event_stream_enriches_activity_with_display_preview_from_store() 
     });
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_succeeded(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            capability.clone(),
-            ExtensionId::new("builtin").unwrap(),
-            RuntimeKind::FirstParty,
-            64,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                capability.clone(),
+                ExtensionId::new("builtin").unwrap(),
+                RuntimeKind::FirstParty,
+                64,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 

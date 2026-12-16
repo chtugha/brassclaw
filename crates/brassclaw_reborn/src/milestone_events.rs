@@ -203,10 +203,11 @@ impl DurableLoopHostMilestoneSink {
                 let mut scope = scope;
                 scope.invocation_id = InvocationId::from_uuid(activity_id.as_uuid());
                 let mut event =
-                    RuntimeEvent::capability_activity_requested(scope, capability_id.clone());
+                    RuntimeEvent::capability_activity_requested(scope, capability_id.clone())
+                        .map_err(event_construction_error)?;
                 event.parent_invocation_id =
                     Some(InvocationId::from_uuid(milestone.run_id.as_uuid()));
-                event
+                Ok(event)
             }
             LoopHostMilestoneKind::CapabilityCompleted {
                 activity_id,
@@ -223,10 +224,11 @@ impl DurableLoopHostMilestoneSink {
                     provider.clone(),
                     *runtime,
                     *output_bytes,
-                );
+                )
+                .map_err(event_construction_error)?;
                 event.parent_invocation_id =
                     Some(InvocationId::from_uuid(milestone.run_id.as_uuid()));
-                event
+                Ok(event)
             }
             LoopHostMilestoneKind::CapabilityFailed {
                 activity_id,
@@ -243,10 +245,11 @@ impl DurableLoopHostMilestoneSink {
                     provider.clone(),
                     *runtime,
                     reason_kind.as_str(),
-                );
+                )
+                .map_err(event_construction_error)?;
                 event.parent_invocation_id =
                     Some(InvocationId::from_uuid(milestone.run_id.as_uuid()));
-                event
+                Ok(event)
             }
             LoopHostMilestoneKind::AssistantReplyFinalized { .. } => {
                 RuntimeEvent::assistant_reply_finalized(
@@ -331,7 +334,8 @@ impl DurableLoopHostMilestoneSink {
             | LoopHostMilestoneKind::CompactionLeakDetected { .. }
             | LoopHostMilestoneKind::Blocked { .. }
             | LoopHostMilestoneKind::DriverNote { .. } => return Ok(None),
-        };
+        }
+        .map_err(event_construction_error)?;
         Ok(Some(event))
     }
 }
@@ -352,6 +356,16 @@ fn capability_id(value: &'static str) -> Result<CapabilityId, AgentLoopHostError
             "loop milestone event capability id is invalid",
         )
     })
+}
+
+fn event_construction_error(error: EventError) -> AgentLoopHostError {
+    brassclaw_loop_support::raw_agent_loop_host_error(
+        "loop_milestone_events",
+        "construct_event",
+        AgentLoopHostErrorKind::Unavailable,
+        "loop milestone event construction is unavailable",
+        error,
+    )
 }
 
 fn durable_event_error(error: EventError) -> AgentLoopHostError {

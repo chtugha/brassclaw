@@ -103,7 +103,7 @@ async fn native_shared_pool_replay_filters_authority_before_pagination() {
     let mut expected = vec![];
     let mut expected_audit = vec![];
     for candidate in &append_scopes {
-        let mut event = RuntimeEvent::model_started(candidate.clone(), capability.clone());
+        let mut event = RuntimeEvent::model_started(candidate.clone(), capability.clone()).unwrap();
         event.process_id = Some(process);
         let entry = stores.events.append(event).await.unwrap();
         let audit_entry = stores
@@ -118,7 +118,7 @@ async fn native_shared_pool_replay_filters_authority_before_pagination() {
     }
     // Same stream, filtered tail: both missing and different process values.
     for different in [None, Some(ProcessId::new())] {
-        let mut event = RuntimeEvent::model_started(original.clone(), capability.clone());
+        let mut event = RuntimeEvent::model_started(original.clone(), capability.clone()).unwrap();
         event.process_id = different;
         stores.events.append(event).await.unwrap();
         let mut record = audit(&original, process);

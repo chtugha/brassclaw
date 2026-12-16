@@ -1896,18 +1896,24 @@ impl RebornRuntime {
                 reason: format!("loop-run capability id: {reason}"),
             }
         })?;
+        let event = RuntimeEvent::loop_cancelled(
+            ResourceScope {
+                tenant_id: scope.tenant_id.clone(),
+                user_id: self.actor_user_id.clone(),
+                agent_id: scope.agent_id.clone(),
+                project_id: scope.project_id.clone(),
+                thread_id: Some(scope.thread_id.clone()),
+                invocation_id: InvocationId::from_uuid(run_id.as_uuid()),
+            },
+            capability_id,
+        )
+        .map_err(|_| {
+            RebornRuntimeError::TurnCoordinator(
+                "loop cancellation event construction is unavailable".to_owned(),
+            )
+        })?;
         self.webui_event_log
-            .append(RuntimeEvent::loop_cancelled(
-                ResourceScope {
-                    tenant_id: scope.tenant_id.clone(),
-                    user_id: self.actor_user_id.clone(),
-                    agent_id: scope.agent_id.clone(),
-                    project_id: scope.project_id.clone(),
-                    thread_id: Some(scope.thread_id.clone()),
-                    invocation_id: InvocationId::from_uuid(run_id.as_uuid()),
-                },
-                capability_id,
-            ))
+            .append(event)
             .await
             .map(|_| ())
             .map_err(|error| RebornRuntimeError::TurnCoordinator(error.to_string()))

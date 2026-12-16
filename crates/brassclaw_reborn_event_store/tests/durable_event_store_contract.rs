@@ -97,18 +97,12 @@ async fn postgres_replay_advances_next_cursor_past_trailing_filtered_records() {
 
     stores
         .events
-        .append(RuntimeEvent::dispatch_requested(
-            scope_a.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability_id()).unwrap())
         .await
         .expect("append project a");
     stores
         .events
-        .append(RuntimeEvent::dispatch_requested(
-            scope_b.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_b.clone(), capability_id()).unwrap())
         .await
         .expect("append trailing project b");
 
@@ -159,29 +153,26 @@ async fn postgres_runtime_and_audit_logs_survive_rebuild_with_filtered_cursor_se
 
     stores
         .events
-        .append(RuntimeEvent::dispatch_requested(
-            scope_a.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability_id()).unwrap())
         .await
         .expect("append project a 1");
     stores
         .events
-        .append(RuntimeEvent::dispatch_requested(
-            scope_b.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_b.clone(), capability_id()).unwrap())
         .await
         .expect("append project b");
     stores
         .events
-        .append(RuntimeEvent::dispatch_succeeded(
-            scope_a.clone(),
-            capability_id(),
-            extension_id(),
-            RuntimeKind::Mcp,
-            7,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                scope_a.clone(),
+                capability_id(),
+                extension_id(),
+                RuntimeKind::Mcp,
+                7,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append project a 2");
     stores
