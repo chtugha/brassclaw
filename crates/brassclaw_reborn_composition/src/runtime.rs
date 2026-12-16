@@ -1044,6 +1044,36 @@ impl RebornRuntime {
         self.auth_interaction_service.clone()
     }
 
+    /// Test-only view of the existing instance owner used by runtime task
+    /// submission. Allows a closed retained Auth-wait regression to observe
+    /// that same service without creating a VM or exposing production handles.
+    #[cfg(all(
+        test,
+        feature = "postgres",
+        feature = "skills-db",
+        feature = "root-llm-provider"
+    ))]
+    pub(crate) fn global_monty_owner_for_test(
+        &self,
+    ) -> &crate::global_monty_owner::GlobalMontyOwner {
+        &self.global_monty_owner
+    }
+
+    /// Test-only view of the actual capacity port passed by runtime task
+    /// factories. Keeps acknowledged instance accounting without constructing
+    /// a replacement settings source for the closed retained Recipe observer.
+    #[cfg(all(
+        test,
+        feature = "postgres",
+        feature = "skills-db",
+        feature = "root-llm-provider"
+    ))]
+    pub(crate) fn global_recipe_capacity_source_for_test(
+        &self,
+    ) -> Arc<dyn crate::global_recipe_ports::RecipeCapacitySource> {
+        self.monty_settings_owner.store().recipe_capacity_source()
+    }
+
     #[cfg(test)]
     fn webui_approval_audit_sink(&self) -> Arc<InMemoryAuditSink> {
         self.approval_audit_sink.clone()

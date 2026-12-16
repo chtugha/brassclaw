@@ -22,6 +22,22 @@ use crate::{
     pg_monty_admission::{CatalogueReference, PgMontyAdmission},
 };
 
+#[cfg(all(test, feature = "root-llm-provider"))]
+#[path = "native_gmail_global_auth_tests.rs"]
+mod native_gmail_global_auth_tests;
+
+/// One already-selected program's task-local native bindings. Construction is
+/// shared by ordinary captured catalogues and closed native integration tests;
+/// it neither selects a catalogue nor supplies component approval.
+struct SelectedProgramBinding {
+    host: Arc<MontyTaskHost>,
+    admission: Arc<PgMontyAdmission>,
+    program: Arc<brassclaw_engine::memory::retained_tools::RetainedToolProgram>,
+    credentials: crate::task_tool_credentials::CapturedToolCredentials,
+    model_prefix: Option<brassclaw_reborn::monty_model_capability::RecipeModelPrefix>,
+    model_responses: Option<Arc<dyn super::RecipeModelResponseStore>>,
+}
+
 /// Immutable selection and original native address. No runtimes or prefix
 /// fallback are created until the model/family capture has completed.
 struct CapturedView {
@@ -210,109 +226,26 @@ impl InstalledMontyCatalogue {
                         .clone(),
                 )
             });
-            let mut runtimes = BTreeMap::new();
-            let mut credential_policies = BTreeMap::new();
-            for (step, binding) in program.bindings() {
-                let capability =
-                    CapabilityId::new(binding.capability_id()).map_err(|_| failed())?;
-                let descriptor = if capability.as_str() == "host.post_reply" {
-                    crate::monty_kernel::reply_package()
-                        .map_err(|_| failed())?
-                        .capabilities
-                        .into_iter()
-                        .next()
-                        .ok_or_else(failed)?
-                } else if capability.as_str() == "host.kohai_complete" {
-                    crate::monty_kernel::model_package()
-                        .map_err(|_| failed())?
-                        .capabilities
-                        .into_iter()
-                        .next()
-                        .ok_or_else(failed)?
-                } else {
-                    self.kernel
-                        .builtin(&capability, None)
-                        .map_err(|_| failed())?
-                        .descriptor()
-                        .clone()
-                };
-                let policy = Arc::new(PgSelectedToolPolicy {
-                    host: host.clone(),
-                    pool: self.pool.clone(),
-                    tool: binding.tool().uuid,
-                    capability: capability.clone(),
-                    effects: descriptor.effects.clone(),
-                    mounts: if matches!(
-                        capability.as_str(),
-                        "host.post_reply" | "host.kohai_complete"
-                    ) {
-                        MountView::default()
-                    } else {
-                        self.memory_mounts.clone()
-                    },
-                });
-                if !descriptor.runtime_credentials.is_empty() {
-                    credential_policies.insert(step.clone(), policy.clone());
-                }
-                let runtime = if capability.as_str() == "host.post_reply" {
-                    self.kernel
-                        .reply(host.clone(), policy)
-                        .map_err(|_| failed())?
-                } else if capability.as_str() == "host.kohai_complete" {
-                    let prefix = match &consumer_prefix {
-                        Some(prefix) => prefix.clone(),
-                        None => brassclaw_reborn::monty_model_capability::RecipeModelPrefix::new(
-                            model_prefix_reference.get().ok_or_else(failed)?.0.clone(),
-                            model_prefix_reference.get().ok_or_else(failed)?.1.clone(),
-                        )
-                        .map_err(|_| failed())?,
-                    };
-                    self.kernel
-                        .model(
-                            host.clone(),
-                            prefix,
-                            model_responses.clone().ok_or_else(failed)?,
-                            policy,
-                        )
-                        .map_err(|_| failed())?
-                } else {
-                    let doc = program.inputs().instruction().snapshot().revisions()
-                        [&binding.tool().uuid]
-                        .draft()
-                        .document();
-                    let expected =
-                        serde_json::from_value(doc["implementation"]["identity"].clone())
-                            .map_err(|_| failed())?;
-                    if capability.as_str() == brassclaw_host_runtime::SPAWN_SUBAGENT_CAPABILITY_ID {
-                        self.kernel
-                            .child_with_policy(
-                                expected,
-                                self.child_task_port(host.clone(), admission.clone()),
-                                policy,
-                            )
-                            .map_err(|_| failed())?
-                    } else {
-                        self.kernel
-                            .builtin_with_policy(&capability, expected, policy)
-                            .map_err(|_| failed())?
-                    }
-                };
-                runtimes.insert(step.clone(), Arc::new(runtime));
-            }
-            let tools = Arc::new(SelectedTools {
+            let bound_model_prefix = if requires_model {
+                Some(match &consumer_prefix {
+                    Some(prefix) => prefix.clone(),
+                    None => brassclaw_reborn::monty_model_capability::RecipeModelPrefix::new(
+                        model_prefix_reference.get().ok_or_else(failed)?.0.clone(),
+                        model_prefix_reference.get().ok_or_else(failed)?.1.clone(),
+                    )
+                    .map_err(|_| failed())?,
+                })
+            } else {
+                None
+            };
+            let tools = self.bind_selected_program(SelectedProgramBinding {
                 host: host.clone(),
                 admission: admission.clone(),
                 program: program.clone(),
-                runtimes,
-                kernel: self.kernel.clone(),
-                pure_case: None,
-                credential_policies,
                 credentials: credentials.clone(),
-                auth: self.tool_auth.get().cloned(),
-                mounts: self.memory_mounts.clone(),
-                answers: super::native_answers::NativeToolAnswers::default(),
+                model_prefix: bound_model_prefix,
                 model_responses,
-            });
+            })?;
             selections.push(SelectedMontyRecipe {
                 normal_match: None,
                 inspected: (*selected).clone(),
@@ -359,5 +292,119 @@ impl InstalledMontyCatalogue {
             pinned.insert(host.attempt().run_id.to_string(), Arc::downgrade(&task));
         }
         Ok(task)
+    }
+}
+
+impl InstalledMontyCatalogue {
+    fn bind_selected_program(
+        self: &Arc<Self>,
+        binding: SelectedProgramBinding,
+    ) -> Result<Arc<SelectedTools>, AgentLoopDriverError> {
+        let SelectedProgramBinding {
+            host,
+            admission,
+            program,
+            credentials,
+            model_prefix,
+            model_responses,
+        } = binding;
+        if !admission.task_models_captured() {
+            return Err(failed());
+        }
+        let mut runtimes = BTreeMap::new();
+        let mut credential_policies = BTreeMap::new();
+        for (step, binding) in program.bindings() {
+            let capability = CapabilityId::new(binding.capability_id()).map_err(|_| failed())?;
+            let descriptor = if capability.as_str() == "host.post_reply" {
+                crate::monty_kernel::reply_package()
+                    .map_err(|_| failed())?
+                    .capabilities
+                    .into_iter()
+                    .next()
+                    .ok_or_else(failed)?
+            } else if capability.as_str() == "host.kohai_complete" {
+                crate::monty_kernel::model_package()
+                    .map_err(|_| failed())?
+                    .capabilities
+                    .into_iter()
+                    .next()
+                    .ok_or_else(failed)?
+            } else {
+                self.kernel
+                    .builtin(&capability, None)
+                    .map_err(|_| failed())?
+                    .descriptor()
+                    .clone()
+            };
+            let policy = Arc::new(PgSelectedToolPolicy {
+                host: host.clone(),
+                pool: self.pool.clone(),
+                tool: binding.tool().uuid,
+                capability: capability.clone(),
+                effects: descriptor.effects.clone(),
+                mounts: if matches!(
+                    capability.as_str(),
+                    "host.post_reply" | "host.kohai_complete"
+                ) {
+                    MountView::default()
+                } else {
+                    self.memory_mounts.clone()
+                },
+            });
+            if !descriptor.runtime_credentials.is_empty() {
+                credential_policies.insert(step.clone(), policy.clone());
+            }
+            let runtime = if capability.as_str() == "host.post_reply" {
+                self.kernel
+                    .reply(host.clone(), policy)
+                    .map_err(|_| failed())?
+            } else if capability.as_str() == "host.kohai_complete" {
+                let prefix = model_prefix.as_ref().ok_or_else(failed)?.clone();
+                self.kernel
+                    .model(
+                        host.clone(),
+                        prefix,
+                        model_responses.clone().ok_or_else(failed)?,
+                        policy,
+                    )
+                    .map_err(|_| failed())?
+            } else {
+                let doc = program.inputs().instruction().snapshot().revisions()
+                    [&binding.tool().uuid]
+                    .draft()
+                    .document();
+                let expected = serde_json::from_value(doc["implementation"]["identity"].clone())
+                    .map_err(|_| failed())?;
+                if capability.as_str() == brassclaw_host_runtime::SPAWN_SUBAGENT_CAPABILITY_ID {
+                    self.kernel
+                        .child_with_policy(
+                            expected,
+                            self.child_task_port(host.clone(), admission.clone()),
+                            policy,
+                        )
+                        .map_err(|_| failed())?
+                } else {
+                    self.kernel
+                        .builtin_with_policy(&capability, expected, policy)
+                        .map_err(|_| failed())?
+                }
+            };
+            runtimes.insert(step.clone(), Arc::new(runtime));
+        }
+        let tools = Arc::new(SelectedTools {
+            host,
+            admission,
+            program,
+            runtimes,
+            kernel: self.kernel.clone(),
+            pure_case: None,
+            credential_policies,
+            credentials,
+            auth: self.tool_auth.get().cloned(),
+            mounts: self.memory_mounts.clone(),
+            answers: super::native_answers::NativeToolAnswers::default(),
+            model_responses,
+        });
+        Ok(tools)
     }
 }
