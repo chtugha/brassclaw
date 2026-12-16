@@ -156,13 +156,26 @@ impl OAuthDcrProvider {
 
     pub(crate) async fn challenge_for_blocked_gate(
         &self,
-        flow_manager: &Arc<dyn AuthFlowManager>,
-        flow_source: &Arc<dyn AuthFlowRecordSource>,
-        scope: &TurnScope,
-        owner_user_id: &brassclaw_host_api::UserId,
-        run_id: TurnRunId,
-        gate_ref: &AuthGateRef,
+        request: DcrGateChallengeRequest<'_>,
     ) -> Result<AuthChallengeView, AuthProductError> {
+        let DcrGateChallengeRequest {
+            services,
+            flow_manager,
+            flow_source,
+            requirements,
+            scope,
+            owner_user_id,
+            run_id,
+            gate_ref,
+        } = request;
+        let requirement = match requirements {
+            [requirement] => Some(requirement),
+            [] if services.is_none() => None,
+            _ => return Err(AuthProductError::BackendConflict),
+        };
+        if let Some(services) = services {
+            services.verify_gate_flow_owner(flow_manager)?;
+        }
         let mut auth_scope = auth_scope_for_blocked_turn(scope, owner_user_id);
         let seed = serde_json::to_vec(&(
             "brassclaw-dcr-gate-original/1",
@@ -201,6 +214,13 @@ impl OAuthDcrProvider {
                 .read_dcr_registration(&existing.scope, existing.id)
                 .await?
             {
+                crate::auth::verify_gate_oauth_requirement(
+                    &retained.flow.scope,
+                    requirement,
+                    retained.action.original.requirement_setup.as_deref(),
+                    &retained.action.original.provider,
+                    &retained.action.original.requested_scopes,
+                )?;
                 self.continue_original_registration(flow_manager, retained)
                     .await?
             } else {
@@ -215,20 +235,25 @@ impl OAuthDcrProvider {
         // Encrypted preparation can commit before the Auth flow is published.
         // Recover that accepted original before deriving any new expiry, PKCE
         // or provider defaults. Its exact gate provenance still has to agree.
-        let request = match self
+        let retained = self
             .retained_preparation_original(&auth_scope, flow_id)
-            .await?
-        {
+            .await?;
+        let fresh = retained.is_none();
+        let request = match retained {
             Some(original) => {
-                if original.continuation != continuation
-                    || original.requirement_setup.is_some()
-                    || original.update_binding.is_some()
-                {
+                if original.continuation != continuation || original.update_binding.is_some() {
                     return Err(AuthProductError::BackendConflict);
                 }
+                crate::auth::verify_gate_oauth_requirement(
+                    &auth_scope,
+                    requirement,
+                    original.requirement_setup.as_deref(),
+                    &original.provider,
+                    &original.requested_scopes,
+                )?;
                 DcrOriginalStart {
-                    selected_installation: None,
-                    requirement_setup: None,
+                    selected_installation: original.selected_installation,
+                    requirement_setup: original.requirement_setup,
                     scope: auth_scope,
                     flow_id,
                     account_label: original.account_label,
@@ -250,6 +275,19 @@ impl OAuthDcrProvider {
                 deadline: OAuthSetupDeadline::GateDefault,
             },
         };
+        crate::auth::verify_gate_oauth_requirement(
+            &request.scope,
+            requirement,
+            request.requirement_setup.as_deref(),
+            &AuthProviderId::new(self.spec.provider_id)?,
+            &request.provider_scopes,
+        )?;
+        if fresh && let (Some(services), Some(requirement)) = (services, requirement) {
+            let flow = services
+                .start_dcr_gate_original(flow_manager, self, request, requirement)
+                .await?;
+            return challenge_view_from_flow(&flow);
+        }
         let flow = self
             .start_original_registration(flow_manager, request)
             .await?;
@@ -737,16 +775,7 @@ impl OAuthDcrProviderRegistry {
         &self,
         request: DcrGateChallengeRequest<'_>,
     ) -> Result<Option<AuthChallengeView>, AuthProductError> {
-        let DcrGateChallengeRequest {
-            flow_manager,
-            flow_source,
-            requirements,
-            scope,
-            owner_user_id,
-            run_id,
-            gate_ref,
-        } = request;
-        let [requirement] = requirements else {
+        let [requirement] = request.requirements else {
             return Ok(None);
         };
         let provider = requirement.provider.as_str();
@@ -754,14 +783,7 @@ impl OAuthDcrProviderRegistry {
             return Ok(None);
         };
         dcr_provider
-            .challenge_for_blocked_gate(
-                flow_manager,
-                flow_source,
-                scope,
-                owner_user_id,
-                run_id,
-                gate_ref,
-            )
+            .challenge_for_blocked_gate(request)
             .await
             .map(Some)
     }
@@ -910,6 +932,7 @@ impl CachedAuthorizationServerMetadata {
 }
 
 pub(crate) struct DcrGateChallengeRequest<'a> {
+    pub(crate) services: Option<&'a crate::auth::RebornProductAuthServices>,
     pub(crate) flow_manager: &'a Arc<dyn AuthFlowManager>,
     pub(crate) flow_source: &'a Arc<dyn AuthFlowRecordSource>,
     pub(crate) requirements: &'a [RuntimeCredentialAuthRequirement],
@@ -1102,6 +1125,9 @@ fn challenge_view_from_flow(
 pub(crate) use tests::FaultingDcrSecretStore as TestSecretFaultStore;
 
 #[cfg(test)]
+pub(crate) use tests::RecordingDcrSetupEgress;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use brassclaw_auth::NewAuthFlow;
@@ -1245,14 +1271,16 @@ mod tests {
             AuthGateRef::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".to_string()).unwrap();
 
         let view = provider
-            .challenge_for_blocked_gate(
-                &flow_manager,
-                &flow_source,
-                &scope,
-                &owner,
+            .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                services: None,
+                requirements: &[],
+                flow_manager: &flow_manager,
+                flow_source: &flow_source,
+                scope: &scope,
+                owner_user_id: &owner,
                 run_id,
-                &gate_ref,
-            )
+                gate_ref: &gate_ref,
+            })
             .await
             .unwrap();
 
@@ -1590,7 +1618,16 @@ mod tests {
         let gate = AuthGateRef::new("original-dcr-gate").unwrap();
         assert!(
             provider
-                .challenge_for_blocked_gate(&manager, &source, &scope, &owner, run, &gate)
+                .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                    services: None,
+                    requirements: &[],
+                    flow_manager: &manager,
+                    flow_source: &source,
+                    scope: &scope,
+                    owner_user_id: &owner,
+                    run_id: run,
+                    gate_ref: &gate
+                })
                 .await
                 .is_err()
         );
@@ -1614,7 +1651,16 @@ mod tests {
         assert_eq!(before.status, brassclaw_auth::AuthFlowStatus::Pending);
         assert!(
             provider
-                .challenge_for_blocked_gate(&manager, &source, &scope, &owner, run, &gate)
+                .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                    services: None,
+                    requirements: &[],
+                    flow_manager: &manager,
+                    flow_source: &source,
+                    scope: &scope,
+                    owner_user_id: &owner,
+                    run_id: run,
+                    gate_ref: &gate
+                })
                 .await
                 .is_ok()
         );
@@ -1647,14 +1693,16 @@ mod tests {
         let source: Arc<dyn AuthFlowRecordSource> =
             Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
         let result = provider
-            .challenge_for_blocked_gate(
-                &manager,
-                &source,
-                &sample_turn_scope(),
-                &brassclaw_host_api::UserId::new("user").unwrap(),
-                TurnRunId::new(),
-                &AuthGateRef::new("unavailable-original").unwrap(),
-            )
+            .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                services: None,
+                requirements: &[],
+                flow_manager: &manager,
+                flow_source: &source,
+                scope: &sample_turn_scope(),
+                owner_user_id: &brassclaw_host_api::UserId::new("user").unwrap(),
+                run_id: TurnRunId::new(),
+                gate_ref: &AuthGateRef::new("unavailable-original").unwrap(),
+            })
             .await;
         assert_eq!(result.unwrap_err(), AuthProductError::BackendUnavailable);
         assert!(
@@ -2185,18 +2233,18 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct RecordingDcrSetupEgress {
+    pub(crate) struct RecordingDcrSetupEgress {
         requests: Mutex<Vec<(NetworkMethod, String)>>,
     }
 
     impl RecordingDcrSetupEgress {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self {
                 requests: Mutex::new(Vec::new()),
             }
         }
 
-        fn requests(&self) -> Vec<(NetworkMethod, String)> {
+        pub(crate) fn requests(&self) -> Vec<(NetworkMethod, String)> {
             self.requests
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())

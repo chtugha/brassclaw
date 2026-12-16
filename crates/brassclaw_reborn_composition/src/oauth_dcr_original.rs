@@ -130,6 +130,14 @@ impl OAuthDcrProvider {
         mut request: DcrOriginalStart,
         installation: &brassclaw_extensions::ExtensionInstallation,
     ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
+        let owner = self
+            .native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?;
+        let expected_manager: Arc<dyn AuthFlowManager> = owner.clone();
+        if !Arc::ptr_eq(manager, &expected_manager) {
+            return Err(AuthProductError::BackendConflict);
+        }
         // Historical originals are read before any new installation selection
         // by the facade. Repeating this lower call cannot overwrite one either.
         if let Some(existing) = manager
@@ -145,10 +153,6 @@ impl OAuthDcrProvider {
                 installation,
             )?,
         );
-        let owner = self
-            .native_auth_owner
-            .as_ref()
-            .ok_or(AuthProductError::BackendUnavailable)?;
         let state = owner
             .prepare_installed_dcr_original(self, &request, installation)
             .await?;
@@ -157,7 +161,7 @@ impl OAuthDcrProvider {
 
     /// First consult the original flow and encrypted preparation. Metadata
     /// discovery and fresh PKCE generation only happen when neither exists.
-    pub(super) async fn start_original_registration(
+    pub(crate) async fn start_original_registration(
         &self,
         manager: &Arc<dyn AuthFlowManager>,
         request: DcrOriginalStart,

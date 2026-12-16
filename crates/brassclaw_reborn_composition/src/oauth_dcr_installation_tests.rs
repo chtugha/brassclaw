@@ -256,6 +256,28 @@ impl Fixture {
 #[tokio::test]
 async fn installed_dcr_first_private_and_flow_rollback_together_and_converge() {
     let f = Fixture::new().await;
+    let foreign: Arc<dyn AuthFlowManager> =
+        Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
+    assert!(matches!(
+        f.provider
+            .start_installed_registration(&foreign, f.request.clone(), &f.installation)
+            .await,
+        Err(AuthProductError::BackendConflict)
+    ));
+    assert!(
+        f.auth
+            .get_flow(&f.request.scope, f.request.flow_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        f.provider
+            .read_preparation_original(&f.request)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let sql = f.native.pool.get().await.unwrap();
     sql.batch_execute("CREATE FUNCTION reject_installed_dcr_first() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.data->'auth_custody'->'dcr_registration'->'original' IS NOT NULL THEN RAISE EXCEPTION 'controlled final DCR flow failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_installed_dcr_first BEFORE UPDATE ON brassclaw_product_auth_flows FOR EACH ROW EXECUTE FUNCTION reject_installed_dcr_first();").await.unwrap();
     assert!(f.prepare(&f.request).await.is_err());

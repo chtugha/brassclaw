@@ -5,6 +5,10 @@ pub(crate) mod native_codex;
 #[path = "auth_google_original.rs"]
 mod google_original;
 
+#[path = "auth_gate_original.rs"]
+mod gate_original;
+pub(crate) use gate_original::verify_gate_oauth_requirement;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -2244,6 +2248,7 @@ impl AuthChallengeProvider for RebornProductAuthServices {
         if let Some(registry) = &self.oauth_gate_registry
             && let Some(view) = registry
                 .challenge_for_blocked_gate(OAuthGateChallengeRequest {
+                    services: Some(self),
                     flow_manager: &self.flow_manager,
                     flow_source: source,
                     requirements: credential_requirements,
@@ -2259,6 +2264,7 @@ impl AuthChallengeProvider for RebornProductAuthServices {
         if let Some(registry) = &self.dcr_oauth_registry
             && let Some(view) = registry
                 .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                    services: Some(self),
                     flow_manager: &self.flow_manager,
                     flow_source: source,
                     requirements: credential_requirements,

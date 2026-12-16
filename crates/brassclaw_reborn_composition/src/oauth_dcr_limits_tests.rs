@@ -1190,7 +1190,16 @@ async fn native_dcr_gate_recovers_preparation_after_flow_insert_failure_without_
                     .map(|_| ())
             } else {
                 provider
-                    .challenge_for_blocked_gate(&manager, &flows, &scope, &owner, run, &gate)
+                    .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                        services: None,
+                        flow_manager: &manager,
+                        flow_source: &flows,
+                        requirements: &[],
+                        scope: &scope,
+                        owner_user_id: &owner,
+                        run_id: run,
+                        gate_ref: &gate,
+                    })
                     .await
                     .map(|_| ())
             }
@@ -1214,7 +1223,16 @@ async fn native_dcr_gate_recovers_preparation_after_flow_insert_failure_without_
         if foreign_setup {
             assert_eq!(
                 provider
-                    .challenge_for_blocked_gate(&manager, &flows, &scope, &owner, run, &gate)
+                    .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                        services: None,
+                        flow_manager: &manager,
+                        flow_source: &flows,
+                        requirements: &[],
+                        scope: &scope,
+                        owner_user_id: &owner,
+                        run_id: run,
+                        gate_ref: &gate,
+                    })
                     .await
                     .unwrap_err(),
                 AuthProductError::BackendConflict
@@ -1238,7 +1256,16 @@ async fn native_dcr_gate_recovers_preparation_after_flow_insert_failure_without_
                 )));
             assert_eq!(
                 unbound
-                    .challenge_for_blocked_gate(&manager, &flows, &scope, &owner, run, &gate)
+                    .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                        services: None,
+                        flow_manager: &manager,
+                        flow_source: &flows,
+                        requirements: &[],
+                        scope: &scope,
+                        owner_user_id: &owner,
+                        run_id: run,
+                        gate_ref: &gate,
+                    })
                     .await
                     .unwrap_err(),
                 AuthProductError::BackendUnavailable
@@ -1257,7 +1284,16 @@ async fn native_dcr_gate_recovers_preparation_after_flow_insert_failure_without_
             assert_eq!(egress.observations.lock().unwrap().len(), before_requests);
             assert!(
                 changed
-                    .challenge_for_blocked_gate(&manager, &flows, &scope, &owner, run, &gate)
+                    .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                        services: None,
+                        flow_manager: &manager,
+                        flow_source: &flows,
+                        requirements: &[],
+                        scope: &scope,
+                        owner_user_id: &owner,
+                        run_id: run,
+                        gate_ref: &gate,
+                    })
                     .await
                     .is_err()
             );
@@ -1285,7 +1321,16 @@ async fn native_dcr_gate_recovers_preparation_after_flow_insert_failure_without_
             );
             assert!(
                 unbound
-                    .challenge_for_blocked_gate(&manager, &flows, &scope, &owner, run, &gate)
+                    .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                        services: None,
+                        flow_manager: &manager,
+                        flow_source: &flows,
+                        requirements: &[],
+                        scope: &scope,
+                        owner_user_id: &owner,
+                        run_id: run,
+                        gate_ref: &gate,
+                    })
                     .await
                     .is_err()
             );

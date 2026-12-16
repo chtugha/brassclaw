@@ -847,6 +847,21 @@ Rules:
   transaction and caller acceptance. It does not close TurnGate/default setup,
   other providers/refresh/generic late writers, public irreversible uninstall,
   browser-retained pre-admission selection or natural guided Auth continuation.
+- The native Google/DCR TurnGate candidate uses the same first-original owners.
+  A new gate requires the complete captured runtime credential declaration;
+  provider, requester and ordered scopes must agree with that declaration and
+  a unique canonical installation usage. Capture the previous requirement
+  selection before private preparation, then lock the selected generation and
+  initial manifest in the existing atomic publication. The actual factory flow
+  manager must match its sealed native owner. Gate expiry still comes from the
+  acknowledged GateDefault policy and the continuation remains TurnGateResume.
+  Recover original flows/private preparations before any current installation
+  or account lookup, including after removal starts. Compare retained usage
+  correlation without backfilling historical absent metadata. Missing usage on
+  a fresh native gate fails closed. This candidate needs native blocked-run and
+  transaction acceptance; it does not establish a natural VM Auth wait/resume,
+  all historical writers, generic refresh, managed filesystem support or public
+  irreversible uninstall. No transaction spans issuer I/O.
 - All routes project only adapter-safe DTOs (`CredentialAccountProjection`,
   `CredentialAccountListPage`, `CredentialRecoveryProjection`,
   `CredentialRefreshReport`, `SecretCleanupReport`). Raw secret handles,

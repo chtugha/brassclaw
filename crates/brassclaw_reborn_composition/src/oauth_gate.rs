@@ -105,6 +105,7 @@ impl fmt::Debug for GoogleOAuthGateProviderRegistry {
 }
 
 pub(crate) struct OAuthGateChallengeRequest<'a> {
+    pub(crate) services: Option<&'a crate::auth::RebornProductAuthServices>,
     pub(crate) flow_manager: &'a Arc<dyn AuthFlowManager>,
     pub(crate) flow_source: &'a Arc<dyn AuthFlowRecordSource>,
     pub(crate) requirements: &'a [RuntimeCredentialAuthRequirement],
@@ -160,6 +161,9 @@ impl GoogleOAuthGateProvider {
         request: OAuthGateChallengeRequest<'_>,
         requirement: &RuntimeCredentialAuthRequirement,
     ) -> Result<AuthChallengeView, AuthProductError> {
+        if let Some(services) = request.services {
+            services.verify_gate_flow_owner(request.flow_manager)?;
+        }
         let mut auth_scope = auth_scope_for_blocked_turn(request.scope, request.owner_user_id);
         let turn_run_ref = TurnRunRef::new(request.run_id.to_string())?;
         let mut query =
@@ -194,6 +198,13 @@ impl GoogleOAuthGateProvider {
                 if original.original.definition.requested_scopes != scopes {
                     return Err(AuthProductError::BackendConflict);
                 }
+                crate::auth::verify_gate_oauth_requirement(
+                    &original.flow.scope,
+                    Some(requirement),
+                    original.original.definition.requirement_setup.as_deref(),
+                    &original.original.definition.provider,
+                    &original.original.definition.requested_scopes,
+                )?;
                 return challenge_view_from_flow(&original.flow);
             }
             // Preserve the terminal predecessor. The next identity captures
@@ -212,23 +223,47 @@ impl GoogleOAuthGateProvider {
         )?;
         let flow_id = AuthFlowId::from_uuid(id);
         auth_scope.resource.invocation_id = InvocationId::from_uuid(id);
-        let original = self
-            .prepare_setup_original(GoogleSetupRequest {
-                scope: auth_scope,
-                flow_id,
-                account_label: CredentialAccountLabel::new("google")?,
-                requested_scopes: scopes,
-                continuation: AuthContinuationRef::TurnGateResume {
-                    turn_run_ref,
-                    gate_ref: request.gate_ref.clone(),
-                },
-                requirement_setup: None,
-                update_binding: None,
-                update_account_snapshot: None,
-                selected_installation: None,
-                deadline: OAuthSetupDeadline::GateDefault,
-            })
-            .await?;
+        let continuation = AuthContinuationRef::TurnGateResume {
+            turn_run_ref,
+            gate_ref: request.gate_ref.clone(),
+        };
+        if let Some(original) = self.retained_setup_original(&auth_scope, flow_id).await? {
+            if original.definition.continuation != continuation
+                || original.definition.requested_scopes != scopes
+            {
+                return Err(AuthProductError::BackendConflict);
+            }
+            crate::auth::verify_gate_oauth_requirement(
+                &auth_scope,
+                Some(requirement),
+                original.definition.requirement_setup.as_deref(),
+                &original.definition.provider,
+                &original.definition.requested_scopes,
+            )?;
+            let prepared = self
+                .restore_setup_original(request.flow_manager, original, None)
+                .await?;
+            return challenge_view_from_flow(&prepared.flow);
+        }
+        let start = GoogleSetupRequest {
+            scope: auth_scope,
+            flow_id,
+            account_label: CredentialAccountLabel::new("google")?,
+            requested_scopes: scopes,
+            continuation,
+            requirement_setup: None,
+            update_binding: None,
+            update_account_snapshot: None,
+            selected_installation: None,
+            deadline: OAuthSetupDeadline::GateDefault,
+        };
+        if let Some(services) = request.services {
+            let prepared = services
+                .start_google_gate_original(request.flow_manager, self, start, requirement)
+                .await?;
+            return challenge_view_from_flow(&prepared);
+        }
+        let original = self.prepare_setup_original(start).await?;
         let prepared = self
             .restore_setup_original(request.flow_manager, original, None)
             .await?;
@@ -440,6 +475,7 @@ mod tests {
             fixture.challenge(),
             independent.challenge_for_blocked_gate(
                 OAuthGateChallengeRequest {
+                    services: None,
                     flow_manager: &fixture.flow_manager,
                     flow_source: &fixture.flow_source,
                     requirements: &requirements,
@@ -469,6 +505,7 @@ mod tests {
         let second = changed
             .challenge_for_blocked_gate(
                 OAuthGateChallengeRequest {
+                    services: None,
                     flow_manager: &fixture.flow_manager,
                     flow_source: &fixture.flow_source,
                     requirements: &requirements,
@@ -516,6 +553,7 @@ mod tests {
 
         let challenge = registry
             .challenge_for_blocked_gate(OAuthGateChallengeRequest {
+                services: None,
                 flow_manager: &fixture.flow_manager,
                 flow_source: &fixture.flow_source,
                 requirements: &requirements,
@@ -588,6 +626,7 @@ mod tests {
             self.provider
                 .challenge_for_blocked_gate(
                     OAuthGateChallengeRequest {
+                        services: None,
                         flow_manager: &self.flow_manager,
                         flow_source: &self.flow_source,
                         requirements: std::slice::from_ref(&self.requirement),

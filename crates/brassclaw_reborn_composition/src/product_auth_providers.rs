@@ -414,6 +414,7 @@ mod tests {
 
         let view = registry
             .challenge_for_blocked_gate(OAuthGateChallengeRequest {
+                services: None,
                 flow_manager: &flow_manager,
                 flow_source: &flow_source,
                 requirements: &requirements,
