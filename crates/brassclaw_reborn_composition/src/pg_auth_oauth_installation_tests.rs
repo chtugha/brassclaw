@@ -1,5 +1,7 @@
 //! Actual native installation/Auth/encrypted-secret transactions. Provider
 //! outcomes below are controlled boundary inputs, not live issuer evidence.
+#![cfg(test)]
+
 use super::*;
 use crate::oauth_provider_client::OAuthSetupDeadline;
 use brassclaw_auth::{
