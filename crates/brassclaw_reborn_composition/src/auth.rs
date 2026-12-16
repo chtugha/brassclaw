@@ -1856,6 +1856,26 @@ impl RebornProductAuthServices {
         identity: ManualTokenSetupIdentity,
         request: RebornManualTokenSetupRequest,
     ) -> Result<RebornManualTokenSetupReceipt, RebornManualTokenError> {
+        self.request_original_manual_token_setup_selected(identity, request, None)
+            .await
+    }
+
+    pub(crate) async fn request_original_installed_manual_token_setup(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: RebornManualTokenSetupRequest,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<RebornManualTokenSetupReceipt, RebornManualTokenError> {
+        self.request_original_manual_token_setup_selected(identity, request, Some(installation))
+            .await
+    }
+
+    async fn request_original_manual_token_setup_selected(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: RebornManualTokenSetupRequest,
+        installation: Option<&brassclaw_extensions::ExtensionInstallation>,
+    ) -> Result<RebornManualTokenSetupReceipt, RebornManualTokenError> {
         let requested = ManualTokenSetupRequest {
             requirement_setup: request.requirement_setup,
             scope: request.scope,
@@ -1865,11 +1885,23 @@ impl RebornProductAuthServices {
             update_binding: request.update_binding,
             expires_at: request.expires_at,
         };
-        let flow = self
-            .manual_token_flow_service
-            .request_original_manual_token_flow(identity, requested.clone())
-            .await
-            .map_err(RebornManualTokenError::from)?;
+        let flow = match installation {
+            Some(installation) => {
+                self.manual_token_flow_service
+                    .request_original_installed_manual_token_flow(
+                        identity,
+                        requested.clone(),
+                        installation,
+                    )
+                    .await
+            }
+            None => {
+                self.manual_token_flow_service
+                    .request_original_manual_token_flow(identity, requested.clone())
+                    .await
+            }
+        }
+        .map_err(RebornManualTokenError::from)?;
         let mut original = requested.clone();
         original.expires_at = flow.expires_at;
         brassclaw_auth::domain::validate_original_manual_setup_flow(

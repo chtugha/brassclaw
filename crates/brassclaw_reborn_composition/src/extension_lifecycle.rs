@@ -172,6 +172,42 @@ impl RebornLocalExtensionManagementPort {
         }
     }
 
+    /// Select metadata for first native credential admission only. Auth must
+    /// recheck this exact generation/manifest under its publication transaction.
+    /// This read grants neither an account nor permission to dispatch a Tool.
+    pub(crate) async fn selected_credential_installation(
+        &self,
+        requirement: &brassclaw_host_api::RuntimeCredentialAccountRequirement,
+    ) -> Result<ExtensionInstallation, ProductWorkflowError> {
+        let package_ref = LifecyclePackageRef::new(
+            LifecyclePackageKind::Extension,
+            requirement.requester_extension().as_str(),
+        )?;
+        let (extension_id, installation_id) = extension_ids_from_package_ref(&package_ref)?;
+        let available = self.catalog.resolve(&package_ref)?;
+        let summary = available.summary()?;
+        let matches = summary
+            .credential_requirements
+            .iter()
+            .filter(|candidate| candidate.runtime_requirement.as_ref() == Some(requirement))
+            .count();
+        if matches != 1 {
+            return Err(ProductWorkflowError::InvalidBindingRequest {
+                reason: "credential usage is not a unique canonical package declaration".into(),
+            });
+        }
+        let installation = self
+            .load_installation(&extension_id, &installation_id)
+            .await?;
+        validate_restored_manifest_hash(&installation, available)?;
+        if installation.generation().is_none() {
+            return Err(ProductWorkflowError::InvalidBindingRequest {
+                reason: "credential installation generation is unavailable".into(),
+            });
+        }
+        Ok(installation)
+    }
+
     pub(crate) async fn search(
         &self,
         query: &str,

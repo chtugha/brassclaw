@@ -443,9 +443,15 @@ Already confirmed raw/reference originals retain their historical result after
 removal; they never republish an account or replay an effect. Other backends
 refuse this new managed operation and filesystem readers must not silently
 rewrite its native metadata without a fence. Existing historical/unmanaged
-operations are outside this opt-in claim. The public extension adapter has not
-yet selected this operation; OAuth/DCR writers and tenant-wide public uninstall
-remain unconnected and require their own connected acceptance.
+operations are outside this opt-in claim. The native public Extension manual
+adapter selects this operation for new setup only, using the composed installation
+owner and exact canonical credential declaration. Initial admission additionally
+checks the selected manifest under the same transaction; an upgrade cannot join
+a new requirement to a different installed package. Original recovery precedes
+current package/installation selection. Missing native selection or unsupported
+managed backend refuses without falling back to unpinned setup. OAuth/DCR writers
+and tenant-wide public uninstall remain unconnected and require their own
+connected acceptance. This wiring does not certify those broader paths.
 
 Raw submission still proves the supplied original input. Reference continuation
 accepts no token and requires an actual confirmed original publication and matching

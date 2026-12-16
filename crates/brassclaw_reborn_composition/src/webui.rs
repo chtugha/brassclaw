@@ -123,9 +123,15 @@ pub(crate) async fn build_webui_services_with_connectable_channels(
         api = api.with_lifecycle_product_facade(Arc::new(lifecycle_facade));
     }
     if let Some(product_auth) = &services.product_auth {
-        api = api.with_extension_credentials(Arc::new(ProductAuthExtensionCredentialSetup::new(
-            Arc::clone(product_auth),
-        )));
+        let mut credentials = ProductAuthExtensionCredentialSetup::new(Arc::clone(product_auth));
+        if let Some(management) = services
+            .local_runtime
+            .as_ref()
+            .and_then(|local| local.extension_management.as_ref())
+        {
+            credentials = credentials.with_extension_management(Arc::clone(management));
+        }
+        api = api.with_extension_credentials(Arc::new(credentials));
     }
     if let Some(automation_facade) = automation_facade {
         api = api.with_automation_product_facade(automation_facade);

@@ -24,11 +24,24 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct ProductAuthExtensionCredentialSetup {
     product_auth: Arc<RebornProductAuthServices>,
+    extension_management:
+        Option<Arc<crate::extension_lifecycle::RebornLocalExtensionManagementPort>>,
 }
 
 impl ProductAuthExtensionCredentialSetup {
     pub(crate) fn new(product_auth: Arc<RebornProductAuthServices>) -> Self {
-        Self { product_auth }
+        Self {
+            product_auth,
+            extension_management: None,
+        }
+    }
+
+    pub(crate) fn with_extension_management(
+        mut self,
+        management: Arc<crate::extension_lifecycle::RebornLocalExtensionManagementPort>,
+    ) -> Self {
+        self.extension_management = Some(management);
+        self
     }
 }
 
@@ -133,6 +146,30 @@ impl ExtensionCredentialSetupService for ProductAuthExtensionCredentialSetup {
         {
             return Err(invalid_auth_setup_request());
         }
+        // Original recovery above deliberately precedes current installation
+        // selection. Native first admission has no unpinned compatibility fallback.
+        let selected_installation =
+            if self.product_auth.custody_status().state == crate::RebornAuthCustodyState::Native {
+                if requirement
+                    .reference()
+                    .map_err(|_| invalid_auth_setup_request())?
+                    != request.requirement_name
+                {
+                    return Err(invalid_auth_setup_request());
+                }
+                let management = self
+                    .extension_management
+                    .as_ref()
+                    .ok_or_else(|| map_auth_error(AuthProductError::BackendUnavailable.into()))?;
+                Some(
+                    management
+                        .selected_credential_installation(&requirement)
+                        .await
+                        .map_err(|_| map_auth_error(AuthProductError::BackendUnavailable.into()))?,
+                )
+            } else {
+                None
+            };
         let label = CredentialAccountLabel::new(extension_manual_token_label(
             request.requester_extension.as_str(),
             provider.as_str(),
@@ -180,11 +217,23 @@ impl ExtensionCredentialSetupService for ProductAuthExtensionCredentialSetup {
                 &account.projection(),
             ));
         }
-        let original = self
-            .product_auth
-            .request_original_manual_token_setup(request.identity, setup)
-            .await
-            .map_err(map_auth_error)?;
+        let original = match selected_installation {
+            Some(installation) => {
+                self.product_auth
+                    .request_original_installed_manual_token_setup(
+                        request.identity,
+                        setup,
+                        &installation,
+                    )
+                    .await
+            }
+            None => {
+                self.product_auth
+                    .request_original_manual_token_setup(request.identity, setup)
+                    .await
+            }
+        }
+        .map_err(map_auth_error)?;
         Ok(ExtensionManualTokenSetupReceipt {
             identity: original.identity,
             invocation_id: request.scope.resource.invocation_id,
@@ -1125,6 +1174,51 @@ mod tests {
             AuthFlowStatus::Canceled
         );
         assert_eq!(shared.flow_records_snapshot().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn native_extension_adapter_requires_selection_without_reinterpreting_an_original() {
+        use super::test_requirement;
+        use brassclaw_product_workflow::{
+            ExtensionCredentialPrepareRequest, ExtensionCredentialTarget,
+        };
+        let shared = Arc::new(InMemoryAuthProductServices::new());
+        let facade =
+            RebornProductAuthServices::from_shared(shared.clone(), Arc::new(NoopDispatcher));
+        let requirement = test_requirement("notion", "notion", "api_token", &[]);
+        let request = ExtensionCredentialPrepareRequest {
+            scope: test_scope(),
+            requester_extension: ExtensionId::new("notion").unwrap(),
+            requirement_name: requirement.reference().unwrap(),
+            candidate_requirement: Some(requirement),
+            identity: brassclaw_auth::ManualTokenSetupIdentity::default(),
+            target: ExtensionCredentialTarget::New {},
+        };
+        let existing = ProductAuthExtensionCredentialSetup::new(Arc::new(facade.clone()))
+            .prepare_manual_token(request.clone())
+            .await
+            .unwrap();
+        // A declared native backend lacking the composed installation selector
+        // may recover historical custody, but must never manufacture new setup
+        // through the unmanaged compatibility operation.
+        let native = ProductAuthExtensionCredentialSetup::new(Arc::new(
+            facade.with_custody_state(crate::RebornAuthCustodyState::Native),
+        ));
+        assert_eq!(
+            native.prepare_manual_token(request.clone()).await.unwrap(),
+            existing
+        );
+        let mut fresh = request;
+        fresh.identity = brassclaw_auth::ManualTokenSetupIdentity::default();
+        assert_eq!(
+            native
+                .prepare_manual_token(fresh)
+                .await
+                .unwrap_err()
+                .status_code,
+            503
+        );
+        assert_eq!(shared.flow_records_snapshot().len(), 1);
     }
 
     #[tokio::test]

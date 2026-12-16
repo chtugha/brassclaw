@@ -10589,6 +10589,9 @@ mod tests {
         let _db_guard = rig.lock_db().await;
         let input = RebornRuntimeInput::from_services(
             rig.build_input("runtime-webui-lifecycle-owner", root.path())
+                // Match the actual CLI/serve composition: installation and
+                // runtime callers must use the same explicitly selected tenant.
+                .with_tenant_id("runtime-webui-lifecycle-tenant")
                 .with_runtime_policy(local_dev_runtime_policy()),
         )
         .with_identity(RebornRuntimeIdentity {
@@ -10780,9 +10783,126 @@ mod tests {
                     .0,
                 StatusCode::NOT_FOUND
             );
+            assert_eq!(
+                runtime
+                    .services
+                    .product_auth
+                    .as_ref()
+                    .unwrap()
+                    .custody_status()
+                    .state,
+                crate::RebornAuthCustodyState::Native
+            );
+            // Metadata discovery is not installation. No native flow/private
+            // metadata may be published before the actual installation exists.
+            assert_eq!(
+                request(&app, &format!("{base}/setup"), true, prepare.clone())
+                    .await
+                    .0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            let before: bool = rig.pool.get().await.unwrap().query_one(
+                "SELECT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &identity.flow_id.to_string()],
+            ).await.unwrap().get(0);
+            assert!(!before);
+            bundle
+                .api
+                .install_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "nearai").unwrap(),
+                )
+                .await
+                .unwrap();
+            use brassclaw_extensions::ExtensionInstallationStore;
+            let installations = brassclaw_extensions::PgExtensionInstallationStore::new(
+                rig.pool.clone(),
+                caller.tenant_id.as_str(),
+            );
+            let installed = installations
+                .get_installation(
+                    &brassclaw_extensions::ExtensionInstallationId::new("nearai").unwrap(),
+                )
+                .await
+                .unwrap()
+                .expect("public install persists in the authenticated runtime tenant");
             let (code, first) =
                 request(&app, &format!("{base}/setup"), true, prepare.clone()).await;
-            assert_eq!(code, StatusCode::OK);
+            assert_eq!(code, StatusCode::OK, "setup response: {first:?}");
+            let interaction: serde_json::Value = rig.pool.get().await.unwrap().query_one(
+                "SELECT data FROM brassclaw_product_auth_interactions WHERE tenant_id=$1 AND id=$2",
+                &[&caller.tenant_id.as_str(), &identity.interaction_id.to_string()],
+            ).await.unwrap().get(0);
+            assert_eq!(
+                interaction["selected_installation"]["generation"],
+                serde_json::to_value(installed.generation().unwrap()).unwrap()
+            );
+            // Even a well-typed internal request with its own valid digest
+            // cannot turn an undeclared credential usage into canonical setup.
+            let forged_usage = crate::webui_extension_credentials::test_requirement(
+                "unlisted-provider",
+                "nearai",
+                "api_token",
+                &[],
+            );
+            let forged_identity = brassclaw_auth::ManualTokenSetupIdentity::default();
+            let forged_scope = brassclaw_auth::AuthProductScope::new(
+                ResourceScope {
+                    tenant_id: caller.tenant_id.clone(),
+                    user_id: caller.user_id.clone(),
+                    agent_id: caller.agent_id.clone(),
+                    project_id: caller.project_id.clone(),
+                    thread_id: None,
+                    invocation_id: InvocationId::from_uuid(
+                        uuid::Uuid::parse_str(invocation_id).unwrap(),
+                    ),
+                },
+                brassclaw_auth::AuthSurface::Web,
+            );
+            let management = runtime
+                .services
+                .local_runtime
+                .as_ref()
+                .unwrap()
+                .extension_management
+                .as_ref()
+                .unwrap()
+                .clone();
+            let selected_adapter =
+                crate::webui_extension_credentials::ProductAuthExtensionCredentialSetup::new(
+                    runtime.services.product_auth.as_ref().unwrap().clone(),
+                )
+                .with_extension_management(management);
+            let refused =
+                brassclaw_product_workflow::ExtensionCredentialSetupService::prepare_manual_token(
+                    &selected_adapter,
+                    brassclaw_product_workflow::ExtensionCredentialPrepareRequest {
+                        scope: forged_scope,
+                        requester_extension: brassclaw_host_api::ExtensionId::new("nearai")
+                            .unwrap(),
+                        requirement_name: forged_usage.reference().unwrap(),
+                        candidate_requirement: Some(forged_usage),
+                        identity: forged_identity,
+                        target: brassclaw_product_workflow::ExtensionCredentialTarget::New {},
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(refused.status_code, 503);
+            let created: bool = rig.pool.get().await.unwrap().query_one(
+                "SELECT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &forged_identity.flow_id.to_string()],
+            ).await.unwrap().get(0);
+            assert!(!created);
+            // The browser cannot provide its own incarnation/manifest authority.
+            let mut forged = prepare.clone();
+            forged["generation"] = uuid::Uuid::new_v4().to_string().into();
+            assert_eq!(
+                request(&app, &format!("{base}/setup"), true, forged)
+                    .await
+                    .0,
+                StatusCode::BAD_REQUEST
+            );
             assert_eq!(first["identity"], reference["identity"]);
             assert_eq!(first["invocation_id"], reference["invocation_id"]);
             assert_eq!(
@@ -10856,6 +10976,125 @@ mod tests {
 
         #[cfg(feature = "skills-db")]
         extension_manual_browser::run_if_requested(runtime.clone(), bundle.clone()).await;
+        {
+            use brassclaw_extensions::{
+                ExtensionInstallationId, ExtensionInstallationStore, ExtensionRemovalRequest,
+                PgExtensionInstallationStore,
+            };
+            use brassclaw_product_workflow::{
+                ExtensionCredentialTarget, WebUiExtensionManualTokenReferenceRequest,
+                WebUiExtensionManualTokenSetupRequest,
+            };
+            let package =
+                LifecyclePackageRef::new(LifecyclePackageKind::Extension, "nearai").unwrap();
+            let projected = bundle
+                .api
+                .setup_extension(
+                    caller.clone(),
+                    package.clone(),
+                    WebUiSetupExtensionRequest::default(),
+                )
+                .await
+                .unwrap();
+            let requirement = projected.secrets.first().unwrap();
+            let RebornExtensionCredentialSetup::ManualToken { invocation_id, .. } =
+                &requirement.setup
+            else {
+                panic!("canonical manual requirement expected")
+            };
+            let invocation = InvocationId::from_uuid(uuid::Uuid::parse_str(invocation_id).unwrap());
+            let setup = WebUiExtensionManualTokenSetupRequest {
+                requirement: requirement.name.clone(),
+                identity: brassclaw_auth::ManualTokenSetupIdentity::default(),
+                invocation_id: invocation,
+                target: ExtensionCredentialTarget::New {},
+            };
+            let pending = bundle
+                .api
+                .prepare_extension_manual_token(caller.clone(), package.clone(), setup.clone())
+                .await
+                .unwrap();
+            let store =
+                PgExtensionInstallationStore::new(rig.pool.clone(), caller.tenant_id.as_str());
+            let installation = store
+                .get_installation(&ExtensionInstallationId::new("nearai").unwrap())
+                .await
+                .unwrap()
+                .unwrap();
+            let scope = ResourceScope {
+                tenant_id: caller.tenant_id.clone(),
+                user_id: caller.user_id.clone(),
+                agent_id: caller.agent_id.clone(),
+                project_id: caller.project_id.clone(),
+                thread_id: None,
+                invocation_id: invocation,
+            };
+            store
+                .claim_removal(ExtensionRemovalRequest {
+                    scope,
+                    installation_id: installation.installation_id().clone(),
+                    generation: installation.generation().unwrap(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                bundle
+                    .api
+                    .prepare_extension_manual_token(caller.clone(), package.clone(), setup.clone())
+                    .await
+                    .unwrap(),
+                pending
+            );
+            let mut next = setup.clone();
+            next.identity = brassclaw_auth::ManualTokenSetupIdentity::default();
+            assert_eq!(
+                bundle
+                    .api
+                    .prepare_extension_manual_token(caller.clone(), package.clone(), next)
+                    .await
+                    .unwrap_err()
+                    .status_code,
+                503
+            );
+            let rejected = bundle
+                .api
+                .submit_extension_manual_token(
+                    caller.clone(),
+                    package.clone(),
+                    brassclaw_product_workflow::WebUiExtensionManualTokenSubmitRequest {
+                        requirement: setup.requirement.clone(),
+                        identity: setup.identity,
+                        invocation_id: invocation,
+                        secret: "must-not-be-published-after-removal".into(),
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(rejected.status_code, 503);
+            assert_eq!(
+                bundle
+                    .api
+                    .prepare_extension_manual_token(caller.clone(), package.clone(), setup.clone())
+                    .await
+                    .unwrap(),
+                pending
+            );
+            assert!(
+                bundle
+                    .api
+                    .continue_extension_manual_token(
+                        caller.clone(),
+                        package,
+                        WebUiExtensionManualTokenReferenceRequest {
+                            requirement: setup.requirement,
+                            identity: setup.identity,
+                            invocation_id: invocation
+                        }
+                    )
+                    .await
+                    .is_err()
+            );
+        }
         assert!(
             gateway.requests.lock().unwrap().is_empty(),
             "credential management performs no model dispatch"
