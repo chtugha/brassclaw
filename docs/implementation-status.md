@@ -4,6 +4,29 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-16 — native public manual setup and PR validation
+
+The existing WebUI Extension adapter now selects the installed generation and
+canonical manifest for a new explicit Native manual setup. The original-flow
+owner rechecks that selection in the same transaction before initial Auth/private
+writes. Existing originals are recovered before current installation lookup;
+missing, uninstalled or undeclared selections refuse without unpinned fallback.
+The [public manual setup receipt](validation/2026-12-16-pr3-native-public-manual-selection.md)
+records three newly executed Linux cases, ten qualified unchanged individual
+results, strict Composition lint and scoped macOS architecture evidence. The
+[initial manifest receipt](validation/2026-12-16-pr3-initial-manifest-coherence.md)
+separately covers same-generation manifest replacement and original readback.
+These are bounded acceptance results, not full v3 activation. OAuth/DCR/refresh
+fencing, late issuer-result settlement, filesystem managed publication, guided
+Auth retry and irreversible tenant-wide public uninstall remain open. The manual
+selection scope starts at the first accepted server admission.
+
+The [published PR test matrix](validation/2026-12-16-pr3-published-test-matrix.md)
+records the complete original `7f0c4a6` CI attempt: all eight Composition parts
+and native Monty gates passed. Style still failed on the Chrono advisory and E2E
+retained 57 failed scenarios; that receipt does not establish green CI for later
+commits or completion of those migrations.
+
 ## 2026-12-13 — exact Pure own-reference batch resolution
 
 The existing B1 owner resolves repeated exact references through a shared batch
@@ -4017,7 +4040,7 @@ separate from this isolated runtime-source batch.
 | Global Monty | `global_monty_startup.rs`, `GlobalMontyOwner`, `GlobalMontyDriver`, `global_task_factory.rs` start one supervised Monty 1.0 worker before ordinary workers/producers. Opaque input IDs, isolated tasks, typed retained Recipe execution and reply/history use that service. The per-chat lazy driver is removed; there is no Rust-loop fallback. | Supervised durable recovery/replacement, unresolved effects, broader wait/child/restart and platform acceptance. A completed task does not stop the instance VM. |
 | Components and preload | `component_revision`, `revision_store`, retained instruction/inputs/tools/reviews and `retained_preload`/`retained_source` implement immutable revisions, recursive contracts, typed bindings, dependency-first function loading and pinned exports for selected graphs. Runtime values are data. Pure-review source prerequisites now expose exact complete closure observations, all-export checks, strict declarations and original sealed subject/selection identities; [their contract](reborn/pure-component-review.md) distinguishes these from approval. | Migrate remaining legacy seeds/callers; general standalone pure approval and qualified dynamic flow/occurrences remain separate gaps. Pure evidence writers/readers, Human Q2, seed qualification and activation are unfinished. Legacy composer bodies are not the ordinary retained execution contract. |
 | Approval and deployment | Trusted structural/behavioral evidence, human association review, coherent authored catalogue activation and component deployment exist. Exact packaged bootstrap qualification exists for named first-party closures. | Eight class-specific validator Recipes and their ordinary durable scheduling are incomplete. Existing narrow package qualification is not a general pure-component exemption. Authored changes require human Q2; shipped seeds require controlled integrity/Q1/behavior, without extra installed-instance Q2. |
-| Routing and MCP | Ordinary matching uses a coherent approved generation. Qualified command discovery, always-running MCP server and ordinary new-chat ingress/response correlation exist. Packaged public reply has scoped ordinary/MCP acceptance. | Populate and qualify the rest of the public library and its commands; migrate remaining compatibility surfaces. Draft/status labels are not advertised contracts. Only actual No-Match enters Tier 2. |
+| Routing and MCP | Ordinary matching uses a coherent approved generation. Qualified command discovery, always-running MCP server and ordinary new-chat ingress/response correlation exist. Packaged public reply has scoped ordinary/MCP acceptance. | Populate and qualify the rest of the public library and its commands; migrate remaining compatibility surfaces. Draft/status labels are not advertised contracts. Only actual No-Match enters Tier 2 initially. Active-selection, ambiguity, matching/DB/assembly and begun Recipe failures require a successful original-bound repair-queue handoff before the associated user query is declared No-Match and handed to Tier 2; unknown acknowledgements are not success. |
 | Complete file source | The existing registered `builtin.read_file` has a strict `raw_utf8_preserved` profile returning the complete captured UTF-8 text, host invocation/content identity and explicit representation/completeness. Existing live read limits, current Tool policy and mount/structured-entry protection apply. [Scoped native acceptance](validation/2026-10-23-raw-file-snapshot.md) covers actual local and PostgreSQL callers and backend races. | Canonical raw Skill/export/ToolSkill/Recipe qualification, independently approved R10 pure checking, retained source/derived lineage and doc-sync/doc-convert consumer migration remain open. A numbered preview or caller flag is not raw provenance. |
 | History and native custody | Exact submitted input and eligible history helpers exist; native Tool/model answers are retained before later validation or failed acknowledgement and redundant host payloads are freed after the original durable acknowledgement. | Finish remaining compatibility consumers and generic recovery/operator reconciliation. A journal acknowledgement cannot replay an effect or turn its original failure into success. |
 | Child tasks | Explicit `workflow:{recipe_id,variant}` plus typed `inputs` reaches native admission with the original parent claim, invocation and captured catalogue. The actual child runs on the same global VM, uses dependent admission, returns its full correlated reply or classified terminal outcome and retains old selection. Readable ensure/input/run acknowledgement loss is reconciled by observation, without resubmission. | R09 installation-owned parent qualification/activation, all five historical subagent Recipe migrations, saturation, unreadable/delayed outcomes and restart. Legacy flavor/task authorization receipts are not child completion. Closed development review does not activate its parent Recipe. |
