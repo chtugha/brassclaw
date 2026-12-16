@@ -73,6 +73,27 @@ impl RebornProductAuthServices {
             .map_err(|_| AuthProductError::BackendUnavailable)
     }
 
+    /// Live metadata eligibility for the task's original incarnation. This
+    /// grants no account, secret lease or Tool permission and selects no head.
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) async fn check_native_tool_installation_live(
+        &self,
+        scope: &AuthProductScope,
+        requirement: &brassclaw_host_api::RuntimeCredentialAccountRequirement,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<(), AuthProductError> {
+        if !self.has_native_tool_auth_owner()
+            || installation.extension_id() != requirement.requester_extension()
+        {
+            return Err(AuthProductError::BackendUnavailable);
+        }
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .check_selected_installation_live(scope, installation)
+            .await
+    }
+
     /// The task supplies its already captured selection and installation, not
     /// a request to choose either from current heads when a Tool later waits.
     #[cfg(all(feature = "postgres", feature = "skills-db"))]

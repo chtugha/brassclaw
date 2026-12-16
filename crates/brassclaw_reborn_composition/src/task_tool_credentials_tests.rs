@@ -115,6 +115,7 @@ async fn bound_account_view_fences_original_claim_scope_late_read_and_weak_lifet
         scope: Some(fixture.scope.clone()),
         usages: BTreeMap::from([(reference, usage)]),
         successors: Mutex::new(BTreeMap::new()),
+        native_auth: None,
         installations: BTreeMap::new(),
         raw_usages: BTreeMap::new(),
     }));
@@ -297,6 +298,7 @@ async fn bound_raw_view_retains_original_generation_absence_scope_and_host_fence
         scope: Some(AuthProductScope::new(scope.clone(), AuthSurface::Api)),
         usages: BTreeMap::new(),
         successors: Mutex::new(BTreeMap::new()),
+        native_auth: None,
         installations: BTreeMap::new(),
         raw_usages: BTreeMap::from([(
             capability.as_str().to_owned(),
@@ -413,6 +415,17 @@ impl brassclaw_loop_support::HostManagedModelGateway for RefuseAuthWaitReviewMod
 #[cfg(feature = "root-llm-provider")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_oauth_wait_adopts_completed_original_without_replacing_existing_views() {
+    native_oauth_wait_review(false).await;
+}
+
+#[cfg(feature = "root-llm-provider")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_configured_parent_and_child_refuse_a_removing_installation() {
+    native_oauth_wait_review(true).await;
+}
+
+#[cfg(all(test, feature = "root-llm-provider"))]
+async fn native_oauth_wait_review(check_removing: bool) {
     use brassclaw_auth::{
         AuthFlowId, AuthFlowManager, OAuthCallbackAdmission, OAuthCallbackInput,
         OAuthCallbackOriginal, OAuthCallbackPrepared, OAuthProviderExchange,
@@ -563,6 +576,7 @@ async fn native_oauth_wait_adopts_completed_original_without_replacing_existing_
         scope: Some(auth_scope.clone()),
         usages: BTreeMap::from([(reference.clone(), usage)]),
         successors: Mutex::new(BTreeMap::new()),
+        native_auth: Some(Arc::downgrade(&owner)),
         installations: BTreeMap::from([(reference, installation)]),
         raw_usages: BTreeMap::new(),
     }));
@@ -751,6 +765,78 @@ async fn native_oauth_wait_adopts_completed_original_without_replacing_existing_
                 .unwrap()
                 .is_empty()
         );
+
+        if check_removing {
+            // Removing must fence already configured parent/child views before
+            // account-page cleanup. The actual account and encrypted source are
+            // still unchanged; this refusal comes from the pinned incarnation.
+            let (selected_setup, selected_installation) = captured
+                .original_auth_setup(&auth_scope, &requirement)
+                .unwrap();
+            let selected_account = selected_setup.previous().unwrap().account();
+            let unchanged_account = sources
+                .accounts
+                .account_record(&selected_account.scope, selected_account.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                unchanged_account.status,
+                brassclaw_auth::CredentialAccountStatus::Configured
+            );
+            let installations = brassclaw_extensions::PgExtensionInstallationStore::new(
+                rig.pool.clone(),
+                scope.tenant_id.as_str(),
+            );
+            let removing = brassclaw_extensions::ExtensionInstallationStore::claim_removal(
+                &installations,
+                brassclaw_extensions::ExtensionRemovalRequest {
+                    scope: scope.clone(),
+                    installation_id: selected_installation.installation_id().clone(),
+                    generation: selected_installation.generation().unwrap(),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                removing.phase(),
+                brassclaw_extensions::ExtensionRemovalPhase::Removing
+            );
+            assert!(matches!(
+                resolve(current.accounts.as_ref(), &scope, &requirement).await,
+                Err(CredentialStageError::Backend)
+            ));
+            assert!(matches!(
+                resolve(newer_child.accounts.as_ref(), &scope, &requirement).await,
+                Err(CredentialStageError::Backend)
+            ));
+            assert_eq!(
+                sources
+                    .accounts
+                    .account_record(&selected_account.scope, selected_account.id)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                unchanged_account
+            );
+            assert_eq!(
+                sources
+                    .secrets
+                    .record_reference(&source.scope, &source.handle)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                source.record_reference
+            );
+            assert!(
+                sources
+                    .secrets
+                    .leases_for_scope(&scope)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
     stop.send(true).unwrap();
     heartbeat.await.unwrap();
@@ -768,39 +854,41 @@ async fn native_oauth_wait_adopts_completed_original_without_replacing_existing_
         .unwrap();
     assert_eq!(completed.status, TurnStatus::Completed);
     assert!(host.check_dispatch_open().is_ok());
-    let stale_scope = ResourceScope {
-        invocation_id: InvocationId::new(),
-        ..scope.clone()
-    };
-    assert!(
-        owner
-            .authenticate(&host, &stale_scope, &child_before, &requirements)
-            .await
-            .is_err()
-    );
-    assert!(host.check_dispatch_open().is_err());
-    let stale_auth_scope = AuthProductScope::new(stale_scope.clone(), AuthSurface::Api);
-    assert!(
-        auth.native_codex_owner()
-            .unwrap()
-            .read_oauth_setup(
-                &stale_auth_scope,
-                AuthFlowId::from_uuid(stale_scope.invocation_id.as_uuid()),
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        auth.flow_manager()
-            .get_flow(
-                &stale_auth_scope,
-                AuthFlowId::from_uuid(stale_scope.invocation_id.as_uuid()),
-            )
-            .await
-            .unwrap()
-            .is_none()
-    );
+    if !check_removing {
+        let stale_scope = ResourceScope {
+            invocation_id: InvocationId::new(),
+            ..scope.clone()
+        };
+        assert!(
+            owner
+                .authenticate(&host, &stale_scope, &child_before, &requirements)
+                .await
+                .is_err()
+        );
+        assert!(host.check_dispatch_open().is_err());
+        let stale_auth_scope = AuthProductScope::new(stale_scope.clone(), AuthSurface::Api);
+        assert!(
+            auth.native_codex_owner()
+                .unwrap()
+                .read_oauth_setup(
+                    &stale_auth_scope,
+                    AuthFlowId::from_uuid(stale_scope.invocation_id.as_uuid()),
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            auth.flow_manager()
+                .get_flow(
+                    &stale_auth_scope,
+                    AuthFlowId::from_uuid(stale_scope.invocation_id.as_uuid()),
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
     drop(owner);
     drop(bundle);
     drop(auth);

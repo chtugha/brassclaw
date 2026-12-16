@@ -87,6 +87,20 @@ impl NativeToolAuthOwner {
         }
     }
 
+    pub(crate) async fn check_installation_live(
+        &self,
+        scope: &AuthProductScope,
+        requirement: &RuntimeCredentialAccountRequirement,
+        installation: &ExtensionInstallation,
+    ) -> Result<(), AgentLoopDriverError> {
+        self.auth
+            .upgrade()
+            .ok_or_else(failed)?
+            .check_native_tool_installation_live(scope, requirement, installation)
+            .await
+            .map_err(|_| failed())
+    }
+
     fn verify_claim(
         record: &TurnRunRecord,
         claimed: &ClaimedTurnRun,

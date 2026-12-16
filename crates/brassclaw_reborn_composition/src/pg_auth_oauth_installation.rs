@@ -70,6 +70,34 @@ pub(super) async fn lock_original_installation(
 }
 
 impl PgAuthProductServices {
+    /// Recheck an already captured task incarnation without selecting a new
+    /// manifest or holding a database transaction across credential use.
+    pub(crate) async fn check_selected_installation_live(
+        &self,
+        scope: &AuthProductScope,
+        installation: &ExtensionInstallation,
+    ) -> Result<(), AuthProductError> {
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
+        let transaction = client.transaction().await.map_err(db_err)?;
+        PgExtensionInstallationStore::new(self.pool.clone(), scope.resource.tenant_id.as_str())
+            .lock_selected_installation(
+                &transaction,
+                &scope.resource,
+                installation.installation_id(),
+                installation
+                    .generation()
+                    .ok_or(AuthProductError::BackendConflict)?,
+                installation.extension_id(),
+            )
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?;
+        transaction.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
+        Ok(())
+    }
+
     pub(crate) async fn prepare_installed_google_original(
         &self,
         provider: &GoogleOAuthGateProvider,

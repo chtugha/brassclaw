@@ -62,6 +62,9 @@ pub(crate) struct ToolCredentialFamily {
     // Shared only by this task's recipe ports. Child admission takes a copy
     // before its first await; an Auth completion never mutates a sibling view.
     successors: Mutex<BTreeMap<String, CapturedAccountUsage>>,
+    // Keep the existing native owner weakly; the catalogue must not retain an
+    // Auth/coordinator cycle. Children inherit this owner and the same pins.
+    native_auth: Option<Weak<crate::native_tool_auth::NativeToolAuthOwner>>,
     installations: BTreeMap<String, crate::native_tool_auth::CapturedInstallation>,
     raw_usages: BTreeMap<String, BTreeMap<String, CapturedRawUsage>>,
 }
@@ -426,6 +429,7 @@ impl CapturedToolCredentials {
                 scope,
                 usages,
                 successors: Mutex::new(BTreeMap::new()),
+                native_auth: auth.map(Arc::downgrade),
                 installations,
                 raw_usages,
             })))
@@ -478,6 +482,7 @@ impl CapturedToolCredentials {
                 scope: family.scope.clone(),
                 usages: family.selected_usages()?,
                 successors: Mutex::new(BTreeMap::new()),
+                native_auth: family.native_auth.clone(),
                 installations: family.installations.clone(),
                 raw_usages: family.raw_usages.clone(),
             })),
@@ -642,13 +647,26 @@ impl RuntimeCredentialAccountResolver for InvocationAccounts {
         let result = tokio::select! {
             biased;
             _ = host.cancellation_requested() => Err(CredentialStageError::Backend),
-            result = usage.resolve(RuntimeCredentialAccountRequest {
-                requirement: request.requirement,
-                scope: &original.resource,
-                provider: request.provider,
-                provider_scopes: request.provider_scopes,
-                requester_extension: request.requester_extension,
-            }) => result,
+            result = async {
+                let result = usage.resolve(RuntimeCredentialAccountRequest {
+                    requirement: request.requirement,
+                    scope: &original.resource,
+                    provider: request.provider,
+                    provider_scopes: request.provider_scopes,
+                    requester_extension: request.requester_extension,
+                }).await;
+                if let Some(native) = &self.family.native_auth {
+                    let owner = native.upgrade().ok_or(CredentialStageError::Backend)?;
+                    let crate::native_tool_auth::CapturedInstallation::Pinned(installation) =
+                        self.family.installations.get(&reference).ok_or(CredentialStageError::Backend)?
+                    else {
+                        return Err(CredentialStageError::Backend);
+                    };
+                    owner.check_installation_live(original, requirement, installation)
+                        .await.map_err(|_| CredentialStageError::Backend)?;
+                }
+                result
+            } => result,
         };
         host.check_dispatch_open()
             .map_err(|_| CredentialStageError::Backend)?;
