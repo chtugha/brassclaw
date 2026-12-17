@@ -541,6 +541,9 @@ impl PgAuthProductServices {
 #[path = "pg_auth_callback_native_projection.rs"]
 mod projection;
 
+#[path = "pg_auth_callback_native_uninstall.rs"]
+mod uninstall;
+
 impl PgAuthProductServices {
     pub(crate) async fn run_native_callback(
         &self,

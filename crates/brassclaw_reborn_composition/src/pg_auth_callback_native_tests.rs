@@ -13,6 +13,9 @@ use tokio::sync::Notify;
 #[path = "pg_auth_refresh_native_tests.rs"]
 mod refresh;
 
+#[path = "pg_auth_callback_native_uninstall_tests.rs"]
+mod uninstall;
+
 struct IssuerState {
     calls: AtomicUsize,
     entered: Notify,
