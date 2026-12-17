@@ -21,7 +21,7 @@ impl NativePostgres {
             .acquire()
             .await
             .expect("native test capacity");
-        let directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
+        let mut directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("reserve native PostgreSQL test port");
@@ -35,9 +35,25 @@ impl NativePostgres {
             superuser: "brassclaw".to_owned(),
         };
         let url = config.connection_url();
-        let server = ManagedPostgres::start(config)
-            .await
-            .expect("start native PostgreSQL test server");
+        let server = match ManagedPostgres::start(config).await {
+            Ok(server) => server,
+            Err(error) => {
+                // The command wrapper's stderr does not include PostgreSQL's
+                // actual bind/shared-memory/configuration failure. Keep that
+                // private fixture diagnostic in the failing test output.
+                let log = directory.path().join("data/log/postgres-start.log");
+                let detail = std::fs::read_to_string(&log)
+                    .unwrap_or_else(|read| format!("startup log unavailable: {read}"));
+                // An unsuccessful start acknowledgement does not prove that
+                // every child exited, even if a PID file is absent. Preserve
+                // the dedicated files for diagnosis and supervised recovery.
+                directory.disable_cleanup(true);
+                panic!(
+                    "start native PostgreSQL test server; resources retained at {}: {error}; server log: {detail}",
+                    directory.path().display()
+                );
+            }
+        };
         let pool = Arc::new(brassclaw_pg::pool::build_pool(&url).expect("test pool"));
         // Construct the cleanup owner before migrations: failed initialization
         // also closes the pool and stops the private server.
