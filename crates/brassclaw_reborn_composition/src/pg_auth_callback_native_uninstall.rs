@@ -22,7 +22,119 @@ fn retired_original(actual: &SecretCustodyMetadata) -> bool {
     matches!(actual.state, SecretCustodyState::RetiredOriginal { .. })
 }
 
+type CallbackPrivateClosure = (
+    brassclaw_host_api::ResourceScope,
+    SecretHandle,
+    SecretIdentityClosure,
+);
+
 impl PgAuthProductServices {
+    /// Read exact authenticated private identities without consulting today's
+    /// account projection. Reads acquire no secret lock before the account.
+    async fn native_callback_private_closures(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        custody: &NativeOAuthCallbackCustody,
+        reference: &OAuthCallbackReference,
+    ) -> Result<(Vec<CallbackPrivateClosure>, bool), AuthProductError> {
+        let preparation = custody
+            .preparation
+            .as_ref()
+            .ok_or(AuthProductError::BackendConflict)?;
+        let transport = custody
+            .transport
+            .as_ref()
+            .ok_or(AuthProductError::BackendConflict)?;
+        let response = custody
+            .response
+            .as_ref()
+            .ok_or(AuthProductError::BackendConflict)?;
+        let publication = &custody
+            .projection
+            .as_ref()
+            .ok_or(AuthProductError::BackendConflict)?
+            .publication;
+        let actual = self
+            .secret_store
+            .custody_in_transaction(tx, &publication.scope, &publication.handle)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        let publication_context =
+            super::super::super::http_original::original_context(actual, publication)?;
+        let mut closures = Vec::new();
+        let mut already_retired = true;
+        for (source, context) in [
+            (
+                &custody.input,
+                input_context(&custody.dispatched, &custody.origin),
+            ),
+            (preparation, preparation_context(custody)),
+            (
+                &transport.request,
+                request_context(custody, transport.request_started_at),
+            ),
+            (response, response_context(custody)),
+            (publication, publication_context),
+        ] {
+            let actual = self
+                .secret_store
+                .custody_in_transaction(tx, &source.scope, &source.handle)
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?
+                .ok_or(AuthProductError::BackendConflict)?;
+            already_retired &= retired_original(&actual);
+            if super::super::super::http_original::original_context(actual, source)? != context {
+                return Err(AuthProductError::BackendConflict);
+            }
+            closures.push((
+                source.scope.clone(),
+                source.handle.clone(),
+                SecretIdentityClosure::Original {
+                    reference: source.reference.clone(),
+                    context,
+                },
+            ));
+        }
+        for (slot, source) in [
+            ("preparation-read", preparation),
+            ("response-read", response),
+        ] {
+            let target = handle(reference.flow_id, slot)?;
+            let Some(actual) = self
+                .secret_store
+                .custody_in_transaction(tx, &source.scope, &target)
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?
+            else {
+                continue;
+            };
+            if actual.scope != source.scope || actual.handle != target {
+                return Err(AuthProductError::BackendConflict);
+            }
+            let child_reference = match actual.state {
+                SecretCustodyState::Retained { source: parent } if parent == *source => {
+                    already_retired = false;
+                    actual.reference
+                }
+                SecretCustodyState::RetiredRetained {
+                    retained_reference,
+                    source: parent,
+                } if parent == *source => retained_reference,
+                _ => return Err(AuthProductError::BackendConflict),
+            };
+            closures.push((
+                source.scope.clone(),
+                target,
+                SecretIdentityClosure::Retained {
+                    reference: child_reference,
+                    source: source.clone(),
+                },
+            ));
+        }
+        Ok((closures, already_retired))
+    }
+
     pub(crate) async fn retire_native_callback_for_uninstall(
         &self,
         removal: &ExtensionRemoval,
@@ -108,6 +220,23 @@ impl PgAuthProductServices {
         {
             return Err(AuthProductError::CrossScopeDenied);
         }
+        // An already authenticated closed original is the historical result.
+        // Do not require today's mutable account/receipt to reconstruct it.
+        // This path reads metadata only and never closes another generation.
+        let (_, already_retired) = self
+            .native_callback_private_closures(&tx, custody, reference)
+            .await?;
+        if already_retired {
+            let sealed = self
+                .read_native_callback_publication_in_transaction(&tx, &document)
+                .await?;
+            if sealed.action != action {
+                return Err(AuthProductError::BackendConflict);
+            }
+            tx.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
+            return Ok(());
+        }
         let row = tx
             .query_opt(
                 "SELECT data,user_id FROM brassclaw_product_auth_accounts
@@ -182,101 +311,9 @@ impl PgAuthProductServices {
                 return Err(AuthProductError::BackendConflict);
             }
         }
-        let preparation = custody
-            .preparation
-            .as_ref()
-            .ok_or(AuthProductError::BackendConflict)?;
-        let transport = custody
-            .transport
-            .as_ref()
-            .ok_or(AuthProductError::BackendConflict)?;
-        let response = custody
-            .response
-            .as_ref()
-            .ok_or(AuthProductError::BackendConflict)?;
-        let publication = &custody
-            .projection
-            .as_ref()
-            .ok_or(AuthProductError::BackendConflict)?
-            .publication;
-        let actual = self
-            .secret_store
-            .custody_in_transaction(&tx, &publication.scope, &publication.handle)
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        let publication_context =
-            super::super::super::http_original::original_context(actual, publication)?;
-        let mut closures = Vec::new();
-        let mut already_retired = true;
-        for (source, context) in [
-            (
-                &custody.input,
-                input_context(&custody.dispatched, &custody.origin),
-            ),
-            (preparation, preparation_context(custody)),
-            (
-                &transport.request,
-                request_context(custody, transport.request_started_at),
-            ),
-            (response, response_context(custody)),
-            (publication, publication_context),
-        ] {
-            let actual = self
-                .secret_store
-                .custody_in_transaction(&tx, &source.scope, &source.handle)
-                .await
-                .map_err(|_| AuthProductError::BackendUnavailable)?
-                .ok_or(AuthProductError::BackendConflict)?;
-            already_retired &= retired_original(&actual);
-            if super::super::super::http_original::original_context(actual, source)? != context {
-                return Err(AuthProductError::BackendConflict);
-            }
-            closures.push((
-                source.scope.clone(),
-                source.handle.clone(),
-                SecretIdentityClosure::Original {
-                    reference: source.reference.clone(),
-                    context,
-                },
-            ));
-        }
-        for (slot, source) in [
-            ("preparation-read", preparation),
-            ("response-read", response),
-        ] {
-            let target = handle(reference.flow_id, slot)?;
-            let Some(actual) = self
-                .secret_store
-                .custody_in_transaction(&tx, &source.scope, &target)
-                .await
-                .map_err(|_| AuthProductError::BackendUnavailable)?
-            else {
-                continue;
-            };
-            if actual.scope != source.scope || actual.handle != target {
-                return Err(AuthProductError::BackendConflict);
-            }
-            let child_reference = match actual.state {
-                SecretCustodyState::Retained { source: parent } if parent == *source => {
-                    already_retired = false;
-                    actual.reference
-                }
-                SecretCustodyState::RetiredRetained {
-                    retained_reference,
-                    source: parent,
-                } if parent == *source => retained_reference,
-                _ => return Err(AuthProductError::BackendConflict),
-            };
-            closures.push((
-                source.scope.clone(),
-                target,
-                SecretIdentityClosure::Retained {
-                    reference: child_reference,
-                    source: source.clone(),
-                },
-            ));
-        }
+        let (closures, already_retired) = self
+            .native_callback_private_closures(&tx, custody, reference)
+            .await?;
         if !closing_allowed && !already_retired {
             return Err(AuthProductError::BackendConflict);
         }

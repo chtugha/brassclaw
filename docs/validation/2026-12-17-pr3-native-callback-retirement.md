@@ -74,3 +74,47 @@ issuer obligations, refresh/private-original retirement, quarantine and public
 generation-bound retry/reinstall wiring remain open. No live external issuer,
 installed component activation or unoptimized public lifecycle acceptance is
 claimed for this snapshot.
+
+## Original-first retirement follow-up — 2026-12-18
+
+An already retired callback now reconstructs its exact private result before
+reading today's mutable account or cleanup receipt. The existing removal identity,
+tenant, initiator, completed account phase and original Owned publication/scope
+checks remain. The owner authenticates every private Original's retained reference
+and context, the known retained children and the encrypted publication capsule.
+This historical path reads metadata and never closes another generation. A
+partially retired callback still needs the ordinary current revoked-account and
+exact confirmed-output proof before any further closure.
+
+This supersedes the current-account dependency above only for the already closed
+private original. It does not qualify public reauthorization/reinstall routes or
+the remaining general Auth settlement and public uninstall work.
+
+Two new real PostgreSQL cases cover a rebuilt owner after replacement of the
+current account projection/receipt, preserving its independent successor secret,
+and refusal to bypass cleanup proof with only one retired private Original.
+The projection replacement is controlled database state, not a claim that the
+public reauthorization route executed. All **22 distinct selected cases pass**:
+these two, seven existing retirement cases and thirteen affected callback/default
+worker cases, with zero failed or ignored selections. The unchanged Auth inputs,
+programmes and archives support reuse of 131 earlier actual passes; 33 architecture
+cases execute freshly. Strict Auth/Composition checks for all targets/features
+pass on both hosts without warning/error diagnostics.
+
+The r1944 manifest has base `4bdcb9937c6f500bd8b80610d59cf9bf668ed501` plus the
+two recorded callback retirement source changes, SHA-256
+`4fcfe40449b627f67b47862ccc57b8220b6cdabc50902a9a2d44f5826729a47b`.
+Both Linux normal and test compilation are fresh; the library inventory has
+1,708 names, exactly the preceding 1,706 plus the two new cases. Actual programme
+SHA-256: `646c7f4157f2c9039f5d7d870eabc834401871693fde9fae2c3f4f60dbe0f62c`.
+Strict Linux log SHA-256:
+`cb2433946323455fcc468988419be40a3e7e957b768436e4140468e779260e38`.
+
+The independent receipt is retained at
+`/Users/ollama/brassclaw-target/validation/pr3-callback-recovery-linux-r1946/accepted.json`.
+It verifies exact named execution/order, raw logs, source and actual programme/
+split-debug archives, the preceding archives, dedicated PostgreSQL/child-process
+ending and temporary-resource removal. Final chat receipt, RPC acceptance and
+Screen ending are separately confirmed. The initial r1951 reader compared the
+two new names in source order; r1958 checks their actual selected execution order
+and complete set. No test or fixture changed or reran for that reader correction.

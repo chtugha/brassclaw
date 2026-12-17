@@ -462,3 +462,91 @@ async fn owned_callback_uninstall_lost_commit_ack_recovers_exact_retired_origina
     transport.shutdown().await.unwrap();
     c.finish().await;
 }
+
+async fn replace_current_projection(c: &CallbackFixture) -> SecretHandle {
+    let handle = SecretHandle::new("callback-retirement-successor-access").unwrap();
+    c.f.auth
+        .secret_store
+        .put(
+            c.f.request.scope.resource.clone(),
+            handle.clone(),
+            "independent-successor-material".into(),
+        )
+        .await
+        .unwrap();
+    let mut account = account_document(c).await;
+    account["status"] = serde_json::json!(CredentialAccountStatus::Configured);
+    account["access_secret"] = serde_json::json!(handle);
+    account["refresh_secret"] = serde_json::Value::Null;
+    account
+        .as_object_mut()
+        .unwrap()
+        .remove("auth_lifecycle_cleanup");
+    set_account(c, &account).await;
+    handle
+}
+
+#[tokio::test]
+async fn retired_callback_uninstall_rebuild_ignores_replaced_current_account_projection() {
+    let c = CallbackFixture::new_inner(false, false, false, false, true).await;
+    c.facade.handle_oauth_callback(c.request()).await.unwrap();
+    let removal = cleanup(&c).await;
+    retire(&c, &removal).await.unwrap();
+    let closed = raw_slots(&c).await;
+    let successor = replace_current_projection(&c).await;
+    let current = account_document(&c).await;
+    let secret =
+        c.f.auth
+            .secret_store
+            .record_reference(&c.f.request.scope.resource, &successor)
+            .await
+            .unwrap()
+            .unwrap();
+    // The restarted owner must reconstruct the already closed original rather
+    // than requiring the old account receipt or touching the successor value.
+    retire(&c, &removal).await.unwrap();
+    assert_eq!(account_document(&c).await, current);
+    assert_eq!(raw_slots(&c).await, closed);
+    assert_eq!(
+        c.f.auth
+            .secret_store
+            .record_reference(&c.f.request.scope.resource, &successor)
+            .await
+            .unwrap(),
+        Some(secret)
+    );
+    assert_eq!(c.issuer.calls.load(Ordering::SeqCst), 1);
+    c.finish().await;
+}
+
+#[tokio::test]
+async fn partly_retired_callback_cannot_bypass_current_account_cleanup_evidence() {
+    let c = CallbackFixture::new_inner(false, false, false, false, true).await;
+    c.facade.handle_oauth_callback(c.request()).await.unwrap();
+    let removal = cleanup(&c).await;
+    let input = raw_slots(&c).await.remove(0);
+    let SecretCustodyState::Original { context } = input.state else {
+        panic!("expected the actual callback input original");
+    };
+    c.f.auth
+        .secret_store
+        .close_identity(
+            input.scope,
+            input.handle,
+            brassclaw_secrets::SecretIdentityClosure::Original {
+                reference: input.reference,
+                context,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let before = raw_slots(&c).await;
+    replace_current_projection(&c).await;
+    let current = account_document(&c).await;
+    assert!(retire(&c, &removal).await.is_err());
+    assert_eq!(account_document(&c).await, current);
+    assert_eq!(raw_slots(&c).await, before);
+    assert_eq!(c.issuer.calls.load(Ordering::SeqCst), 1);
+    c.finish().await;
+}
