@@ -1,5 +1,5 @@
-//! Installed DCR custody in the existing native Auth/Secret owner. Installation
-//! locks precede flow/account/secret locks; no transaction spans issuer I/O.
+//! Native DCR custody in the existing Auth/Secret owner. Captured installation
+//! or negative removal locks precede Auth/Secret locks; none spans issuer I/O.
 use super::*;
 use crate::auth_flow_custody::StoredAuthFlow;
 use crate::oauth_dcr::{DcrOriginalStart, OAuthDcrProvider};
@@ -29,8 +29,29 @@ impl PgAuthProductServices {
         request: &DcrOriginalStart,
         installation: &ExtensionInstallation,
     ) -> Result<DcrRegistrationState, AuthProductError> {
-        let pin = super::oauth_installation::selection(&request.scope, installation)?;
-        if request.selected_installation.as_ref() != Some(&pin) {
+        self.prepare_native_dcr_original(provider, request, Some(installation))
+            .await
+    }
+
+    pub(crate) async fn prepare_unselected_dcr_original(
+        &self,
+        provider: &OAuthDcrProvider,
+        request: &DcrOriginalStart,
+    ) -> Result<DcrRegistrationState, AuthProductError> {
+        self.prepare_native_dcr_original(provider, request, None)
+            .await
+    }
+
+    async fn prepare_native_dcr_original(
+        &self,
+        provider: &OAuthDcrProvider,
+        request: &DcrOriginalStart,
+        installation: Option<&ExtensionInstallation>,
+    ) -> Result<DcrRegistrationState, AuthProductError> {
+        let pin = installation
+            .map(|i| super::oauth_installation::selection(&request.scope, i))
+            .transpose()?;
+        if request.selected_installation != pin {
             return Err(AuthProductError::BackendConflict);
         }
         if let Some(existing) = self
@@ -46,6 +67,22 @@ impl PgAuthProductServices {
             .is_some()
             || provider.read_preparation_original(request).await?.is_some()
         {
+            // A concurrent first transaction can commit between the first
+            // flow read and the following private read. Converge only on its
+            // exact authenticated original; never repair a genuine partial
+            // managed record using a new candidate or today's account state.
+            if let Some(after) = self
+                .read_dcr_original(&request.scope, request.flow_id)
+                .await?
+            {
+                provider.verify_registration_request(request, &after.action.original)?;
+                let private = provider
+                    .read_preparation_original(request)
+                    .await?
+                    .ok_or(AuthProductError::BackendConflict)?;
+                after.action.original.verify(&private)?;
+                return Ok(after);
+            }
             return Err(AuthProductError::BackendConflict);
         }
         // Discovery and randomness finish outside SQL. Capture the old account
@@ -64,10 +101,19 @@ impl PgAuthProductServices {
         let write: Result<(), AuthProductError> = async {
             let mut client = crate::pg_transaction_client::TransactionClient::from_client(self.pool.get().await.map_err(pool_err)?);
             let transaction = client.transaction().await.map_err(db_err)?;
-            PgExtensionInstallationStore::new(self.pool.clone(), request.scope.resource.tenant_id.as_str())
-                .lock_selected_installation_manifest(&transaction, &request.scope.resource, installation)
-                .await.map_err(|_| AuthProductError::BackendUnavailable)?;
             let pending = StoredAuthFlow::new(definition.pending_flow(Utc::now())?, snapshot.clone())?;
+            match installation {
+                Some(installation) => PgExtensionInstallationStore::new(self.pool.clone(), request.scope.resource.tenant_id.as_str())
+                    .lock_selected_installation_manifest(&transaction, &request.scope.resource, installation)
+                    .await.map_err(|_| AuthProductError::BackendUnavailable)?,
+                None => {
+                    // attach_dcr_original requires an untouched pending custody.
+                    // The pure clone supplies negative usage keys only; it is
+                    // never persisted or adopted as installation provenance.
+                    let boundary = pending.clone().with_requirement_setup(definition.requirement_setup.clone())?;
+                    super::oauth_installation::lock_original_installation(self, &transaction, &boundary).await?;
+                }
+            }
             let data = serde_json::to_value(&pending).map_err(|_| AuthProductError::BackendUnavailable)?;
             if transaction.execute(
                 "INSERT INTO brassclaw_product_auth_flows (tenant_id,id,user_id,data) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
@@ -136,6 +182,13 @@ impl PgAuthProductServices {
                 .await?;
             let (mut document, revision) =
                 callback::locked_flow(&transaction, &original.scope, original.flow_id).await?;
+            if document.flow.update_binding != initial.flow.update_binding
+                || document.auth_custody.requirement_setup != initial.auth_custody.requirement_setup
+                || document.auth_custody.update_account_snapshot
+                    != initial.auth_custody.update_account_snapshot
+            {
+                return Err(AuthProductError::BackendConflict);
+            }
             selected(&document, original)?;
             let admission = document.auth_custody.admit_dcr_registration(
                 &mut document.flow,
@@ -203,9 +256,6 @@ impl PgAuthProductServices {
         client_material: SecretString,
     ) -> Result<DcrRegistrationState, AuthProductError> {
         let original = &offered.original;
-        if original.selected_installation.is_none() {
-            return Err(AuthProductError::BackendConflict);
-        }
         let (initial, _) = self
             .read_flow_document(&original.scope, original.flow_id)
             .await?
@@ -226,6 +276,13 @@ impl PgAuthProductServices {
                 .await?;
             let (mut document, revision) =
                 callback::locked_flow(&transaction, &original.scope, original.flow_id).await?;
+            if document.flow.update_binding != initial.flow.update_binding
+                || document.auth_custody.requirement_setup != initial.auth_custody.requirement_setup
+                || document.auth_custody.update_account_snapshot
+                    != initial.auth_custody.update_account_snapshot
+            {
+                return Err(AuthProductError::BackendConflict);
+            }
             let current = selected(&document, original)?;
             if let DcrChallengePublication::Ready(challenge) = &current.action.publication {
                 if challenge.authorization_url != authorization_url {
@@ -319,6 +376,112 @@ impl PgAuthProductServices {
                     .ok_or(AuthProductError::BackendUnavailable)?;
                 after.action.original.verify(original)?;
                 if matches!(&after.action.publication, DcrChallengePublication::Ready(challenge) if challenge.authorization_url == authorization_url)
+                {
+                    Ok(after)
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+    pub(super) async fn publish_unselected_dcr_challenge(
+        &self,
+        original: &DcrRegistrationOriginal,
+        challenge: DcrRegistrationChallenge,
+    ) -> Result<DcrRegistrationState, AuthProductError> {
+        if original.selected_installation.is_some() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
+        let (initial, _) = self
+            .read_flow_document(&original.scope, original.flow_id)
+            .await?
+            .ok_or(AuthProductError::UnknownOrExpiredFlow)?;
+        selected(&initial, original)?;
+        let mut expected = None;
+        let write: Result<DcrRegistrationState, AuthProductError> = async {
+            let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+                self.pool.get().await.map_err(pool_err)?,
+            );
+            let transaction = client.transaction().await.map_err(db_err)?;
+            super::oauth_installation::lock_original_installation(self, &transaction, &initial)
+                .await?;
+            let (mut document, revision) =
+                callback::locked_flow(&transaction, &original.scope, original.flow_id).await?;
+            if document.flow.update_binding != initial.flow.update_binding
+                || document.auth_custody.requirement_setup != initial.auth_custody.requirement_setup
+                || document.auth_custody.update_account_snapshot
+                    != initial.auth_custody.update_account_snapshot
+            {
+                return Err(AuthProductError::BackendConflict);
+            }
+            let before = selected(&document, original)?;
+            if before.action.publication == DcrChallengePublication::Pending {
+                let scope = &original.scope.resource;
+                for (usage, output) in [("pkce", &challenge.pkce), ("client", &challenge.client)] {
+                    let retained = self
+                        .secret_store
+                        .custody_in_transaction(&transaction, scope, &output.handle)
+                        .await
+                        .map_err(|_| AuthProductError::BackendUnavailable)?
+                        .ok_or(AuthProductError::BackendConflict)?;
+                    if retained.scope != *scope
+                        || retained.handle != output.handle
+                        || retained.reference != output.reference
+                    {
+                        return Err(AuthProductError::BackendConflict);
+                    }
+                    let SecretCustodyState::Retained { source } = retained.state else {
+                        return Err(AuthProductError::BackendConflict);
+                    };
+                    if source.scope != *scope {
+                        return Err(AuthProductError::CrossScopeDenied);
+                    }
+                    let proof = self
+                        .secret_store
+                        .custody_in_transaction(&transaction, scope, &source.handle)
+                        .await
+                        .map_err(|_| AuthProductError::BackendUnavailable)?
+                        .ok_or(AuthProductError::BackendConflict)?;
+                    if proof.scope != *scope
+                        || proof.handle != source.handle
+                        || proof.reference != source.reference
+                        || proof.state
+                            != (SecretCustodyState::Original {
+                                context: before
+                                    .action
+                                    .output_context(usage, &challenge.authorization_url)?,
+                            })
+                    {
+                        return Err(AuthProductError::BackendConflict);
+                    }
+                }
+            }
+            let after = document.auth_custody.publish_dcr_challenge(
+                &mut document.flow,
+                original,
+                challenge.clone(),
+                Utc::now(),
+            )?;
+            if after == before {
+                return Ok(after);
+            }
+            expected = Some(after.action.publication.clone());
+            callback::save_flow(&transaction, &document, revision).await?;
+            transaction.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
+            Ok(after)
+        }
+        .await;
+        match write {
+            Ok(after) => Ok(after),
+            Err(error) => {
+                let after = self
+                    .read_dcr_original(&original.scope, original.flow_id)
+                    .await?
+                    .ok_or(AuthProductError::BackendUnavailable)?;
+                after.action.original.verify(original)?;
+                if matches!(&after.action.publication, DcrChallengePublication::Ready(actual) if actual == &challenge)
+                    || expected.as_ref() == Some(&after.action.publication)
                 {
                     Ok(after)
                 } else {

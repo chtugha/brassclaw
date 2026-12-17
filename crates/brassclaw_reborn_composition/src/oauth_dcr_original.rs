@@ -166,6 +166,13 @@ impl OAuthDcrProvider {
         manager: &Arc<dyn AuthFlowManager>,
         request: DcrOriginalStart,
     ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
+        #[cfg(feature = "postgres")]
+        if let Some(owner) = &self.native_auth_owner {
+            let expected: Arc<dyn AuthFlowManager> = owner.clone();
+            if !Arc::ptr_eq(manager, &expected) {
+                return Err(AuthProductError::BackendConflict);
+            }
+        }
         request
             .deadline
             .validate_continuation(&request.continuation)?;
@@ -202,6 +209,16 @@ impl OAuthDcrProvider {
                 None => {
                     if request.provider_scopes != self.scopes {
                         return Err(AuthProductError::BackendUnavailable);
+                    }
+                    #[cfg(feature = "postgres")]
+                    if let Some(owner) = &self.native_auth_owner {
+                        if request.selected_installation.is_some() {
+                            return Err(AuthProductError::BackendUnavailable);
+                        }
+                        let state = owner
+                            .prepare_unselected_dcr_original(self, &request)
+                            .await?;
+                        return self.continue_original_registration(manager, state).await;
                     }
                     match self.prepare_registration_original(&request).await {
                         Ok(original) => original,
@@ -699,13 +716,20 @@ impl OAuthDcrProvider {
             redirect_uri: redirect.as_str().into(),
             token_endpoint: preparation.token_endpoint.clone(),
         };
-        if original.selected_installation.is_some() {
+        let native_publication = original.selected_installation.is_some();
+        #[cfg(feature = "postgres")]
+        let native_publication = native_publication || self.native_auth_owner.is_some();
+        if native_publication {
             #[cfg(feature = "postgres")]
             {
                 let owner = self
                     .native_auth_owner
                     .as_ref()
                     .ok_or(AuthProductError::BackendUnavailable)?;
+                let expected: Arc<dyn AuthFlowManager> = owner.clone();
+                if !Arc::ptr_eq(manager, &expected) {
+                    return Err(AuthProductError::BackendConflict);
+                }
                 let published = owner
                     .publish_installed_dcr_outputs(
                         &state.action,

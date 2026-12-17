@@ -2,6 +2,9 @@
 //! returned issuer material are controlled inputs, never live provider evidence.
 #![cfg(test)]
 
+#[path = "oauth_dcr_unselected_installation_tests.rs"]
+mod unselected;
+
 use super::*;
 use crate::pg_auth_product_services::PgAuthProductServices;
 use brassclaw_auth::{
