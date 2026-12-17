@@ -960,18 +960,22 @@ impl InstalledMontyCatalogue {
                 "installed source inspection requires reply components",
             ));
         };
-        let mut inventory_components = crate::bootstrap_evidence::io::bounded(
+        // Verify the exact retained executable through its existing native owner
+        // before starting the separately acknowledged ResourceStore deadline.
+        let inspection =
+            crate::source_inspection_components::prepare(kernel.as_ref(), reply_components).await?;
+        let mut inventory_components = crate::bootstrap_evidence::io::bounded_for(
             resource_store_settings.as_ref(),
-            crate::source_inspection_components::retain(
-                pool.clone(),
-                kernel.as_ref(),
-                &scope.tenant_id,
-                reply_components,
-            ),
+            "boot_inspection_definition_retention",
+            reply_components.inputs().instruction().recipe().uuid,
+            crate::source_inspection_components::retain(pool.clone(), &scope.tenant_id, inspection),
         )
         .await?;
-        let checking_definitions =
-            crate::bootstrap_evidence::io::bounded(resource_store_settings.as_ref(), async {
+        let checking_definitions = crate::bootstrap_evidence::io::bounded_for(
+            resource_store_settings.as_ref(),
+            "boot_validator_structure_retention",
+            inventory_components.usage.recipe,
+            async {
                 crate::builtin_bootstrap::retain_validator_structure_drafts(
                     &pool,
                     inventory_components.usage,
@@ -982,8 +986,9 @@ impl InstalledMontyCatalogue {
                         "retain private validator structure drafts: {error}"
                     ))
                 })
-            })
-            .await?;
+            },
+        )
+        .await?;
         inventory_components
             .definitions
             .extend(checking_definitions)?;

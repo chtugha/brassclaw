@@ -17,6 +17,9 @@ use brassclaw_host_api::{InvocationId, ResourceScope, UserId};
 #[path = "pg_auth_refresh_installation_tests.rs"]
 mod refresh_installation;
 
+#[path = "pg_auth_account_writer_tests.rs"]
+mod account_writers;
+
 struct Fixture {
     native: crate::runtime::test_pg::native_pg::NativePostgres,
     auth: Arc<PgAuthProductServices>,

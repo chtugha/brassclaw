@@ -416,6 +416,9 @@ impl PgAuthProductServices {
         account: &CredentialAccount,
         expected_revision: Option<i64>,
     ) -> Result<(), AuthProductError> {
+        if let Some(revision) = expected_revision {
+            return self.write_existing_account(account, revision).await;
+        }
         let tenant_id = account.scope.resource.tenant_id.as_str().to_string();
         let user_id = account.scope.resource.user_id.as_str().to_string();
         let id = account.id.to_string();

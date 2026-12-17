@@ -183,3 +183,75 @@ pub(super) const UPDATE_ACCOUNT_DATA: &str = "jsonb_set(
     END,
     '{auth_lifecycle_cleanup}',
     COALESCE(data->'auth_lifecycle_cleanup', '[]'::jsonb), true)";
+
+// Generic existing-account mutations reuse the captured account origin. This
+// does not select an installation for absent historical metadata or close the
+// separate fresh generic-account admission contract.
+impl super::PgAuthProductServices {
+    pub(super) async fn write_existing_account(
+        &self,
+        account: &CredentialAccount,
+        expected_revision: i64,
+    ) -> Result<(), AuthProductError> {
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(super::pool_err)?,
+        );
+        let transaction = client.transaction().await.map_err(super::db_err)?;
+        let row = transaction
+            .query_opt(
+                "SELECT data,revision FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+                &[&account.scope.resource.tenant_id.as_str(), &account.id.to_string()],
+            )
+            .await
+            .map_err(super::db_err)?
+            .ok_or(AuthProductError::CredentialMissing)?;
+        let mut document: StoredAccount =
+            serde_json::from_value(row.get(0)).map_err(|_| AuthProductError::BackendUnavailable)?;
+        document.validate(&account.scope, account.id)?;
+        if !brassclaw_auth::scope_matches(&account.scope, &document.account.scope) {
+            return Err(AuthProductError::CrossScopeDenied);
+        }
+        if row.get::<_, i64>(1) != expected_revision {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let mut revocation_comparison = account.clone();
+        revocation_comparison.status = document.account.status;
+        revocation_comparison.updated_at = document.account.updated_at;
+        let pure_revocation = account.status == brassclaw_auth::CredentialAccountStatus::Revoked
+            && revocation_comparison == document.account;
+        if !pure_revocation && let Some(origin) = &document.auth_installation_origin {
+            origin
+                .lock_for_account(self, &transaction, &document.account)
+                .await?;
+        }
+        document.account = account.clone();
+        document.validate(&account.scope, account.id)?;
+        let value =
+            serde_json::to_value(account).map_err(|_| AuthProductError::BackendUnavailable)?;
+        let query = format!(
+            "UPDATE brassclaw_product_auth_accounts SET data={UPDATE_ACCOUNT_DATA},user_id=$4,revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$5"
+        );
+        let changed = transaction
+            .execute(
+                &query,
+                &[
+                    &account.scope.resource.tenant_id.as_str(),
+                    &account.id.to_string(),
+                    &value,
+                    &account.scope.resource.user_id.as_str(),
+                    &expected_revision,
+                ],
+            )
+            .await
+            .map_err(super::db_err)?;
+        if changed != 1 {
+            return Err(AuthProductError::BackendConflict);
+        }
+        // A missing commit acknowledgement remains unavailable. The shared
+        // transaction owner retires that connection; never repeat with a
+        // newly read revision or infer that the mutation rolled back.
+        transaction.commit().await.map_err(super::db_err)?;
+        client.recycle_after_commit();
+        Ok(())
+    }
+}

@@ -143,15 +143,21 @@ pub(super) fn decoder_id() -> Uuid {
     packaged_component_id("validator:inspection:source-entries")
 }
 
-/// Recover the actual registration, verify its native artifact, then retain the
-/// exact drafts. Package upgrades preserve old bytes and operator successors;
-/// the existing store never changes active pointers or manufactures approval.
-pub(super) async fn retain(
-    pool: Arc<PgPool>,
+/// Only this owner can prepare a retained registration. Keeping the checked
+/// registration alive retains its actual executable; this supplies no approval,
+/// routing selection or Tool permission.
+pub(super) struct PreparedInspection {
+    native: brassclaw_host_runtime::RetainedFirstPartyCapability,
+    reply_ids: UsageComponentIds,
+}
+
+/// Resolve the same actual registration and verify every retained executable
+/// byte before metadata persistence. Native artifact hashing is not ResourceStore
+/// I/O; it must not consume the separate acknowledged database operation deadline.
+pub(super) async fn prepare(
     kernel: &dyn MontyKernelSnapshot,
-    tenant: &str,
     reply: &RetainedToolProgram,
-) -> Result<RetainedInspectionComponents, RebornBuildError> {
+) -> Result<PreparedInspection, RebornBuildError> {
     let binding = reply
         .bindings()
         .get("0:2")
@@ -171,6 +177,20 @@ pub(super) async fn retain(
         .map_err(invalid)?;
     let native = kernel.builtin(&capability, None).map_err(invalid)?;
     native.verify_native_artifact().await.map_err(invalid)?;
+    Ok(PreparedInspection { native, reply_ids })
+}
+
+/// Retain exact drafts from the privately checked registration. Package upgrades
+/// preserve old bytes and operator successors; existing stores do not move active
+/// pointers or manufacture approval. The caller owns its bounded metadata I/O.
+pub(super) async fn retain(
+    pool: Arc<PgPool>,
+    tenant: &str,
+    prepared: PreparedInspection,
+) -> Result<RetainedInspectionComponents, RebornBuildError> {
+    let PreparedInspection { native, reply_ids } = prepared;
+    let capability = CapabilityId::new(brassclaw_host_runtime::SOURCE_INSPECTION_CAPABILITY_ID)
+        .map_err(invalid)?;
     let identity = native
         .native_identity()
         .ok_or_else(|| invalid("source inspection native identity missing"))?;

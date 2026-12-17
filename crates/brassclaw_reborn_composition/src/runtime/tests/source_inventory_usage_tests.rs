@@ -295,11 +295,14 @@ async fn native_inventory_recipe_decodes_complete_pairs_and_journals_one_actual_
     let client = rig.pool.get().await.unwrap();
     client.execute("UPDATE brassclaw_instance_tool_settings SET enabled=false,revision=revision+1 WHERE tool_id=$1", &[&tool]).await.unwrap();
     drop(client);
+    let prepared =
+        crate::source_inspection_components::prepare(catalogue.kernel.as_ref(), reply_program)
+            .await
+            .unwrap();
     crate::source_inspection_components::retain(
         rig.pool.clone(),
-        catalogue.kernel.as_ref(),
         &catalogue.qualification_scope.tenant_id,
-        reply_program,
+        prepared,
     )
     .await
     .unwrap();
@@ -544,5 +547,114 @@ async fn native_inventory_recipe_decodes_complete_pairs_and_journals_one_actual_
         evidence_before, evidence_after,
         "draft execution does not write successful Q1"
     );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_prepared_inspection_keeps_actual_metadata_commit_deadline_and_does_not_replay() {
+    use brassclaw_pg::test_support::{AckCutRule, AckCutTransport};
+    use secrecy::ExposeSecret;
+    use std::{sync::Arc, time::Duration};
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let home = tempfile::tempdir().unwrap();
+    let runtime = Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
+        rig.build_input("prepared-inspection-deadline", home.path())
+            .with_runtime_policy(local_dev_runtime_policy()),
+    )))
+    .await
+    .unwrap();
+    let catalogue = &runtime.installed_catalogue;
+    let RetainedProgram::Tools(reply) = catalogue.reply.program() else {
+        panic!("actual retained reply context")
+    };
+    // Real native registration and complete retained executable verification,
+    // before the separate actual metadata operation and its configured deadline.
+    let prepared = crate::source_inspection_components::prepare(catalogue.kernel.as_ref(), reply)
+        .await
+        .unwrap();
+    let selected = catalogue.resource_store_settings.snapshot().unwrap();
+    let identity = reply.inputs().instruction().recipe().uuid;
+    let count = |client: deadpool_postgres::Client| async move {
+        client.query_one("SELECT (SELECT count(*) FROM reborn_component_revisions), (SELECT count(*) FROM brassclaw_monty_tool_invocations)", &[]).await.unwrap()
+    };
+    let before = count(rig.pool.get().await.unwrap()).await;
+    let wire = AckCutTransport::start(
+        rig.url.expose_secret(),
+        vec![AckCutRule::next_commit(1).hold()],
+    )
+    .await
+    .unwrap();
+    let pool = Arc::new(
+        brassclaw_pg::pool::build_pool_with_max_size(wire.connection_string(), 1).unwrap(),
+    );
+    let pid: i32 = pool
+        .get()
+        .await
+        .unwrap()
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let mut ticket = wire.arm_hold(1, pid).unwrap();
+    let producer = {
+        let pool = pool.clone();
+        let storage = catalogue.resource_store_settings.clone();
+        let tenant = catalogue.qualification_scope.tenant_id.clone();
+        tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            crate::bootstrap_evidence::io::bounded_for(
+                storage.as_ref(),
+                "boot_inspection_definition_retention",
+                identity,
+                crate::source_inspection_components::retain(pool, &tenant, prepared),
+            )
+            .await
+        }))
+    };
+    let held = tokio::time::timeout(Duration::from_secs(60), ticket.wait_held())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.backend_pid, pid);
+    let error = tokio::time::timeout(Duration::from_secs(60), producer)
+        .await
+        .unwrap()
+        .unwrap()
+        .err()
+        .expect("actual withheld metadata COMMIT ACK must fail");
+    let crate::RebornBuildError::InvalidConfig { reason } = error else {
+        panic!("actual metadata deadline required")
+    };
+    let (_, context) = reason.split_once(": ").expect("closed operation context");
+    let context: Value = serde_json::from_str(context).unwrap();
+    assert_eq!(
+        context,
+        json!({"operation":"boot_inspection_definition_retention", "identity":identity,
+        "settings_revision":selected.revision, "timeout_millis":selected.timeout.as_millis().to_string()})
+    );
+    tokio::time::timeout(Duration::from_secs(60), ticket.wait_closed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        ticket.release().await.is_err(),
+        "abandoned ACK cannot become a successful retention"
+    );
+    let after = count(rig.pool.get().await.unwrap()).await;
+    assert_eq!(
+        before.get::<_, i64>(0),
+        after.get::<_, i64>(0),
+        "original draft bytes were reused; timeout does not retry or create new revisions"
+    );
+    assert_eq!(
+        before.get::<_, i64>(1),
+        after.get::<_, i64>(1),
+        "metadata retention dispatches no Tool"
+    );
+    pool.close();
+    drop(pool);
+    wire.shutdown().await.unwrap();
     runtime.shutdown().await.unwrap();
 }

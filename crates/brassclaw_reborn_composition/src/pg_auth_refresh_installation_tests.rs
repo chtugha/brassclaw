@@ -9,7 +9,7 @@ use brassclaw_auth::{
 };
 
 impl Fixture {
-    async fn refreshable_owned() -> (Self, CredentialAccount) {
+    pub(super) async fn refreshable_owned() -> (Self, CredentialAccount) {
         let mut f = Self::new().await;
         let account = f
             .auth
@@ -163,7 +163,7 @@ impl Fixture {
         }
     }
 
-    async fn account_json(&self, id: CredentialAccountId) -> serde_json::Value {
+    pub(super) async fn account_json(&self, id: CredentialAccountId) -> serde_json::Value {
         self.native
             .pool
             .get()

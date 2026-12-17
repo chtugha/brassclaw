@@ -1531,11 +1531,13 @@ async fn original_installation_fixture(
     let RetainedProgram::Tools(reply) = catalogue.reply.program() else {
         panic!("actual reply context")
     };
+    let prepared = crate::source_inspection_components::prepare(catalogue.kernel.as_ref(), reply)
+        .await
+        .unwrap();
     let mut package = crate::source_inspection_components::retain(
         pool.clone(),
-        catalogue.kernel.as_ref(),
         &catalogue.qualification_scope.tenant_id,
-        reply,
+        prepared,
     )
     .await
     .unwrap();

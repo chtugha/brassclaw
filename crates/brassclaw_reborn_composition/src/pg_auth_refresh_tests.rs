@@ -65,10 +65,10 @@ async fn native_account_lookup_and_list_redact_rejected_database_values() {
     let canary = "Bearer rejected-db-token LOGIN-CODE-PRIVATE";
     let mut malformed = serde_json::to_value(&account).unwrap();
     malformed["status"] = serde_json::json!(canary);
-    rig.pool.get().await.unwrap().execute(
-        "UPDATE brassclaw_product_auth_accounts SET data=$3,revision=revision+1 WHERE tenant_id=$1 AND id=$2",
+    let corrupted_revision: i64 = rig.pool.get().await.unwrap().query_one(
+        "UPDATE brassclaw_product_auth_accounts SET data=$3,revision=revision+1 WHERE tenant_id=$1 AND id=$2 RETURNING revision",
         &[&owner.resource.tenant_id.as_str(), &account.id.to_string(), &malformed],
-    ).await.unwrap();
+    ).await.unwrap().get(0);
 
     let restarted = service(&rig.pool);
     let lookup = restarted
@@ -121,7 +121,44 @@ async fn native_account_lookup_and_list_redact_rejected_database_values() {
         .unwrap()
         .get(0);
     assert_eq!(row, malformed);
-    auth.write_account(&account, Some(1)).await.unwrap();
+    // Ordinary writers also fail closed on this deliberately malformed stored
+    // original. A private fixture reset is not a production corruption-repair API.
+    let write = auth
+        .write_account(&account, Some(corrupted_revision))
+        .await
+        .unwrap_err();
+    assert_eq!(write, AuthProductError::BackendUnavailable);
+    for value in [canary, "rejected-db-token", "LOGIN-CODE-PRIVATE"] {
+        assert!(!logs_contain(value));
+        assert!(!format!("{write:?} {write}").contains(value));
+    }
+    let current: serde_json::Value = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT data FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+            &[&owner.resource.tenant_id.as_str(), &account.id.to_string()],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        current, malformed,
+        "refused generic mutation preserves rejected original bytes"
+    );
+    // Restore only this fixture's exact corrupted row/revision. Do not loosen
+    // the real writer's private custody decoding to make fixture cleanup pass.
+    let original = serde_json::to_value(&account).unwrap();
+    let restored = rig.pool.get().await.unwrap().execute(
+        "UPDATE brassclaw_product_auth_accounts SET data=$3::jsonb,revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4 AND data=$5::jsonb",
+        &[&owner.resource.tenant_id.as_str(), &account.id.to_string(), &original, &corrupted_revision, &malformed],
+    ).await.unwrap();
+    assert_eq!(
+        restored, 1,
+        "trusted fixture reset must match its exact original corruption"
+    );
     assert_eq!(
         restarted
             .get_account(CredentialAccountLookupRequest::new(
