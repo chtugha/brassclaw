@@ -76,11 +76,9 @@ jobs:
       - name: Install GNU Screen for helper regressions
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y screen
-      - name: Select GNU Screen for macOS helper regressions
+      - name: Build pinned GNU Screen for macOS helper regressions
         if: runner.os == 'macOS'
-        run: |
-          brew list --versions screen || brew install screen
-          echo "$(brew --prefix screen)/bin" >> "$GITHUB_PATH"
+        run: bash scripts/ci/setup-macos-screen.sh
       - name: Validate installer and uninstaller file operations
         run: |
           bash -n install.sh uninstall.sh
