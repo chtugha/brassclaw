@@ -110,6 +110,31 @@ impl AccountInstallation {
         }
         Ok(())
     }
+
+    /// Keep this already captured account incarnation live through a fresh
+    /// admission/publication. Call before account, journal or secret locks;
+    /// returned issuer outcomes are recorded independently of this fence.
+    pub(super) async fn lock_for_account(
+        &self,
+        owner: &super::PgAuthProductServices,
+        transaction: &tokio_postgres::Transaction<'_>,
+        account: &CredentialAccount,
+    ) -> Result<(), AuthProductError> {
+        self.verify_account(account)?;
+        brassclaw_extensions::PgExtensionInstallationStore::new(
+            owner.pool.clone(),
+            self.tenant_id.as_str(),
+        )
+        .lock_selected_installation(
+            transaction,
+            &account.scope.resource,
+            &self.installation_id,
+            self.generation,
+            &self.extension_id,
+        )
+        .await
+        .map_err(|_| AuthProductError::BackendUnavailable)
+    }
 }
 
 /// Storage only. Public account projections continue to serialize the existing

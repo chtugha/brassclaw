@@ -1,5 +1,6 @@
 //! Refresh records extend the selected AuthProduct backend; they are not another
 //! provider registry, credential store or token executor. No transaction crosses HTTP.
+use super::account_installation::{AccountInstallation, StoredAccount};
 use super::*;
 use brassclaw_auth::{
     CredentialRefreshAction, CredentialRefreshAdmission, CredentialRefreshCompletion,
@@ -13,9 +14,25 @@ type RefreshAdmission = fn(
     brassclaw_auth::Timestamp,
 ) -> Result<CredentialRefreshAdmission, AuthProductError>;
 
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredRefreshAction {
+    #[serde(flatten)]
+    action: CredentialRefreshAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth_installation_origin: Option<AccountInstallation>,
+}
+
+fn decode_document(row: &tokio_postgres::Row) -> Result<StoredRefreshAction, AuthProductError> {
+    let document: StoredRefreshAction = serde_json::from_value(row.get::<_, serde_json::Value>(0))
+        .map_err(|_| AuthProductError::BackendUnavailable)?;
+    if let Some(origin) = &document.auth_installation_origin {
+        origin.verify_account(&document.action.expected_account)?;
+    }
+    Ok(document)
+}
+
 fn decode_action(row: &tokio_postgres::Row) -> Result<CredentialRefreshAction, AuthProductError> {
-    serde_json::from_value(row.get::<_, serde_json::Value>(0))
-        .map_err(|_| AuthProductError::BackendUnavailable)
+    decode_document(row).map(|document| document.action)
 }
 fn key(original: &CredentialRefreshOriginal) -> Result<(String, String, String), AuthProductError> {
     Ok((
@@ -31,20 +48,43 @@ fn blocks(action: &CredentialRefreshAction) -> bool {
         .as_ref()
         .is_some_and(|handle| action.blocks_credential(handle))
 }
-async fn account_for_update(
+fn changes_account(action: &CredentialRefreshAction) -> bool {
+    action.needs_publication()
+        && matches!(
+            action.outcome,
+            brassclaw_auth::CredentialRefreshOutcome::Returned(_)
+                | brassclaw_auth::CredentialRefreshOutcome::Unknown(_)
+                | brassclaw_auth::CredentialRefreshOutcome::UnusableReturn(_)
+        )
+}
+async fn account_document(
     transaction: &tokio_postgres::Transaction<'_>,
     original: &CredentialRefreshOriginal,
-) -> Result<(CredentialAccount, i64), AuthProductError> {
-    let row=transaction.query_opt(
-        "SELECT data,revision FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
-        &[&original.scope.resource.tenant_id.as_str(),&original.account_id.to_string()],
-    ).await.map_err(db_err)?.ok_or(AuthProductError::CredentialMissing)?;
-    let account: CredentialAccount =
+    for_update: bool,
+) -> Result<(StoredAccount, i64), AuthProductError> {
+    let query = if for_update {
+        "SELECT data,revision FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2 FOR UPDATE"
+    } else {
+        "SELECT data,revision FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2"
+    };
+    let row = transaction
+        .query_opt(
+            query,
+            &[
+                &original.scope.resource.tenant_id.as_str(),
+                &original.account_id.to_string(),
+            ],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or(AuthProductError::CredentialMissing)?;
+    let document: StoredAccount =
         serde_json::from_value(row.get(0)).map_err(|_| AuthProductError::BackendUnavailable)?;
-    if !scope_matches(&original.scope, &account.scope) || account.id != original.account_id {
+    document.validate(&original.scope, original.account_id)?;
+    if !scope_matches(&original.scope, &document.account.scope) {
         return Err(AuthProductError::CrossScopeDenied);
     }
-    Ok((account, row.get(1)))
+    Ok((document, row.get(1)))
 }
 async fn update_account(
     transaction: &tokio_postgres::Transaction<'_>,
@@ -226,7 +266,36 @@ impl PgAuthProductServices {
     ) -> Result<(CredentialRefreshAdmission, bool), AuthProductError> {
         let original = prepared.original.clone();
         let (tenant, scope_ref, id) = key(&original)?;
-        let (mut account, account_revision) = account_for_update(transaction, &original).await?;
+        // Recover the original before consulting today's account/installation.
+        // A racing first admission is checked again after the account lock.
+        if let Some(row)=transaction.query_opt(
+            "SELECT data FROM brassclaw_product_auth_refreshes WHERE tenant_id=$1 AND scope_ref=$2 AND id=$3",
+            &[&tenant,&scope_ref,&id],
+        ).await.map_err(db_err)? {
+            let action=decode_action(&row)?;
+            if action.original!=original {return Err(AuthProductError::BackendConflict);}
+            return Ok((CredentialRefreshAdmission::Original(action), false));
+        }
+        let (captured, _) = account_document(transaction, &original, false).await?;
+        let captured_matches = captured.account == prepared.expected_account;
+        // A stale prepared public snapshot has no proof of today's private
+        // origin. Its existing SnapshotChanged receipt must not backfill one.
+        let installation = captured
+            .auth_installation_origin
+            .clone()
+            .filter(|_| captured_matches);
+        if let Some(origin) = &installation {
+            origin
+                .lock_for_account(self, transaction, &captured.account)
+                .await?;
+        }
+        let (stored, account_revision) = account_document(transaction, &original, true).await?;
+        if stored.auth_installation_origin != captured.auth_installation_origin
+            || (stored.account == prepared.expected_account && !captured_matches)
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let mut account = stored.account;
         if let Some(row)=transaction.query_opt(
             "SELECT data FROM brassclaw_product_auth_refreshes WHERE tenant_id=$1 AND scope_ref=$2 AND id=$3 FOR UPDATE",
             &[&tenant,&scope_ref,&id],
@@ -266,8 +335,11 @@ impl PgAuthProductServices {
             }
         }
 
-        let json =
-            serde_json::to_value(action).map_err(|_| AuthProductError::BackendUnavailable)?;
+        let json = serde_json::to_value(StoredRefreshAction {
+            action: action.clone(),
+            auth_installation_origin: installation,
+        })
+        .map_err(|_| AuthProductError::BackendUnavailable)?;
         let refresh = action
             .expected_account
             .refresh_secret
@@ -311,23 +383,25 @@ impl PgAuthProductServices {
             "SELECT data,revision FROM brassclaw_product_auth_refreshes WHERE tenant_id=$1 AND scope_ref=$2 AND id=$3 FOR UPDATE",
             &[&tenant,&scope_ref,&id],
         ).await.map_err(db_err)?.ok_or(AuthProductError::BackendConflict)?;
-        let mut action = decode_action(&row)?;
+        let mut document = decode_document(&row)?;
         let revision: i64 = row.get(1);
-        let before = action.clone();
-        action.record_result(completion, Utc::now())?;
-        if before == action {
-            return Ok(action);
+        let before = document.action.clone();
+        // Retain a late issuer response even when its installation is Removing.
+        // The separate publication transaction applies the lifecycle fence.
+        document.action.record_result(completion, Utc::now())?;
+        if before == document.action {
+            return Ok(document.action);
         }
         let json =
-            serde_json::to_value(&action).map_err(|_| AuthProductError::BackendUnavailable)?;
+            serde_json::to_value(&document).map_err(|_| AuthProductError::BackendUnavailable)?;
         let rows=transaction.execute(
             "UPDATE brassclaw_product_auth_refreshes SET data=$4,blocks_refresh=$5,revision=revision+1 WHERE tenant_id=$1 AND scope_ref=$2 AND id=$3 AND revision=$6",
-            &[&tenant,&scope_ref,&id,&json,&blocks(&action),&revision],
+            &[&tenant,&scope_ref,&id,&json,&blocks(&document.action),&revision],
         ).await.map_err(db_err)?;
         if rows != 1 {
             return Err(AuthProductError::BackendConflict);
         }
-        Ok(action)
+        Ok(document.action)
     }
     pub(super) async fn reconcile_refresh_action(
         &self,
@@ -364,31 +438,70 @@ impl PgAuthProductServices {
         original: &CredentialRefreshOriginal,
     ) -> Result<(Option<CredentialRefreshAction>, bool), AuthProductError> {
         let (tenant, scope_ref, id) = key(original)?;
-        // Account then action is the same order as admission. The result-only
-        // writer locks no account and cannot form the inverse lock order.
-        let (mut account, account_revision) = account_for_update(transaction, original).await?;
+        let Some(initial_row)=transaction.query_opt(
+            "SELECT data FROM brassclaw_product_auth_refreshes WHERE tenant_id=$1 AND scope_ref=$2 AND id=$3",
+            &[&tenant,&scope_ref,&id],
+        ).await.map_err(db_err)? else {
+            return Ok((None, false));
+        };
+        let initial = decode_document(&initial_row)?;
+        if initial.action.original != *original {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if !initial.action.needs_publication() {
+            return Ok((Some(initial.action), false));
+        }
+        let (observed, _) = account_document(transaction, original, false).await?;
+        let fresh_publication =
+            changes_account(&initial.action) && observed.account == initial.action.expected_account;
+        if fresh_publication {
+            if observed.auth_installation_origin != initial.auth_installation_origin {
+                return Err(AuthProductError::BackendConflict);
+            }
+            if let Some(origin) = &initial.auth_installation_origin {
+                origin
+                    .lock_for_account(self, transaction, &initial.action.expected_account)
+                    .await?;
+            }
+        }
+        // A fresh managed publication holds installation -> account -> action
+        // -> encrypted source. A changed account instead receives only its
+        // original Superseded receipt, even while removal is in progress.
+        // Native host-instance callers already authenticate System ownership;
+        // they have no installation original and retain their existing order.
+        let (stored_account, account_revision) =
+            account_document(transaction, original, true).await?;
+        let installation = stored_account.auth_installation_origin;
+        let mut account = stored_account.account;
         let Some(row)=transaction.query_opt(
             "SELECT data,revision FROM brassclaw_product_auth_refreshes WHERE tenant_id=$1 AND scope_ref=$2 AND id=$3 FOR UPDATE",
             &[&tenant,&scope_ref,&id],
         ).await.map_err(db_err)? else {
             return Ok((None, false));
         };
-        let mut action = decode_action(&row)?;
-        if action.original != *original {
+        let document = decode_document(&row)?;
+        if document.auth_installation_origin != initial.auth_installation_origin
+            || !document.action.same_intent(&initial.action)
+            || document.action.original != *original
+        {
             return Err(AuthProductError::BackendConflict);
         }
+        let origin = document.auth_installation_origin;
+        let mut action = document.action;
         let action_revision: i64 = row.get(1);
         let before_action = action.clone();
         let before_account = account.clone();
+        if changes_account(&action)
+            && account == action.expected_account
+            && (!fresh_publication || installation != origin)
+        {
+            // A pre-lock superseded observation is not permission if another
+            // writer restored the old public snapshot or changed its origin.
+            return Err(AuthProductError::BackendConflict);
+        }
         if account.ownership == CredentialOwnership::ExtensionOwned
             && account == action.expected_account
-            && action.needs_publication()
-            && matches!(
-                action.outcome,
-                brassclaw_auth::CredentialRefreshOutcome::Returned(_)
-                    | brassclaw_auth::CredentialRefreshOutcome::Unknown(_)
-                    | brassclaw_auth::CredentialRefreshOutcome::UnusableReturn(_)
-            )
+            && changes_account(&action)
         {
             // Account equality alone cannot detect replacement under the same
             // refresh handle. Keep the selected encrypted input fenced through
@@ -426,8 +539,11 @@ impl PgAuthProductServices {
         if account != before_account {
             update_account(transaction, &account, account_revision).await?;
         }
-        let json =
-            serde_json::to_value(&action).map_err(|_| AuthProductError::BackendUnavailable)?;
+        let json = serde_json::to_value(StoredRefreshAction {
+            action: action.clone(),
+            auth_installation_origin: origin,
+        })
+        .map_err(|_| AuthProductError::BackendUnavailable)?;
         let rows=transaction.execute(
             "UPDATE brassclaw_product_auth_refreshes SET data=$4,blocks_refresh=$5,revision=revision+1 WHERE tenant_id=$1 AND scope_ref=$2 AND id=$3 AND revision=$6",
             &[&tenant,&scope_ref,&id,&json,&blocks(&action),&action_revision],
