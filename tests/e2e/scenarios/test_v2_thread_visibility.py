@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from playwright.async_api import expect
 
-from helpers import api_get, create_v2_thread, send_v2_message, wait_v2_final_reply
+from helpers import api_get, create_v2_thread, send_v2_message, wait_v2_final_reply, wait_v2_run_completed
 
 
 async def _chat_thread_ids(base_url):
@@ -36,6 +36,9 @@ async def _publish(base_url, thread_id, marker):
     run = await send_v2_message(base_url, thread_id, prompt)
     reply = await wait_v2_final_reply(base_url, thread_id, prompt, run_id=run)
     assert reply["content"] == marker, reply
+    # Reply publication precedes the final Run acknowledgement. Await the same
+    # run before the next submission; a deferred-busy response is not a new run.
+    await wait_v2_run_completed(base_url, thread_id, run)
     return run
 
 
