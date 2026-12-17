@@ -22,3 +22,18 @@ notification receipt/acceptance and Screen ending were separately verified.
 
 Hosted Intel uptake remains unverified until the next CI run. This local result
 does not reinterpret the preceding Intel timeout as hosted ARM capacity loss.
+
+## Hosted Intel follow-up
+
+The first original run at `0695f638b3c5400daa1f2d063a535bd00fbe7f4a`
+now confirms [the Intel installer job](https://github.com/chtugha/brassclaw/actions/runs/50164750224/job/154696852596).
+It builds the pinned GNU Screen 5.0.3 release and actually passes all nineteen
+unchanged helper cases, with zero failed or skipped cases. The original decoded
+log and independently checked names are retained under the canonical target in
+`validation/pr3-ci-watch-r1919/installer-intel-checked-r1929.json`.
+This establishes hosted Intel uptake of the correction, superseding only the
+pending observation above. It does not claim that the full new CI is complete.
+
+The subsequently completed full run is recorded in the
+[original CI receipt](2026-12-18-pr3-complete-ci-0695f638b.md); its E2E and Style
+failures remain distinct from the successful nineteen-case Intel helper result.

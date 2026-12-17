@@ -111,3 +111,27 @@ full-PR merge-base panic scan and its eleven self-tests pass after this change;
 the scanner, exceptions and assertion checks are unchanged. Rustfmt and whitespace
 checks pass. The qualified behavioral results remain applicable; no duplicate
 PostgreSQL/issuer executions are attributed to this test-only declaration.
+
+## Published unoptimized callback follow-up
+
+The original [Auth E2E job at 0695f638b](https://github.com/chtugha/brassclaw/actions/runs/50164750091/job/154701835605)
+actually recovers all eight additional failures from e2aecb1d. The exact
+55-name inventory now has **22 failed, 26 passed and seven existing skipped**,
+with no teardown error. Every recovered name is explicitly recorded as passed;
+the failed and skipped name sets match d0de, and Python E2E source is unchanged.
+The original process artifact contains 62 logs with no stack overflow, fatal
+runtime error or panic. Its verified ZIP SHA-256 is
+`e01d9e0d58930ad078188f66883b2b5e53f2d3097fe41fb5d22727c280375c99`.
+The suite uses the original unoptimized product artifact from that run, archive
+digest `c08832e2b37947024c2610bfa24ef7f462e584c46f86aa3e753ed296903b19d3`.
+
+This confirms the callback regression correction for that published source,
+superseding the pending product observation above. It does not certify a later
+working snapshot, resolve the remaining 22 scenarios, or complete the full CI.
+The original decoded log, exact-name comparison and process artifact are retained
+under the canonical target in `validation/pr3-ci-watch-r1919/`.
+
+The [complete original CI result](2026-12-18-pr3-complete-ci-0695f638b.md)
+is now independently checked: 1,964 Composition passes, zero failures and the
+same seven ignored cases. The remaining E2E and Style failures retain their
+separate meaning; this follow-up does not turn the full CI green.
