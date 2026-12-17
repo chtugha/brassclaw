@@ -5,6 +5,9 @@
 #[path = "oauth_dcr_unselected_installation_tests.rs"]
 mod unselected;
 
+#[path = "oauth_dcr_uninstall_tests.rs"]
+mod uninstall;
+
 use super::*;
 use crate::pg_auth_product_services::PgAuthProductServices;
 use brassclaw_auth::{
@@ -169,6 +172,17 @@ impl Fixture {
             .unwrap();
     }
     async fn returned(&self, state: DcrRegistrationState) -> DcrRegistrationState {
+        self.returned_with_body(
+            state,
+            br#"{"client_id":"controlled-installed-dcr-client"}"#.to_vec(),
+        )
+        .await
+    }
+    async fn returned_with_body(
+        &self,
+        state: DcrRegistrationState,
+        body: Vec<u8>,
+    ) -> DcrRegistrationState {
         let DcrRegistrationAdmission::Dispatch(dispatched) = self
             .auth
             .claim_dcr_registration(&state.action.original)
@@ -178,7 +192,6 @@ impl Fixture {
             panic!("first actual registration claim");
         };
         let original = &dispatched.action.original;
-        let body = br#"{"client_id":"controlled-installed-dcr-client"}"#.to_vec();
         let response = private_material::DcrResponseRecord::capture(
             brassclaw_host_api::RuntimeHttpEgressResponse {
                 status: 201,

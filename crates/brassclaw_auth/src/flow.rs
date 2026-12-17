@@ -293,6 +293,18 @@ pub trait AuthFlowManager: Send + Sync {
         update: crate::DcrRetirementUpdate,
     ) -> Result<crate::DcrRegistrationState, AuthProductError>;
 
+    /// Trusted lifecycle only: authenticate a retained removal and confirmed
+    /// revocation of this original's extension-owned account before releasing
+    /// completed-registration retention. No issuer call or dispatch claim.
+    /// Backends without this connected proof refuse; ids are not authority.
+    async fn require_dcr_uninstall_cleanup(
+        &self,
+        _original: &crate::DcrRegistrationOriginal,
+        _removal_id: uuid::Uuid,
+    ) -> Result<crate::DcrRegistrationState, AuthProductError> {
+        Err(AuthProductError::BackendUnavailable)
+    }
+
     /// First acknowledged durable management intent only; readback never grants
     /// another DELETE. Concrete owners authenticate encrypted management inputs.
     async fn claim_dcr_cleanup(

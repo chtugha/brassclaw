@@ -293,14 +293,17 @@ impl AuthFlowCustody {
         let state = self
             .dcr_original_state(flow, original)?
             .ok_or(AuthProductError::BackendConflict)?;
+        let revoked_completed_account = flow.status == crate::AuthFlowStatus::Completed
+            && state.action.uninstall_cleanup.is_some();
         if !state.action.cleanup.remote_confirmed()
-            || flow.credential_account_id.is_some()
-            || !matches!(
-                flow.status,
-                crate::AuthFlowStatus::Canceled
-                    | crate::AuthFlowStatus::Expired
-                    | crate::AuthFlowStatus::Failed
-            )
+            || (!revoked_completed_account
+                && (flow.credential_account_id.is_some()
+                    || !matches!(
+                        flow.status,
+                        crate::AuthFlowStatus::Canceled
+                            | crate::AuthFlowStatus::Expired
+                            | crate::AuthFlowStatus::Failed
+                    )))
         {
             return Err(AuthProductError::BackendConflict);
         }

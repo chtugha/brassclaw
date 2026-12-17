@@ -72,6 +72,8 @@ mod codex_status;
 mod dcr;
 #[path = "pg_auth_dcr_installation.rs"]
 mod dcr_installation;
+#[path = "pg_auth_dcr_uninstall.rs"]
+mod dcr_uninstall;
 #[cfg(feature = "root-llm-provider")]
 #[path = "pg_auth_device.rs"]
 mod device;
@@ -718,6 +720,15 @@ struct StoredManualTokenInteraction {
 
 #[async_trait]
 impl AuthFlowManager for PgAuthProductServices {
+    async fn require_dcr_uninstall_cleanup(
+        &self,
+        original: &brassclaw_auth::DcrRegistrationOriginal,
+        removal_id: uuid::Uuid,
+    ) -> Result<brassclaw_auth::DcrRegistrationState, AuthProductError> {
+        self.require_dcr_uninstall_cleanup_owned(original, removal_id)
+            .await
+    }
+
     async fn requirement_setup(
         &self,
         scope: &AuthProductScope,

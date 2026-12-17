@@ -282,6 +282,10 @@ pub struct DcrRegistrationAction {
     pub cleanup: crate::DcrCleanupState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retirement: Option<crate::DcrRetirement>,
+    /// Native lifecycle owner authenticated the original account's revocation.
+    /// Historical absence keeps the completed-registration protection in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uninstall_cleanup: Option<crate::DcrUninstallCleanup>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -314,6 +318,7 @@ impl DcrRegistrationAction {
             publication: DcrChallengePublication::Pending,
             cleanup: crate::DcrCleanupState::Retained,
             retirement: None,
+            uninstall_cleanup: None,
             created_at: now,
             updated_at: now,
         }
@@ -438,7 +443,9 @@ impl AuthFlowCustody {
             crate::DcrCleanupReason::Canceled => {
                 (AuthFlowStatus::Canceled, AuthErrorCode::Canceled)
             }
-            crate::DcrCleanupReason::Failed => return Err(AuthProductError::BackendConflict),
+            crate::DcrCleanupReason::Failed | crate::DcrCleanupReason::Uninstalled => {
+                return Err(AuthProductError::BackendConflict);
+            }
         };
         let flow = original.preparation_flow(now, status, Some(error));
         original.verify_flow(&flow)?;
@@ -545,6 +552,7 @@ impl AuthFlowCustody {
             return Err(AuthProductError::BackendConflict);
         }
         action.original.verify(original)?;
+        self.verify_dcr_uninstall_cleanup(flow, action)?;
         if flow.update_binding.is_some() && self.update_account_snapshot.is_none() {
             let terminal_preparation =
                 matches!(

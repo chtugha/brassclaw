@@ -102,7 +102,7 @@ async fn cancellation_while_dcr_post_is_running_captures_return_and_cleans_same_
     assert_eq!(egress.inner.deletes.load(Ordering::SeqCst), 1);
 }
 
-struct CleanupEgress {
+pub(super) struct CleanupEgress {
     status: u16,
     body: Vec<u8>,
     unknown: bool,
@@ -113,7 +113,7 @@ struct CleanupEgress {
     sent_urls: Mutex<Vec<String>>,
 }
 impl CleanupEgress {
-    fn new(status: u16, body: &[u8], unknown: bool) -> Self {
+    pub(super) fn new(status: u16, body: &[u8], unknown: bool) -> Self {
         Self {
             status,
             body: body.to_vec(),
@@ -124,6 +124,14 @@ impl CleanupEgress {
             posts: AtomicUsize::new(0),
             sent_urls: Mutex::new(vec![]),
         }
+    }
+
+    #[cfg(feature = "skills-db")]
+    pub(super) fn effect_counts(&self) -> (usize, usize) {
+        (
+            self.posts.load(Ordering::SeqCst),
+            self.deletes.load(Ordering::SeqCst),
+        )
     }
 }
 #[async_trait]

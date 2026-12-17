@@ -22,6 +22,7 @@ mod dcr;
 mod dcr_cleanup;
 mod dcr_legacy;
 mod dcr_retirement;
+mod dcr_uninstall;
 pub mod domain;
 mod error;
 mod fakes;
@@ -82,6 +83,7 @@ pub use dcr_retirement::{
     DcrArtifactExpectation, DcrArtifactSlot, DcrRetirement, DcrRetirementEntry,
     DcrRetirementOutcome, DcrRetirementProblem, DcrRetirementSelection, DcrRetirementUpdate,
 };
+pub use dcr_uninstall::DcrUninstallCleanup;
 pub use error::{AuthErrorCode, AuthProductError};
 pub use fakes::InMemoryAuthProductServices;
 pub use flow::{

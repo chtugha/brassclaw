@@ -13,6 +13,7 @@ pub enum DcrCleanupReason {
     Canceled,
     Expired,
     Failed,
+    Uninstalled,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +71,17 @@ pub enum DcrCleanupState {
     },
 }
 impl DcrCleanupState {
+    pub(crate) fn reason(&self) -> Option<DcrCleanupReason> {
+        match self {
+            Self::Retained => None,
+            Self::Required { reason, .. }
+            | Self::NotRegistered { reason, .. }
+            | Self::Unavailable { reason, .. } => Some(*reason),
+            Self::Submitted { claim }
+            | Self::Returned { claim, .. }
+            | Self::Unknown { claim, .. } => Some(claim.reason),
+        }
+    }
     /// Confirms the remote obligation only. Local artifact closure/retirement
     /// requires its own authenticated receipt and is not implied here.
     pub fn remote_confirmed(&self) -> bool {
@@ -199,10 +211,12 @@ impl DcrRegistrationState {
             issue,
             http_status,
             error,
-            can_reconcile: matches!(
-                self.flow.status,
-                AuthFlowStatus::Canceled | AuthFlowStatus::Failed | AuthFlowStatus::Expired
-            ) && local != DcrLocalCleanupStatus::Confirmed,
+            can_reconcile: (self.action.uninstall_cleanup.is_some()
+                || matches!(
+                    self.flow.status,
+                    AuthFlowStatus::Canceled | AuthFlowStatus::Failed | AuthFlowStatus::Expired
+                ))
+                && local != DcrLocalCleanupStatus::Confirmed,
         }
     }
 }
