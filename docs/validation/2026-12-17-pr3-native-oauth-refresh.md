@@ -95,3 +95,19 @@ hook for all ExtensionOwned accounts in the authenticated tenant. It does not
 establish live external issuer acceptance, installed component activation or full
 v3 completion. The published-head CI failures and remaining temporal/dependency
 gate keep their meaning; see the separate complete-CI receipt.
+
+## First hosted follow-up and test-module correction
+
+The first hosted run at `0695f638b3c5400daa1f2d063a535bd00fbe7f4a`
+rejects 67 fixture assertions through the unchanged production-panic scanner.
+The two newly extracted refresh test files lacked their own inner test guard;
+their parent modules were already test-only. The earlier local panic check did
+not establish coverage of these newly untracked helper files. Its passing claim
+above must be read with this correction.
+
+Both helpers now explicitly declare `#![cfg(test)]`. The compiler condition
+adds no production code and leaves all test bodies unchanged. The actual
+full-PR merge-base panic scan and its eleven self-tests pass after this change;
+the scanner, exceptions and assertion checks are unchanged. Rustfmt and whitespace
+checks pass. The qualified behavioral results remain applicable; no duplicate
+PostgreSQL/issuer executions are attributed to this test-only declaration.

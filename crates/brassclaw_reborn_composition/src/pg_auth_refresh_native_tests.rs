@@ -1,5 +1,7 @@
 //! Actual shared account-service calls, dedicated PostgreSQL and the real host
 //! Original HTTP pipeline. Only the issuer location and timing are controlled.
+#![cfg(test)]
+
 use super::*;
 use brassclaw_auth::{
     CredentialAccountLookupRequest, CredentialRefreshOutcomeKind, CredentialRefreshRequest,

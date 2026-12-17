@@ -1,5 +1,7 @@
 //! Actual DCR callback publication is the provenance root for its ordinary
 //! refresh-client copy. A matching handle alone is never that proof.
+#![cfg(test)]
+
 use super::*;
 use brassclaw_auth::{
     CredentialAccountLookupRequest, CredentialAccountService, CredentialRefreshOutcomeKind,
