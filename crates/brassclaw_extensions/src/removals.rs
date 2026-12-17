@@ -109,7 +109,7 @@ impl ExtensionRemovalAuthCheckpoint {
             // bounded text so storing it never recursively serializes a foreign
             // arbitrary Value graph. Only its owning Auth reader defines fields.
             let value: Value = serde_json::from_str(cursor).map_err(|_| checkpoint_error())?;
-            if !value.as_object().is_some_and(|object| !object.is_empty()) {
+            if value.as_object().is_none_or(|object| object.is_empty()) {
                 return Err(checkpoint_error());
             }
         }

@@ -1,5 +1,7 @@
 //! Actual native account/removal/flow/secret owners; provider responses remain
 //! controlled external inputs. This is not public uninstall or live issuer proof.
+#![cfg(test)]
+
 use super::super::cleanup_tests::CleanupEgress;
 use super::*;
 use brassclaw_auth::{
