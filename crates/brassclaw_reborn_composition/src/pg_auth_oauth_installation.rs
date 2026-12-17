@@ -53,7 +53,40 @@ pub(super) async fn lock_original_installation(
         None
     };
     let Some(selected) = selected else {
-        return Ok(()); // Historical metadata is not installation provenance.
+        // Historical usage and Owned bindings identify only negative removal
+        // keys. They never select an installation or grant account authority.
+        let mut extensions = Vec::new();
+        if let Some(setup) = &document.auth_custody.requirement_setup {
+            setup.verify_flow(&document.flow)?;
+            extensions.push(setup.requirement().requester_extension().clone());
+        }
+        if let Some(binding) = &document.flow.update_binding
+            && binding.ownership == CredentialOwnership::ExtensionOwned
+        {
+            extensions.push(
+                binding
+                    .owner_extension
+                    .clone()
+                    .ok_or(AuthProductError::BackendConflict)?,
+            );
+        }
+        extensions.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        extensions.dedup();
+        let store = PgExtensionInstallationStore::new(
+            owner.pool.clone(),
+            document.flow.scope.resource.tenant_id.as_str(),
+        );
+        for extension in extensions {
+            store
+                .lock_unselected_extension_mutation(
+                    transaction,
+                    &document.flow.scope.resource,
+                    &extension,
+                )
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?;
+        }
+        return Ok(());
     };
     PgExtensionInstallationStore::new(owner.pool.clone(), selected.tenant_id.as_str())
         .lock_selected_installation(

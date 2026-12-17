@@ -163,6 +163,10 @@ impl PgAuthProductServices {
         super::oauth_installation::lock_original_installation(self, &transaction, &initial).await?;
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
         if target(&document) != selected
+            || document.flow.update_binding != initial.flow.update_binding
+            || document.auth_custody.requirement_setup != initial.auth_custody.requirement_setup
+            || document.auth_custody.update_account_snapshot
+                != initial.auth_custody.update_account_snapshot
             || document.auth_custody.oauth_setup != initial.auth_custody.oauth_setup
             || document
                 .auth_custody
@@ -278,7 +282,12 @@ impl PgAuthProductServices {
         )
         .await?;
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
-        if document.auth_custody.oauth_setup != initial_document.auth_custody.oauth_setup
+        if document.flow.update_binding != initial_document.flow.update_binding
+            || document.auth_custody.requirement_setup
+                != initial_document.auth_custody.requirement_setup
+            || document.auth_custody.update_account_snapshot
+                != initial_document.auth_custody.update_account_snapshot
+            || document.auth_custody.oauth_setup != initial_document.auth_custody.oauth_setup
             || document
                 .auth_custody
                 .dcr_registration
