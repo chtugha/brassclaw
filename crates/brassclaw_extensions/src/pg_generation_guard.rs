@@ -128,3 +128,68 @@ impl PgExtensionInstallationStore {
         Ok(installation)
     }
 }
+
+// A transaction boundary shared with the first removal claim. This protects
+// unselected historical writers even if no current installation row exists.
+// A hash collision only serializes unrelated transactions; it grants nothing.
+pub(super) async fn lock_removal_boundary(
+    transaction: &Transaction<'_>,
+    tenant: &str,
+    extension_id: &ExtensionId,
+) -> Result<(), SelectedInstallationUnavailable> {
+    let key = serde_json::to_string(&(
+        "extension-removal-admission/1",
+        tenant,
+        extension_id.as_str(),
+    ))
+    .map_err(|_| SelectedInstallationUnavailable)?;
+    transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            &[&key],
+        )
+        .await
+        .map_err(|_| SelectedInstallationUnavailable)?;
+    Ok(())
+}
+
+impl PgExtensionInstallationStore {
+    /// Exclude unselected mutations after any retained removal for this tenant
+    /// and extension. This does not select today's installation or invent an
+    /// unmanaged origin. Before a removal exists the caller's existing contract
+    /// still applies; success grants no Auth, secret or Tool authority.
+    ///
+    /// Use the caller's existing READ COMMITTED publication transaction, before
+    /// account/secret locks. The first removal claim takes the same boundary
+    /// before the installation row; a writer admitted first commits before the
+    /// removal can begin scanning. A missing current row is not a lockable fence.
+    /// Retained completed removals also reject unproven old writers after reinstall.
+    pub async fn lock_unselected_extension_mutation(
+        &self,
+        transaction: &Transaction<'_>,
+        scope: &ResourceScope,
+        extension_id: &ExtensionId,
+    ) -> Result<(), SelectedInstallationUnavailable> {
+        if scope.tenant_id.as_str() != self.tenant_id {
+            return Err(SelectedInstallationUnavailable);
+        }
+        lock_removal_boundary(transaction, &self.tenant_id, extension_id).await?;
+        // Observe removal after the lock wait. A stale higher-isolation absence
+        // cannot establish this negative check, so that isolation is refused.
+        let row = transaction.query_one(
+            "SELECT current_setting('transaction_isolation'), EXISTS(SELECT 1 FROM brassclaw_extension_removals WHERE tenant_id=$1 AND extension_id=$2)",
+            &[&self.tenant_id, &extension_id.as_str()],
+        ).await.map_err(|_| SelectedInstallationUnavailable)?;
+        if row
+            .try_get::<_, String>(0)
+            .map_err(|_| SelectedInstallationUnavailable)?
+            != "read committed"
+            || row
+                .try_get::<_, bool>(1)
+                .map_err(|_| SelectedInstallationUnavailable)?
+        {
+            return Err(SelectedInstallationUnavailable);
+        }
+        Ok(())
+    }
+}

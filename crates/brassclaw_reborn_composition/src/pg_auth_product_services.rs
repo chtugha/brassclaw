@@ -419,6 +419,9 @@ impl PgAuthProductServices {
         if let Some(revision) = expected_revision {
             return self.write_existing_account(account, revision).await;
         }
+        if account.ownership == CredentialOwnership::ExtensionOwned {
+            return self.write_new_owned_account(account).await;
+        }
         let tenant_id = account.scope.resource.tenant_id.as_str().to_string();
         let user_id = account.scope.resource.user_id.as_str().to_string();
         let id = account.id.to_string();

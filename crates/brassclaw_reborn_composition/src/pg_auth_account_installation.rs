@@ -219,10 +219,15 @@ impl super::PgAuthProductServices {
         revocation_comparison.updated_at = document.account.updated_at;
         let pure_revocation = account.status == brassclaw_auth::CredentialAccountStatus::Revoked
             && revocation_comparison == document.account;
-        if !pure_revocation && let Some(origin) = &document.auth_installation_origin {
-            origin
-                .lock_for_account(self, &transaction, &document.account)
-                .await?;
+        if !pure_revocation {
+            if let Some(origin) = &document.auth_installation_origin {
+                origin
+                    .lock_for_account(self, &transaction, &document.account)
+                    .await?;
+            } else {
+                self.lock_unselected_owned_account(&transaction, &document.account)
+                    .await?;
+            }
         }
         document.account = account.clone();
         document.validate(&account.scope, account.id)?;
@@ -250,6 +255,55 @@ impl super::PgAuthProductServices {
         // A missing commit acknowledgement remains unavailable. The shared
         // transaction owner retires that connection; never repeat with a
         // newly read revision or infer that the mutation rolled back.
+        transaction.commit().await.map_err(super::db_err)?;
+        client.recycle_after_commit();
+        Ok(())
+    }
+}
+
+impl super::PgAuthProductServices {
+    pub(super) async fn lock_unselected_owned_account(
+        &self,
+        transaction: &tokio_postgres::Transaction<'_>,
+        account: &CredentialAccount,
+    ) -> Result<(), AuthProductError> {
+        if account.ownership != CredentialOwnership::ExtensionOwned {
+            return Ok(());
+        }
+        let extension = account
+            .owner_extension
+            .as_ref()
+            .ok_or(AuthProductError::BackendConflict)?;
+        brassclaw_extensions::PgExtensionInstallationStore::new(
+            self.pool.clone(),
+            account.scope.resource.tenant_id.as_str(),
+        )
+        .lock_unselected_extension_mutation(transaction, &account.scope.resource, extension)
+        .await
+        .map_err(|_| AuthProductError::BackendUnavailable)
+    }
+
+    pub(super) async fn write_new_owned_account(
+        &self,
+        account: &CredentialAccount,
+    ) -> Result<(), AuthProductError> {
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(super::pool_err)?,
+        );
+        let transaction = client.transaction().await.map_err(super::db_err)?;
+        self.lock_unselected_owned_account(&transaction, account)
+            .await?;
+        let data =
+            serde_json::to_value(account).map_err(|_| AuthProductError::BackendUnavailable)?;
+        let changed = transaction.execute(
+            "INSERT INTO brassclaw_product_auth_accounts (tenant_id,id,data,user_id) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id,id) DO NOTHING",
+            &[&account.scope.resource.tenant_id.as_str(), &account.id.to_string(), &data, &account.scope.resource.user_id.as_str()],
+        ).await.map_err(super::db_err)?;
+        if changed != 1 {
+            return Err(AuthProductError::BackendConflict);
+        }
+        // An unknown acknowledgement is not proof of rollback or permission to
+        // generate a replacement identity. The shared client owner retires it.
         transaction.commit().await.map_err(super::db_err)?;
         client.recycle_after_commit();
         Ok(())

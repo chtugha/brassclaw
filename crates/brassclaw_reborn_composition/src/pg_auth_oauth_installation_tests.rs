@@ -20,6 +20,9 @@ mod refresh_installation;
 #[path = "pg_auth_account_writer_tests.rs"]
 mod account_writers;
 
+#[path = "pg_auth_unselected_account_tests.rs"]
+mod unselected_accounts;
+
 struct Fixture {
     native: crate::runtime::test_pg::native_pg::NativePostgres,
     auth: Arc<PgAuthProductServices>,

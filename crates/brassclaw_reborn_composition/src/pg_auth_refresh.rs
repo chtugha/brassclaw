@@ -288,6 +288,12 @@ impl PgAuthProductServices {
             origin
                 .lock_for_account(self, transaction, &captured.account)
                 .await?;
+        } else if captured_matches {
+            // No installation is inferred for an unselected original. Hold the
+            // owning lifecycle's negative removal barrier before Auth locks;
+            // existing journal readback above stays available after removal.
+            self.lock_unselected_owned_account(transaction, &captured.account)
+                .await?;
         }
         let (stored, account_revision) = account_document(transaction, &original, true).await?;
         if stored.auth_installation_origin != captured.auth_installation_origin
@@ -461,6 +467,9 @@ impl PgAuthProductServices {
             if let Some(origin) = &initial.auth_installation_origin {
                 origin
                     .lock_for_account(self, transaction, &initial.action.expected_account)
+                    .await?;
+            } else {
+                self.lock_unselected_owned_account(transaction, &initial.action.expected_account)
                     .await?;
             }
         }

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Actual managed Google account -> refresh journal -> installation fences.
 //! Returned issuer material is controlled input; no external Google I/O claim.
 use super::*;
@@ -200,6 +202,16 @@ impl Fixture {
 #[tokio::test]
 async fn managed_refresh_retains_late_return_and_supersedes_after_revocation_during_removal() {
     let (f, account) = Fixture::refreshable_owned().await;
+    assert_managed_refresh_retains_late_return_and_supersedes_after_revocation_during_removal(
+        f, account,
+    )
+    .await;
+}
+
+async fn assert_managed_refresh_retains_late_return_and_supersedes_after_revocation_during_removal(
+    f: Fixture,
+    account: CredentialAccount,
+) {
     let original_account = f.account_json(account.id).await;
     let action = f.admit_refresh(&account).await;
     let request = action.original.request();
@@ -296,6 +308,16 @@ async fn managed_refresh_retains_late_return_and_supersedes_after_revocation_dur
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn managed_refresh_publication_holds_installation_until_account_and_receipt_commit() {
     let (f, account) = Fixture::refreshable_owned().await;
+    assert_managed_refresh_publication_holds_installation_until_account_and_receipt_commit(
+        f, account,
+    )
+    .await;
+}
+
+async fn assert_managed_refresh_publication_holds_installation_until_account_and_receipt_commit(
+    f: Fixture,
+    account: CredentialAccount,
+) {
     let origin = f.account_json(account.id).await["auth_installation_origin"].clone();
     let action = f.admit_refresh(&account).await;
     let completion = f.returned_refresh(&action).await;
@@ -348,6 +370,13 @@ async fn managed_refresh_publication_holds_installation_until_account_and_receip
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn managed_refresh_admission_commits_original_before_removal_can_claim() {
     let (f, account) = Fixture::refreshable_owned().await;
+    assert_managed_refresh_admission_commits_original_before_removal_can_claim(f, account).await;
+}
+
+async fn assert_managed_refresh_admission_commits_original_before_removal_can_claim(
+    f: Fixture,
+    account: CredentialAccount,
+) {
     let request = f.refresh_request(&account);
     let prepared = f.prepare_refresh(&account, &request).await;
     let observer = f.native.pool.get().await.unwrap();
@@ -478,4 +507,45 @@ async fn stale_refresh_preparation_does_not_backfill_current_account_origin() {
             .0,
         current
     );
+}
+
+// Same real PostgreSQL/issuer-input fixtures and assertions as the selected
+// origin cases. Only the private historical provenance is deliberately absent.
+async fn unselected_refreshable_owned() -> (Fixture, CredentialAccount) {
+    let (f, account) = Fixture::refreshable_owned().await;
+    assert_eq!(f.native.pool.get().await.unwrap().execute(
+        "UPDATE brassclaw_product_auth_accounts SET data=data-'auth_installation_origin',revision=revision+1 WHERE tenant_id=$1 AND id=$2",
+        &[&account.scope.resource.tenant_id.as_str(), &account.id.to_string()],
+    ).await.unwrap(), 1);
+    assert!(
+        f.account_json(account.id)
+            .await
+            .get("auth_installation_origin")
+            .is_none()
+    );
+    (f, account)
+}
+
+#[tokio::test]
+async fn unselected_refresh_retains_late_return_and_supersedes_after_revocation_during_removal() {
+    let (f, account) = unselected_refreshable_owned().await;
+    assert_managed_refresh_retains_late_return_and_supersedes_after_revocation_during_removal(
+        f, account,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unselected_refresh_publication_holds_removal_boundary_until_account_and_receipt_commit() {
+    let (f, account) = unselected_refreshable_owned().await;
+    assert_managed_refresh_publication_holds_installation_until_account_and_receipt_commit(
+        f, account,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unselected_refresh_admission_commits_original_before_removal_can_claim() {
+    let (f, account) = unselected_refreshable_owned().await;
+    assert_managed_refresh_admission_commits_original_before_removal_can_claim(f, account).await;
 }

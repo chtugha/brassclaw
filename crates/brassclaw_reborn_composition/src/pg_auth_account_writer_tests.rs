@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Actual native account writers under a captured managed installation.
 use super::*;
 use brassclaw_auth::{CredentialAccountMutation, CredentialAccountUpdate};

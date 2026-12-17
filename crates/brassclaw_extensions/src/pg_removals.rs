@@ -219,6 +219,36 @@ impl PgExtensionInstallationStore {
         }
         let mut client = brassclaw_pg::transaction_client::TransactionClient::from_client(client);
         let transaction = client.transaction().await.map_err(|_| removal_error())?;
+        // Inspect only to name the serialization boundary. The row locked below
+        // still establishes the actual captured incarnation; this read grants
+        // no authority and cannot select a replacement generation.
+        let boundary = transaction.query_opt(
+            "SELECT name FROM brassclaw_extensions WHERE tenant_id=$1 AND id=$2 AND generation=$3 AND removed_at IS NULL",
+            &[&self.tenant_id, &request.installation_id.as_str(), &request.generation.as_uuid()],
+        ).await.map_err(|_| removal_error())?;
+        let Some(boundary) = boundary else {
+            // Another claimant may have finished between the first original
+            // read and this statement. Its retained result precedes any current
+            // installation lookup or mutation, including after reinstall.
+            let original = read_removal(&*transaction, &self.tenant_id, request.generation)
+                .await?
+                .ok_or_else(removal_error)?;
+            if original.installation.installation_id() != &request.installation_id {
+                return Err(removal_error());
+            }
+            transaction.commit().await.map_err(|_| removal_error())?;
+            client.recycle_after_commit();
+            return Ok(original);
+        };
+        let boundary_extension =
+            crate::ExtensionId::new(boundary.get::<_, String>(0)).map_err(|_| removal_error())?;
+        super::generation_guard::lock_removal_boundary(
+            &transaction,
+            &self.tenant_id,
+            &boundary_extension,
+        )
+        .await
+        .map_err(|_| removal_error())?;
         let current = transaction
             .query_opt(
                 "SELECT id,name,config,activation_state,generation FROM brassclaw_extensions
@@ -247,7 +277,9 @@ impl PgExtensionInstallationStore {
         let config: Value = current.get("config");
         let state: String = current.get("activation_state");
         let installation = installation_from_row(current)?;
-        if installation.generation() != Some(request.generation) {
+        if installation.generation() != Some(request.generation)
+            || installation.extension_id() != &boundary_extension
+        {
             return Err(removal_error());
         }
         let removal_id = Uuid::new_v4();
