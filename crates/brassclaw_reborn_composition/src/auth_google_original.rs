@@ -150,6 +150,20 @@ impl RebornProductAuthServices {
                 return Err(AuthProductError::BackendUnavailable);
             }
         }
+        if self.custody_state == RebornAuthCustodyState::Native {
+            #[cfg(feature = "postgres")]
+            {
+                return Ok(self
+                    .native_auth_owner
+                    .as_ref()
+                    .ok_or(AuthProductError::BackendUnavailable)?
+                    .prepare_unselected_google_original(provider.as_ref(), request)
+                    .await?
+                    .flow);
+            }
+            #[cfg(not(feature = "postgres"))]
+            return Err(AuthProductError::BackendUnavailable);
+        }
         let original = provider.prepare_setup_original(request).await?;
         let state = provider
             .restore_setup_original(&self.flow_manager, original, None)

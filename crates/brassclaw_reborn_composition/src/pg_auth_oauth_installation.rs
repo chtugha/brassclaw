@@ -137,8 +137,31 @@ impl PgAuthProductServices {
         request: GoogleSetupRequest,
         installation: &ExtensionInstallation,
     ) -> Result<OAuthSetupState, AuthProductError> {
-        let selected = selection(&request.scope, installation)?;
-        if request.selected_installation.as_ref() != Some(&selected) {
+        self.prepare_native_google_original(provider, request, Some(installation))
+            .await
+    }
+
+    /// Native setup without known installation provenance. Only the captured
+    /// usage/Owned binding supplies a negative removal key; it grants no origin.
+    pub(crate) async fn prepare_unselected_google_original(
+        &self,
+        provider: &GoogleOAuthGateProvider,
+        request: GoogleSetupRequest,
+    ) -> Result<OAuthSetupState, AuthProductError> {
+        self.prepare_native_google_original(provider, request, None)
+            .await
+    }
+
+    async fn prepare_native_google_original(
+        &self,
+        provider: &GoogleOAuthGateProvider,
+        request: GoogleSetupRequest,
+        installation: Option<&ExtensionInstallation>,
+    ) -> Result<OAuthSetupState, AuthProductError> {
+        let selected = installation
+            .map(|i| selection(&request.scope, i))
+            .transpose()?;
+        if request.selected_installation != selected {
             return Err(AuthProductError::BackendConflict);
         }
         if let Some(original) = provider
@@ -162,15 +185,18 @@ impl PgAuthProductServices {
         let write: Result<(), AuthProductError> = async {
             let mut client = crate::pg_transaction_client::TransactionClient::from_client(self.pool.get().await.map_err(pool_err)?);
             let transaction = client.transaction().await.map_err(db_err)?;
-            PgExtensionInstallationStore::new(self.pool.clone(), request.scope.resource.tenant_id.as_str())
-                .lock_selected_installation_manifest(&transaction, &request.scope.resource, installation)
-                .await.map_err(|_| AuthProductError::BackendUnavailable)?;
             // Take the actual flow row before account/secret locks. This exact
             // definition is transaction-local until its authenticated private
             // original and complete custody envelope have also been written.
             let flow = definition.awaiting_flow(Utc::now())?;
             let pending = StoredAuthFlow::new(flow, definition.update_account_snapshot.clone())?
                 .with_requirement_setup(definition.requirement_setup.clone())?;
+            match installation {
+                Some(installation) => PgExtensionInstallationStore::new(self.pool.clone(), request.scope.resource.tenant_id.as_str())
+                    .lock_selected_installation_manifest(&transaction, &request.scope.resource, installation)
+                    .await.map_err(|_| AuthProductError::BackendUnavailable)?,
+                None => lock_original_installation(self, &transaction, &pending).await?,
+            }
             let pending_bytes = serde_json::to_value(&pending).map_err(|_| AuthProductError::BackendUnavailable)?;
             let inserted = transaction.execute(
                 "INSERT INTO brassclaw_product_auth_flows (tenant_id,id,user_id,data) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",

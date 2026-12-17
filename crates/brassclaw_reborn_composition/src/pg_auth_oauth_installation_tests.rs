@@ -26,6 +26,9 @@ mod unselected_accounts;
 #[path = "pg_auth_unselected_oauth_tests.rs"]
 mod unselected_oauth;
 
+#[path = "pg_auth_unselected_google_setup_tests.rs"]
+mod unselected_google_setup;
+
 struct Fixture {
     native: crate::runtime::test_pg::native_pg::NativePostgres,
     auth: Arc<PgAuthProductServices>,
