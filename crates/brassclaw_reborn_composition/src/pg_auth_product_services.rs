@@ -50,6 +50,8 @@ use crate::manual_token_flow::RebornManualTokenFlowService;
 
 type Pool = deadpool_postgres::Pool;
 
+#[path = "pg_auth_account_installation.rs"]
+mod account_installation;
 #[path = "pg_auth_callback.rs"]
 mod callback;
 #[path = "pg_auth_cleanup.rs"]
@@ -329,7 +331,7 @@ impl PgAuthProductServices {
                 params.extend(extra_vals.iter());
                 let rev_param_idx = 4 + extra_names.len();
                 let data_expr = if table == "brassclaw_product_auth_accounts" {
-                    "jsonb_set($3::jsonb,'{auth_lifecycle_cleanup}',COALESCE(data->'auth_lifecycle_cleanup','[]'::jsonb),true)"
+                    account_installation::UPDATE_ACCOUNT_DATA
                 } else {
                     "$3"
                 };

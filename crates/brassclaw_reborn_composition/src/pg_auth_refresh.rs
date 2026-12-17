@@ -52,10 +52,22 @@ async fn update_account(
     revision: i64,
 ) -> Result<(), AuthProductError> {
     let json = serde_json::to_value(account).map_err(|_| AuthProductError::BackendUnavailable)?;
-    let rows=transaction.execute(
-        "UPDATE brassclaw_product_auth_accounts SET data=jsonb_set($3::jsonb,'{auth_lifecycle_cleanup}',COALESCE(data->'auth_lifecycle_cleanup','[]'::jsonb),true),revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4",
-        &[&account.scope.resource.tenant_id.as_str(),&account.id.to_string(),&json,&revision],
-    ).await.map_err(db_err)?;
+    let update = format!(
+        "UPDATE brassclaw_product_auth_accounts SET data={},revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4",
+        super::account_installation::UPDATE_ACCOUNT_DATA,
+    );
+    let rows = transaction
+        .execute(
+            &update,
+            &[
+                &account.scope.resource.tenant_id.as_str(),
+                &account.id.to_string(),
+                &json,
+                &revision,
+            ],
+        )
+        .await
+        .map_err(db_err)?;
     if rows != 1 {
         return Err(AuthProductError::BackendConflict);
     }

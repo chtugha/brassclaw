@@ -85,10 +85,28 @@ pub(super) async fn save_account(
     account: &CredentialAccount,
     revision: Option<i64>,
 ) -> Result<(), AuthProductError> {
-    let data = serde_json::to_value(account).map_err(|_| AuthProductError::BackendUnavailable)?;
+    save_account_with_installation(transaction, account, revision, None).await
+}
+pub(super) async fn save_account_with_installation(
+    transaction: &tokio_postgres::Transaction<'_>,
+    account: &CredentialAccount,
+    revision: Option<i64>,
+    installation: Option<super::account_installation::AccountInstallation>,
+) -> Result<(), AuthProductError> {
+    let document = super::account_installation::StoredAccount {
+        account: account.clone(),
+        auth_lifecycle_cleanup: Vec::new(),
+        auth_installation_origin: installation,
+    };
+    document.validate(&account.scope, account.id)?;
+    let data = serde_json::to_value(document).map_err(|_| AuthProductError::BackendUnavailable)?;
+    let update = format!(
+        "UPDATE brassclaw_product_auth_accounts SET data={},revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4",
+        super::account_installation::UPDATE_ACCOUNT_DATA,
+    );
     let changed=match revision {
         Some(revision)=>transaction.execute(
-            "UPDATE brassclaw_product_auth_accounts SET data=jsonb_set($3::jsonb,'{auth_lifecycle_cleanup}',COALESCE(data->'auth_lifecycle_cleanup','[]'::jsonb),true),revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4",
+            &update,
             &[&account.scope.resource.tenant_id.as_str(),&account.id.to_string(),&data,&revision],
         ).await.map_err(db_err)?,
         None=>transaction.execute(
@@ -300,12 +318,17 @@ impl PgAuthProductServices {
             action: action.clone(),
         };
         if let Some(account) = account {
+            let installation = super::account_installation::AccountInstallation::from_flow(
+                &account,
+                &initial_document,
+            )?;
             self.publish_requirement_in_transaction(&transaction, &mut document, &account)
                 .await?;
-            save_account(
+            save_account_with_installation(
                 &transaction,
                 &account,
                 current.as_ref().map(|(_, revision)| *revision),
+                installation,
             )
             .await?;
         }

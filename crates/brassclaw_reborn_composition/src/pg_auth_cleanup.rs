@@ -1,5 +1,6 @@
 //! Native credential lifecycle custody. One actual database transaction contains
 //! account revocation, selected secret closures and their retained receipts.
+use super::account_installation::StoredAccount as LifecycleAccount;
 use super::*;
 use crate::credential_cleanup_custody::{self as custody, CredentialCleanupReceipt};
 use brassclaw_auth::SecretCleanupQuarantineReason as Reason;
@@ -7,30 +8,6 @@ use brassclaw_auth::{
     SecretCleanupAction, TenantSecretCleanupPage, TenantSecretCleanupPageRequest,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct LifecycleAccount {
-    #[serde(flatten)]
-    account: CredentialAccount,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    auth_lifecycle_cleanup: Vec<CredentialCleanupReceipt>,
-}
-impl LifecycleAccount {
-    fn validate(
-        &self,
-        scope: &AuthProductScope,
-        id: CredentialAccountId,
-    ) -> Result<(), AuthProductError> {
-        if self.account.id != id
-            || !CredentialAccountOwnerScope::from_scope(scope).matches(&self.account)
-        {
-            return Err(AuthProductError::CrossScopeDenied);
-        }
-        for receipt in &self.auth_lifecycle_cleanup {
-            receipt.validate(&self.account)?;
-        }
-        Ok(())
-    }
-}
 async fn save(
     transaction: &tokio_postgres::Transaction<'_>,
     document: &LifecycleAccount,

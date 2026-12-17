@@ -102,6 +102,48 @@ impl Fixture {
             )
             .await
     }
+    async fn bind_owned_account(&mut self) -> CredentialAccount {
+        // A pre-existing owned row is not itself installation provenance. The
+        // selected setup operation determines whether it captures an origin.
+        let account = self
+            .auth
+            .create_account(NewCredentialAccount {
+                scope: self.request.scope.clone(),
+                provider: self.request.provider.clone(),
+                label: self.request.label.clone(),
+                status: CredentialAccountStatus::Missing,
+                ownership: CredentialOwnership::ExtensionOwned,
+                owner_extension: Some(self.installation.extension_id().clone()),
+                granted_extensions: vec![],
+                access_secret: None,
+                access_expires_at: None,
+                refresh_secret: None,
+                scopes: vec![],
+            })
+            .await
+            .unwrap();
+        self.request.update_binding = Some(
+            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+        );
+        account
+    }
+    async fn stored_account(&self, id: CredentialAccountId) -> serde_json::Value {
+        self.native
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT data FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+                &[
+                    &self.request.scope.resource.tenant_id.as_str(),
+                    &id.to_string(),
+                ],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    }
     fn removal(&self) -> ExtensionRemovalRequest {
         ExtensionRemovalRequest {
             scope: self.request.scope.resource.clone(),
@@ -399,6 +441,153 @@ async fn publication_serializes_removal(raw: bool) {
 #[tokio::test]
 async fn managed_initial_metadata_holds_installation_before_the_actual_removal_owner() {
     publication_serializes_removal(false).await;
+}
+
+#[tokio::test]
+async fn owned_manual_publication_retains_installation_origin_through_status_and_cleanup() {
+    let mut f = Fixture::new().await;
+    // A legacy owned row has no installation provenance. Only this newly
+    // captured managed setup can establish the origin for its new material.
+    let account = f.bind_owned_account().await;
+    f.setup().await.unwrap();
+    let (result, _) = f.submit("controlled-owned-manual-material").await.unwrap();
+    assert_eq!(result.account_id, account.id);
+    let client = f.native.pool.get().await.unwrap();
+    let read = || async {
+        client
+            .query_one(
+                "SELECT data FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+                &[
+                    &f.request.scope.resource.tenant_id.as_str(),
+                    &account.id.to_string(),
+                ],
+            )
+            .await
+            .unwrap()
+            .get::<_, serde_json::Value>(0)
+    };
+    let stored = read().await;
+    let origin = stored["auth_installation_origin"].clone();
+    assert_eq!(origin["kind"], "credential-account-installation/1");
+    assert_eq!(
+        origin["installation_id"],
+        serde_json::to_value(f.installation.installation_id()).unwrap()
+    );
+    assert_eq!(
+        origin["generation"],
+        serde_json::to_value(f.installation.generation().unwrap()).unwrap()
+    );
+    assert_eq!(
+        origin["extension_id"],
+        serde_json::to_value(f.installation.extension_id()).unwrap()
+    );
+    assert_eq!(
+        origin["tenant_id"],
+        serde_json::to_value(&f.request.scope.resource.tenant_id).unwrap()
+    );
+    f.auth
+        .update_status(
+            &f.request.scope,
+            account.id,
+            CredentialAccountStatus::Inactive,
+        )
+        .await
+        .unwrap();
+    let after_status = read().await;
+    assert_eq!(after_status["auth_installation_origin"], origin);
+    let report = f
+        .auth
+        .cleanup_for_lifecycle(brassclaw_auth::SecretCleanupRequest {
+            scope: f.request.scope.clone(),
+            extension_id: f.installation.extension_id().clone(),
+            action: brassclaw_auth::SecretCleanupAction::Uninstall,
+        })
+        .await
+        .unwrap();
+    assert_eq!(report.revoked_accounts, vec![account.id]);
+    assert!(report.quarantined_accounts.is_empty());
+    let after_cleanup = read().await;
+    assert_eq!(after_cleanup["auth_installation_origin"], origin);
+    assert!(
+        !after_cleanup["auth_lifecycle_cleanup"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let projected: CredentialAccount = serde_json::from_value(after_cleanup).unwrap();
+    assert_eq!(projected.status, CredentialAccountStatus::Revoked);
+    assert!(projected.access_secret.is_none());
+    assert!(
+        serde_json::to_value(projected)
+            .unwrap()
+            .get("auth_installation_origin")
+            .is_none()
+    );
+    // Existing original readback remains available after cleanup and removal;
+    // it must not republish the returned secret or select a new generation.
+    f.installations.claim_removal(f.removal()).await.unwrap();
+    assert_eq!(
+        f.submit("controlled-owned-manual-material")
+            .await
+            .unwrap()
+            .0,
+        result
+    );
+    let final_row = read().await;
+    assert_eq!(final_row["auth_installation_origin"], origin);
+    assert_eq!(final_row["status"], "revoked");
+    assert!(final_row["access_secret"].is_null());
+}
+
+#[tokio::test]
+async fn unselected_owned_manual_original_remains_unknown_and_keeps_its_historical_result() {
+    let mut f = Fixture::new().await;
+    let account = f.bind_owned_account().await;
+    // Exercise the existing lower operation explicitly, not the public managed
+    // adapter. Even an installed matching package cannot backfill this original.
+    f.auth
+        .request_original_manual_token_flow(f.identity, f.request.clone())
+        .await
+        .unwrap();
+    let (result, completed) = f
+        .submit("controlled-unselected-owned-manual")
+        .await
+        .unwrap();
+    assert_eq!(completed.status, AuthFlowStatus::Completed);
+    assert_eq!(result.account_id, account.id);
+    let stored = f.stored_account(account.id).await;
+    assert!(stored.get("auth_installation_origin").is_none());
+    let flow = f
+        .auth
+        .read_flow_document(&f.request.scope, f.identity.flow_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    assert!(flow.manual_installation.is_none());
+    let cleanup = f
+        .auth
+        .cleanup_for_lifecycle(brassclaw_auth::SecretCleanupRequest {
+            scope: f.request.scope.clone(),
+            extension_id: f.installation.extension_id().clone(),
+            action: brassclaw_auth::SecretCleanupAction::Uninstall,
+        })
+        .await
+        .unwrap();
+    assert_eq!(cleanup.revoked_accounts, vec![account.id]);
+    assert!(cleanup.quarantined_accounts.is_empty());
+    f.installations.claim_removal(f.removal()).await.unwrap();
+    assert_eq!(
+        f.submit("controlled-unselected-owned-manual")
+            .await
+            .unwrap()
+            .0,
+        result
+    );
+    let after = f.stored_account(account.id).await;
+    assert!(after.get("auth_installation_origin").is_none());
+    assert_eq!(after["status"], "revoked");
+    assert!(after["access_secret"].is_null());
 }
 
 #[tokio::test]

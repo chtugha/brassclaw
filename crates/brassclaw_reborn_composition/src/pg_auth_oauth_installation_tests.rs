@@ -420,6 +420,135 @@ async fn installed_google_callback_publishes_through_the_selected_generation() {
     );
 }
 
+async fn verify_owned_google_callback_origin(managed: bool) {
+    let mut f = Fixture::new().await;
+    let account = f
+        .auth
+        .create_account(NewCredentialAccount {
+            scope: f.request.scope.clone(),
+            provider: AuthProviderId::new("google").unwrap(),
+            label: f.request.account_label.clone(),
+            status: CredentialAccountStatus::Missing,
+            ownership: CredentialOwnership::ExtensionOwned,
+            owner_extension: Some(f.installation.extension_id().clone()),
+            granted_extensions: vec![],
+            access_secret: None,
+            access_expires_at: None,
+            refresh_secret: None,
+            scopes: vec![],
+        })
+        .await
+        .unwrap();
+    f.request.update_binding = Some(
+        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+    );
+    f.request.update_account_snapshot = Some(account.clone());
+    let setup = if managed {
+        f.setup(f.request.clone()).await.unwrap()
+    } else {
+        // Explicit existing lower operation. The matching installed package is
+        // not permission to backfill an absent original installation selection.
+        f.request.selected_installation = None;
+        let original = f
+            .provider
+            .prepare_setup_original(f.request.clone())
+            .await
+            .unwrap();
+        f.auth.prepare_oauth_setup(original, None).await.unwrap()
+    };
+    let prepared = Fixture::callback(&setup.original);
+    let OAuthCallbackAdmission::Dispatch(dispatched) = f
+        .auth
+        .claim_oauth_callback(&f.request.scope, prepared)
+        .await
+        .unwrap()
+    else {
+        panic!("first callback dispatch");
+    };
+    let published = f
+        .auth
+        .complete_oauth_callback(&f.request.scope, f.returned(&dispatched).await)
+        .await
+        .unwrap();
+    assert_eq!(published.credential_account_id, Some(account.id));
+    let client = f.native.pool.get().await.unwrap();
+    let stored: serde_json::Value = client
+        .query_one(
+            "SELECT data FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+            &[
+                &f.request.scope.resource.tenant_id.as_str(),
+                &account.id.to_string(),
+            ],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    if managed {
+        let origin = &stored["auth_installation_origin"];
+        assert_eq!(origin["kind"], "credential-account-installation/1");
+        assert_eq!(
+            origin["installation_id"],
+            serde_json::to_value(f.installation.installation_id()).unwrap()
+        );
+        assert_eq!(
+            origin["generation"],
+            serde_json::to_value(f.installation.generation().unwrap()).unwrap()
+        );
+        assert_eq!(
+            origin["extension_id"],
+            serde_json::to_value(f.installation.extension_id()).unwrap()
+        );
+        assert_eq!(
+            origin["tenant_id"],
+            serde_json::to_value(&f.request.scope.resource.tenant_id).unwrap()
+        );
+    } else {
+        assert!(stored.get("auth_installation_origin").is_none());
+        assert!(setup.original.definition.selected_installation.is_none());
+    }
+    let public: CredentialAccount = serde_json::from_value(stored.clone()).unwrap();
+    assert_eq!(public.ownership, CredentialOwnership::ExtensionOwned);
+    assert_eq!(
+        public.owner_extension.as_ref(),
+        Some(f.installation.extension_id())
+    );
+    assert!(
+        serde_json::to_value(public)
+            .unwrap()
+            .get("auth_installation_origin")
+            .is_none()
+    );
+    f.remove().await;
+    let original = f
+        .auth
+        .reconcile_oauth_callback(&f.request.scope, &dispatched.action.original.reference())
+        .await
+        .unwrap();
+    assert_eq!(original.flow, published);
+    let after: serde_json::Value = client
+        .query_one(
+            "SELECT data FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+            &[
+                &f.request.scope.resource.tenant_id.as_str(),
+                &account.id.to_string(),
+            ],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(after, stored);
+}
+
+#[tokio::test]
+async fn installed_owned_google_callback_records_captured_account_origin() {
+    verify_owned_google_callback_origin(true).await;
+}
+
+#[tokio::test]
+async fn unselected_owned_google_original_remains_unknown_and_keeps_its_historical_result() {
+    verify_owned_google_callback_origin(false).await;
+}
+
 /// Protected original metadata only: this is not natural VM continuation or
 /// proof that a stale generation passes the real SecretStore's use checks.
 #[cfg(feature = "skills-db")]

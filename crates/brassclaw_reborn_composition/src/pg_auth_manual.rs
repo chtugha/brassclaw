@@ -549,6 +549,10 @@ impl PgAuthProductServices {
         let selected = selected_account(&transaction, &pending).await?;
         let expected_account = selected.as_ref().map(|(account, _)| account.clone());
         let account = prepare_account(&pending, expected_account.as_ref(), now)?;
+        let installation = super::account_installation::AccountInstallation::from_manual(
+            &account,
+            pending.selected_installation.as_ref(),
+        )?;
         let target = access_handle(account.id, pending.id)?;
         if let Some((document, _)) = &mut flow {
             if document.manual_installation != pending.selected_installation
@@ -606,10 +610,11 @@ impl PgAuthProductServices {
             self.publish_requirement_in_transaction(&transaction, document, &account)
                 .await?;
         }
-        callback::save_account(
+        callback::save_account_with_installation(
             &transaction,
             &account,
             selected.as_ref().map(|(_, revision)| *revision),
+            installation,
         )
         .await?;
         let mut consumed = pending;
