@@ -37,8 +37,9 @@ security-framework = "3"
 secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
 
 [dev-dependencies]
+brassclaw_embedded_postgres = { path = "../brassclaw_embedded_postgres" }
 tempfile = "3"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread"] }
 
 [lints]
 workspace = true

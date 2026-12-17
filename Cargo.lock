@@ -2550,6 +2550,7 @@ dependencies = [
 name = "brassclaw_secrets"
 version = "0.1.0"
 dependencies = [
+ "brassclaw_embedded_postgres",
  "aes-gcm",
  "async-trait",
  "base64 0.22.1",
