@@ -111,6 +111,11 @@ not historical blanket result-assignment or illustrative empty-binding examples.
   DTOs, projections, browser storage or route-local pending maps. Extension setup
   still needs its connected original per-requirement migration; the legacy lower
   operation does not establish this contract automatically.
+- Native Manual source retirement is a separate trusted lifecycle prerequisite:
+  authenticate the retained removal, completed publication and exact confirmed
+  child/source closure before retiring an Owned original. Metadata-only original
+  readback remains available; raw resubmission cannot revive retired material.
+  This internal facade port neither wires public uninstall nor settles all Auth.
 - `RebornProductAuthServices::flow_record_source` is an optional WebUI/local-dev
   read-projection port, not a required product-auth capability. Filesystem-backed
   local-dev composition wires the durable product-auth service itself as this

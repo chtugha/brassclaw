@@ -1158,6 +1158,25 @@ impl RebornProductAuthServices {
             .map_err(RebornCredentialLifecycleError::from)
     }
 
+    /// Trusted native lifecycle prerequisite, with an already retained removal
+    /// and exact original identity. This is not a public route or permission
+    /// flag. It retires only an Owned Manual source whose exact retained child
+    /// has authenticated cleanup confirmation; it does not settle all Auth.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_manual_original_for_uninstall(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+        scope: &AuthProductScope,
+        identity: ManualTokenSetupIdentity,
+    ) -> Result<(), RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_manual_original_for_uninstall(removal, scope, identity)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
     /// Resume only the retained explicit callback. This does not need a current
     /// provider configuration or the one-shot PKCE verifier that was consumed.
     pub(crate) async fn resume_oauth_callback_original(

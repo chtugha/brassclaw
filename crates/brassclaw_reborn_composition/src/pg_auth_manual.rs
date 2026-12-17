@@ -5,6 +5,9 @@ use super::*;
 use crate::auth_flow_custody::StoredAuthFlow;
 use brassclaw_secrets::{SecretCustodyMetadata, SecretCustodyState};
 
+#[path = "pg_auth_manual_uninstall.rs"]
+mod uninstall;
+
 const LEGACY_ORIGINAL_KIND: &str = "native-manual-token-publication/1";
 const ORIGINAL_KIND: &str = "native-manual-token-publication/2";
 

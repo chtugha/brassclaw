@@ -1,6 +1,9 @@
 //! Actual managed manual Auth publication and installation removal races.
 #![cfg(test)]
 
+#[path = "pg_auth_manual_uninstall_tests.rs"]
+mod uninstall;
+
 use super::*;
 use brassclaw_auth::{AuthContinuationRef, AuthSurface, CredentialRequirementSetup};
 use brassclaw_extensions::{
