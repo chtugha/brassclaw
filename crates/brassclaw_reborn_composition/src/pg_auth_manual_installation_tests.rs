@@ -348,10 +348,18 @@ async fn managed_missing_flow_pin_cannot_be_reinterpreted_as_unmanaged() {
     );
 }
 
-async fn publication_serializes_removal(raw: bool) {
-    let f = Fixture::new().await;
+async fn publication_serializes_removal(raw: bool, selected: bool) {
+    let mut f = Fixture::new().await;
     if raw {
-        f.setup().await.unwrap();
+        if selected {
+            f.setup().await.unwrap();
+        } else {
+            f.bind_owned_account().await;
+            f.auth
+                .request_original_manual_token_flow(f.identity, f.request.clone())
+                .await
+                .unwrap();
+        }
     }
     let observer = f.native.pool.get().await.unwrap();
     let observer_pid: i32 = observer
@@ -364,7 +372,8 @@ async fn publication_serializes_removal(raw: bool) {
     } else {
         "brassclaw_product_auth_interactions"
     };
-    observer.batch_execute(&format!("CREATE FUNCTION test_hold_manual_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1266001); RETURN NEW; END $$; CREATE TRIGGER z_test_hold_manual BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION test_hold_manual_publication(); SELECT pg_advisory_lock(1266001);")).await.unwrap();
+    let event = if raw && !selected { "UPDATE" } else { "INSERT" };
+    observer.batch_execute(&format!("CREATE FUNCTION test_hold_manual_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(1266001); RETURN NEW; END $$; CREATE TRIGGER z_test_hold_manual BEFORE {event} ON {table} FOR EACH ROW EXECUTE FUNCTION test_hold_manual_publication(); SELECT pg_advisory_lock(1266001);")).await.unwrap();
     let auth = f.auth.clone();
     let request = f.request.clone();
     let identity = f.identity;
@@ -378,8 +387,12 @@ async fn publication_serializes_removal(raw: bool) {
             )
             .await
             .map(|_| ())
-        } else {
+        } else if selected {
             auth.request_original_installed_manual_token_flow(identity, request, &installation)
+                .await
+                .map(|_| ())
+        } else {
+            auth.request_original_manual_token_flow(identity, request)
                 .await
                 .map(|_| ())
         }
@@ -440,7 +453,7 @@ async fn publication_serializes_removal(raw: bool) {
 
 #[tokio::test]
 async fn managed_initial_metadata_holds_installation_before_the_actual_removal_owner() {
-    publication_serializes_removal(false).await;
+    publication_serializes_removal(false, true).await;
 }
 
 #[tokio::test]
@@ -592,7 +605,7 @@ async fn unselected_owned_manual_original_remains_unknown_and_keeps_its_historic
 
 #[tokio::test]
 async fn managed_raw_publication_holds_installation_and_recovers_only_the_original_result() {
-    publication_serializes_removal(true).await;
+    publication_serializes_removal(true, true).await;
 }
 
 #[tokio::test]
@@ -679,5 +692,216 @@ async fn managed_initial_manifest_mismatch_refuses_new_metadata_but_keeps_origin
             .await
             .unwrap_err(),
         AuthProductError::BackendUnavailable
+    );
+}
+
+#[tokio::test]
+async fn unselected_initial_manual_metadata_holds_negative_removal_boundary() {
+    publication_serializes_removal(false, false).await;
+}
+
+#[tokio::test]
+async fn unselected_manual_raw_publication_holds_boundary_and_keeps_original_readback() {
+    publication_serializes_removal(true, false).await;
+}
+
+#[tokio::test]
+async fn unselected_manual_removal_refuses_new_work_but_keeps_original_setup_and_cancel() {
+    let mut f = Fixture::new().await;
+    let account = f.bind_owned_account().await;
+    let setup = f
+        .auth
+        .request_original_manual_token_flow(f.identity, f.request.clone())
+        .await
+        .unwrap();
+    let mut bare_request = f.request.clone();
+    bare_request.requirement_setup = None;
+    let bare = brassclaw_auth::AuthInteractionService::request_secret_input(
+        f.auth.as_ref(),
+        bare_request.clone(),
+    )
+    .await
+    .unwrap();
+    let AuthChallenge::ManualTokenRequired { interaction_id, .. } = bare else {
+        panic!("actual manual interaction");
+    };
+    f.installations.claim_removal(f.removal()).await.unwrap();
+    assert_eq!(
+        f.auth
+            .request_original_manual_token_flow(f.identity, f.request.clone())
+            .await
+            .unwrap(),
+        setup
+    );
+    assert_eq!(
+        f.auth
+            .request_original_manual_token_flow(
+                ManualTokenSetupIdentity::default(),
+                f.request.clone()
+            )
+            .await
+            .unwrap_err(),
+        AuthProductError::BackendUnavailable
+    );
+    assert_eq!(
+        brassclaw_auth::AuthInteractionService::request_secret_input(f.auth.as_ref(), bare_request)
+            .await
+            .unwrap_err(),
+        AuthProductError::BackendUnavailable
+    );
+    assert_eq!(
+        f.submit("must-not-be-published-after-removal")
+            .await
+            .unwrap_err(),
+        AuthProductError::BackendUnavailable
+    );
+    assert_eq!(
+        brassclaw_auth::AuthInteractionService::submit_manual_token(
+            f.auth.as_ref(),
+            &f.request.scope,
+            SecretSubmitRequest {
+                interaction_id,
+                secret: "bare-owned-input-must-not-be-accepted".into()
+            },
+        )
+        .await
+        .unwrap_err(),
+        AuthProductError::BackendUnavailable,
+    );
+    let bare_original =
+        SecretHandle::new(format!("product-auth-manual-original-{interaction_id}")).unwrap();
+    assert!(
+        f.auth
+            .secret_store
+            .custody(&f.request.scope.resource, &bare_original)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(f.original_metadata().await.is_none());
+    let actual = f
+        .auth
+        .read_account(&f.request.scope, account.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    assert_eq!(actual, account);
+    assert!(
+        f.auth
+            .abandon_manual_interaction_owned(&f.request.scope, interaction_id)
+            .await
+            .unwrap()
+    );
+    let (canceled, _) = f
+        .auth
+        .read_interaction(&f.request.scope, interaction_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(canceled.canceled_at.is_some());
+    assert!(canceled.selected_installation.is_none());
+    let row = f.native.pool.get().await.unwrap().query_one(
+        "SELECT (SELECT count(*) FROM brassclaw_product_auth_flows),(SELECT count(*) FROM brassclaw_product_auth_interactions)", &[]
+    ).await.unwrap();
+    assert_eq!((row.get::<_, i64>(0), row.get::<_, i64>(1)), (1, 2));
+}
+
+#[tokio::test]
+async fn unselected_manual_boundary_wait_cannot_adopt_changed_usage_under_auth_locks() {
+    let f = Fixture::new().await;
+    f.auth
+        .request_original_manual_token_flow(f.identity, f.request.clone())
+        .await
+        .unwrap();
+    let mut blocker = f.native.pool.get().await.unwrap();
+    let blocker_pid: i32 = blocker
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    let guard = blocker.transaction().await.unwrap();
+    f.installations
+        .lock_unselected_extension_mutation(
+            &guard,
+            &f.request.scope.resource,
+            f.installation.extension_id(),
+        )
+        .await
+        .unwrap();
+    let auth = f.auth.clone();
+    let scope = f.request.scope.clone();
+    let identity = f.identity;
+    let publisher = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+        auth.submit_original_manual_token_flow(
+            &scope,
+            identity,
+            "changed-usage-must-not-be-accepted".into(),
+        )
+        .await
+    }));
+    waiting_on(&f.native.pool, blocker_pid).await;
+    let changed = Box::new(
+        CredentialRequirementSetup::new(
+            &f.request.scope,
+            crate::webui_extension_credentials::test_requirement(
+                f.request.provider.as_str(),
+                "different-unselected-manual-usage",
+                "manual-token",
+                &[],
+            ),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut document = f
+        .auth
+        .read_flow_document(&f.request.scope, f.identity.flow_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    let (mut pending, _) = f
+        .auth
+        .read_interaction(&f.request.scope, f.identity.interaction_id)
+        .await
+        .unwrap()
+        .unwrap();
+    document.auth_custody.requirement_setup = Some(changed.clone());
+    pending.requirement_setup = Some(changed);
+    // Change the real private fixture rows coherently while the publisher has
+    // observed the old usage and is still waiting before every Auth row lock.
+    let mut editor = f.native.pool.get().await.unwrap();
+    let edit = editor.transaction().await.unwrap();
+    assert_eq!(edit.execute(
+        "UPDATE brassclaw_product_auth_flows SET data=$3,revision=revision+1 WHERE tenant_id=$1 AND id=$2",
+        &[&f.request.scope.resource.tenant_id.as_str(), &f.identity.flow_id.to_string(), &serde_json::to_value(&document).unwrap()],
+    ).await.unwrap(), 1);
+    assert_eq!(edit.execute(
+        "UPDATE brassclaw_product_auth_interactions SET data=$3,revision=revision+1 WHERE tenant_id=$1 AND id=$2",
+        &[&f.request.scope.resource.tenant_id.as_str(), &f.identity.interaction_id.to_string(), &serde_json::to_value(&pending).unwrap()],
+    ).await.unwrap(), 1);
+    edit.commit().await.unwrap();
+    guard.commit().await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), publisher)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err(),
+        AuthProductError::BackendConflict
+    );
+    assert!(f.original_metadata().await.is_none());
+    assert_eq!(
+        f.native
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one("SELECT count(*) FROM brassclaw_product_auth_accounts", &[])
+            .await
+            .unwrap()
+            .get::<_, i64>(0),
+        0
     );
 }

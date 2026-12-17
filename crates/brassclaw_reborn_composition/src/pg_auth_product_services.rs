@@ -592,24 +592,37 @@ impl PgAuthProductServices {
         Ok(record)
     }
 
-    async fn write_interaction(
+    async fn write_new_manual_interaction(
         &self,
         interaction: &StoredManualTokenInteraction,
-        expected_revision: Option<i64>,
     ) -> Result<(), AuthProductError> {
-        let tenant_id = interaction.scope.resource.tenant_id.as_str().to_string();
-        let user_id = interaction.scope.resource.user_id.as_str().to_string();
-        let id = interaction.id.to_string();
-        let user_id_ref: &str = &user_id;
-        self.put_record(
-            "brassclaw_product_auth_interactions",
-            &tenant_id,
-            &id,
-            &[("user_id", &user_id_ref as &(dyn ToSql + Sync))],
-            interaction,
-            expected_revision,
-        )
-        .await
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
+        let transaction = client.transaction().await.map_err(db_err)?;
+        self.lock_unselected_manual_interaction(&transaction, interaction)
+            .await?;
+        let data =
+            serde_json::to_value(interaction).map_err(|_| AuthProductError::BackendUnavailable)?;
+        let inserted = transaction.execute(
+            "INSERT INTO brassclaw_product_auth_interactions (tenant_id,id,user_id,data) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            &[&interaction.scope.resource.tenant_id.as_str(), &interaction.id.to_string(), &interaction.scope.resource.user_id.as_str(), &data],
+        ).await.map_err(db_err)?;
+        if inserted != 1 {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if let Some(expected) = &interaction.update_account_snapshot {
+            let current = callback::locked_account(&transaction, &interaction.scope, expected.id)
+                .await?
+                .ok_or(AuthProductError::CredentialMissing)?
+                .0;
+            if &current != expected {
+                return Err(AuthProductError::BackendConflict);
+            }
+        }
+        transaction.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     async fn abandon_manual_interaction_owned(
@@ -1122,7 +1135,7 @@ impl brassclaw_auth::AuthInteractionService for PgAuthProductServices {
             canceled_at: None,
             setup_flow_id: None,
         };
-        self.write_interaction(&interaction, None).await?;
+        self.write_new_manual_interaction(&interaction).await?;
         Ok(AuthChallenge::ManualTokenRequired {
             interaction_id: interaction.id,
             provider: request.provider,

@@ -448,11 +448,16 @@ impl PgAuthProductServices {
             client.recycle_after_commit();
             return Ok(result);
         }
-        let selected_installation = self
-            .selected_manual_installation(&transaction, scope, request.interaction_id)
+        let captured = self
+            .captured_manual_interaction(&transaction, scope, request.interaction_id)
             .await?;
-        if let Some(selected) = &selected_installation {
-            selected.lock(self, &transaction, scope).await?;
+        if let Some(pending) = &captured {
+            if let Some(selected) = &pending.selected_installation {
+                selected.lock(self, &transaction, scope).await?;
+            } else {
+                self.lock_unselected_manual_interaction(&transaction, pending)
+                    .await?;
+            }
         }
         // Installation precedes flow and account locks. The
         // interaction row serializes independent owners, not a process mutex.
@@ -513,9 +518,13 @@ impl PgAuthProductServices {
         let mut pending: StoredManualTokenInteraction =
             serde_json::from_value(row.get(0)).map_err(|_| AuthProductError::BackendUnavailable)?;
         let revision: i64 = row.get(1);
-        if pending.selected_installation != selected_installation {
-            // A selection first observed after acquiring Auth locks cannot
-            // establish the installation-first ordering required for a write.
+        let mut captured = captured.ok_or(AuthProductError::BackendConflict)?;
+        // Cancellation/consumption keep their existing disposition below. All
+        // immutable inputs that named lifecycle boundaries must be identical;
+        // a later binding or usage cannot acquire authority under Auth locks.
+        captured.consumed_at = pending.consumed_at;
+        captured.canceled_at = pending.canceled_at;
+        if captured != pending {
             return Err(AuthProductError::BackendConflict);
         }
         if pending.id != request.interaction_id || !scope_matches(scope, &pending.scope) {

@@ -206,6 +206,9 @@ impl PgAuthProductServices {
                 )
                 .await
                 .map_err(|_| AuthProductError::BackendUnavailable)?;
+            } else {
+                self.lock_unselected_manual_interaction(&transaction, &pending)
+                    .await?;
             }
             // Same order as publication: installation, flow, interaction, account. Read
             // the candidate account before entering; verify it under lock last.

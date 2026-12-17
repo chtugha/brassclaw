@@ -60,14 +60,14 @@ impl SelectedManualInstallation {
 }
 
 impl PgAuthProductServices {
-    /// Read the original selection before taking flow/account/secret locks.
-    /// The caller compares it to the later locked interaction before writing.
-    pub(super) async fn selected_manual_installation(
+    /// Capture the original interaction before taking flow/account/secret locks.
+    /// The caller compares its immutable inputs to the later locked interaction.
+    pub(super) async fn captured_manual_interaction(
         &self,
         transaction: &tokio_postgres::Transaction<'_>,
         scope: &AuthProductScope,
         interaction: AuthInteractionId,
-    ) -> Result<Option<SelectedManualInstallation>, AuthProductError> {
+    ) -> Result<Option<StoredManualTokenInteraction>, AuthProductError> {
         let Some(row) = transaction
             .query_opt(
                 "SELECT data FROM brassclaw_product_auth_interactions
@@ -87,7 +87,52 @@ impl PgAuthProductServices {
         if let Some(selected) = &pending.selected_installation {
             selected.verify(scope, pending.requirement_setup.as_deref())?;
         }
-        Ok(pending.selected_installation)
+        Ok(Some(pending))
+    }
+
+    /// Historical metadata supplies no installation provenance. These negative
+    /// checks only prevent new admission after retained removal; they grant no
+    /// account, secret or Tool authority. Keep lifecycle keys before Auth locks.
+    pub(super) async fn lock_unselected_manual_interaction(
+        &self,
+        transaction: &tokio_postgres::Transaction<'_>,
+        pending: &StoredManualTokenInteraction,
+    ) -> Result<(), AuthProductError> {
+        if pending.selected_installation.is_some() {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let mut extensions = Vec::new();
+        if let Some(setup) = &pending.requirement_setup {
+            setup.verify_manual(&pending.scope, &pending.provider)?;
+            extensions.push(setup.requirement().requester_extension().clone());
+        }
+        if let Some(binding) = &pending.update_binding
+            && binding.ownership == CredentialOwnership::ExtensionOwned
+        {
+            extensions.push(
+                binding
+                    .owner_extension
+                    .clone()
+                    .ok_or(AuthProductError::BackendConflict)?,
+            );
+        }
+        extensions.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        extensions.dedup();
+        let store = PgExtensionInstallationStore::new(
+            self.pool.clone(),
+            pending.scope.resource.tenant_id.as_str(),
+        );
+        for extension in extensions {
+            store
+                .lock_unselected_extension_mutation(
+                    transaction,
+                    &pending.scope.resource,
+                    &extension,
+                )
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?;
+        }
+        Ok(())
     }
 }
 
