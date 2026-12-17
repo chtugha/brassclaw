@@ -657,6 +657,41 @@ impl fmt::Debug for OAuthDcrProvider {
 #[async_trait]
 impl OAuthClientMaterialSource for OAuthDcrProvider {
     #[cfg(feature = "postgres")]
+    async fn select_native_refresh_client(
+        &self,
+        scope: &ResourceScope,
+        previous: &SecretHandle,
+        replacement: &SecretHandle,
+    ) -> Result<
+        crate::oauth_provider_client::native_refresh::NativeRefreshClientSelection,
+        AuthProductError,
+    > {
+        use crate::oauth_provider_client::native_refresh::{
+            NativeRefreshClientBinding, NativeRefreshClientSelection,
+        };
+        if previous == replacement {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let handle = refresh_secret_handle(&self.spec, previous)?;
+        let reference = self
+            .secret_store
+            .record_reference(scope, &handle)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?
+            .ok_or(AuthProductError::CredentialMissing)?;
+        Ok(NativeRefreshClientSelection::Bound(
+            NativeRefreshClientBinding::Ordinary {
+                source: brassclaw_secrets::SecretCustodySource {
+                    scope: scope.clone(),
+                    handle,
+                    reference,
+                },
+                replacement: refresh_secret_handle(&self.spec, replacement)?,
+            },
+        ))
+    }
+
+    #[cfg(feature = "postgres")]
     async fn prepare_native_callback_material(
         &self,
         scope: &ResourceScope,

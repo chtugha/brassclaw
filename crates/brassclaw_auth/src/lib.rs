@@ -65,8 +65,9 @@ pub use credential::{
     CredentialAccountSelectionRequest, CredentialAccountService, CredentialAccountStatus,
     CredentialAccountUpdate, CredentialOwnership, CredentialRecoveryKind,
     CredentialRecoveryProjection, CredentialRecoveryReason, CredentialRecoveryRequest,
-    CredentialRecoveryState, CredentialRefreshReport, CredentialRefreshRequest,
-    CredentialSetupService, NewCredentialAccount, ProviderBackedCredentialAccountService,
+    CredentialRecoveryState, CredentialRefreshOriginalOwner, CredentialRefreshReport,
+    CredentialRefreshRequest, CredentialSetupService, NewCredentialAccount,
+    ProviderBackedCredentialAccountService,
 };
 pub use dcr::{
     DcrChallengePublication, DcrMaterialReference, DcrRegistrationAction, DcrRegistrationAdmission,

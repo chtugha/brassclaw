@@ -287,6 +287,40 @@ impl GoogleOAuthGateProvider {
 #[async_trait]
 impl OAuthClientMaterialSource for GoogleOAuthGateProvider {
     #[cfg(feature = "postgres")]
+    async fn select_native_refresh_client(
+        &self,
+        scope: &ResourceScope,
+        previous: &SecretHandle,
+        replacement: &SecretHandle,
+    ) -> Result<
+        crate::oauth_provider_client::native_refresh::NativeRefreshClientSelection,
+        AuthProductError,
+    > {
+        use crate::oauth_provider_client::native_refresh::{
+            NativeRefreshClientBinding, NativeRefreshClientSelection,
+        };
+        if previous == replacement {
+            return Err(AuthProductError::BackendConflict);
+        }
+        // This is a metadata-only selection. The native Auth transaction
+        // authenticates and reads the bytes under its removal/account fence.
+        let (selected, mut context) = self.refresh_client_original(scope, previous).await?;
+        if !matches!(selected.state, SecretCustodyState::Original { .. }) {
+            return Err(AuthProductError::BackendConflict);
+        }
+        context.predecessor = Some(source(&selected));
+        context.refresh_secret = replacement.clone();
+        Ok(NativeRefreshClientSelection::Bound(
+            NativeRefreshClientBinding::Original {
+                source: Box::new(selected),
+                replacement: refresh_client_handle(replacement)?,
+                replacement_context: serde_json::to_value(context)
+                    .map_err(|_| AuthProductError::BackendUnavailable)?,
+            },
+        ))
+    }
+
+    #[cfg(feature = "postgres")]
     async fn prepare_native_callback_material(
         &self,
         scope: &ResourceScope,

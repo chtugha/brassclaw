@@ -19,24 +19,7 @@ struct Publication {
     account_installation: Option<AccountInstallation>,
 }
 
-fn original_context(
-    actual: brassclaw_secrets::SecretCustodyMetadata,
-    expected: &SecretCustodySource,
-) -> Result<serde_json::Value, AuthProductError> {
-    if actual.scope != expected.scope || actual.handle != expected.handle {
-        return Err(AuthProductError::BackendConflict);
-    }
-    match actual.state {
-        SecretCustodyState::Original { context } if actual.reference == expected.reference => {
-            Ok(context)
-        }
-        SecretCustodyState::RetiredOriginal {
-            original_reference,
-            context,
-        } if original_reference == expected.reference => Ok(context),
-        _ => Err(AuthProductError::BackendConflict),
-    }
-}
+use crate::pg_auth_product_services::http_original::original_context;
 
 impl PgAuthProductServices {
     async fn read_native_callback_material(
@@ -47,107 +30,9 @@ impl PgAuthProductServices {
         context: serde_json::Value,
         slot: &str,
     ) -> Result<SecretString, AuthProductError> {
-        self.authenticate_native_original(tx, source, context)
-            .await?;
         let target = handle(custody.dispatched.original.flow_id, slot)?;
-        let selected = self
-            .secret_store
-            .put_retained_from_original_in_transaction(
-                tx,
-                source.scope.clone(),
-                target.clone(),
-                source.clone(),
-            )
+        self.read_native_original_material(tx, source, context, &target)
             .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        let actual = self
-            .secret_store
-            .custody_in_transaction(tx, &source.scope, &target)
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?;
-        if actual.as_ref() != Some(&selected)
-            || selected.scope != source.scope
-            || selected.handle != target
-            || selected.state
-                != (SecretCustodyState::Retained {
-                    source: source.clone(),
-                })
-        {
-            return Err(AuthProductError::BackendConflict);
-        }
-        let lease = self
-            .secret_store
-            .lease_once_if_record_reference_in_transaction(
-                tx,
-                &source.scope,
-                &target,
-                &selected.reference,
-            )
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        // Only local parsing/publication follows. No material is used for an
-        // external effect before this owner commits its consumption.
-        self.secret_store
-            .consume_in_transaction(tx, &source.scope, lease.id)
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)
-    }
-
-    async fn create_native_callback_value(
-        &self,
-        tx: &tokio_postgres::Transaction<'_>,
-        scope: &brassclaw_host_api::ResourceScope,
-        handle: &SecretHandle,
-        material: &SecretString,
-        expires_at: Option<Timestamp>,
-    ) -> Result<SecretCustodySource, AuthProductError> {
-        let written = self
-            .secret_store
-            .put_with_expiry_if_record_reference_in_transaction(
-                tx,
-                scope.clone(),
-                handle.clone(),
-                material.clone(),
-                expires_at,
-                None,
-            )
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        if written.scope != *scope || written.handle != *handle {
-            return Err(AuthProductError::BackendConflict);
-        }
-        let reference = self
-            .secret_store
-            .inspect_record_reference_in_transaction(tx, scope, handle)
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        let metadata = self
-            .secret_store
-            .inspect_runtime_metadata_in_transaction(tx, scope, handle)
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        if !metadata.runtime_eligible
-            || metadata.expires_at != expires_at
-            || !self
-                .secret_store
-                .inspect_matches_if_record_reference_in_transaction(
-                    tx, scope, handle, &reference, material,
-                )
-                .await
-                .map_err(|_| AuthProductError::BackendUnavailable)?
-        {
-            return Err(AuthProductError::BackendConflict);
-        }
-        Ok(SecretCustodySource {
-            scope: scope.clone(),
-            handle: handle.clone(),
-            reference,
-        })
     }
 
     async fn create_native_callback_binding(
@@ -160,7 +45,7 @@ impl PgAuthProductServices {
             NativeCallbackRefreshBinding::Ordinary {
                 handle, material, ..
             } => {
-                self.create_native_callback_value(tx, scope, handle, material, None)
+                self.create_native_original_output(tx, scope, handle, material, None)
                     .await
             }
             NativeCallbackRefreshBinding::Original {
@@ -211,6 +96,28 @@ impl PgAuthProductServices {
         &self,
         document: &StoredAuthFlow,
     ) -> Result<OAuthCallbackState, AuthProductError> {
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
+        let tx = client
+            .build_transaction()
+            .read_only(true)
+            .start()
+            .await
+            .map_err(db_err)?;
+        let result = self
+            .read_native_callback_publication_in_transaction(&tx, document)
+            .await?;
+        tx.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
+        Ok(result)
+    }
+
+    pub(in crate::pg_auth_product_services) async fn read_native_callback_publication_in_transaction(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        document: &StoredAuthFlow,
+    ) -> Result<OAuthCallbackState, AuthProductError> {
         let custody = native(document)?;
         let projection = custody
             .projection
@@ -226,7 +133,7 @@ impl PgAuthProductServices {
         }
         let actual = self
             .secret_store
-            .custody(&source.scope, &source.handle)
+            .custody_in_transaction(tx, &source.scope, &source.handle)
             .await
             .map_err(|_| AuthProductError::BackendUnavailable)?
             .ok_or(AuthProductError::BackendConflict)?;
@@ -418,7 +325,7 @@ impl PgAuthProductServices {
             Ok((tokens, scopes, expires_at)) => {
                 let output_scope = &custody.dispatched.original.scope.resource;
                 let access = self
-                    .create_native_callback_value(
+                    .create_native_original_output(
                         &tx,
                         output_scope,
                         &custody.dispatched.destinations.access_secret,
@@ -428,7 +335,7 @@ impl PgAuthProductServices {
                     .await?;
                 let refresh = match tokens.refresh_token.as_ref() {
                     Some(material) => Some(
-                        self.create_native_callback_value(
+                        self.create_native_original_output(
                             &tx,
                             output_scope,
                             &custody.dispatched.destinations.refresh_secret,
@@ -678,7 +585,9 @@ impl PgAuthProductServices {
             client.recycle_after_commit();
             return Ok(Some(state));
         }
-        match self.project_native_callback(scope, reference).await {
+        // The projection has its own transaction/secret readback state. Do not
+        // embed that entire future into every callback/recovery caller.
+        match Box::pin(self.project_native_callback(scope, reference)).await {
             Ok(state) => Ok(Some(state)),
             Err(error) => {
                 // A failed COMMIT acknowledgement is not evidence that the

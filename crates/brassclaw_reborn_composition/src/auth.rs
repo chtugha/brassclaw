@@ -2,6 +2,10 @@
 #[path = "auth_native_codex.rs"]
 pub(crate) mod native_codex;
 
+#[cfg(feature = "postgres")]
+#[path = "auth_native_refresh.rs"]
+mod native_refresh;
+
 #[path = "auth_google_original.rs"]
 mod google_original;
 
@@ -591,15 +595,30 @@ impl RebornProductAuthServicePorts {
                 services.native_codex = original.native_codex.clone();
             }
         }
+        #[cfg(feature = "postgres")]
+        if services.native_auth_owner.is_some() {
+            services.rebind_original_refresh_service();
+        }
         services
     }
 
     pub fn with_provider_client(mut self, provider_client: Arc<dyn AuthProviderClient>) -> Self {
-        self.credential_account_service = Arc::new(ProviderBackedCredentialAccountService::new(
+        let service = ProviderBackedCredentialAccountService::new(
             self.credential_account_service,
             self.credential_setup_service.clone(),
             provider_client.clone(),
-        ));
+        );
+        #[cfg(feature = "postgres")]
+        let service = match self
+            .composed_support
+            .as_ref()
+            .and_then(|s| s.native_auth_owner.as_ref())
+        {
+            Some(owner) => service
+                .with_original_refresh_owner(native_refresh::original_owner(owner.clone(), None)),
+            None => service,
+        };
+        self.credential_account_service = Arc::new(service);
         self.provider_client = provider_client;
         self
     }
@@ -712,6 +731,23 @@ impl std::fmt::Debug for RebornProductAuthServices {
 
 impl RebornProductAuthServices {
     #[cfg(feature = "postgres")]
+    fn rebind_original_refresh_service(&mut self) {
+        let service = ProviderBackedCredentialAccountService::new(
+            self.credential_account_service.clone(),
+            self.credential_setup_service.clone(),
+            self.provider_client.clone(),
+        );
+        let service = match &self.native_auth_owner {
+            Some(owner) => service.with_original_refresh_owner(native_refresh::original_owner(
+                owner.clone(),
+                self.native_oauth_client.clone(),
+            )),
+            None => service,
+        };
+        self.credential_account_service = Arc::new(service);
+    }
+
+    #[cfg(feature = "postgres")]
     pub(crate) fn with_native_auth_owner(
         mut self,
         owner: Arc<crate::pg_auth_product_services::PgAuthProductServices>,
@@ -725,6 +761,7 @@ impl RebornProductAuthServices {
                 Some(Arc::new(registry.with_native_auth_owner(owner.clone())));
         }
         self.native_auth_owner = Some(owner);
+        self.rebind_original_refresh_service();
         Ok(self)
     }
 
@@ -745,6 +782,7 @@ impl RebornProductAuthServices {
             return Err(AuthProductError::BackendConflict);
         }
         self.native_oauth_client = client;
+        self.rebind_original_refresh_service();
         Ok(self)
     }
 
@@ -1009,6 +1047,7 @@ impl RebornProductAuthServices {
         #[cfg(feature = "postgres")]
         {
             self.native_oauth_client = None;
+            self.rebind_original_refresh_service();
         }
         self
     }
@@ -1044,6 +1083,7 @@ impl RebornProductAuthServices {
         #[cfg(feature = "postgres")]
         {
             self.native_oauth_client = None;
+            self.rebind_original_refresh_service();
         }
         self.dcr_oauth_registry = Some(registry);
         self
@@ -1056,6 +1096,7 @@ impl RebornProductAuthServices {
         #[cfg(feature = "postgres")]
         {
             self.native_oauth_client = None;
+            self.rebind_original_refresh_service();
         }
         self.oauth_gate_registry = Some(registry);
         self
@@ -1245,12 +1286,11 @@ impl RebornProductAuthServices {
     ) -> Result<AuthFlowRecord, AuthProductError> {
         #[cfg(feature = "postgres")]
         if let Some(owner) = &self.native_auth_owner
-            && let Some(state) = owner
-                .recover_native_callback(
-                    &original.action.original.scope,
-                    &original.action.original.reference(),
-                )
-                .await?
+            && let Some(state) = Box::pin(owner.recover_native_callback(
+                &original.action.original.scope,
+                &original.action.original.reference(),
+            ))
+            .await?
         {
             return state.completed_flow();
         }
@@ -1338,12 +1378,20 @@ impl RebornProductAuthServices {
                             let _egress = provider
                                 .original_egress()
                                 .map_err(RebornOAuthCallbackError::from)?;
-                            self.native_auth_owner
-                                .as_ref()
-                                .ok_or(AuthProductError::BackendUnavailable)?
-                                .admit_native_callback(&request.scope, claim, &provider_request)
-                                .await
-                                .map_err(RebornOAuthCallbackError::from)?
+                            // Keep the native persistence future off the public
+                            // callback frame, including denied callback arms.
+                            Box::pin(
+                                self.native_auth_owner
+                                    .as_ref()
+                                    .ok_or(AuthProductError::BackendUnavailable)?
+                                    .admit_native_callback(
+                                        &request.scope,
+                                        claim,
+                                        &provider_request,
+                                    ),
+                            )
+                            .await
+                            .map_err(RebornOAuthCallbackError::from)?
                         } else {
                             self.flow_manager
                                 .claim_oauth_callback(&request.scope, claim)
@@ -1374,13 +1422,14 @@ impl RebornProductAuthServices {
                             if !provider.matches_client(&self.provider_client) {
                                 return Err(AuthProductError::BackendConflict.into());
                             }
-                            let result = self
-                                .native_auth_owner
-                                .as_ref()
-                                .ok_or(AuthProductError::BackendUnavailable)?
-                                .run_native_callback(provider, &state, &provider_request)
-                                .await
-                                .map_err(RebornOAuthCallbackError::from)?;
+                            let result = Box::pin(
+                                self.native_auth_owner
+                                    .as_ref()
+                                    .ok_or(AuthProductError::BackendUnavailable)?
+                                    .run_native_callback(provider, &state, &provider_request),
+                            )
+                            .await
+                            .map_err(RebornOAuthCallbackError::from)?;
                             return self
                                 .finish_oauth_callback(
                                     result
@@ -2436,6 +2485,48 @@ mod tests {
 
     fn arc_data_ptr<T: ?Sized>(arc: &Arc<T>) -> *const () {
         Arc::as_ptr(arc) as *const ()
+    }
+
+    #[test]
+    fn callback_future_fits_the_default_tokio_worker_stack() {
+        // The authorized and denied arms share one future layout. A malformed
+        // input exercises construction and polling without calling a fake
+        // provider/backend. The actual HTTP denied cases cover flow semantics.
+        let services = RebornProductAuthServices::from_shared(
+            Arc::new(SharedAuthTestDouble),
+            Arc::new(NoopAuthContinuationDispatcher),
+        );
+        let scope = AuthProductScope::new(
+            brassclaw_host_api::ResourceScope::local_default(
+                brassclaw_host_api::UserId::new("callback-stack-test").unwrap(),
+                brassclaw_host_api::InvocationId::new(),
+            )
+            .unwrap(),
+            brassclaw_auth::AuthSurface::Callback,
+        );
+        let request = move || RebornOAuthCallbackRequest {
+            scope: scope.clone(),
+            flow_id: AuthFlowId::new(),
+            opaque_state_hash: OpaqueStateHash::new("a".repeat(64)).unwrap(),
+            outcome: RebornOAuthCallbackOutcome::Malformed,
+        };
+        let future = services.handle_oauth_callback(request());
+        let size = std::mem::size_of_val(&future);
+        println!("public callback future: {size} bytes");
+        assert!(size <= 128 * 1024, "callback future grew to {size} bytes");
+        drop(future);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let result =
+                tokio::spawn(async move { services.handle_oauth_callback(request()).await })
+                    .await
+                    .unwrap();
+            assert!(result.is_err());
+        });
     }
 
     #[test]

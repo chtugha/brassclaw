@@ -719,6 +719,32 @@ refresh handle. Recovery lookup errors propagate without replaying the issuer.
 GSuite binds refresh to its active operation, keeps the account's storage scope
 and validates the exact confirmed receipt/snapshot before retrying resource egress.
 
+The native PostgreSQL composition attaches its trusted original owner to that
+same shared account service, including factory consumers. It captures the actual
+refresh source/client/input, prepared request, acknowledged final host request
+and complete issuer return under encrypted originals in the existing journal.
+No database transaction spans issuer I/O. Issued access/rotated refresh/client
+generations, account/action and encrypted publication receipt commit together;
+uncertain commit recovery reads the original without another POST. Request
+invocation scope and the account's retained credential scope remain distinct.
+Only the transient invocation id may differ for that account comparison; tenant,
+user, agent, project, thread, session and product surface remain exact. The saved
+refresh original still verifies the complete request scope, while publication
+retains the exact captured account scope and snapshot.
+The attached backend owner authenticates the refresh-specific account lookup
+against that rule plus the provider and extension grants. Recovery then uses the
+authenticated account's retained location. Ordinary account lookup and recovery
+ports retain their exact scope contract; an owner error never falls back to them.
+Google client succession authenticates its original chain. A DCR ordinary client
+copy requires the exact canonical encrypted callback or refresh publication for
+that token/client generation pair; names and plaintext index entries are only
+candidates. Original retries do not adopt current client configuration. Missing
+HTTP returns remain unconfirmed, malformed returns retain an unknown outcome,
+and removal fences new outputs while keeping already admitted replies attributable.
+Legacy/custom/filesystem refresh keeps its own existing contract. These source
+boundaries require scoped runtime acceptance and do not close private settlement
+or implement the public tenant-wide uninstall hook.
+
 Manual-token secret/account/interaction/flow custody, remaining owned partial-
 artifact cleanup disposition, issuer expiry through final staged injection,
 typed DB-owned dedicated setup/original grant and actual Codex rotating-session

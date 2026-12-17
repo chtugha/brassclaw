@@ -1394,3 +1394,155 @@ mod host_instance_state_contract {
         assert!(action.provider_dispatch_host_instance().is_err());
     }
 }
+
+// Request invocation and retained credential location are separate identities.
+// This exercises the real pure refresh state machine, never a secret/HTTP grant.
+mod refresh_invocation_contract {
+    use super::*;
+    use brassclaw_auth::{
+        CredentialRefreshAction, CredentialRefreshAdmission, CredentialRefreshCompletion,
+        CredentialRefreshOriginal, CredentialRefreshOutcome, CredentialRefreshPrepared,
+        CredentialRefreshPublication, OAuthProviderRefreshPreparation, OAuthRefreshSource,
+        OAuthTokenDestinations,
+    };
+
+    fn preparation() -> (CredentialAccount, CredentialRefreshPrepared) {
+        let mut owner = scope("refresh-invocation-owner");
+        owner.resource.thread_id =
+            Some(brassclaw_host_api::ThreadId::new("retained-thread").unwrap());
+        let now = Utc::now();
+        let account = CredentialAccount {
+            id: CredentialAccountId::new(),
+            scope: owner.clone(),
+            provider: provider(),
+            label: label("retained account scope"),
+            status: CredentialAccountStatus::Configured,
+            ownership: CredentialOwnership::UserReusable,
+            owner_extension: None,
+            granted_extensions: vec![],
+            access_secret: Some(SecretHandle::new("retained-access").unwrap()),
+            access_expires_at: None,
+            refresh_secret: Some(SecretHandle::new("retained-refresh").unwrap()),
+            scopes: provider_scopes(&["repo"]),
+            created_at: now,
+            updated_at: now,
+        };
+        let mut next = owner;
+        next.resource.invocation_id = InvocationId::new();
+        let request = CredentialRefreshRequest::new(next, account.provider.clone(), account.id);
+        let prepared = CredentialRefreshPrepared {
+            original: CredentialRefreshOriginal::from(&request),
+            expected_account: account.clone(),
+            preparation: Some(OAuthProviderRefreshPreparation {
+                destinations: OAuthTokenDestinations {
+                    access_secret: SecretHandle::new("next-access").unwrap(),
+                    refresh_secret: SecretHandle::new("next-refresh").unwrap(),
+                },
+                source: OAuthRefreshSource {
+                    scope: account.scope.resource.clone(),
+                    handle: account.refresh_secret.clone().unwrap(),
+                    record_reference: "pure contract fixture generation".into(),
+                },
+            }),
+        };
+        (account, prepared)
+    }
+
+    #[test]
+    fn next_invocation_refresh_preserves_original_request_and_exact_credential_location() {
+        let (mut account, prepared) = preparation();
+        let original_account = account.clone();
+        let CredentialRefreshAdmission::Dispatch(mut action) =
+            CredentialRefreshAction::begin(&mut account, &[], prepared.clone(), Utc::now())
+                .unwrap()
+        else {
+            panic!("initial next-invocation dispatch metadata");
+        };
+        assert_eq!(action.original, prepared.original);
+        assert_ne!(
+            action.original.scope.resource.invocation_id,
+            account.scope.resource.invocation_id
+        );
+        let (provider_request, source) = action.provider_dispatch().unwrap();
+        assert_eq!(provider_request.scope, original_account.scope);
+        assert_eq!(source.source.scope, original_account.scope.resource);
+        assert_eq!(account, original_account);
+        let mut rebound_original = action.original.request();
+        rebound_original.scope = account.scope.clone();
+        assert_eq!(
+            action.original.verify(&rebound_original),
+            Err(AuthProductError::BackendConflict)
+        );
+        action
+            .record_result(
+                CredentialRefreshCompletion {
+                    dispatched: action.clone(),
+                    outcome: CredentialRefreshOutcome::Returned(OAuthProviderRefresh {
+                        provider: account.provider.clone(),
+                        access_secret: source.destinations.access_secret,
+                        access_expires_at: None,
+                        refresh_secret: Some(source.destinations.refresh_secret),
+                        scopes: account.scopes.clone(),
+                    }),
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        action.publish(&mut account, Utc::now()).unwrap();
+        assert_eq!(action.publication, CredentialRefreshPublication::Applied);
+        assert_eq!(account.scope, original_account.scope);
+        assert_ne!(account.access_secret, original_account.access_secret);
+    }
+
+    #[test]
+    fn next_invocation_refresh_keeps_every_other_scope_and_requester_boundary() {
+        use brassclaw_host_api::{AgentId, ProjectId, TenantId, ThreadId};
+        let (account, prepared) = preparation();
+        let mut denied = Vec::new();
+        for field in 0..11 {
+            let mut candidate = prepared.clone();
+            let owner = &mut candidate.original.scope;
+            match field {
+                0 => owner.resource.tenant_id = TenantId::new("foreign-tenant").unwrap(),
+                1 => owner.resource.user_id = UserId::new("foreign-user").unwrap(),
+                2 => owner.resource.agent_id = Some(AgentId::new("foreign-agent").unwrap()),
+                3 => owner.resource.agent_id = None,
+                4 => owner.resource.project_id = Some(ProjectId::new("foreign-project").unwrap()),
+                5 => owner.resource.project_id = None,
+                6 => owner.resource.thread_id = Some(ThreadId::new("foreign-thread").unwrap()),
+                7 => owner.session_id = None,
+                8 => owner.session_id = Some(AuthSessionId::new("foreign-session").unwrap()),
+                9 => owner.surface = AuthSurface::Api,
+                10 => owner.resource.thread_id = None,
+                _ => unreachable!(),
+            }
+            denied.push(candidate);
+        }
+        for candidate in denied {
+            let mut current = account.clone();
+            assert!(matches!(
+                CredentialRefreshAction::begin(&mut current, &[], candidate, Utc::now()),
+                Err(AuthProductError::CrossScopeDenied)
+            ));
+            assert_eq!(current, account);
+        }
+        let mut owned = account.clone();
+        owned.ownership = CredentialOwnership::ExtensionOwned;
+        owned.owner_extension = Some(ExtensionId::new("owning-extension").unwrap());
+        let mut selected = prepared;
+        selected.expected_account = owned.clone();
+        for requester in [None, Some(ExtensionId::new("foreign-extension").unwrap())] {
+            selected.original.requester_extension = requester;
+            assert!(matches!(
+                CredentialRefreshAction::begin(&mut owned, &[], selected.clone(), Utc::now()),
+                Err(AuthProductError::CrossScopeDenied)
+            ));
+            assert_eq!(owned, selected.expected_account);
+        }
+        selected.original.requester_extension = owned.owner_extension.clone();
+        assert!(matches!(
+            CredentialRefreshAction::begin(&mut owned, &[], selected, Utc::now()).unwrap(),
+            CredentialRefreshAdmission::Dispatch(_)
+        ));
+    }
+}

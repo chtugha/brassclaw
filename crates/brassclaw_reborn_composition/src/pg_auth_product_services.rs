@@ -79,6 +79,8 @@ mod dcr_uninstall;
 mod device;
 #[path = "pg_auth_filesystem_migration.rs"]
 mod filesystem_migration;
+#[path = "pg_auth_http_original.rs"]
+mod http_original;
 #[path = "pg_auth_manual.rs"]
 mod manual;
 #[path = "pg_auth_manual_installation.rs"]

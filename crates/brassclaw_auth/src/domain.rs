@@ -351,7 +351,7 @@ pub fn validate_refresh_target(
     account: &CredentialAccount,
     request: &CredentialRefreshRequest,
 ) -> Result<(), AuthProductError> {
-    if !scope_matches(&request.scope, &account.scope) || account.provider != request.provider {
+    if !account.matches_refresh_scope(&request.scope) || account.provider != request.provider {
         return Err(AuthProductError::CrossScopeDenied);
     }
     if !account_is_authorized_for_requester(account, request.requester_extension.as_ref()) {

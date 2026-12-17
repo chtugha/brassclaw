@@ -95,8 +95,20 @@ not historical blanket result-assignment or illustrative empty-binding examples.
   transport stays unconfirmed. Already admitted late replies remain attributable
   after cancellation or removal, while removal fences new output publication.
   Legacy/custom/filesystem paths keep their distinct contracts. This source
-  wiring alone does not establish callback acceptance, refresh custody, complete
+  wiring alone does not establish callback acceptance, complete
   private Auth settlement or a public uninstall hook.
+- The exported shared `CredentialAccountService`, including GSuite's factory
+  consumer, binds the same native PostgreSQL owner and coherent provider view for
+  refresh originals. Admission, prepared request, final host request and full
+  issuer return precede joint token/client/account/action publication. Recovery
+  reads the sealed original before current provider configuration. Google keeps
+  its authenticated client lineage; DCR ordinary client copies require an exact
+  authenticated callback/refresh publication, not a derived handle alone.
+  Unknown returns remain unconfirmed; removal fences new outputs while retaining
+  attributable late replies. This does not close private Auth settlement.
+  Large native callback/recovery futures are boxed at their owning boundaries so
+  denied HTTP callbacks do not embed the entire authorized persistence pipeline
+  in the default Tokio worker stack. Do not mask growth with larger stacks.
 - New Google OAuth setup uses the existing host-owned encrypted original for
   the complete first client configuration plus PKCE, with original flow/invocation
   IDs, immutable account/usage metadata, native absent-flow recovery and exact

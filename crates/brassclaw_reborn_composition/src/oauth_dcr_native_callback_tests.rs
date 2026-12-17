@@ -43,8 +43,24 @@ impl crate::RebornAuthContinuationDispatcher for NoContinuation {
         Ok(())
     }
 }
-#[tokio::test]
-async fn native_dcr_callback_keeps_exact_retained_client_with_atomic_actual_output_generations() {
+#[path = "oauth_dcr_native_refresh_tests.rs"]
+mod refresh;
+
+struct DcrCallbackFixture {
+    f: Fixture,
+    facade: crate::RebornProductAuthServices,
+    result: crate::RebornOAuthCallbackResponse,
+    count: Arc<AtomicUsize>,
+    stop: tokio_util::sync::CancellationToken,
+    server: tokio_util::task::AbortOnDropHandle<()>,
+}
+impl DcrCallbackFixture {
+    async fn finish(self) {
+        self.stop.cancel();
+        self.server.await.unwrap();
+    }
+}
+async fn native_dcr_callback_fixture() -> DcrCallbackFixture {
     let f = Fixture::new().await;
     let first = f.prepare(&f.request).await.unwrap();
     let returned = f.returned(first).await;
@@ -179,6 +195,17 @@ async fn native_dcr_callback_keeps_exact_retained_client_with_atomic_actual_outp
         .unwrap();
     assert_eq!(resumed.credential_account_id, result.credential_account_id);
     assert_eq!(count.load(Ordering::SeqCst), 1);
-    stop.cancel();
-    server.await.unwrap();
+    DcrCallbackFixture {
+        f,
+        facade,
+        result,
+        count,
+        stop,
+        server,
+    }
+}
+
+#[tokio::test]
+async fn native_dcr_callback_keeps_exact_retained_client_with_atomic_actual_output_generations() {
+    native_dcr_callback_fixture().await.finish().await;
 }

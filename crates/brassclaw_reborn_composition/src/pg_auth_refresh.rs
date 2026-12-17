@@ -7,6 +7,9 @@ use brassclaw_auth::{
     CredentialRefreshOriginal, CredentialRefreshPrepared,
 };
 
+#[path = "pg_auth_refresh_native.rs"]
+pub(crate) mod native;
+
 type RefreshAdmission = fn(
     &mut CredentialAccount,
     &[CredentialRefreshAction],
@@ -14,12 +17,14 @@ type RefreshAdmission = fn(
     brassclaw_auth::Timestamp,
 ) -> Result<CredentialRefreshAdmission, AuthProductError>;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredRefreshAction {
     #[serde(flatten)]
     action: CredentialRefreshAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     auth_installation_origin: Option<AccountInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_refresh: Option<native::NativeRefreshCustody>,
 }
 
 fn decode_document(row: &tokio_postgres::Row) -> Result<StoredRefreshAction, AuthProductError> {
@@ -28,6 +33,7 @@ fn decode_document(row: &tokio_postgres::Row) -> Result<StoredRefreshAction, Aut
     if let Some(origin) = &document.auth_installation_origin {
         origin.verify_account(&document.action.expected_account)?;
     }
+    native::validate_document(&document)?;
     Ok(document)
 }
 
@@ -81,7 +87,7 @@ async fn account_document(
     let document: StoredAccount =
         serde_json::from_value(row.get(0)).map_err(|_| AuthProductError::BackendUnavailable)?;
     document.validate(&original.scope, original.account_id)?;
-    if !scope_matches(&original.scope, &document.account.scope) {
+    if !document.account.matches_refresh_scope(&original.scope) {
         return Err(AuthProductError::CrossScopeDenied);
     }
     Ok((document, row.get(1)))
@@ -114,6 +120,30 @@ async fn update_account(
     Ok(())
 }
 impl PgAuthProductServices {
+    /// Read the actual stored document for the refresh coordinator. Unlike the
+    /// ordinary account port, this validates the retained location with only
+    /// the invocation difference allowed. Provider/requester checks stay in
+    /// the attached refresh owner, and admission locks/rechecks this document.
+    pub(crate) async fn read_refresh_account(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<CredentialAccount, AuthProductError> {
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
+        let tx = client
+            .build_transaction()
+            .read_only(true)
+            .start()
+            .await
+            .map_err(db_err)?;
+        let original = CredentialRefreshOriginal::from(request);
+        let (document, _) = account_document(&tx, &original, false).await?;
+        tx.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
+        Ok(document.account)
+    }
+
     #[cfg(feature = "root-llm-provider")]
     pub(super) async fn inspect_blocking_refresh_in_transaction(
         &self,
@@ -344,6 +374,7 @@ impl PgAuthProductServices {
         let json = serde_json::to_value(StoredRefreshAction {
             action: action.clone(),
             auth_installation_origin: installation,
+            native_refresh: None,
         })
         .map_err(|_| AuthProductError::BackendUnavailable)?;
         let refresh = action
@@ -390,6 +421,8 @@ impl PgAuthProductServices {
             &[&tenant,&scope_ref,&id],
         ).await.map_err(db_err)?.ok_or(AuthProductError::BackendConflict)?;
         let mut document = decode_document(&row)?;
+        self.refuse_native_refresh_legacy_write(transaction, &document)
+            .await?;
         let revision: i64 = row.get(1);
         let before = document.action.clone();
         // Retain a late issuer response even when its installation is Removing.
@@ -451,6 +484,8 @@ impl PgAuthProductServices {
             return Ok((None, false));
         };
         let initial = decode_document(&initial_row)?;
+        self.refuse_native_refresh_legacy_write(transaction, &initial)
+            .await?;
         if initial.action.original != *original {
             return Err(AuthProductError::BackendConflict);
         }
@@ -489,6 +524,8 @@ impl PgAuthProductServices {
             return Ok((None, false));
         };
         let document = decode_document(&row)?;
+        self.refuse_native_refresh_legacy_write(transaction, &document)
+            .await?;
         if document.auth_installation_origin != initial.auth_installation_origin
             || !document.action.same_intent(&initial.action)
             || document.action.original != *original
@@ -551,6 +588,7 @@ impl PgAuthProductServices {
         let json = serde_json::to_value(StoredRefreshAction {
             action: action.clone(),
             auth_installation_origin: origin,
+            native_refresh: None,
         })
         .map_err(|_| AuthProductError::BackendUnavailable)?;
         let rows=transaction.execute(

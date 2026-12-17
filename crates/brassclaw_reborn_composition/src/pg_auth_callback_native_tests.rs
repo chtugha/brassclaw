@@ -10,6 +10,9 @@ use brassclaw_pg::test_support::{AckBoundary, AckCutRule, AckCutTransport};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Notify;
 
+#[path = "pg_auth_refresh_native_tests.rs"]
+mod refresh;
+
 struct IssuerState {
     calls: AtomicUsize,
     entered: Notify,

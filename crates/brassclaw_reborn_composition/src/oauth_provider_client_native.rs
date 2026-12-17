@@ -55,7 +55,9 @@ pub(crate) struct NativeCallbackPreparation {
 /// this private stored shape accepts exactly the factory's System request.
 /// The caller verifies the Original before decoding, then verifies its intent
 /// and passes the request through the existing host authorization/preflight.
-fn captured_system_request<'de, D>(deserializer: D) -> Result<RuntimeHttpEgressRequest, D::Error>
+pub(super) fn captured_system_request<'de, D>(
+    deserializer: D,
+) -> Result<RuntimeHttpEgressRequest, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -255,16 +257,16 @@ impl HostOAuthProviderClient {
     }
 }
 
-mod secret_text {
+pub(super) mod secret_text {
     use secrecy::{ExposeSecret, SecretString};
     use serde::Deserialize;
-    pub(super) fn serialize<S: serde::Serializer>(
+    pub(in crate::oauth_provider_client) fn serialize<S: serde::Serializer>(
         value: &SecretString,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(value.expose_secret())
     }
-    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+    pub(in crate::oauth_provider_client) fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<SecretString, D::Error> {
         String::deserialize(deserializer).map(SecretString::from)

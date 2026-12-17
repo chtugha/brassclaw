@@ -78,38 +78,7 @@ impl HostHttpOriginalCustody for CallbackCustodian<'_> {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RawResponse {
-    pub(super) request_started_at: Timestamp,
-    pub(super) received_at: Timestamp,
-    pub(super) response: NetworkResponse,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct NetworkResponse {
-    pub(super) status: u16,
-    pub(super) headers: Vec<(String, String)>,
-    pub(super) body: Vec<u8>,
-    pub(super) usage: NetworkUsage,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct NetworkUsage {
-    request_bytes: u64,
-    response_bytes: u64,
-    resolved_ip: Option<std::net::IpAddr>,
-}
-impl RawResponse {
-    pub(super) fn encode(&self) -> Result<SecretString, AuthProductError> {
-        serde_json::to_string(self)
-            .map(SecretString::from)
-            .map_err(|_| AuthProductError::BackendUnavailable)
-    }
-    pub(super) fn decode(value: &SecretString) -> Result<Self, AuthProductError> {
-        serde_json::from_str(value.expose_secret()).map_err(|_| AuthProductError::BackendConflict)
-    }
-}
+pub(super) use crate::pg_auth_product_services::http_original::RawResponse;
 
 impl PgAuthProductServices {
     async fn register_native_callback_transport(

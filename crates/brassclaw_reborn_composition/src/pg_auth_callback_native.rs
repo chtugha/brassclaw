@@ -324,28 +324,6 @@ fn binding_parent(
 }
 
 impl PgAuthProductServices {
-    async fn authenticate_native_original(
-        &self,
-        tx: &tokio_postgres::Transaction<'_>,
-        selected: &SecretCustodySource,
-        context: serde_json::Value,
-    ) -> Result<(), AuthProductError> {
-        let actual = self
-            .secret_store
-            .custody_in_transaction(tx, &selected.scope, &selected.handle)
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        if actual.scope != selected.scope
-            || actual.handle != selected.handle
-            || actual.reference != selected.reference
-            || actual.state != (SecretCustodyState::Original { context })
-        {
-            return Err(AuthProductError::BackendConflict);
-        }
-        Ok(())
-    }
-
     pub(crate) async fn register_native_callback_preparation(
         &self,
         dispatched: &OAuthCallbackAction,
@@ -541,34 +519,6 @@ impl PgAuthProductServices {
             .map_err(|_| AuthProductError::BackendUnavailable)?;
         Ok(())
     }
-
-    async fn authenticate_native_original_history(
-        &self,
-        tx: &tokio_postgres::Transaction<'_>,
-        selected: &SecretCustodySource,
-        context: serde_json::Value,
-    ) -> Result<(), AuthProductError> {
-        let actual = self
-            .secret_store
-            .custody_in_transaction(tx, &selected.scope, &selected.handle)
-            .await
-            .map_err(|_| AuthProductError::BackendUnavailable)?
-            .ok_or(AuthProductError::BackendConflict)?;
-        let matches = match actual.state {
-            SecretCustodyState::Original {
-                context: actual_context,
-            } => actual.reference == selected.reference && actual_context == context,
-            SecretCustodyState::RetiredOriginal {
-                original_reference,
-                context: actual_context,
-            } => original_reference == selected.reference && actual_context == context,
-            _ => false,
-        };
-        if actual.scope != selected.scope || actual.handle != selected.handle || !matches {
-            return Err(AuthProductError::BackendConflict);
-        }
-        Ok(())
-    }
 }
 
 impl PgAuthProductServices {
@@ -628,7 +578,7 @@ impl PgAuthProductServices {
             .await;
         // Both normal and failed/lost host returns resolve only the original.
         // An absent raw return remains unconfirmed; no legacy exchange follows.
-        self.recover_native_callback(&original.scope, &original.reference())
+        Box::pin(self.recover_native_callback(&original.scope, &original.reference()))
             .await?
             .ok_or(AuthProductError::BackendConflict)
     }
