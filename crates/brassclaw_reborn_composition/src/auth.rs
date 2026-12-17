@@ -580,6 +580,11 @@ impl RebornProductAuthServicePorts {
             #[cfg(feature = "postgres")]
             {
                 services.native_auth_owner = original.native_auth_owner.clone();
+                // Provider overrides never inherit the old native HTTP view.
+                // The exact same registry Arc is the coherence boundary.
+                if Arc::ptr_eq(&services.provider_client, &original.provider_client) {
+                    services.native_oauth_client = original.native_oauth_client.clone();
+                }
             }
             #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
             {
@@ -634,6 +639,8 @@ pub struct RebornProductAuthServices {
     /// native composition. No externally supplied port adopts another store.
     #[cfg(feature = "postgres")]
     native_auth_owner: Option<Arc<crate::pg_auth_product_services::PgAuthProductServices>>,
+    #[cfg(feature = "postgres")]
+    native_oauth_client: Option<crate::product_auth_providers::NativeOAuthProviderClient>,
     extension_management:
         Option<Arc<crate::extension_lifecycle::RebornLocalExtensionManagementPort>>,
     /// Native ownership is either the actual coherent composed pair or
@@ -718,6 +725,26 @@ impl RebornProductAuthServices {
                 Some(Arc::new(registry.with_native_auth_owner(owner.clone())));
         }
         self.native_auth_owner = Some(owner);
+        Ok(self)
+    }
+
+    /// Bind only the factory's actual registry and host ports to the same
+    /// native flow owner. This capability cannot be constructed from public
+    /// product-auth traits or serialized callback input.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn with_native_oauth_client(
+        mut self,
+        client: Option<crate::product_auth_providers::NativeOAuthProviderClient>,
+    ) -> Result<Self, AuthProductError> {
+        if self.native_oauth_client.is_some()
+            || self.native_auth_owner.is_none()
+            || client
+                .as_ref()
+                .is_some_and(|client| !client.matches_client(&self.provider_client))
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
+        self.native_oauth_client = client;
         Ok(self)
     }
 
@@ -844,6 +871,8 @@ impl RebornProductAuthServices {
             custody_state: RebornAuthCustodyState::External,
             #[cfg(feature = "postgres")]
             native_auth_owner: None,
+            #[cfg(feature = "postgres")]
+            native_oauth_client: None,
             extension_management: None,
             flow_manager,
             interaction_service,
@@ -977,6 +1006,10 @@ impl RebornProductAuthServices {
             provider_client.clone(),
         ));
         self.provider_client = provider_client;
+        #[cfg(feature = "postgres")]
+        {
+            self.native_oauth_client = None;
+        }
         self
     }
 
@@ -1008,6 +1041,10 @@ impl RebornProductAuthServices {
             Some(owner) => Arc::new(registry.with_native_auth_owner(owner.clone())),
             None => registry,
         };
+        #[cfg(feature = "postgres")]
+        {
+            self.native_oauth_client = None;
+        }
         self.dcr_oauth_registry = Some(registry);
         self
     }
@@ -1016,6 +1053,10 @@ impl RebornProductAuthServices {
         mut self,
         registry: Arc<GoogleOAuthGateProviderRegistry>,
     ) -> Self {
+        #[cfg(feature = "postgres")]
+        {
+            self.native_oauth_client = None;
+        }
         self.oauth_gate_registry = Some(registry);
         self
     }
@@ -1202,6 +1243,17 @@ impl RebornProductAuthServices {
         &self,
         original: brassclaw_auth::OAuthCallbackState,
     ) -> Result<AuthFlowRecord, AuthProductError> {
+        #[cfg(feature = "postgres")]
+        if let Some(owner) = &self.native_auth_owner
+            && let Some(state) = owner
+                .recover_native_callback(
+                    &original.action.original.scope,
+                    &original.action.original.reference(),
+                )
+                .await?
+        {
+            return state.completed_flow();
+        }
         let state = if original.action.needs_publication() {
             self.flow_manager
                 .reconcile_oauth_callback(
@@ -1272,14 +1324,35 @@ impl RebornProductAuthServices {
                             .prepare_callback(&context, &provider_request)
                             .await
                             .map_err(RebornOAuthCallbackError::from)?;
+                        let claim = OAuthCallbackClaimRequest {
+                            original: original.clone(),
+                            destinations,
+                        };
+                        #[cfg(feature = "postgres")]
+                        if let Some(provider) = &self.native_oauth_client {
+                            if !provider.matches_client(&self.provider_client) {
+                                return Err(AuthProductError::BackendConflict.into());
+                            }
+                            // Refuse unavailable native transport before owning
+                            // the one-shot input; no ordinary exchange fallback.
+                            let _egress = provider
+                                .original_egress()
+                                .map_err(RebornOAuthCallbackError::from)?;
+                            self.native_auth_owner
+                                .as_ref()
+                                .ok_or(AuthProductError::BackendUnavailable)?
+                                .admit_native_callback(&request.scope, claim, &provider_request)
+                                .await
+                                .map_err(RebornOAuthCallbackError::from)?
+                        } else {
+                            self.flow_manager
+                                .claim_oauth_callback(&request.scope, claim)
+                                .await
+                                .map_err(RebornOAuthCallbackError::from)?
+                        }
+                        #[cfg(not(feature = "postgres"))]
                         self.flow_manager
-                            .claim_oauth_callback(
-                                &request.scope,
-                                OAuthCallbackClaimRequest {
-                                    original: original.clone(),
-                                    destinations,
-                                },
-                            )
+                            .claim_oauth_callback(&request.scope, claim)
                             .await
                             .map_err(RebornOAuthCallbackError::from)?
                     }
@@ -1296,6 +1369,26 @@ impl RebornProductAuthServices {
                             .map_err(RebornOAuthCallbackError::from)?
                     }
                     brassclaw_auth::OAuthCallbackAdmission::Dispatch(state) => {
+                        #[cfg(feature = "postgres")]
+                        if let Some(provider) = &self.native_oauth_client {
+                            if !provider.matches_client(&self.provider_client) {
+                                return Err(AuthProductError::BackendConflict.into());
+                            }
+                            let result = self
+                                .native_auth_owner
+                                .as_ref()
+                                .ok_or(AuthProductError::BackendUnavailable)?
+                                .run_native_callback(provider, &state, &provider_request)
+                                .await
+                                .map_err(RebornOAuthCallbackError::from)?;
+                            return self
+                                .finish_oauth_callback(
+                                    result
+                                        .completed_flow()
+                                        .map_err(RebornOAuthCallbackError::from)?,
+                                )
+                                .await;
+                        }
                         // Exactly this newly owned durable admission may call the
                         // issuer. All recovery below reads the same original.
                         state

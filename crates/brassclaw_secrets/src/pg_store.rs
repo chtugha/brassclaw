@@ -1225,6 +1225,27 @@ impl PgSecretStore {
             .await
     }
 
+    /// Fence a complete trusted native publication's secret identities in the
+    /// same canonical advisory/row order as retained source/target operations.
+    /// Call before taking any individual secret lock in that transaction. The
+    /// returned references follow the input order; they establish only storage
+    /// identity, never Auth provenance, material validity or dispatch authority.
+    pub async fn lock_record_references_in_transaction(
+        &self,
+        transaction: &tokio_postgres::Transaction<'_>,
+        identities: &[(&ResourceScope, &SecretHandle)],
+    ) -> Result<Vec<Option<String>>, SecretStoreError> {
+        self.lock_secret_records(transaction, identities).await?;
+        let mut references = Vec::with_capacity(identities.len());
+        for (scope, handle) in identities {
+            references.push(
+                self.inspect_record_reference_in_transaction(transaction, scope, handle)
+                    .await?,
+            );
+        }
+        Ok(references)
+    }
+
     /// Effect-free metadata in the caller's existing transaction. Does not lock,
     /// upgrade legacy rows, issue leases or claim issuer validity.
     pub async fn inspect_runtime_metadata_in_transaction(

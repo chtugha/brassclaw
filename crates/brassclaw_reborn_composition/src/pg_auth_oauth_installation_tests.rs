@@ -840,3 +840,6 @@ async fn installed_google_publication_holds_generation_fence_through_commit() {
     );
     observer.batch_execute("DROP TRIGGER hold_installed_google_publication ON brassclaw_product_auth_accounts; DROP FUNCTION hold_installed_google_publication();").await.unwrap();
 }
+
+#[path = "pg_auth_callback_native_tests.rs"]
+mod native_callbacks;

@@ -1,6 +1,9 @@
 //! Existing AuthProduct flow transactions. No connection spans issuer I/O.
 use super::*;
 use crate::auth_flow_custody::StoredAuthFlow;
+#[path = "pg_auth_callback_native.rs"]
+pub(crate) mod native;
+
 use brassclaw_auth::{
     AuthErrorCode, OAuthCallbackAction, OAuthCallbackAdmission, OAuthCallbackCompletion,
     OAuthCallbackOutcome, OAuthCallbackReference, OAuthCallbackState, OpaqueStateHash,
@@ -140,6 +143,15 @@ impl PgAuthProductServices {
         scope: &AuthProductScope,
         request: OAuthCallbackClaimRequest,
     ) -> Result<OAuthCallbackAdmission, AuthProductError> {
+        self.admit_callback_input(scope, request, None).await
+    }
+
+    async fn admit_callback_input(
+        &self,
+        scope: &AuthProductScope,
+        request: OAuthCallbackClaimRequest,
+        private_input: Option<secrecy::SecretString>,
+    ) -> Result<OAuthCallbackAdmission, AuthProductError> {
         if !scope_matches(scope, &request.original.scope) {
             return Err(AuthProductError::CrossScopeDenied);
         }
@@ -155,8 +167,15 @@ impl PgAuthProductServices {
             original.action.original.verify(&request.original)?;
             return Ok(OAuthCallbackAdmission::Original(original));
         }
+        if initial.native_callback.is_some() {
+            // A native marker without its original action is not repairable by
+            // adopting a new callback or replacing its private input.
+            return Err(AuthProductError::BackendConflict);
+        }
         let selected = target(&initial);
-        let mut client = self.pool.get().await.map_err(pool_err)?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
         let transaction = client.transaction().await.map_err(db_err)?;
         // Installation -> flow -> account, matching manual and final OAuth
         // publication. Original actions above remain readable after removal.
@@ -191,8 +210,23 @@ impl PgAuthProductServices {
         );
         match result {
             Ok(OAuthCallbackAdmission::Dispatch(state)) => {
-                save_flow(&transaction, &document, revision).await?;
+                if let Some(input) = private_input {
+                    self.retain_native_callback_input(
+                        &transaction,
+                        &mut document,
+                        &state.action,
+                        input,
+                    )
+                    .await?;
+                }
+                if document.native_callback.is_some() {
+                    self.save_native_callback_flow(&transaction, &document, revision)
+                        .await?;
+                } else {
+                    save_flow(&transaction, &document, revision).await?;
+                }
                 transaction.commit().await.map_err(db_err)?;
+                client.recycle_after_commit();
                 Ok(OAuthCallbackAdmission::Dispatch(state))
             }
             Ok(OAuthCallbackAdmission::Original(state)) => {
@@ -203,6 +237,7 @@ impl PgAuthProductServices {
                 if document != before && document.flow.status == AuthFlowStatus::Expired {
                     save_flow(&transaction, &document, revision).await?;
                     transaction.commit().await.map_err(db_err)?;
+                    client.recycle_after_commit();
                 }
                 Err(error)
             }
@@ -230,6 +265,13 @@ impl PgAuthProductServices {
             .auth_custody
             .original_state(&document.flow, &reference)?
             .ok_or(AuthProductError::BackendUnavailable)?;
+        // Native callbacks retain the actual raw reply and publish token
+        // generations/account metadata in their own connected transaction.
+        // A legacy result/failure writer cannot replace that custody with an
+        // unproved Returned or Unknown outcome.
+        if document.native_callback.is_some() {
+            return Err(AuthProductError::BackendConflict);
+        }
         let before = document.clone();
         let action = document
             .auth_custody
@@ -273,6 +315,9 @@ impl PgAuthProductServices {
             .read_flow_document(scope, reference.flow_id)
             .await?
             .ok_or(AuthProductError::BackendUnavailable)?;
+        if initial_document.native_callback.is_some() {
+            return Err(AuthProductError::BackendConflict);
+        }
         let mut client = self.pool.get().await.map_err(pool_err)?;
         let transaction = client.transaction().await.map_err(db_err)?;
         super::oauth_installation::lock_original_installation(

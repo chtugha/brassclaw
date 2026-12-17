@@ -1034,6 +1034,11 @@ async fn build_local_dev(
                     let auth_services = Arc::new(
                         Arc::unwrap_or_clone(auth_services)
                             .with_native_auth_owner(native_auth_owner)
+                            .and_then(|auth| {
+                                auth.with_native_oauth_client(
+                                    provider_composition.native_client.clone(),
+                                )
+                            })
                             .map_err(|_| RebornBuildError::InvalidConfig {
                                 reason: "native Auth owner differs from composed flow services"
                                     .into(),

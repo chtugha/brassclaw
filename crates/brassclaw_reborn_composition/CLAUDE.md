@@ -85,7 +85,18 @@ not historical blanket result-assignment or illustrative empty-binding examples.
   `RebornProductAuthServices` for flow preflight/callback handling; the
   handler must claim the scoped flow/state/provider through `AuthFlowManager`
   before exchanging provider material through `AuthProviderClient`, then
-  complete the flow and emit typed continuations.
+  complete the flow and emit typed continuations. The native PostgreSQL factory
+  binds its actual provider registry to the same host's private original-HTTP
+  port. That path retains the first callback input, prepared client/request,
+  admitted transport and full issuer reply under encrypted original references.
+  Token generations, client binding, account/requirement publication and its
+  authenticated receipt commit together. Recovery reads those originals without
+  another issuer request or adopting current client configuration; unconfirmed
+  transport stays unconfirmed. Already admitted late replies remain attributable
+  after cancellation or removal, while removal fences new output publication.
+  Legacy/custom/filesystem paths keep their distinct contracts. This source
+  wiring alone does not establish callback acceptance, refresh custody, complete
+  private Auth settlement or a public uninstall hook.
 - New Google OAuth setup uses the existing host-owned encrypted original for
   the complete first client configuration plus PKCE, with original flow/invocation
   IDs, immutable account/usage metadata, native absent-flow recovery and exact

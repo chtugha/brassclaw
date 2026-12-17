@@ -228,7 +228,7 @@ impl PgAuthProductServices {
                 preparation: OAuthSetupMaterialReference { handle: metadata.handle, reference: metadata.reference },
             };
             let (flow, auth_custody) = brassclaw_auth::AuthFlowCustody::prepared_oauth_setup(original, None, Utc::now())?;
-            let document = StoredAuthFlow { flow, auth_custody, manual_installation: None, fs_callback_publication: None };
+            let document = StoredAuthFlow { flow, auth_custody, manual_installation: None, fs_callback_publication: None, native_callback: None };
             callback::save_flow(&transaction, &document, 0).await?;
             transaction.commit().await.map_err(db_err)?;
             client.recycle_after_commit();

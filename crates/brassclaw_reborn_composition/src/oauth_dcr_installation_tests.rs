@@ -736,3 +736,6 @@ async fn installed_dcr_callback_keeps_completed_account_and_fences_late_publicat
         published
     );
 }
+
+#[path = "oauth_dcr_native_callback_tests.rs"]
+mod native_callbacks;

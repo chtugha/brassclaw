@@ -281,6 +281,7 @@ impl ManualOriginal {
             auth_custody: *self.pending_custody.clone()?,
             manual_installation: None,
             fs_callback_publication: None,
+            native_callback: None,
         })
     }
 

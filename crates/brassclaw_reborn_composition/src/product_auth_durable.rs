@@ -268,6 +268,7 @@ where
                 auth_custody: custody,
                 manual_installation: None,
                 fs_callback_publication: None,
+                native_callback: None,
             },
             cas,
         )

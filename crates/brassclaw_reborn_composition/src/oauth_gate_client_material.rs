@@ -286,6 +286,47 @@ impl GoogleOAuthGateProvider {
 
 #[async_trait]
 impl OAuthClientMaterialSource for GoogleOAuthGateProvider {
+    #[cfg(feature = "postgres")]
+    async fn prepare_native_callback_material(
+        &self,
+        scope: &ResourceScope,
+        flow_id: AuthFlowId,
+        refresh_secret: &SecretHandle,
+    ) -> Result<
+        crate::oauth_provider_client::native_callback::NativeCallbackClientMaterial,
+        AuthProductError,
+    > {
+        use crate::oauth_provider_client::native_callback::{
+            NativeCallbackClientMaterial, NativeCallbackRefreshBinding,
+        };
+        let (original, payload) = self.original_private_material(scope, flow_id).await?;
+        if original.definition.expires_at <= Utc::now() {
+            return Err(AuthProductError::UnknownOrExpiredFlow);
+        }
+        let selected = self.selected_preparation(&original).await?;
+        let material = payload.client.clone().into_client_material()?;
+        let context = RefreshClientContext {
+            format: "google-refresh-client/1".into(),
+            refresh_secret: refresh_secret.clone(),
+            setup: original,
+            exchange_use_reference: selected.reference.clone(),
+            predecessor: None,
+        };
+        Ok(NativeCallbackClientMaterial {
+            material,
+            refresh_binding: Some(NativeCallbackRefreshBinding::Original {
+                handle: refresh_client_handle(refresh_secret)?,
+                material: SecretString::from(
+                    serde_json::to_string(&payload.client)
+                        .map_err(|_| AuthProductError::BackendUnavailable)?,
+                ),
+                context: serde_json::to_value(context)
+                    .map_err(|_| AuthProductError::BackendUnavailable)?,
+                source: selected,
+            }),
+        })
+    }
+
     async fn exchange_material(
         &self,
         scope: &ResourceScope,

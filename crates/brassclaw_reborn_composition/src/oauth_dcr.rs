@@ -656,6 +656,85 @@ impl fmt::Debug for OAuthDcrProvider {
 
 #[async_trait]
 impl OAuthClientMaterialSource for OAuthDcrProvider {
+    #[cfg(feature = "postgres")]
+    async fn prepare_native_callback_material(
+        &self,
+        scope: &ResourceScope,
+        flow_id: AuthFlowId,
+        refresh_secret: &SecretHandle,
+    ) -> Result<
+        crate::oauth_provider_client::native_callback::NativeCallbackClientMaterial,
+        AuthProductError,
+    > {
+        use crate::oauth_provider_client::native_callback::{
+            NativeCallbackClientMaterial, NativeCallbackRefreshBinding,
+        };
+        let legacy = self.read_legacy_selection(scope, flow_id).await?;
+        let (handle, expected) = match &legacy {
+            Some(selection) => {
+                let selected = self
+                    .retain_dcr_output(
+                        scope,
+                        flow_secret_handle(&self.spec, flow_id, "legacy-selection-read")?,
+                        selection.retained.clone(),
+                    )
+                    .await?;
+                (selected.handle, Some(selected.reference))
+            }
+            None => (flow_secret_handle(&self.spec, flow_id, "client")?, None),
+        };
+        let selected = self
+            .secret_store
+            .custody(scope, &handle)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        if selected.scope != *scope
+            || selected.handle != handle
+            || expected
+                .as_ref()
+                .is_some_and(|expected| expected != &selected.reference)
+            || !matches!(
+                selected.state,
+                brassclaw_secrets::SecretCustodyState::Retained { .. }
+            )
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let lease = self
+            .secret_store
+            .lease_once_if_record_reference(scope, &handle, &selected.reference)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        let raw = self
+            .secret_store
+            .consume(scope, lease.id)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?;
+        let client = match legacy {
+            Some(selection) => {
+                let payload = private_material::DcrLegacyPayload::decode(&raw)?;
+                legacy::validate_payload(&selection.original, &payload)?;
+                payload.client
+            }
+            None => serde_json::from_str::<StoredDcrClientMaterial>(raw.expose_secret())
+                .map_err(|_| AuthProductError::BackendConflict)?,
+        };
+        let material = client.clone().into_client_material()?;
+        Ok(NativeCallbackClientMaterial {
+            material,
+            refresh_binding: Some(NativeCallbackRefreshBinding::Ordinary {
+                handle: refresh_secret_handle(&self.spec, refresh_secret)?,
+                material: SecretString::from(
+                    serde_json::to_string(&client)
+                        .map_err(|_| AuthProductError::BackendUnavailable)?,
+                ),
+                source: selected,
+            }),
+        })
+    }
+
     async fn exchange_material(
         &self,
         scope: &ResourceScope,

@@ -22,6 +22,8 @@ use crate::oauth_provider_client::HostOAuthProviderClient;
 #[derive(Clone)]
 pub(crate) struct OAuthProviderComposition {
     pub(crate) client: Option<Arc<dyn AuthProviderClient>>,
+    #[cfg(feature = "postgres")]
+    pub(crate) native_client: Option<NativeOAuthProviderClient>,
     pub(crate) dcr_registry: Option<Arc<OAuthDcrProviderRegistry>>,
     pub(crate) gate_registry: Option<Arc<GoogleOAuthGateProviderRegistry>>,
 }
@@ -93,7 +95,7 @@ fn compose_provider_client_with_runtime(
             provider_id,
             Arc::new(
                 client.with_primitive_settings_source(runtime_ports.primitive_settings.clone()),
-            ) as Arc<dyn AuthProviderClient>,
+            ),
         ));
     }
     let mut dcr_providers = Vec::new();
@@ -129,7 +131,7 @@ fn compose_provider_client_with_runtime(
             provider_id,
             Arc::new(
                 client.with_primitive_settings_source(runtime_ports.primitive_settings.clone()),
-            ) as Arc<dyn AuthProviderClient>,
+            ),
         ));
         dcr_providers.push(provider);
     }
@@ -137,8 +139,26 @@ fn compose_provider_client_with_runtime(
         (!dcr_providers.is_empty()).then(|| Arc::new(OAuthDcrProviderRegistry::new(dcr_providers)));
     let gate_registry = (!gate_providers.is_empty())
         .then(|| Arc::new(GoogleOAuthGateProviderRegistry::new(gate_providers)));
+    // The trait client and private native preparation view share this exact
+    // existing registry. Neither view reconstructs a second provider map.
+    let providers = (!clients.is_empty())
+        .then(|| Arc::new(MultiplexAuthProviderClient::from_host_clients(clients)));
+    let client = providers
+        .clone()
+        .map(|providers| providers as Arc<dyn AuthProviderClient>);
+    #[cfg(feature = "postgres")]
+    let native_client = match (providers, runtime_ports.native_ports) {
+        (Some(providers), Some(ports)) => Some(NativeOAuthProviderClient {
+            client: providers.clone(),
+            providers,
+            ports,
+        }),
+        _ => None,
+    };
     Ok(OAuthProviderComposition {
-        client: compose_provider_clients(clients),
+        client,
+        #[cfg(feature = "postgres")]
+        native_client,
         dcr_registry,
         gate_registry,
     })
@@ -146,6 +166,8 @@ fn compose_provider_client_with_runtime(
 
 #[derive(Clone)]
 struct OAuthProviderRuntimePorts {
+    #[cfg(feature = "postgres")]
+    native_ports: Option<ProductAuthProviderRuntimePorts>,
     runtime_http_egress: Arc<dyn RuntimeHttpEgress>,
     obligation_handler: Arc<dyn CapabilityObligationHandler>,
     primitive_settings: Option<Arc<dyn brassclaw_host_runtime::HostPrimitiveSettingsSource>>,
@@ -157,6 +179,8 @@ impl OAuthProviderRuntimePorts {
         primitive_settings: Option<Arc<dyn brassclaw_host_runtime::HostPrimitiveSettingsSource>>,
     ) -> Self {
         Self {
+            #[cfg(feature = "postgres")]
+            native_ports: Some(ports.clone()),
             runtime_http_egress: ports.runtime_http_egress(),
             obligation_handler: ports.obligation_handler(),
             primitive_settings,
@@ -169,6 +193,8 @@ impl OAuthProviderRuntimePorts {
         obligation_handler: Arc<dyn CapabilityObligationHandler>,
     ) -> Self {
         Self {
+            #[cfg(feature = "postgres")]
+            native_ports: None,
             runtime_http_egress,
             obligation_handler,
             primitive_settings: None,
@@ -184,6 +210,7 @@ impl OAuthProviderRuntimePorts {
     }
 }
 
+#[cfg(test)]
 fn compose_provider_clients(
     clients: Vec<(&'static str, Arc<dyn AuthProviderClient>)>,
 ) -> Option<Arc<dyn AuthProviderClient>> {
@@ -195,15 +222,76 @@ fn compose_provider_clients(
 
 #[derive(Default)]
 struct MultiplexAuthProviderClient {
-    providers: BTreeMap<String, Arc<dyn AuthProviderClient>>,
+    providers: BTreeMap<String, ProviderClient>,
+}
+
+/// One entry in the existing registry. Only actual factory Host entries have
+/// private native protocol preparation; arbitrary external traits do not.
+enum ProviderClient {
+    Host(Arc<HostOAuthProviderClient>),
+    #[cfg(test)]
+    External(Arc<dyn AuthProviderClient>),
+}
+impl ProviderClient {
+    fn auth_client(&self) -> Arc<dyn AuthProviderClient> {
+        match self {
+            Self::Host(client) => client.clone(),
+            #[cfg(test)]
+            Self::External(client) => client.clone(),
+        }
+    }
+}
+
+/// Closed factory binding to the same trait client, registry and actual host
+/// ports. It is never a route DTO, lower-store handle or second authority.
+#[cfg(feature = "postgres")]
+#[derive(Clone)]
+pub(crate) struct NativeOAuthProviderClient {
+    client: Arc<dyn AuthProviderClient>,
+    providers: Arc<MultiplexAuthProviderClient>,
+    ports: ProductAuthProviderRuntimePorts,
+}
+#[cfg(feature = "postgres")]
+impl NativeOAuthProviderClient {
+    pub(crate) fn matches_client(&self, client: &Arc<dyn AuthProviderClient>) -> bool {
+        Arc::ptr_eq(&self.client, client)
+    }
+
+    pub(crate) fn client_for(
+        &self,
+        provider: &str,
+    ) -> Result<Arc<HostOAuthProviderClient>, AuthProductError> {
+        match self.providers.providers.get(provider) {
+            Some(ProviderClient::Host(client)) => Ok(client.clone()),
+            _ => Err(AuthProductError::BackendUnavailable),
+        }
+    }
+
+    pub(crate) fn original_egress(
+        &self,
+    ) -> Result<Arc<dyn brassclaw_host_runtime::HostHttpOriginalEgress>, AuthProductError> {
+        self.ports
+            .original_http_egress()
+            .ok_or(AuthProductError::BackendUnavailable)
+    }
 }
 
 impl MultiplexAuthProviderClient {
+    fn from_host_clients(clients: Vec<(&'static str, Arc<HostOAuthProviderClient>)>) -> Self {
+        Self {
+            providers: clients
+                .into_iter()
+                .map(|(provider, client)| (provider.to_string(), ProviderClient::Host(client)))
+                .collect(),
+        }
+    }
+
+    #[cfg(test)]
     fn from_clients(clients: Vec<(&'static str, Arc<dyn AuthProviderClient>)>) -> Self {
         Self {
             providers: clients
                 .into_iter()
-                .map(|(provider, client)| (provider.to_string(), client))
+                .map(|(provider, client)| (provider.to_string(), ProviderClient::External(client)))
                 .collect(),
         }
     }
@@ -211,7 +299,7 @@ impl MultiplexAuthProviderClient {
     fn client_for(&self, provider: &str) -> Result<Arc<dyn AuthProviderClient>, AuthProductError> {
         self.providers
             .get(provider)
-            .cloned()
+            .map(ProviderClient::auth_client)
             .ok_or(AuthProductError::BackendUnavailable)
     }
 }

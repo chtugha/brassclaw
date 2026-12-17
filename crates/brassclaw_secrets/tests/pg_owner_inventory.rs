@@ -661,3 +661,89 @@ async fn native_inventory_legacy_backfill_authenticates_without_migration_and_up
     drop(f.store.consume(&f.owner, lease.id).await.unwrap());
     f.assert_no_leases().await;
 }
+
+#[tokio::test]
+async fn native_bulk_generation_fence_reuses_retained_writer_order_and_reports_committed_generation()
+ {
+    let f = Fixture::new().await;
+    let source = SecretHandle::new("bulk-original").unwrap();
+    let target = SecretHandle::new("bulk-retained").unwrap();
+    let mut first = f.pg.pool.get().await.unwrap();
+    let tx = first.transaction().await.unwrap();
+    let before = f
+        .store
+        .lock_record_references_in_transaction(
+            &tx,
+            &[
+                (&f.owner, &target),
+                (&f.owner, &source),
+                (&f.owner, &target),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(before, vec![None, None, None]);
+    let store = f.store.clone();
+    let pool = f.pg.pool.clone();
+    let owner = f.owner.clone();
+    let s = source.clone();
+    let t = target.clone();
+    let waiter = tokio::spawn(async move {
+        let mut connection = pool.get().await.unwrap();
+        let tx = connection.transaction().await.unwrap();
+        tx.batch_execute("SET LOCAL statement_timeout = '10s'")
+            .await
+            .unwrap();
+        let actual = store
+            .lock_record_references_in_transaction(&tx, &[(&owner, &s), (&owner, &t)])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        actual
+    });
+    let observer = f.pg.pool.get().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let waiting: bool = observer.query_one("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%pg_advisory_xact_lock%' AND pid <> pg_backend_pid())", &[]).await.unwrap().get(0);
+            if waiting { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await.unwrap();
+    let original = f
+        .store
+        .put_original_in_transaction(
+            &tx,
+            f.owner.clone(),
+            source.clone(),
+            "bulk private original".into(),
+            json!({"format":"bulk-test/1"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let retained = f
+        .store
+        .put_retained_from_original_in_transaction(
+            &tx,
+            f.owner.clone(),
+            target.clone(),
+            brassclaw_secrets::SecretCustodySource {
+                scope: original.scope,
+                handle: original.handle,
+                reference: original.reference.clone(),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    let actual = tokio::time::timeout(std::time::Duration::from_secs(10), waiter)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        actual,
+        vec![Some(original.reference), Some(retained.reference)]
+    );
+    f.assert_no_leases().await;
+}
