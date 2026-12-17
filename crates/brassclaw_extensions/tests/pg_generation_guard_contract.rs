@@ -18,6 +18,9 @@ use brassclaw_pg::{PgPool, transaction_client::TransactionClient};
 #[path = "../../brassclaw_reborn_composition/tests/common/native_pg.rs"]
 mod native_pg;
 
+#[path = "support/pg_removal_auth_checkpoint_cases.rs"]
+mod auth_checkpoint;
+
 struct Fixture {
     native: native_pg::NativePostgres,
     store: Arc<PgExtensionInstallationStore>,
@@ -27,7 +30,13 @@ struct Fixture {
 }
 impl Fixture {
     async fn new() -> Self {
-        let native = native_pg::NativePostgres::start().await;
+        Self::at_schema(None).await
+    }
+    async fn at_schema(version: Option<u32>) -> Self {
+        let native = match version {
+            Some(version) => native_pg::NativePostgres::start_schema(Some(version)).await,
+            None => native_pg::NativePostgres::start().await,
+        };
         let scope = ResourceScope::local_default(
             UserId::new("generation-guard-user").unwrap(),
             InvocationId::new(),

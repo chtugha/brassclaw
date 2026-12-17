@@ -33,6 +33,7 @@ url = "2.5.9"
 
 [dev-dependencies]
 brassclaw_embedded_postgres = { path = "../brassclaw_embedded_postgres" }
+brassclaw_pg = { path = "../brassclaw_pg", features = ["test-support"] }
 brassclaw_secrets = { path = "../brassclaw_secrets" }
 refinery = { version = "0.8", features = ["tokio-postgres"] }
 secrecy = "0.10"

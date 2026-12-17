@@ -281,6 +281,17 @@ impl ExtensionInstallationStore for PgExtensionInstallationStore {
             .await
     }
 
+    async fn checkpoint_removal_auth(
+        &self,
+        scope: brassclaw_host_api::ResourceScope,
+        removal_id: uuid::Uuid,
+        expected_revision: u64,
+        checkpoint: crate::ExtensionRemovalAuthCheckpoint,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        self.checkpoint_removal_auth_original(scope, removal_id, expected_revision, checkpoint)
+            .await
+    }
+
     async fn list_manifests(
         &self,
     ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError> {

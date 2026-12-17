@@ -7,6 +7,11 @@ use crate::{
 use brassclaw_host_api::TenantId;
 use uuid::Uuid;
 
+enum RemovalUpdate {
+    Progress(ExtensionRemovalProgress),
+    AuthCheckpoint(crate::ExtensionRemovalAuthCheckpoint),
+}
+
 fn removal_error() -> ExtensionInstallationError {
     ExtensionInstallationError::InvalidInstallation {
         reason: "installation removal original is unavailable or conflicts with its selection"
@@ -23,7 +28,7 @@ async fn read_removal(
         .query_opt(
             "SELECT removal_id,revision,tenant_id,initiated_by,installation_id AS id,extension_id AS name,
          generation,original_activation_state AS activation_state,original_config AS config,
-         account_cursor,accounts_complete,auth_originals_complete,files_removed,phase
+         account_cursor,accounts_complete,auth_checkpoint,auth_originals_complete,files_removed,phase
          FROM brassclaw_extension_removals WHERE tenant_id=$1 AND generation=$2",
             &[&tenant, &generation.as_uuid()],
         )
@@ -46,6 +51,11 @@ async fn read_removal(
         phase,
         account_cursor: row.get("account_cursor"),
         accounts_complete: row.get("accounts_complete"),
+        auth_checkpoint: row
+            .get::<_, Option<Value>>("auth_checkpoint")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| removal_error())?,
         auth_originals_complete: row.get("auth_originals_complete"),
         files_removed: row.get("files_removed"),
         installation: installation_from_row(row)?,
@@ -56,6 +66,12 @@ async fn read_removal(
         || removal.installation.generation() != Some(generation)
     {
         return Err(removal_error());
+    }
+    if let Some(checkpoint) = &removal.auth_checkpoint {
+        checkpoint.validate()?;
+        if removal.auth_originals_complete && checkpoint.has_unsettled_inventory() {
+            return Err(removal_error());
+        }
     }
     Ok(Some(removal))
 }
@@ -86,6 +102,39 @@ impl PgExtensionInstallationStore {
         expected_revision: u64,
         progress: ExtensionRemovalProgress,
     ) -> Result<ExtensionRemoval, ExtensionInstallationError> {
+        self.update_removal_original(
+            scope,
+            removal_id,
+            expected_revision,
+            RemovalUpdate::Progress(progress),
+        )
+        .await
+    }
+
+    pub(super) async fn checkpoint_removal_auth_original(
+        &self,
+        scope: brassclaw_host_api::ResourceScope,
+        removal_id: Uuid,
+        expected_revision: u64,
+        checkpoint: crate::ExtensionRemovalAuthCheckpoint,
+    ) -> Result<ExtensionRemoval, ExtensionInstallationError> {
+        checkpoint.validate()?;
+        self.update_removal_original(
+            scope,
+            removal_id,
+            expected_revision,
+            RemovalUpdate::AuthCheckpoint(checkpoint),
+        )
+        .await
+    }
+
+    async fn update_removal_original(
+        &self,
+        scope: brassclaw_host_api::ResourceScope,
+        removal_id: Uuid,
+        expected_revision: u64,
+        update: RemovalUpdate,
+    ) -> Result<ExtensionRemoval, ExtensionInstallationError> {
         if scope.tenant_id.as_str() != self.tenant_id
             || removal_id.is_nil()
             || expected_revision == 0
@@ -114,15 +163,24 @@ impl PgExtensionInstallationStore {
             return Err(removal_error());
         }
         if original.phase == ExtensionRemovalPhase::Removed {
-            if progress != ExtensionRemovalProgress::Finish {
+            if !matches!(
+                update,
+                RemovalUpdate::Progress(ExtensionRemovalProgress::Finish)
+            ) {
                 return Err(removal_error());
             }
             transaction.commit().await.map_err(|_| removal_error())?;
             client.recycle_after_commit();
             return Ok(original);
         }
-        match progress {
-            ExtensionRemovalProgress::Accounts { next_account } => {
+        match update {
+            RemovalUpdate::AuthCheckpoint(checkpoint) => {
+                if !original.accounts_complete || original.auth_originals_complete {
+                    return Err(removal_error());
+                }
+                original.auth_checkpoint = Some(checkpoint);
+            }
+            RemovalUpdate::Progress(ExtensionRemovalProgress::Accounts { next_account }) => {
                 if original.accounts_complete {
                     return Err(removal_error());
                 }
@@ -135,11 +193,20 @@ impl PgExtensionInstallationStore {
                     original.accounts_complete = true;
                 }
             }
-            ExtensionRemovalProgress::AuthOriginalsSettled => {
+            RemovalUpdate::Progress(ExtensionRemovalProgress::AuthOriginalsSettled) => {
+                if original
+                    .auth_checkpoint
+                    .as_ref()
+                    .is_some_and(|checkpoint| checkpoint.has_unsettled_inventory())
+                {
+                    return Err(removal_error());
+                }
                 original.auth_originals_complete = true;
             }
-            ExtensionRemovalProgress::FilesRemoved => original.files_removed = true,
-            ExtensionRemovalProgress::Finish => {
+            RemovalUpdate::Progress(ExtensionRemovalProgress::FilesRemoved) => {
+                original.files_removed = true
+            }
+            RemovalUpdate::Progress(ExtensionRemovalProgress::Finish) => {
                 if !(original.accounts_complete
                     && original.auth_originals_complete
                     && original.files_removed)
@@ -169,11 +236,17 @@ impl PgExtensionInstallationStore {
             ExtensionRemovalPhase::Removing => "removing",
             ExtensionRemovalPhase::Removed => "removed",
         };
+        let auth_checkpoint = original
+            .auth_checkpoint
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(|_| removal_error())?;
         let affected = transaction
             .execute(
                 "UPDATE brassclaw_extension_removals SET account_cursor=$4,accounts_complete=$5,
              auth_originals_complete=$6,files_removed=$7,phase=$8,revision=revision+1,
-             updated_at=now() WHERE tenant_id=$1 AND removal_id=$2 AND revision=$3",
+             auth_checkpoint=$9,updated_at=now() WHERE tenant_id=$1 AND removal_id=$2 AND revision=$3",
                 &[
                     &self.tenant_id,
                     &removal_id,
@@ -183,6 +256,7 @@ impl PgExtensionInstallationStore {
                     &original.auth_originals_complete,
                     &original.files_removed,
                     &phase,
+                    &auth_checkpoint,
                 ],
             )
             .await

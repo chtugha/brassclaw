@@ -422,7 +422,9 @@ pub use lifecycle::{
 pub use pg_store::{PgExtensionInstallationStore, SelectedInstallationUnavailable};
 pub use registry::{ExtensionRegistry, SharedExtensionRegistry};
 pub use removals::{
-    ExtensionRemoval, ExtensionRemovalPhase, ExtensionRemovalProgress, ExtensionRemovalRequest,
+    ExtensionRemoval, ExtensionRemovalAuthCheckpoint, ExtensionRemovalAuthProblem,
+    ExtensionRemovalAuthQuarantine, ExtensionRemovalPhase, ExtensionRemovalProgress,
+    ExtensionRemovalRequest,
 };
 pub use unified_store::{
     ExtensionClass, NewUnifiedExtension, PayloadUpdate, PgUnifiedExtensionStore, UnifiedExtension,

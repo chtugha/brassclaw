@@ -543,6 +543,22 @@ pub trait ExtensionInstallationStore: Send + Sync {
         })
     }
 
+    /// Retain the owning Auth service's bounded inventory checkpoint. This is
+    /// progress only, never AuthOriginalsSettled or issuer dispatch authority.
+    /// Unknown acknowledgement requires the same original's readback. Backends
+    /// without durable checkpoint custody refuse rather than dropping progress.
+    async fn checkpoint_removal_auth(
+        &self,
+        _scope: brassclaw_host_api::ResourceScope,
+        _removal_id: Uuid,
+        _expected_revision: u64,
+        _checkpoint: crate::ExtensionRemovalAuthCheckpoint,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        Err(ExtensionInstallationError::InvalidInstallation {
+            reason: "durable installation removal Auth checkpoint is unavailable".into(),
+        })
+    }
+
     async fn list_manifests(
         &self,
     ) -> Result<Vec<ExtensionManifestRecord>, ExtensionInstallationError>;
@@ -635,6 +651,18 @@ where
     ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
         (**self)
             .advance_removal(scope, removal_id, expected_revision, progress)
+            .await
+    }
+
+    async fn checkpoint_removal_auth(
+        &self,
+        scope: brassclaw_host_api::ResourceScope,
+        removal_id: Uuid,
+        expected_revision: u64,
+        checkpoint: crate::ExtensionRemovalAuthCheckpoint,
+    ) -> Result<crate::ExtensionRemoval, ExtensionInstallationError> {
+        (**self)
+            .checkpoint_removal_auth(scope, removal_id, expected_revision, checkpoint)
             .await
     }
 
