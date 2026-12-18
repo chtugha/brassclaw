@@ -26,6 +26,73 @@ fn original_handle(id: AuthInteractionId) -> Result<SecretHandle, AuthProductErr
         .map_err(|_| AuthProductError::BackendUnavailable)
 }
 
+/// Candidate selection authenticates the existing Manual publication before
+/// projecting its ownership. The retirement owner separately rechecks exact
+/// removal, flow, interaction, account and closed-child proof before any write.
+pub(super) async fn known_manual_uninstall_candidate(
+    secrets: &PgSecretStore,
+    data: serde_json::Value,
+    tenant: &str,
+    user: &str,
+    id: &str,
+    extension: &brassclaw_host_api::ExtensionId,
+) -> Result<Option<(AuthProductScope, ManualTokenSetupIdentity)>, AuthProductError> {
+    let document: StoredAuthFlow =
+        serde_json::from_value(data).map_err(|_| AuthProductError::BackendConflict)?;
+    if document.flow.id.to_string() != id
+        || document.flow.scope.resource.tenant_id.as_str() != tenant
+        || document.flow.scope.resource.user_id.as_str() != user
+    {
+        return Err(AuthProductError::BackendConflict);
+    }
+    let Some(AuthChallenge::ManualTokenRequired { interaction_id, .. }) = &document.flow.challenge
+    else {
+        return Ok(None);
+    };
+    if document.flow.status != AuthFlowStatus::Completed {
+        // Absence of a completed local publication never proves general Auth
+        // settlement. The outer sweep retains inventory_required explicitly.
+        return Ok(None);
+    }
+    let handle = original_handle(*interaction_id)?;
+    let metadata = secrets
+        .custody(&document.flow.scope.resource, &handle)
+        .await
+        .map_err(|_| AuthProductError::BackendUnavailable)?
+        .ok_or(AuthProductError::BackendConflict)?;
+    if metadata.scope != document.flow.scope.resource || metadata.handle != handle {
+        return Err(AuthProductError::CrossScopeDenied);
+    }
+    let context = match metadata.state {
+        SecretCustodyState::Original { context }
+        | SecretCustodyState::RetiredOriginal { context, .. } => context,
+        _ => return Err(AuthProductError::BackendConflict),
+    };
+    let publication: ManualPublication =
+        serde_json::from_value(context).map_err(|_| AuthProductError::BackendConflict)?;
+    publication.verify(&document.flow.scope, *interaction_id)?;
+    publication.verify_flow_custody(&document)?;
+    if publication
+        .flow
+        .as_ref()
+        .is_none_or(|flow| flow.id != document.flow.id)
+    {
+        return Err(AuthProductError::BackendConflict);
+    }
+    if publication.account.ownership != CredentialOwnership::ExtensionOwned
+        || publication.account.owner_extension.as_ref() != Some(extension)
+    {
+        return Ok(None);
+    }
+    Ok(Some((
+        document.flow.scope.clone(),
+        ManualTokenSetupIdentity {
+            flow_id: document.flow.id,
+            interaction_id: *interaction_id,
+        },
+    )))
+}
+
 fn access_handle(
     account: CredentialAccountId,
     interaction: AuthInteractionId,

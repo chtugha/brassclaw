@@ -12,14 +12,22 @@ use brassclaw_host_api::ExtensionId;
 use std::collections::BTreeMap;
 
 const FORMAT: &str = "native-auth-retirement-page/1";
+const PRIVATE_FORMAT: &str = "known-private-auth-retirement-page/1";
 const PAGE: usize = 20;
 const MAX_DOCUMENT_BYTES: i32 = 262_144;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageKind {
+    Native,
+    Private,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Phase {
     Refreshes,
     Callbacks,
+    Manuals,
     InventoryRequired,
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,11 +69,15 @@ impl Binding {
     }
 }
 impl Cursor {
-    fn read(removal: &ExtensionRemoval) -> Result<Self, AuthProductError> {
+    fn read(removal: &ExtensionRemoval, kind: PageKind) -> Result<Self, AuthProductError> {
         let binding = Binding::new(removal)?;
         let Some(checkpoint) = removal.auth_checkpoint() else {
             return Ok(Self {
-                format: FORMAT.into(),
+                format: match kind {
+                    PageKind::Native => FORMAT,
+                    PageKind::Private => PRIVATE_FORMAT,
+                }
+                .into(),
                 binding,
                 phase: Phase::Refreshes,
                 after: None,
@@ -75,9 +87,29 @@ impl Cursor {
         let text = checkpoint
             .cursor()
             .ok_or(AuthProductError::BackendConflict)?;
-        let cursor: Self =
+        let mut cursor: Self =
             serde_json::from_str(text).map_err(|_| AuthProductError::BackendConflict)?;
-        if cursor.format != FORMAT || cursor.binding != binding {
+        if cursor.binding != binding {
+            return Err(AuthProductError::BackendConflict);
+        }
+        // A completed native-only sweep never covered Manual originals. Adopt
+        // only its explicit, unblocked terminal marker, not a partial cursor or
+        // a quarantined row whose reference seed belongs to the old format.
+        if kind == PageKind::Private
+            && cursor.format == FORMAT
+            && cursor.phase == Phase::InventoryRequired
+            && cursor.after.is_none()
+            && checkpoint.quarantine().is_empty()
+        {
+            cursor.format = PRIVATE_FORMAT.into();
+            cursor.phase = Phase::Manuals;
+        }
+        let expected = match kind {
+            PageKind::Native => FORMAT,
+            PageKind::Private => PRIVATE_FORMAT,
+        };
+        if cursor.format != expected || (kind == PageKind::Native && cursor.phase == Phase::Manuals)
+        {
             return Err(AuthProductError::BackendConflict);
         }
         if let Some(after) = &cursor.after {
@@ -93,7 +125,7 @@ impl Cursor {
                                 .bytes()
                                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
                     }
-                    Phase::Callbacks => !after.scope_ref.is_empty(),
+                    Phase::Callbacks | Phase::Manuals => !after.scope_ref.is_empty(),
                     Phase::InventoryRequired => true,
                 }
             {
@@ -103,7 +135,7 @@ impl Cursor {
         Ok(cursor)
     }
     fn reference_seed(&self) -> Result<String, AuthProductError> {
-        let bytes = serde_json::to_vec(&(FORMAT, &self.binding, self.phase))
+        let bytes = serde_json::to_vec(&(&self.format, &self.binding, self.phase))
             .map_err(|_| AuthProductError::BackendUnavailable)?;
         Ok(brassclaw_common::hashing::sha256_hex(&bytes))
     }
@@ -115,6 +147,7 @@ enum Selected {
         AuthProductScope,
         Box<brassclaw_auth::OAuthCallbackReference>,
     ),
+    Manual(AuthProductScope, ManualTokenSetupIdentity),
 }
 fn callback_candidate(
     data: serde_json::Value,
@@ -162,6 +195,24 @@ impl PgAuthProductServices {
         &self,
         removal: &ExtensionRemoval,
     ) -> Result<ExtensionRemoval, AuthProductError> {
+        self.retire_originals_page(removal, PageKind::Native).await
+    }
+
+    /// Include authenticated completed Manual originals in the same bounded
+    /// owner. Native-only cursors retain their original meaning. Unknown and
+    /// unpublished material still requires general inventory and reconciliation.
+    pub(crate) async fn retire_known_private_originals_page(
+        &self,
+        removal: &ExtensionRemoval,
+    ) -> Result<ExtensionRemoval, AuthProductError> {
+        self.retire_originals_page(removal, PageKind::Private).await
+    }
+
+    async fn retire_originals_page(
+        &self,
+        removal: &ExtensionRemoval,
+        kind: PageKind,
+    ) -> Result<ExtensionRemoval, AuthProductError> {
         let store =
             PgExtensionInstallationStore::new(self.pool.clone(), removal.tenant_id().as_str());
         let actual = store
@@ -176,7 +227,7 @@ impl PgAuthProductServices {
         {
             return Err(AuthProductError::BackendConflict);
         }
-        let mut cursor = Cursor::read(removal)?;
+        let mut cursor = Cursor::read(removal, kind)?;
         if cursor.phase == Phase::InventoryRequired {
             return Err(AuthProductError::BackendConflict);
         }
@@ -200,7 +251,7 @@ impl PgAuthProductServices {
                      ORDER BY scope_ref,id LIMIT $4",
                     &[&removal.tenant_id().as_str(), &after_scope, &after_id, &limit, &MAX_DOCUMENT_BYTES, &reference_seed],
                 ).await.map_err(db_err)?,
-                Phase::Callbacks => client.query(
+                Phase::Callbacks | Phase::Manuals => client.query(
                     "SELECT CASE WHEN octet_length(data::text)<=$4 THEN data ELSE NULL END AS data,
                      CASE WHEN octet_length(user_id)<=$4 THEN user_id ELSE NULL END AS user_id,
                      CASE WHEN octet_length(id)<=36 THEN id ELSE NULL END AS id,
@@ -263,6 +314,23 @@ impl PgAuthProductServices {
                             None => Err(AuthProductError::BackendConflict),
                         }
                     }
+                    Phase::Manuals => {
+                        match row.try_get::<_, Option<&str>>("user_id").map_err(db_err)? {
+                            Some(user) => Box::pin(
+                                super::manual::known_manual_uninstall_candidate(
+                                    &self.secret_store,
+                                    data,
+                                    removal.tenant_id().as_str(),
+                                    user,
+                                    id,
+                                    removal.installation().extension_id(),
+                                ),
+                            )
+                            .await
+                            .map(|p| p.map(|(scope, identity)| Selected::Manual(scope, identity))),
+                            None => Err(AuthProductError::BackendConflict),
+                        }
+                    }
                     Phase::InventoryRequired => return Err(AuthProductError::BackendConflict),
                 },
                 _ => Err(AuthProductError::BackendConflict),
@@ -276,6 +344,11 @@ impl PgAuthProductServices {
                     .retire_native_callback_for_uninstall(removal, &scope, &reference)
                     .await
                     .map(|()| true),
+                Ok(Some(Selected::Manual(scope, identity))) => {
+                    Box::pin(self.retire_manual_original_for_uninstall(removal, &scope, identity))
+                        .await
+                        .map(|()| true)
+                }
                 Ok(None) => Ok(false),
                 Err(error) => Err(error),
             };
@@ -306,7 +379,10 @@ impl PgAuthProductServices {
             } else {
                 cursor.phase = match cursor.phase {
                     Phase::Refreshes => Phase::Callbacks,
-                    Phase::Callbacks | Phase::InventoryRequired => Phase::InventoryRequired,
+                    Phase::Callbacks if kind == PageKind::Private => Phase::Manuals,
+                    Phase::Callbacks | Phase::Manuals | Phase::InventoryRequired => {
+                        Phase::InventoryRequired
+                    }
                 };
                 cursor.after = None;
             }

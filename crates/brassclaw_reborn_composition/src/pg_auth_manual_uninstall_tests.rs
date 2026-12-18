@@ -1,6 +1,9 @@
 //! Actual Manual publication, account cleanup and exact original retirement.
 #![cfg(test)]
 
+#[path = "pg_auth_manual_retirement_page_tests.rs"]
+mod pages;
+
 use super::*;
 use brassclaw_auth::{SecretCleanupService, TenantSecretCleanupPageRequest};
 use brassclaw_extensions::{ExtensionRemoval, ExtensionRemovalProgress};
