@@ -87,6 +87,8 @@ mod manual;
 mod manual_installation;
 #[path = "pg_auth_manual_setup.rs"]
 mod manual_setup;
+#[path = "pg_auth_native_client_retirement.rs"]
+mod native_client_retirement;
 #[path = "pg_auth_oauth_installation.rs"]
 pub(crate) mod oauth_installation;
 #[path = "pg_auth_oauth_setup.rs"]

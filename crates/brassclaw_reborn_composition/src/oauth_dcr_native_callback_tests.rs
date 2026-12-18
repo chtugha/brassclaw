@@ -61,7 +61,42 @@ impl DcrCallbackFixture {
     }
 }
 async fn native_dcr_callback_fixture() -> DcrCallbackFixture {
-    let f = Fixture::new().await;
+    native_dcr_callback_fixture_with_ownership(None).await
+}
+async fn native_dcr_callback_fixture_with_ownership(
+    ownership: Option<brassclaw_auth::CredentialOwnership>,
+) -> DcrCallbackFixture {
+    let mut f = Fixture::new().await;
+    if let Some(ownership) = ownership {
+        use brassclaw_auth::CredentialAccountService;
+        let account = f
+            .auth
+            .create_account(brassclaw_auth::NewCredentialAccount {
+                scope: f.request.scope.clone(),
+                provider: brassclaw_auth::AuthProviderId::new(f.provider.spec.provider_id).unwrap(),
+                label: f.request.account_label.clone(),
+                status: brassclaw_auth::CredentialAccountStatus::Missing,
+                ownership,
+                owner_extension: (ownership == brassclaw_auth::CredentialOwnership::ExtensionOwned)
+                    .then(|| f.installation.extension_id().clone()),
+                granted_extensions: if ownership
+                    == brassclaw_auth::CredentialOwnership::ExtensionOwned
+                {
+                    vec![]
+                } else {
+                    vec![f.installation.extension_id().clone()]
+                },
+                access_secret: None,
+                access_expires_at: None,
+                refresh_secret: None,
+                scopes: vec![],
+            })
+            .await
+            .unwrap();
+        f.request.update_binding = Some(
+            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+        );
+    }
     let first = f.prepare(&f.request).await.unwrap();
     let returned = f.returned(first).await;
     f.finish(returned).await.unwrap();

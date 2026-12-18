@@ -234,8 +234,36 @@ impl PgAuthProductServices {
         if authenticated != initial.action {
             return Err(AuthProductError::BackendConflict);
         }
+        let initial_custody = native(&initial)?;
+        let initial_projection = initial_custody
+            .projection
+            .as_ref()
+            .ok_or(AuthProductError::BackendConflict)?;
+        let initial_outputs = initial_projection
+            .outputs
+            .as_ref()
+            .ok_or(AuthProductError::BackendConflict)?;
+        let ordinary_client = match (&initial_custody.client_binding, &initial_outputs.refresh, &initial_outputs.refresh_client) {
+            (Some(NativeRefreshClientBinding::Ordinary { .. }), Some(token), Some(client)) => Some(
+                crate::pg_auth_product_services::native_client_retirement::NativeClientRetirement::new(
+                    initial_projection.source.clone(), token.clone(), client.clone(),
+                    serde_json::json!(original), handle(original.id, "client-retirement")?,
+                )?,
+            ),
+            _ => None,
+        };
         let (_, retired) = self.native_refresh_private_closures(&tx, &initial).await?;
-        if retired {
+        let client_complete = match &ordinary_client {
+            Some(selected) => {
+                self.native_client_retirement_complete(&tx, selected)
+                    .await?
+            }
+            None => true,
+        };
+        if client_complete && ordinary_client.is_some() && !retired {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if retired && client_complete {
             tx.commit().await.map_err(db_err)?;
             client.recycle_after_commit();
             return Ok(());
@@ -277,7 +305,12 @@ impl PgAuthProductServices {
                     && receipt.original_refresh == published.refresh_secret
                     && std::iter::once(&outputs.access)
                         .chain(outputs.refresh.as_ref())
-                        .chain(outputs.refresh_client.as_ref())
+                        .chain(
+                            outputs
+                                .refresh_client
+                                .as_ref()
+                                .filter(|_| ordinary_client.is_none()),
+                        )
                         .all(|source| {
                             receipt
                                 .targets
@@ -286,11 +319,14 @@ impl PgAuthProductServices {
                         })
             })
             .ok_or(AuthProductError::BackendConflict)?;
-        let additional: Vec<_> = receipt
+        let mut additional: Vec<_> = receipt
             .targets
             .iter()
             .map(|t| (t.scope.clone(), t.handle.clone()))
             .collect();
+        if let Some(selected) = &ordinary_client {
+            additional.push(selected.identity());
+        }
         self.lock_native_refresh_slots_with_additional(&tx, custody, &additional)
             .await?;
         if self
@@ -325,6 +361,9 @@ impl PgAuthProductServices {
             if actual.handle != handle || !expected.accepts(&scope, &actual) {
                 return Err(AuthProductError::BackendConflict);
             }
+        }
+        if let Some(selected) = &ordinary_client {
+            self.retire_native_client_copy(&tx, selected).await?;
         }
         // Unknown commit replies remain errors. The exact retired metadata is
         // the retry result; neither branch can repeat an issuer operation.

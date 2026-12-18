@@ -220,19 +220,46 @@ impl PgAuthProductServices {
         {
             return Err(AuthProductError::CrossScopeDenied);
         }
+        let sealed = self
+            .read_native_callback_publication_in_transaction(&tx, &document)
+            .await?;
+        if sealed.action != action {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let ordinary_client = if custody.origin.oauth_setup.is_none()
+            && (custody.origin.dcr_registration.is_some() || custody.origin.dcr_legacy.is_some())
+        {
+            match (refresh, refresh_client) {
+                (Some(token), Some(client)) => Some(
+                    crate::pg_auth_product_services::native_client_retirement::NativeClientRetirement::new(
+                        custody.projection.as_ref().ok_or(AuthProductError::BackendConflict)?.publication.clone(),
+                        token.clone(), client.clone(), serde_json::json!(custody.dispatched.original),
+                        handle(reference.flow_id, "client-retirement")?,
+                    )?,
+                ),
+                (None, None) => None,
+                _ => return Err(AuthProductError::BackendConflict),
+            }
+        } else {
+            None
+        };
         // An already authenticated closed original is the historical result.
         // Do not require today's mutable account/receipt to reconstruct it.
         // This path reads metadata only and never closes another generation.
         let (_, already_retired) = self
             .native_callback_private_closures(&tx, custody, reference)
             .await?;
-        if already_retired {
-            let sealed = self
-                .read_native_callback_publication_in_transaction(&tx, &document)
-                .await?;
-            if sealed.action != action {
-                return Err(AuthProductError::BackendConflict);
+        let client_complete = match &ordinary_client {
+            Some(selected) => {
+                self.native_client_retirement_complete(&tx, selected)
+                    .await?
             }
+            None => true,
+        };
+        if client_complete && ordinary_client.is_some() && !already_retired {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if already_retired && client_complete {
             tx.commit().await.map_err(db_err)?;
             client.recycle_after_commit();
             return Ok(());
@@ -273,7 +300,7 @@ impl PgAuthProductServices {
                     && receipt.original_refresh == published.refresh_secret
                     && std::iter::once(access)
                         .chain(refresh)
-                        .chain(refresh_client)
+                        .chain(refresh_client.filter(|_| ordinary_client.is_none()))
                         .all(|source| {
                             receipt
                                 .targets
@@ -282,11 +309,14 @@ impl PgAuthProductServices {
                         })
             })
             .ok_or(AuthProductError::BackendConflict)?;
-        let additional: Vec<_> = receipt
+        let mut additional: Vec<_> = receipt
             .targets
             .iter()
             .map(|t| (t.scope.clone(), t.handle.clone()))
             .collect();
+        if let Some(selected) = &ordinary_client {
+            additional.push(selected.identity());
+        }
         self.lock_native_callback_slots(&tx, custody, &additional)
             .await?;
         // This verifies the actual encrypted publication, exact original and
@@ -311,10 +341,10 @@ impl PgAuthProductServices {
                 return Err(AuthProductError::BackendConflict);
             }
         }
-        let (closures, already_retired) = self
+        let (closures, _) = self
             .native_callback_private_closures(&tx, custody, reference)
             .await?;
-        if !closing_allowed && !already_retired {
+        if !closing_allowed {
             return Err(AuthProductError::BackendConflict);
         }
         for (scope, handle, expected) in closures {
@@ -327,6 +357,11 @@ impl PgAuthProductServices {
             if actual.handle != handle || !expected.accepts(&scope, &actual) {
                 return Err(AuthProductError::BackendConflict);
             }
+        }
+        if let Some(selected) = &ordinary_client {
+            // Its durable disposition closes atomically after the private
+            // Originals; a later suppressed write rolls the entire batch back.
+            self.retire_native_client_copy(&tx, selected).await?;
         }
         // Failed acknowledgement stays unknown. Retry authenticates the same
         // original/capsule/closures; it never submits another issuer request.

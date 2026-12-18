@@ -81,7 +81,10 @@ struct DcrRefreshFixture {
 }
 impl DcrRefreshFixture {
     async fn new() -> Self {
-        let callback = native_dcr_callback_fixture().await;
+        Self::with_ownership(None).await
+    }
+    async fn with_ownership(ownership: Option<brassclaw_auth::CredentialOwnership>) -> Self {
+        let callback = native_dcr_callback_fixture_with_ownership(ownership).await;
         let account = callback
             .f
             .auth
@@ -337,3 +340,6 @@ async fn native_dcr_refresh_changed_captured_client_before_preflight_never_reach
     );
     f.finish().await;
 }
+
+#[path = "oauth_dcr_native_retirement_tests.rs"]
+mod retirement;
