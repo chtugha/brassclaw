@@ -529,3 +529,6 @@ async fn partly_retired_refresh_cannot_bypass_current_cleanup_evidence() {
     assert_eq!(f.issuer.calls.load(Ordering::SeqCst), 1);
     f.finish().await;
 }
+
+#[path = "pg_auth_native_retirement_page_tests.rs"]
+mod pages;

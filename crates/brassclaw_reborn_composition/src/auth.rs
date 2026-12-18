@@ -1293,6 +1293,22 @@ impl RebornProductAuthServices {
             .map_err(RebornCredentialLifecycleError::from)
     }
 
+    /// Bounded progress for known applied native originals, after retained
+    /// tenant account cleanup. The returned removal always retains pending
+    /// general Auth inventory; this method never confirms full settlement.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_known_native_originals_page(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+    ) -> Result<brassclaw_extensions::ExtensionRemoval, RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_known_native_originals_page(removal)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
     /// Resume only the retained explicit callback. This does not need a current
     /// provider configuration or the one-shot PKCE verifier that was consumed.
     pub(crate) async fn resume_oauth_callback_original(

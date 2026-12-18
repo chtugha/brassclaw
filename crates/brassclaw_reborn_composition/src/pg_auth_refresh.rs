@@ -28,13 +28,46 @@ struct StoredRefreshAction {
 }
 
 fn decode_document(row: &tokio_postgres::Row) -> Result<StoredRefreshAction, AuthProductError> {
-    let document: StoredRefreshAction = serde_json::from_value(row.get::<_, serde_json::Value>(0))
-        .map_err(|_| AuthProductError::BackendUnavailable)?;
+    decode_stored_document(row.get::<_, serde_json::Value>(0))
+}
+fn decode_stored_document(
+    data: serde_json::Value,
+) -> Result<StoredRefreshAction, AuthProductError> {
+    let document: StoredRefreshAction =
+        serde_json::from_value(data).map_err(|_| AuthProductError::BackendUnavailable)?;
     if let Some(origin) = &document.auth_installation_origin {
         origin.verify_account(&document.action.expected_account)?;
     }
     native::validate_document(&document)?;
     Ok(document)
+}
+
+/// A bounded inventory selector only. The native retirement owner must still
+/// authenticate the canonical publication and all exact closure generations.
+pub(super) fn known_native_uninstall_candidate(
+    data: serde_json::Value,
+    tenant: &str,
+    scope_ref: &str,
+    id: &str,
+    account_id: &str,
+    extension: &brassclaw_host_api::ExtensionId,
+) -> Result<Option<CredentialRefreshOriginal>, AuthProductError> {
+    let document = decode_stored_document(data)?;
+    let action = &document.action;
+    if action.original.scope.resource.tenant_id.as_str() != tenant
+        || action.original.scope_ref()? != scope_ref
+        || action.original.id.to_string() != id
+        || action.original.account_id.to_string() != account_id
+        || action.expected_account.id != action.original.account_id
+    {
+        return Err(AuthProductError::BackendConflict);
+    }
+    let selected = document.native_refresh.is_some()
+        && action.published_account.as_ref().is_some_and(|account| {
+            account.ownership == CredentialOwnership::ExtensionOwned
+                && account.owner_extension.as_ref() == Some(extension)
+        });
+    Ok(selected.then_some(document.action.original))
 }
 
 fn decode_action(row: &tokio_postgres::Row) -> Result<CredentialRefreshAction, AuthProductError> {

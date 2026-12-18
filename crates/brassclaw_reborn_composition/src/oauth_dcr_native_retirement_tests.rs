@@ -752,3 +752,58 @@ async fn dcr_private_copy_retirement_rejects_authenticated_but_foreign_dispositi
         s.finish().await;
     }
 }
+
+#[tokio::test]
+async fn known_native_pages_retire_exact_dcr_copies_and_preserve_reusable_material() {
+    for ownership in [
+        CredentialOwnership::ExtensionOwned,
+        CredentialOwnership::UserReusable,
+    ] {
+        for refresh in [false, true] {
+            let s = Subject::new(refresh, ownership).await;
+            let source = s.client().await;
+            let before = s.slots().await;
+            let removal = s.cleanup().await;
+            let callbacks =
+                s.f.facade
+                    .retire_known_native_originals_page(&removal)
+                    .await
+                    .unwrap();
+            let checkpoint = callbacks.auth_checkpoint().unwrap();
+            let cursor: serde_json::Value =
+                serde_json::from_str(checkpoint.cursor().unwrap()).unwrap();
+            assert_eq!(cursor["phase"], "callbacks");
+            if refresh && ownership == CredentialOwnership::ExtensionOwned {
+                s.assert_closed(&before, &source).await;
+            }
+            let pending =
+                s.f.facade
+                    .retire_known_native_originals_page(&callbacks)
+                    .await
+                    .unwrap();
+            assert!(!pending.auth_originals_complete());
+            assert!(pending.auth_checkpoint().unwrap().has_unsettled_inventory());
+            if ownership == CredentialOwnership::ExtensionOwned {
+                s.assert_closed(&before, &source).await;
+                if refresh {
+                    // The older callback has superseded token outputs. It must
+                    // retain quarantine, not borrow today's cleanup receipt.
+                    assert_eq!(pending.auth_checkpoint().unwrap().quarantine().len(), 1);
+                }
+            } else {
+                assert_eq!(s.slots().await, before);
+                assert!(s.marker_metadata().await.is_none());
+                assert_eq!(
+                    s.f.callback
+                        .f
+                        .secrets
+                        .record_reference(&source.scope, &source.handle)
+                        .await
+                        .unwrap(),
+                    Some(source.reference)
+                );
+            }
+            s.finish().await;
+        }
+    }
+}
