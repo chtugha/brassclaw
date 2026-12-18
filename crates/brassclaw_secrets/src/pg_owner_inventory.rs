@@ -3,6 +3,8 @@ use super::*;
 
 const INDEX_DOMAIN: &[u8] = b"reborn/private-secret-owner-index/1";
 const PAGE_BOUND: i64 = 100;
+const MAX_IDENTITY_BYTES: i32 = 8_192;
+const MAX_CIPHERTEXT_BYTES: i32 = 262_144;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -156,6 +158,10 @@ impl PgSecretStore {
     /// Trusted owner-side candidate inventory. It neither consumes a lease nor
     /// changes the selected material. No caller-supplied scope can bypass target
     /// AAD verification. Unproven records remain opaque, including old orphans.
+    /// SQL bounds transported identities and ciphertext before Rust decoding.
+    /// An oversized field fails the whole page without returning a continuation
+    /// or treating the row as absent. This does not bound PostgreSQL evaluation
+    /// memory, freeze later pages or establish lifecycle settlement.
     pub async fn inventory_secret_candidates_for_host_setup(
         &self,
         logical_tenant: &brassclaw_host_api::TenantId,
@@ -173,40 +179,59 @@ impl PgSecretStore {
         let after_name = after.as_ref().map(|c| c.name.as_str());
         let rows = tx
             .query(
-                "SELECT scope,name,ciphertext,key_version FROM brassclaw_secrets
+                "SELECT CASE WHEN octet_length(scope)<=$5 THEN scope ELSE NULL END,
+                        CASE WHEN octet_length(name)<=$5 THEN name ELSE NULL END,
+                        CASE WHEN octet_length(ciphertext)<=$6 THEN ciphertext ELSE NULL END,
+                        key_version FROM brassclaw_secrets
              WHERE tenant_id=$1 AND (scope LIKE 'secret:%' OR scope LIKE 'secret-v2:%')
              AND ($2::text IS NULL OR (scope COLLATE \"C\",name COLLATE \"C\")
                   > ($2 COLLATE \"C\",$3 COLLATE \"C\"))
              ORDER BY scope COLLATE \"C\",name COLLATE \"C\" LIMIT $4",
-                &[&self.tenant_id, &after_key, &after_name, &PAGE_BOUND],
+                &[
+                    &self.tenant_id,
+                    &after_key,
+                    &after_name,
+                    &PAGE_BOUND,
+                    &MAX_IDENTITY_BYTES,
+                    &MAX_CIPHERTEXT_BYTES,
+                ],
             )
             .await
             .map_err(map_pg_error)?;
-        let next = if rows.len() == 100 {
-            rows.last().map(|r| SecretCandidateCursor {
-                key: r.get(0),
-                name: r.get(1),
-            })
-        } else {
-            None
-        };
         let examined = rows.len();
+        let full_page = examined == usize::try_from(PAGE_BOUND).map_err(|_| unavailable())?;
+        let mut next = None;
         let mut candidates = Vec::new();
         for row in rows {
-            let key: String = row.get(0);
-            let name: String = row.get(1);
-            let ciphertext: String = row.get(2);
+            let key = row.get::<_, Option<String>>(0).ok_or_else(unavailable)?;
+            let name = row.get::<_, Option<String>>(1).ok_or_else(unavailable)?;
+            let ciphertext = row.get::<_, Option<String>>(2).ok_or_else(unavailable)?;
+            if full_page {
+                next = Some(SecretCandidateCursor {
+                    key: key.clone(),
+                    name: name.clone(),
+                });
+            }
             let version: i32 = row.get(3);
             let handle = SecretHandle::new(name.clone());
             let index_key = owner_index_key(&key, &name);
             let index = tx
                 .query_opt(
-                    "SELECT ciphertext,key_version FROM brassclaw_secrets
+                    "SELECT CASE WHEN octet_length(ciphertext)<=$3 THEN ciphertext ELSE NULL END,
+                            key_version FROM brassclaw_secrets
                  WHERE tenant_id=$1 AND scope=$2 AND name='payload'",
-                    &[&self.tenant_id, &index_key],
+                    &[&self.tenant_id, &index_key, &MAX_CIPHERTEXT_BYTES],
                 )
                 .await
                 .map_err(map_pg_error)?;
+            // A present oversized index is a capacity failure, not a missing or
+            // unauthenticated index candidate and not permission to skip it.
+            if index
+                .as_ref()
+                .is_some_and(|row| row.get::<_, Option<&str>>(0).is_none())
+            {
+                return Err(unavailable());
+            }
             let reason = if index.is_none() {
                 SecretCandidateQuarantine::MissingOwnerIndex
             } else {
@@ -217,7 +242,7 @@ impl PgSecretStore {
                 if index.get::<_, i32>(1) != 1 {
                     return Err(unavailable());
                 }
-                let stored: String = index.get(0);
+                let stored = index.get::<_, Option<String>>(0).ok_or_else(unavailable)?;
                 let (salt, body) = decode_ciphertext(&stored)?;
                 let aad = pg_record_aad(&self.tenant_id, &index_key, "payload", INDEX_DOMAIN);
                 let plaintext = self

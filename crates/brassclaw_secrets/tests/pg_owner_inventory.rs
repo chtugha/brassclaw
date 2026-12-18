@@ -8,6 +8,7 @@ use brassclaw_host_api::{
 use brassclaw_secrets::pg_store::{SecretCandidate, SecretCandidateQuarantine};
 use brassclaw_secrets::{
     PgSecretStore, SecretCustodyMetadata, SecretCustodyState, SecretIdentityClosure, SecretStore,
+    SecretStoreError,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -16,6 +17,153 @@ struct Fixture {
     pg: native_pg::NativePostgres,
     store: Arc<PgSecretStore>,
     owner: ResourceScope,
+}
+
+#[tokio::test]
+async fn native_inventory_byte_bound_refuses_large_valid_original_without_retiring_it() {
+    let f = Fixture::new().await;
+    let handle = SecretHandle::new("large-valid-original").unwrap();
+    let original = f
+        .store
+        .put_original(
+            f.owner.clone(),
+            handle.clone(),
+            "controlled-private-large-value".repeat(12_000).into(),
+            json!({"format":"inventory-test/1","name":"large-valid-original"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let result = f
+        .store
+        .inventory_secret_candidates_for_host_setup(&f.owner.tenant_id, None)
+        .await;
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::StoreUnavailable { .. })
+    ));
+    assert_eq!(
+        f.store.custody(&f.owner, &handle).await.unwrap(),
+        Some(original)
+    );
+    f.assert_no_leases().await;
+}
+
+#[tokio::test]
+async fn native_inventory_byte_bound_refuses_oversized_index_without_changing_target() {
+    let f = Fixture::new().await;
+    let original = f.original("bounded-index-target").await;
+    let sql = f.pg.pool.get().await.unwrap();
+    let row = sql.query_one("SELECT scope,ciphertext FROM brassclaw_secrets WHERE scope LIKE 'secret-owner-index-v1:%'", &[]).await.unwrap();
+    let key: String = row.get(0);
+    let saved: String = row.get(1);
+    let target: String = sql
+        .query_one(
+            "SELECT ciphertext FROM brassclaw_secrets WHERE name='bounded-index-target'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    sql.execute(
+        "UPDATE brassclaw_secrets SET ciphertext=$2 WHERE scope=$1",
+        &[&key, &"x".repeat(262_145)],
+    )
+    .await
+    .unwrap();
+    drop(sql);
+    assert!(matches!(
+        f.store
+            .inventory_secret_candidates_for_host_setup(&f.owner.tenant_id, None)
+            .await,
+        Err(SecretStoreError::StoreUnavailable { .. })
+    ));
+    let sql = f.pg.pool.get().await.unwrap();
+    let actual: String = sql
+        .query_one(
+            "SELECT ciphertext FROM brassclaw_secrets WHERE name='bounded-index-target'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(actual, target);
+    sql.execute(
+        "UPDATE brassclaw_secrets SET ciphertext=$2 WHERE scope=$1",
+        &[&key, &saved],
+    )
+    .await
+    .unwrap();
+    drop(sql);
+    assert!(
+        matches!(&f.candidates().await[..], [SecretCandidate::Authenticated(m)] if m.as_ref()==&original)
+    );
+    f.assert_no_leases().await;
+}
+
+#[tokio::test]
+async fn native_inventory_byte_bound_refuses_oversized_physical_keys_and_names() {
+    for oversized_key in [true, false] {
+        let f = Fixture::new().await;
+        let original = f.original("bounded-identity-target").await;
+        let key = if oversized_key {
+            format!("secret-v2:zzzz-{}", "x".repeat(8_193))
+        } else {
+            "secret-v2:zzzz-oversized-name".to_owned()
+        };
+        let name = if oversized_key {
+            "physical-orphan".to_owned()
+        } else {
+            "n".repeat(8_193)
+        };
+        let sql = f.pg.pool.get().await.unwrap();
+        sql.execute("INSERT INTO brassclaw_secrets(tenant_id,scope,name,ciphertext,key_version) VALUES('physical-inventory-a',$1,$2,'controlled-unproven-ciphertext',1)", &[&key,&name]).await.unwrap();
+        drop(sql);
+        assert!(matches!(
+            f.store
+                .inventory_secret_candidates_for_host_setup(&f.owner.tenant_id, None)
+                .await,
+            Err(SecretStoreError::StoreUnavailable { .. })
+        ));
+        let sql = f.pg.pool.get().await.unwrap();
+        assert_eq!(sql.execute("DELETE FROM brassclaw_secrets WHERE tenant_id='physical-inventory-a' AND scope=$1 AND name=$2", &[&key,&name]).await.unwrap(),1);
+        drop(sql);
+        assert!(
+            matches!(&f.candidates().await[..], [SecretCandidate::Authenticated(m)] if m.as_ref()==&original)
+        );
+        f.assert_no_leases().await;
+    }
+}
+
+#[tokio::test]
+async fn native_inventory_byte_bound_never_advances_past_oversized_last_page_row() {
+    let f = Fixture::new().await;
+    for i in 0..99 {
+        f.store
+            .put(
+                f.owner.clone(),
+                SecretHandle::new(format!("bounded-page-{i:03}")).unwrap(),
+                "controlled ordinary input".into(),
+            )
+            .await
+            .unwrap();
+    }
+    let sql = f.pg.pool.get().await.unwrap();
+    sql.execute("INSERT INTO brassclaw_secrets(tenant_id,scope,name,ciphertext,key_version) VALUES('physical-inventory-a','secret-v2:zzzz-oversized-last','oversized-last',$1,1)", &[&"x".repeat(262_145)]).await.unwrap();
+    drop(sql);
+    // The hundredth physical target cannot become a successful page boundary,
+    // an unclassified partial success or an exhausted continuation.
+    assert!(matches!(
+        f.store
+            .inventory_secret_candidates_for_host_setup(&f.owner.tenant_id, None)
+            .await,
+        Err(SecretStoreError::StoreUnavailable { .. })
+    ));
+    let sql = f.pg.pool.get().await.unwrap();
+    assert_eq!(sql.execute("DELETE FROM brassclaw_secrets WHERE tenant_id='physical-inventory-a' AND scope='secret-v2:zzzz-oversized-last'", &[]).await.unwrap(),1);
+    drop(sql);
+    assert_eq!(f.candidates().await.len(), 99);
+    f.assert_no_leases().await;
 }
 impl Fixture {
     async fn new() -> Self {
