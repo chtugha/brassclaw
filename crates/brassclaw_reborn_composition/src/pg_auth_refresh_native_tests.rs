@@ -897,3 +897,6 @@ async fn native_static_refresh_captures_configured_client_and_exact_account_sour
     stop.cancel();
     server.await.unwrap();
 }
+
+#[path = "pg_auth_refresh_native_uninstall_tests.rs"]
+mod uninstall;

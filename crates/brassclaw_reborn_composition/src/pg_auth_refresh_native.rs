@@ -160,6 +160,16 @@ impl PgAuthProductServices {
         tx: &tokio_postgres::Transaction<'_>,
         custody: &NativeRefreshCustody,
     ) -> Result<(), AuthProductError> {
+        self.lock_native_refresh_slots_with_additional(tx, custody, &[])
+            .await
+    }
+
+    async fn lock_native_refresh_slots_with_additional(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        custody: &NativeRefreshCustody,
+        additional: &[(ResourceScope, SecretHandle)],
+    ) -> Result<(), AuthProductError> {
         let scope = &custody.dispatched.original.scope.resource;
         let id = custody.dispatched.original.id;
         let mut identities = Vec::new();
@@ -197,6 +207,7 @@ impl PgAuthProductServices {
             identities.push((source.scope, source.handle));
             identities.push((account_scope.clone(), binding.replacement().clone()));
         }
+        identities.extend(additional.iter().cloned());
         let borrowed: Vec<_> = identities
             .iter()
             .map(|(scope, handle)| (scope, handle))
@@ -881,3 +892,5 @@ impl PgAuthProductServices {
 mod projection;
 #[path = "pg_auth_refresh_native_transport.rs"]
 mod transport;
+#[path = "pg_auth_refresh_native_uninstall.rs"]
+mod uninstall;

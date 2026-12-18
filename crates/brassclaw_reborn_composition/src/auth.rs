@@ -1277,6 +1277,22 @@ impl RebornProductAuthServices {
             .map_err(RebornCredentialLifecycleError::from)
     }
 
+    /// Retire the private bytes of one applied native Owned refresh after
+    /// exact output closure. This neither dispatches nor settles unknown effects.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_native_refresh_for_uninstall(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+        original: &brassclaw_auth::CredentialRefreshOriginal,
+    ) -> Result<(), RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_native_refresh_for_uninstall(removal, original)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
     /// Resume only the retained explicit callback. This does not need a current
     /// provider configuration or the one-shot PKCE verifier that was consumed.
     pub(crate) async fn resume_oauth_callback_original(
