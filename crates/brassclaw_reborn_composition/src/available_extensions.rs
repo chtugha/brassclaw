@@ -3,6 +3,7 @@ use brassclaw_extensions::{
     ExtensionPackage, ExtensionRuntime, ManifestSource,
 };
 use brassclaw_filesystem::{FileType, FilesystemError, RootFilesystem};
+use brassclaw_first_party_extensions::GMAIL_MANIFEST;
 use brassclaw_host_api::{CapabilityId, ExtensionId, VirtualPath, sha256_digest_token};
 use brassclaw_product_workflow::{
     LifecycleExtensionCredentialRequirement, LifecycleExtensionCredentialSetup,
@@ -15,8 +16,6 @@ use crate::nearai_mcp::{NearAiMcpEndpoint, nearai_mcp_endpoint_from_env};
 
 const GOOGLE_CALENDAR_MANIFEST: &str =
     include_str!("../../brassclaw_first_party_extensions/assets/google-calendar/manifest.toml");
-const GMAIL_MANIFEST: &str =
-    include_str!("../../brassclaw_first_party_extensions/assets/gmail/manifest.toml");
 const NOTION_MCP_MANIFEST: &str =
     include_str!("../../brassclaw_first_party_extensions/assets/notion-mcp/manifest.toml");
 const WEB_ACCESS_MANIFEST: &str =
@@ -321,7 +320,17 @@ fn google_calendar_package() -> Result<AvailableExtensionPackage, ProductWorkflo
 }
 
 fn gmail_package() -> Result<AvailableExtensionPackage, ProductWorkflowError> {
-    bundled_extension_package("gmail", "Gmail", GMAIL_MANIFEST, gmail_assets())
+    let package = brassclaw_host_runtime::linked_gmail_extension_package().map_err(|error| {
+        ProductWorkflowError::InvalidBindingRequest {
+            reason: format!("bundled Gmail extension package is invalid: {error}"),
+        }
+    })?;
+    Ok(AvailableExtensionPackage {
+        package_ref: LifecyclePackageRef::new(LifecyclePackageKind::Extension, "gmail")?,
+        manifest_toml: GMAIL_MANIFEST.to_string(),
+        package,
+        assets: gmail_assets(),
+    })
 }
 
 pub(crate) fn google_calendar_manifest_digest() -> String {

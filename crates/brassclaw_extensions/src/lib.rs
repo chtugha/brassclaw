@@ -388,6 +388,7 @@ mod installations;
 mod lifecycle;
 pub mod pg_store;
 mod registry;
+mod removals;
 pub mod unified_store;
 pub mod v2;
 
@@ -411,15 +412,20 @@ pub type CapabilityManifest = CapabilityDeclV2;
 pub use installations::{
     ExtensionActivationState, ExtensionCredentialBinding, ExtensionCredentialHandle,
     ExtensionHealthMessage, ExtensionHealthSnapshot, ExtensionHealthStatus, ExtensionInstallation,
-    ExtensionInstallationError, ExtensionInstallationId, ExtensionInstallationStore,
-    ExtensionManifestRecord, ExtensionManifestRef, InMemoryExtensionInstallationStore,
-    ManifestHash,
+    ExtensionInstallationError, ExtensionInstallationGeneration, ExtensionInstallationId,
+    ExtensionInstallationStore, ExtensionManifestRecord, ExtensionManifestRef,
+    InMemoryExtensionInstallationStore, ManifestHash,
 };
 pub use lifecycle::{
     ExtensionLifecycleEvent, ExtensionLifecycleEventSink, ExtensionLifecycleService,
 };
-pub use pg_store::PgExtensionInstallationStore;
+pub use pg_store::{PgExtensionInstallationStore, SelectedInstallationUnavailable};
 pub use registry::{ExtensionRegistry, SharedExtensionRegistry};
+pub use removals::{
+    ExtensionRemoval, ExtensionRemovalAuthCheckpoint, ExtensionRemovalAuthProblem,
+    ExtensionRemovalAuthQuarantine, ExtensionRemovalPhase, ExtensionRemovalProgress,
+    ExtensionRemovalRequest,
+};
 pub use unified_store::{
     ExtensionClass, NewUnifiedExtension, PayloadUpdate, PgUnifiedExtensionStore, UnifiedExtension,
     UnifiedExtensionStore, UnifiedStoreError, ValidationStatusUpdate, project_as_manifest_v2,

@@ -113,6 +113,7 @@ fn service_unavailable_error(retryable: bool) -> RebornServicesError {
 
 #[derive(Default)]
 struct StubServices {
+    component_human_decisions: Mutex<Vec<(WebUiAuthenticatedCaller, String, Value)>>,
     pair_acceptance_calls: Mutex<Vec<(WebUiAuthenticatedCaller, String, serde_json::Value)>>,
 
     setup_job_calls: Mutex<Vec<(WebUiAuthenticatedCaller, String, u64, String)>>,
@@ -215,6 +216,30 @@ impl StubServices {
 
 #[async_trait]
 impl RebornServicesApi for StubServices {
+    async fn decide_component_review(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        submission_id: &str,
+        request: brassclaw_product_workflow::ComponentReviewDecisionRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<brassclaw_product_workflow::ComponentReviewDecisionReceipt, RebornServicesError>
+    {
+        self.component_human_decisions.lock().unwrap().push((
+            caller,
+            submission_id.into(),
+            serde_json::to_value(&request).unwrap(),
+        ));
+        // Wire forwarding only. Actual Q1/human/approval is the Composition
+        // native acceptance; this stub deliberately issues no approval ID.
+        Ok(brassclaw_product_workflow::ComponentReviewDecisionReceipt {
+            decision_id: request.decision_id,
+            submission_id: submission_id.into(),
+            decision: request.decision,
+            review_checksum: request.review_checksum,
+            approval_id: None,
+            catalogue_activated: false,
+        })
+    }
     async fn get_prefix_pair_acceptance(
         &self,
         caller: WebUiAuthenticatedCaller,
@@ -1451,6 +1476,7 @@ fn llm_snapshot(provider_id: &str) -> LlmConfigSnapshot {
             native_auth: None,
             embedding_models: Default::default(),
             model_token_limits: Default::default(),
+            model_context_windows: Default::default(),
             model_discovery: Default::default(),
             request_policy: Default::default(),
             revision: 1,
@@ -4648,4 +4674,97 @@ async fn pair_acceptance_http_retains_exact_original_identity_and_blocked_summar
     assert_eq!(calls[2].2, decision);
     // calls[3] is the erroring get with spec=0s; calls[4] is the approve_pair decision.
     assert_eq!(calls[4].2, decision);
+}
+
+#[tokio::test]
+async fn original_component_decision_http_uses_host_caller_and_refuses_posted_authority() {
+    let services = Arc::new(StubServices::default());
+    let router = router_with(services.clone());
+    let id = uuid::Uuid::new_v4();
+    let path = format!("/api/webchat/v2/component-review-submissions/{id}/decision");
+    let decision = serde_json::json!({"decision_id":uuid::Uuid::new_v4(),"review_checksum":"c".repeat(64),
+        "decision":"reject","semantic_review":"Reviewed the exact original interface, body and behavior expectations; revise the boundary contract."});
+    for (field, value) in [
+        ("human", serde_json::json!(true)),
+        ("class_code", serde_json::json!(22)),
+        ("reviewer", serde_json::to_value(caller()).unwrap()),
+        ("mode", serde_json::json!("system_seed")),
+    ] {
+        let mut forged = decision.clone();
+        forged[field] = value;
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(&path)
+                    .header("content-type", "application/json")
+                    .body(Body::from(forged.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert!(
+        services
+            .component_human_decisions
+            .lock()
+            .unwrap()
+            .is_empty()
+    );
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(&path)
+                .header("content-type", "application/json")
+                .body(Body::from(decision.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = read_json(response).await;
+    assert_eq!(body["submission_id"], id.to_string());
+    assert_eq!(body["approval_id"], Value::Null);
+    assert_eq!(body["catalogue_activated"], false);
+    {
+        let calls = services.component_human_decisions.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0], (caller(), id.to_string(), decision.clone()));
+    }
+    let missing = webui_v2_router(WebUiV2State::new(services.clone()))
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(&path)
+                .header("content-type", "application/json")
+                .body(Body::from(decision.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let unmounted = brassclaw_webui_v2::webui_v2_router_with_options(
+        WebUiV2State::new(services.clone()),
+        brassclaw_webui_v2::WebUiV2RouteOptions::without_llm_config_routes(),
+    )
+    .layer(axum::Extension(caller()))
+    .oneshot(
+        Request::builder()
+            .method(Method::POST)
+            .uri(&path)
+            .header("content-type", "application/json")
+            .body(Body::from(decision.to_string()))
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(unmounted.status(), StatusCode::NOT_FOUND);
+    assert_eq!(services.component_human_decisions.lock().unwrap().len(), 1);
+    assert!(brassclaw_webui_v2::is_webui_v2_operator_route_id(
+        brassclaw_webui_v2::WEBUI_V2_ROUTE_DECIDE_COMPONENT_REVIEW
+    ));
 }

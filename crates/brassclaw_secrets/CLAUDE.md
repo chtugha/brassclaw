@@ -106,3 +106,18 @@ transaction helpers leave commit/rollback with the caller; the ordinary committe
 consume keeps its consumed disposition even when the acknowledgement arrives
 after expiry. Host runtime must retain the selected issuer deadline through final
 injection, separately from lease/session/VM and staging cleanup budgets.
+
+
+## Native tenant-administrative owner metadata
+
+The native PostgreSQL owner has a separate trusted setup candidate inventory,
+not a runtime `SecretStore` listing. Its logical tenant filter grants no authority;
+the existing authenticated instance-token/lifecycle owner establishes that scope.
+Authenticate encrypted owner index and exact target before projecting metadata.
+Keep unindexed, malformed or stale records opaque and unresolved. An authenticated
+ordinary value establishes no Auth-original invocation/domain provenance.
+Backfill only an already authenticated exact generation under the existing lock,
+without rewriting target bytes or issuing a lease. Index and new target writes
+share the caller transaction, including closure and legacy upgrade failures.
+Metadata pages do not fence later pages or settle Auth effects/removal. See the
+[owning contract](../../docs/reborn/contracts/secrets.md#native-postgresql-owner-metadata-inventory).

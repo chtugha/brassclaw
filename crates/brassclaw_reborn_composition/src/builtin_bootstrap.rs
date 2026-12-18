@@ -927,13 +927,14 @@ pub(crate) fn validator_check_drafts() -> Vec<
         global_bootstrap_components::packaged_component_id,
         validator_components::{
             catalogue_references_draft, catalogue_structure_draft, preload_definition_draft,
-            python_contracts_draft, python_definitions_draft, python_graph_draft,
-            python_pure_calls_draft, recursive_contract_draft, review_subject_reader_draft,
-            skill_call_targets_draft, skill_interface_draft, structural_presence_draft,
-            subject_sources_draft,
+            pure_behavior_comparison_draft, python_contracts_draft, python_definitions_draft,
+            python_graph_draft, python_pure_calls_draft, recursive_contract_draft,
+            review_subject_reader_draft, skill_call_targets_draft, skill_interface_draft,
+            structural_presence_draft, subject_sources_draft,
         },
     };
     vec![
+        pure_behavior_comparison_draft(packaged_component_id("validator:pure-behavior-comparison")),
         structural_presence_draft(packaged_component_id("validator:structural-presence")),
         preload_definition_draft(packaged_component_id("validator:preload-definition")),
         subject_sources_draft(packaged_component_id("validator:subject-sources")),
@@ -1010,9 +1011,24 @@ pub(crate) async fn retain_validator_check_drafts(
         }
     }
 
+    // Keep the behavior checking graph distinct from every original Source
+    // selection. Retention supplies private definitions, never qualification,
+    // candidate Q1, approval or ordinary activation.
+    for draft in brassclaw_skills::validator_components::pure_behavior_workflow_drafts().map_err(
+        |error| SeedBuiltinBootstrapError::ComponentRevision {
+            reason: error.to_string(),
+        },
+    )? {
+        store.retain_packaged_draft(&draft).await.map_err(|error| {
+            SeedBuiltinBootstrapError::ComponentRevision {
+                reason: error.to_string(),
+            }
+        })?;
+    }
+
     tracing::debug!(
         "retained validator check drafts: shared checking components \
-         + 8 class validator Recipe revision drafts (source-only, no approval)"
+         + 8 class Source Recipe drafts and separate Pure behavior checking drafts (no approval)"
     );
     Ok(())
 }
@@ -12669,18 +12685,17 @@ pub(crate) const PC_VALIDATOR_CLASS_22_BODY: &str = r#"def check_structural_pres
     return {"rule_id": "structural_presence", "ok": len(_errors) == 0, "errors": _errors}
 "#;
 
-/// Class 23 — nonempty overview only, not schema/task-group/reference validity.
+/// Class 23 — nonempty name/overview, not schema/task-group/reference validity.
+/// V053 permits an empty description; the separate Catalogue structure rule
+/// owns its required text type and stored length contract.
 pub(crate) const PC_VALIDATOR_CLASS_23_BODY: &str = r#"def check_structural_presence(inputs):
     import json as _json
     _subj = _json.loads(inputs["subject_json"])
     _doc = _subj["candidate"]["revision"]["document"]
     _name = _doc.get("name", "")
-    _desc = _doc.get("description", "")
     _errors = []
     if not _name or not str(_name).strip():
         _errors.append("name is empty")
-    if not _desc or not str(_desc).strip():
-        _errors.append("description is empty")
     if not _doc.get("overview_doc") or not str(_doc["overview_doc"]).strip():
         _errors.append("overview_doc is absent or empty")
     return {"rule_id": "structural_presence", "ok": len(_errors) == 0, "errors": _errors}

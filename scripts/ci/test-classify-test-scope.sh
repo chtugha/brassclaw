@@ -97,6 +97,15 @@ has_legacy_tests=false
 has_reborn_tests=true"
 
 assert_scope \
+  "composition partition scheduling" \
+  "scripts/ci/run-composition-partition.py
+scripts/ci/test_run_composition_partition.py" \
+  "docs_only=false
+has_core_code=true
+has_legacy_tests=false
+has_reborn_tests=true"
+
+assert_scope \
   "reborn root tests and support" \
   "tests/reborn_qa_smoke_scenarios_e2e.rs
 tests/support/reborn/harness.rs
@@ -292,6 +301,7 @@ for path in \
   scripts/build-environments.toml \
   scripts/test_build_environments.py \
   scripts/test_modal_build_worker.py \
+  scripts/test_modal_build_poll.py \
   scripts/test_modal_source_sync.py \
   scripts/test_sweepfix.py; do
   assert_scope "build script is code: $path" "$path" \

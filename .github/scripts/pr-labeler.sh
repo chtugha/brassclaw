@@ -12,10 +12,14 @@ set -euo pipefail
 
 PR_NUMBER="${PR_NUMBER:?PR_NUMBER is required}"
 REPO="${REPO:?REPO is required}"
+[[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]] || {
+  echo "A valid OWNER/REPO and positive PR number are required" >&2
+  exit 2
+}
 
 # ─── helpers ────────────────────────────────────────────────────────────────
 
-# Remove all labels in a dimension except the desired one.
+# Set a dimension, confirming the new label before removing its old values.
 # Usage: set_exclusive_label "size" "size: M"
 set_exclusive_label() {
   local prefix="$1" desired="$2"
@@ -24,16 +28,24 @@ set_exclusive_label() {
   local current
   current=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json labels --jq '.labels[].name')
 
-  # Remove any existing label with the same prefix
+  # Confirm the desired label before removing old values. An API failure must
+  # remain visible and cannot leave the dimension empty after a failed add.
+  if [[ "$prefix" == risk ]] && grep -qx 'risk: manual' <<< "$current"; then
+    echo "Risk: skipped (manual override)"
+    return
+  fi
+  if ! grep -Fxq "$desired" <<< "$current"; then
+    gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label "$desired"
+  fi
+
+  # Remove only this dimension; preserve all scope and unrelated labels.
   while IFS= read -r label; do
     [[ -z "$label" ]] && continue
     if [[ "$label" == "${prefix}:"* && "$label" != "$desired" ]]; then
-      gh pr edit "$PR_NUMBER" --repo "$REPO" --remove-label "$label" 2>/dev/null || true
+      gh pr edit "$PR_NUMBER" --repo "$REPO" --remove-label "$label"
     fi
   done <<< "$current"
 
-  # Add the desired label
-  gh pr edit "$PR_NUMBER" --repo "$REPO" --add-label "$desired"
 }
 
 # ─── size ───────────────────────────────────────────────────────────────────
@@ -41,14 +53,13 @@ set_exclusive_label() {
 classify_size() {
   # Sum changed lines across non-doc files
   local total
-  total=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" \
-    --paginate --jq '
-      [.[]
+  total=$(jq '
+      [.[][]
         | select(.filename | test("\\.(md|txt|rst|adoc)$") | not)
         | select(.filename | test("^tests/|_test\\.rs$|_tests\\.rs$|/tests/|\\.test\\.[jt]sx?$|\\.spec\\.[jt]sx?$") | not)
         | .changes]
       | add // 0
-    ')
+    ' <<< "$pr_files")
 
   local label
   if   (( total < 10 ));  then label="size: XS"
@@ -75,8 +86,7 @@ classify_risk() {
 
   # Fetch changed file paths
   local files
-  files=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" \
-    --paginate --jq '.[].filename')
+  files=$(jq -r '.[][].filename' <<< "$pr_files")
 
   local risk="low"
 
@@ -116,21 +126,6 @@ classify_risk() {
 # ─── contributor tier ───────────────────────────────────────────────────────
 
 classify_contributor() {
-  author=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.user.login')
-  local count
-  if [ -z "$author" ] || [ "$author" = "null" ]; then
-    echo "Contributor: unable to resolve PR author; defaulting to new"
-    count=0
-  else
-    # Count merged PRs by this author in this repo
-    if ! count=$(gh api --method GET "search/issues" \
-      -f q="repo:${REPO} type:pr is:merged author:${author}" \
-      --jq '.total_count') || ! [[ "$count" =~ ^[0-9]+$ ]]; then
-      echo "Contributor: unable to query merged PR count for ${author}; defaulting to new"
-      count=0
-    fi
-  fi
-
   local label
   if   (( count == 0 )); then label="contributor: new"
   elif (( count < 6 ));  then label="contributor: regular"
@@ -145,6 +140,26 @@ classify_contributor() {
 # ─── main ───────────────────────────────────────────────────────────────────
 
 echo "Classifying PR #${PR_NUMBER} in ${REPO}..."
+# Resolve complete inputs before changing labels. Missing/failed metadata is
+# not evidence that an author has no merged PRs or that a partial file page is
+# the complete change. No token, PR text or path becomes shell source.
+pr_details=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
+author=$(jq -er '.user.login | select(type == "string" and length > 0)' <<< "$pr_details")
+pr_files=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" --paginate --slurp)
+jq -e --argjson details "$pr_details" \
+  'type == "array" and all(.[]; type == "array" and all(.[];
+    (.filename | type) == "string" and (.changes | type) == "number"
+    and .changes >= 0 and (.changes | floor) == .changes))
+    and ([.[][]] | length) == $details.changed_files' \
+  <<< "$pr_files" >/dev/null
+contributions=$(gh api --method GET "search/issues" \
+  -f q="repo:${REPO} type:pr is:merged author:${author}")
+count=$(jq -er 'if .incomplete_results == false and (.total_count | type) == "number"
+  and .total_count >= 0 and (.total_count | floor) == .total_count then .total_count
+  else error("Complete numeric contributor metadata required") end' <<< "$contributions")
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+bash "${script_dir}/create-labels.sh" --missing-only --classification-only --repo "$REPO"
 classify_size
 classify_risk
 classify_contributor

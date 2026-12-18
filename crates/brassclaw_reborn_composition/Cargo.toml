@@ -123,7 +123,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rust_decimal = { version = "1", features = ["serde", "serde-with-str"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"
@@ -173,7 +173,8 @@ tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "
 # proper WS client.
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
 tower = { version = "0.5", features = ["util"] }
-tracing-test = "0.2"
+# Integration test spans cross the crate boundary into the runtime and poller.
+tracing-test = { version = "0.2", features = ["no-env-filter"] }
 
 [build-dependencies]
 # No external build-time dependencies — build.rs only uses std.

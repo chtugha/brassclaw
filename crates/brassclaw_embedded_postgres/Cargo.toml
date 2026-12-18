@@ -15,6 +15,8 @@ workspace = true
 # Integration tests that require actually downloading and running PostgreSQL.
 # Run with: cargo test -p brassclaw_embedded_postgres --features integration
 integration = []
+# Explicit historical-binary upgrade qualification, never ordinary startup.
+upgrade-integration = ["integration"]
 
 [dependencies]
 target-triple = "1"
@@ -28,6 +30,10 @@ libc = "0.2"
 flate2 = "1"
 tar = "0.4"
 url = "2.5.9"
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [build-dependencies]
 sha2 = "0.10"
@@ -38,4 +44,3 @@ tar = "0.4"
 [dev-dependencies]
 brassclaw_pg = { path = "../brassclaw_pg" }
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
-tempfile = "3"

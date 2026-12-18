@@ -33,6 +33,19 @@ pub trait RebornManualTokenFlowService: Send + Sync {
         Err(AuthProductError::BackendUnavailable)
     }
 
+    /// Opt in to a previously selected managed installation incarnation. The
+    /// native owner retains and fences that selection before initial metadata
+    /// and fresh private publication. It grants no Auth/Tool authority. Other
+    /// backends cannot silently treat this request as unmanaged setup.
+    async fn request_original_installed_manual_token_flow(
+        &self,
+        _identity: ManualTokenSetupIdentity,
+        _request: ManualTokenSetupRequest,
+        _installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
+        Err(AuthProductError::BackendUnavailable)
+    }
+
     /// Recover a genuine existing setup and its original binding/first expiry.
     /// Missing original returns None; partial/orphan/incoherent proof fails.
     /// FS may reconcile its projection from the retained original interaction,

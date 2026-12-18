@@ -32,6 +32,7 @@ pub(crate) struct CapturedAccountUsage {
     previous: Option<CredentialRequirementSelection>,
     captured: CapturedAccount,
     accounts: Arc<dyn CredentialAccountRecordSource>,
+    clock: super::RuntimeExpiryClock,
 }
 
 impl std::fmt::Debug for CapturedAccountUsage {
@@ -116,11 +117,64 @@ impl CapturedAccountUsage {
             previous,
             captured,
             accounts,
+            clock: super::runtime_expiry_observation,
         })
     }
 
     pub(crate) fn previous(&self) -> Option<&CredentialRequirementSelection> {
         self.previous.as_ref()
+    }
+
+    /// Adopt only the actual Auth owner's completed original, never a current
+    /// requirement head or a replacement secret generation after a wait.
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) async fn from_completed_original(
+        accounts: Arc<dyn CredentialAccountRecordSource>,
+        scope: AuthProductScope,
+        flow: brassclaw_auth::AuthFlowId,
+        requirement: RuntimeCredentialAccountRequirement,
+        previous: Option<&brassclaw_auth::CredentialRequirementSelectionRef>,
+    ) -> Result<Self, AuthProductError> {
+        let selection = accounts
+            .requirement_selection_for_flow(&scope, flow, &requirement)
+            .await?
+            .ok_or(AuthProductError::CredentialMissing)?;
+        selection.verify_requested(&scope, &requirement)?;
+        if selection.original_flow() != flow || selection.previous() != previous {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let source = accounts
+            .requirement_source_for_flow(&scope, flow, &requirement)
+            .await?
+            .ok_or(AuthProductError::CredentialMissing)?;
+        source.verify_selection(&selection)?;
+        let account = selection.account().clone();
+        let handle = account
+            .access_secret
+            .clone()
+            .ok_or(AuthProductError::CredentialMissing)?;
+        let captured = CapturedAccount::Present {
+            source: Some(Box::new(RuntimeCredentialAccessSecret {
+                scope: account.scope.resource.clone(),
+                handle,
+                record_reference: source.generation().as_str().to_owned(),
+                access_expires_at: account.access_expires_at,
+            })),
+            account: Box::new(account),
+        };
+        Ok(Self {
+            requirement,
+            scope,
+            previous: Some(selection),
+            captured,
+            accounts,
+            clock: super::runtime_expiry_observation,
+        })
+    }
+
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) fn original_scope(&self) -> &AuthProductScope {
+        &self.scope
     }
 
     pub(crate) fn owns_source(&self, candidate: &RuntimeCredentialAccessSecret) -> bool {
@@ -179,7 +233,9 @@ impl CapturedAccountUsage {
             .ok_or(CredentialStageError::AuthRequired)?;
         verify_identity(selection, &current).map_err(|_| CredentialStageError::Backend)?;
         if current.access_secret.as_ref() != Some(&source.handle)
-            || current.effective_status() != CredentialAccountStatus::Configured
+            || super::runtime_account_status(&current, self.clock)
+                .map_err(|_| CredentialStageError::Backend)?
+                != CredentialAccountStatus::Configured
             || !current.is_authorized_for_requester(Some(request.requester_extension))
             || !self
                 .requirement

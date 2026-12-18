@@ -39,9 +39,51 @@ pub(crate) enum DomainCapture {
         capture_bytes: String,
         capture_checksum: [u8; 32],
     },
+    /// The same exact capture document, retained as JSON rather than an escaped
+    /// JSON string. Its checksum still identifies the original document bytes.
+    #[serde(rename = "validator_structural/2")]
+    ValidatorStructuralJsonV2 {
+        #[serde(deserialize_with = "deserialize_structural_capture")]
+        capture: crate::pg_review_admission_source::StructuralCaptureDocument,
+        capture_checksum: [u8; 32],
+    },
+    #[serde(rename = "validator_phase/1")]
+    ValidatorPhaseV1 {
+        capture_bytes: String,
+        capture_checksum: [u8; 32],
+    },
     PrefixSourceOnly {
         job_id: Uuid,
     },
+}
+fn deserialize_structural_capture<'de, D>(
+    deserializer: D,
+) -> Result<crate::pg_review_admission_source::StructuralCaptureDocument, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // Internally tagged enums buffer Serde values, which cannot retain a
+    // RawValue lexeme. Restore the existing capture codec's canonical encoding;
+    // require_canonical then rejects any differently encoded envelope. The
+    // historical verifier still checks every original and input binding.
+    let value = serde_json::Value::deserialize(deserializer)?;
+    crate::pg_review_admission_source::canonical_structural_document(value)
+        .map_err(|_| serde::de::Error::custom("invalid structural capture document"))
+}
+impl DomainCapture {
+    pub(crate) fn structural_capture(&self) -> Option<(&str, &[u8; 32])> {
+        match self {
+            Self::ValidatorStructural {
+                capture_bytes,
+                capture_checksum,
+            } => Some((capture_bytes, capture_checksum)),
+            Self::ValidatorStructuralJsonV2 {
+                capture,
+                capture_checksum,
+            } => Some((capture.get(), capture_checksum)),
+            _ => None,
+        }
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "format", deny_unknown_fields)]
@@ -98,21 +140,23 @@ struct CaptureWire<'a> {
     domain: &'a DomainCapture,
 }
 
-pub(crate) const PRIVATE_DEFINITION_INSERT: &str = "INSERT INTO brassclaw_monty_private_preparations(work_id,definition_bytes,checksum) VALUES($1,$2,$3) ON CONFLICT(work_id) DO NOTHING";
+// Old /2 originals captured this statement's framing. Loading an immutable
+// original must not rejudge its capacity using a later writer's SQL suffix.
+const ORIGINAL_DEFINITION_INSERT: &str = "INSERT INTO brassclaw_monty_private_preparations(work_id,definition_bytes,checksum) VALUES($1,$2,$3) ON CONFLICT(work_id) DO NOTHING";
+pub(crate) const PRIVATE_DEFINITION_INSERT: &str = "INSERT INTO brassclaw_monty_private_preparations(work_id,definition_bytes,checksum) VALUES($1,$2,$3) ON CONFLICT(work_id) DO NOTHING RETURNING work_id,checksum";
 fn checked_definition_size(
     bytes: u64,
     preparation: &PreparationCapture,
+    statement_bytes: usize,
 ) -> Result<usize, RebornBuildError> {
     let policy = preparation.policy();
     if bytes > policy.max_value_bytes {
         return Err(invalid());
     }
     let size = usize::try_from(bytes).map_err(|_| invalid())?;
-    let request = brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(
-        PRIVATE_DEFINITION_INSERT.len(),
-        &[16, size, 32],
-    )
-    .ok_or_else(invalid)?;
+    let request =
+        brassclaw_pg::wire_capacity::unnamed_typed_request_bytes(statement_bytes, &[16, size, 32])
+            .ok_or_else(invalid)?;
     if u64::try_from(request).map_err(|_| invalid())? > policy.max_ipc_frame_bytes {
         return Err(invalid());
     }
@@ -148,7 +192,7 @@ fn encode_capture(
     let length =
         brassclaw_common::json::count_json_bytes(wire, Some(preparation.policy().max_value_bytes))
             .map_err(|_| invalid())?;
-    let expected = checked_definition_size(length, preparation)?;
+    let expected = checked_definition_size(length, preparation, PRIVATE_DEFINITION_INSERT.len())?;
     let mut buffer = CheckedBuffer {
         bytes: Vec::new(),
         expected,
@@ -230,18 +274,23 @@ impl PrivateWorkDefinition {
         .map_err(|_| invalid())?;
         let row = tx
             .query_opt(
-                "SELECT d->>'format', (d->>'work_id')::uuid, (d->>'run_id')::uuid,
+                // LATERAL alone can be flattened into one JSONB cast per
+                // projected field. Parse only the joined original once, while
+                // retaining all identity predicates and bounded projections.
+                "WITH original AS MATERIALIZED (
+                SELECT p.definition_bytes::jsonb AS d
+                FROM brassclaw_monty_private_preparations p
+                JOIN brassclaw_turns w USING(work_id)
+                WHERE p.work_id=$1 AND w.record_kind='private_work'
+                    AND w.execution_run_id=$2 AND w.private_request_checksum=$3
+                    AND w.private_definition_checksum=p.checksum)
+            SELECT d->>'format', (d->>'work_id')::uuid, (d->>'run_id')::uuid,
                 d->'request_checksum',
                 CASE WHEN octet_length(d->>'preparation_bytes')<=$4
                     THEN d->>'preparation_bytes' END,
                 CASE WHEN octet_length(d->>'preparation_checksum')=64
                     THEN d->>'preparation_checksum' END
-            FROM brassclaw_monty_private_preparations p
-            JOIN brassclaw_turns w USING(work_id)
-            CROSS JOIN LATERAL (SELECT p.definition_bytes::jsonb AS d) original
-            WHERE p.work_id=$1 AND w.record_kind='private_work'
-                AND w.execution_run_id=$2 AND w.private_request_checksum=$3
-                AND w.private_definition_checksum=p.checksum",
+            FROM original",
                 &[
                     &request.work_id(),
                     &request.run_id().as_uuid(),
@@ -317,6 +366,63 @@ impl PrivateWorkDefinition {
         original.verify_retained_root(tx).await?;
         Ok(original)
     }
+    /// The small original policy is authenticated before a complete definition
+    /// crosses the wire. Shared by Ready-original recovery and actual private
+    /// dispatch; an immutable checksum alone is no allocation/frame budget.
+    pub(crate) async fn read_original(
+        tx: &tokio_postgres::Transaction<'_>,
+        request: &PrivateWorkRequest,
+        request_checksum: [u8; 32],
+        expected: Option<[u8; 32]>,
+    ) -> Result<Self, RebornBuildError> {
+        crate::bootstrap_evidence::require_coherent(tx).await?;
+        let preparation = Self::read_preparation(tx, request, request_checksum).await?;
+        let metadata = tx
+            .query_opt(
+                "SELECT octet_length(definition_bytes),checksum
+            FROM brassclaw_monty_private_preparations WHERE work_id=$1",
+                &[&request.work_id()],
+            )
+            .await
+            .map_err(|_| invalid())?
+            .ok_or_else(invalid)?;
+        let length: i32 = metadata.get(0);
+        let size = usize::try_from(length).map_err(|_| invalid())?;
+        let frame = brassclaw_pg::wire_capacity::binary_data_row_bytes(&[Some(size), Some(32)])
+            .ok_or_else(invalid)?;
+        let stored: [u8; 32] = metadata
+            .get::<_, Vec<u8>>(1)
+            .try_into()
+            .map_err(|_| invalid())?;
+        if size == 0
+            || size > preparation.limits().bounds.max_value_bytes
+            || u64::try_from(frame).map_err(|_| invalid())?
+                > preparation.policy().max_ipc_frame_bytes
+            || expected.is_some_and(|expected| expected != stored)
+        {
+            return Err(invalid());
+        }
+        let row = tx
+            .query_opt(
+                "SELECT definition_bytes,checksum
+            FROM brassclaw_monty_private_preparations WHERE work_id=$1
+                AND octet_length(definition_bytes)=$2",
+                &[&request.work_id(), &length],
+            )
+            .await
+            .map_err(|_| invalid())?
+            .ok_or_else(invalid)?;
+        if row.get::<_, Vec<u8>>(1).as_slice() != stored {
+            return Err(invalid());
+        }
+        let original = Self::restore(tx, request, request_checksum, row.get(0), stored).await?;
+        if original.preparation().bytes() != preparation.bytes()
+            || original.preparation().checksum() != preparation.checksum()
+        {
+            return Err(invalid());
+        }
+        Ok(original)
+    }
     fn decode(
         request: &PrivateWorkRequest,
         expected_request_checksum: [u8; 32],
@@ -384,6 +490,7 @@ impl PrivateWorkDefinition {
             checked_definition_size(
                 u64::try_from(bytes.len()).map_err(|_| invalid())?,
                 &preparation,
+                ORIGINAL_DEFINITION_INSERT.len(),
             )?;
         }
         if request
@@ -422,6 +529,20 @@ impl PrivateWorkDefinition {
                     capture_checksum,
                 },
                 brassclaw_turns::private_work::PrivateOriginalRef::ValidatorStructural { .. },
+            ) if checksum(capture_bytes) == *capture_checksum => {}
+            (
+                DomainCapture::ValidatorStructuralJsonV2 {
+                    capture,
+                    capture_checksum,
+                },
+                brassclaw_turns::private_work::PrivateOriginalRef::ValidatorStructural { .. },
+            ) if checksum(capture.get()) == *capture_checksum => {}
+            (
+                DomainCapture::ValidatorPhaseV1 {
+                    capture_bytes,
+                    capture_checksum,
+                },
+                brassclaw_turns::private_work::PrivateOriginalRef::ValidatorPhaseV1 { .. },
             ) if checksum(capture_bytes) == *capture_checksum => {}
             _ => return Err(invalid()),
         }
@@ -583,5 +704,82 @@ mod encoding_tests {
             bound
         );
         assert!(encode_capture(&fixture(&smaller, &root, &domain), &smaller).is_err());
+    }
+
+    #[test]
+    fn structural_json_capture_retains_exact_lexeme_and_complete_wire_bounds() {
+        // The real codec's field order and escaping are original bytes, not
+        // jsonb's normalized rendering. This is not an admitted review.
+        let captured = crate::pg_review_admission_source::canonical_structural_document(
+            serde_json::json!({"format":"validator-input-capture/1",
+                "submission_id":Uuid::from_u128(1), "subject_checksum":"subject",
+                "validator_selection_bytes":"selection", "validator_selection_checksum":"selection-checksum",
+                "validator_bytes":"validator", "validator_checksum":"validator-checksum",
+                "input_bytes":serde_json::to_string(&"\"\\\n猫".repeat(1024)).unwrap(),
+                "input_checksum":"input-checksum", "preparation_bytes":"preparation",
+                "preparation_checksum":"preparation-checksum", "worker_checksum":"worker"})
+        ).unwrap().get().to_owned();
+        let digest = checksum(&captured);
+        let legacy = DomainCapture::ValidatorStructural {
+            capture_bytes: captured.clone(),
+            capture_checksum: digest,
+        };
+        let current = DomainCapture::ValidatorStructuralJsonV2 {
+            capture: crate::pg_review_admission_source::StructuralCaptureDocument::from_bytes(
+                &captured,
+            )
+            .unwrap(),
+            capture_checksum: digest,
+        };
+        let prep = preparation(128 * 1024);
+        let old_bytes = encode_capture(&fixture(&prep, "root", &legacy), &prep).unwrap();
+        let bytes = encode_capture(&fixture(&prep, "root", &current), &prep).unwrap();
+        assert!(bytes.len() < old_bytes.len());
+        assert_eq!(
+            brassclaw_common::json::count_json_bytes(&fixture(&prep, "root", &current), None)
+                .unwrap(),
+            bytes.len() as u64
+        );
+        assert_eq!(
+            brassclaw_common::json::count_json_bytes(
+                &fixture(&prep, "root", &current),
+                Some(bytes.len() as u64 - 1)
+            ),
+            Err(brassclaw_common::json::JsonWriteError::LimitExceeded)
+        );
+        let normalized = serde_json::from_str::<serde_json::Value>(&captured)
+            .unwrap()
+            .to_string();
+        assert_ne!(normalized, captured);
+        assert!(
+            crate::pg_review_admission_source::StructuralCaptureDocument::from_bytes(&normalized)
+                .is_err()
+        );
+        // Malformed external bytes must not require constructing an invalid
+        // canonical document through its private checked constructor.
+        let changed_domain = format!(
+            "{{\"purpose\":\"validator_structural/2\",\"capture\":{normalized},\"capture_checksum\":{}}}",
+            serde_json::to_string(&checksum(&normalized)).unwrap()
+        );
+        let original_domain = serde_json::to_string(&current).unwrap();
+        assert_eq!(bytes.matches(&original_domain).count(), 1);
+        let changed_bytes = bytes.replacen(&original_domain, &changed_domain, 1);
+        let decoded: Wire = serde_json::from_str(&changed_bytes).unwrap();
+        assert!(
+            require_canonical(&decoded, &changed_bytes).is_err(),
+            "normalization cannot reinterpret a different captured document"
+        );
+        for encoded in [old_bytes, bytes] {
+            let wire: Wire = serde_json::from_str(&encoded).unwrap();
+            require_canonical(&wire, &encoded).unwrap();
+            let Wire::V2 { domain, .. } = wire else {
+                panic!("current envelope required")
+            };
+            let (original, retained_digest) = domain.structural_capture().unwrap();
+            assert_eq!(original, captured);
+            assert_eq!(retained_digest, &digest);
+            assert_eq!(checksum(original), digest);
+        }
+        assert!(serde_json::value::RawValue::from_string("{invalid".into()).is_err());
     }
 }

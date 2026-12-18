@@ -8,11 +8,26 @@ pub(super) mod case_encoder;
 #[path = "bootstrap_pure_checker_fixtures.rs"]
 mod cases;
 
+#[path = "bootstrap_pure_behavior_cases.rs"]
+mod behavior_cases;
+#[path = "bootstrap_pure_behavior_workflow.rs"]
+mod behavior_workflow;
+#[cfg(test)]
+pub(crate) use behavior_workflow::originals::{
+    fixture_candidate as original_pure_fixture_candidate,
+    fixture_candidate_for as original_pure_fixture_candidate_for,
+};
+pub(crate) use behavior_workflow::profile::{
+    Original as QualifiedPureProfile, require_descriptor as require_pure_profile_wire,
+};
 #[path = "bootstrap_catalogue_checker_cases.rs"]
 mod catalogue_cases;
 #[path = "bootstrap_catalogue_workflow.rs"]
 pub(super) mod catalogue_workflow;
 pub(crate) use catalogue_workflow::QualifiedCatalogueCheckSet;
+pub(crate) use catalogue_workflow::profile::Original as QualifiedCatalogueProfile;
+pub(crate) use catalogue_workflow::profile::require_descriptor as require_catalogue_profile_wire;
+pub(crate) use catalogue_workflow::profile::verify_pin_rows as verify_catalogue_profile_pins;
 #[path = "bootstrap_pure_source_cases.rs"]
 mod source_gallery;
 #[cfg(test)]
@@ -40,6 +55,9 @@ enum Scope {
     ShippedFunction,
     ShippedInstrument,
     CatalogueWorkflow,
+    CatalogueOriginalWorkflow,
+    PureBehaviorWorkflow,
+    PureOriginalWorkflow,
 }
 impl Scope {
     fn name(self) -> &'static str {
@@ -50,29 +68,26 @@ impl Scope {
             Self::ShippedFunction => "installation-shipped-pure-r1-function",
             Self::ShippedInstrument => "installation-shipped-pure-r1-instrument",
             Self::CatalogueWorkflow => "installation-catalogue-checking-workflow-only",
+            Self::CatalogueOriginalWorkflow => {
+                "installation-catalogue-original-checking-workflow-only"
+            }
+            Self::PureBehaviorWorkflow => "installation-pure-behavior-checking-workflow-only",
+            Self::PureOriginalWorkflow => "installation-pure-original-checking-workflow-only",
         }
     }
     fn format(self, stage: &str) -> String {
-        if matches!(self, Self::CatalogueWorkflow) {
-            return format!("catalogue-checking-workflow-{stage}/1");
-        }
-        if matches!(self, Self::ShippedFunction | Self::ShippedInstrument) {
-            let kind = if matches!(self, Self::ShippedFunction) {
-                "function"
-            } else {
-                "instrument"
-            };
-            return format!("shipped-pure-r1-{kind}-{stage}/1");
-        }
-        let kind = match self {
-            Self::Function => "function",
-            Self::Support => "support",
-            Self::Instrument => "fixture",
-            Self::ShippedFunction | Self::ShippedInstrument | Self::CatalogueWorkflow => {
-                unreachable!("handled above")
-            }
+        let prefix = match self {
+            Self::Function => "pure-checker-function",
+            Self::Support => "pure-checker-support",
+            Self::Instrument => "pure-checker-fixture",
+            Self::ShippedFunction => "shipped-pure-r1-function",
+            Self::ShippedInstrument => "shipped-pure-r1-instrument",
+            Self::CatalogueWorkflow => "catalogue-checking-workflow",
+            Self::CatalogueOriginalWorkflow => "catalogue-original-checking-workflow",
+            Self::PureBehaviorWorkflow => "pure-behavior-checking-workflow",
+            Self::PureOriginalWorkflow => "pure-original-checking-workflow",
         };
-        format!("pure-checker-{kind}-{stage}/1")
+        format!("{prefix}-{stage}/1")
     }
 }
 
@@ -84,10 +99,64 @@ pub(super) struct Profile {
     expected: BTreeMap<String, BTreeMap<String, Value>>,
     pub(super) prerequisites: Vec<RecordRef>,
     native_inputs: Vec<(RecordRef, String)>,
+    pure_original: Option<Arc<crate::pure_behavior_review::OriginalInputs>>,
 }
 impl Profile {
+    fn require_original_pure_input(&self, claim: &Claim) -> Result<(), RebornBuildError> {
+        match (&self.pure_original, self.is_original_behavior_workflow()) {
+            (Some(original), true)
+                if claim.suites.len() == 1
+                    && claim.suites[0].task_input()? == *original.inputs() =>
+            {
+                Ok(())
+            }
+            (None, false) => Ok(()),
+            _ => Err(invalid(
+                "original Pure workflow inputs differ from actual task binding",
+            )),
+        }
+    }
     pub(super) fn is_workflow(&self) -> bool {
-        matches!(self.scope, Scope::CatalogueWorkflow)
+        matches!(
+            self.scope,
+            Scope::CatalogueWorkflow
+                | Scope::CatalogueOriginalWorkflow
+                | Scope::PureBehaviorWorkflow
+                | Scope::PureOriginalWorkflow
+        )
+    }
+    pub(super) fn is_behavior_workflow(&self) -> bool {
+        matches!(
+            self.scope,
+            Scope::PureBehaviorWorkflow | Scope::PureOriginalWorkflow
+        )
+    }
+    pub(super) fn is_original_behavior_workflow(&self) -> bool {
+        matches!(self.scope, Scope::PureOriginalWorkflow)
+    }
+    pub(super) fn require_workflow_program(
+        &self,
+        program: &RetainedToolProgram,
+    ) -> Result<(), RebornBuildError> {
+        match self.scope {
+            Scope::PureBehaviorWorkflow | Scope::PureOriginalWorkflow => {
+                behavior_workflow::require_program(program)
+            }
+            Scope::CatalogueWorkflow | Scope::CatalogueOriginalWorkflow => {
+                catalogue_workflow::require_program(program)
+            }
+            _ => Err(invalid("checking workflow scope required")),
+        }
+    }
+    pub(super) fn uses_original_policy(&self) -> bool {
+        self.is_shipped()
+            || matches!(
+                self.scope,
+                Scope::CatalogueOriginalWorkflow | Scope::PureOriginalWorkflow
+            )
+    }
+    pub(super) fn scope_name(&self) -> &'static str {
+        self.scope.name()
     }
     fn interface(&self, document: &Value, dependencies: &BTreeSet<Uuid>) -> Value {
         if self.is_workflow() {
@@ -116,6 +185,7 @@ impl Profile {
             expected,
             prerequisites: Vec::new(),
             native_inputs: Vec::new(),
+            pure_original: None,
         }
     }
     pub(super) fn is_shipped(&self) -> bool {
@@ -125,7 +195,13 @@ impl Profile {
         )
     }
     pub(super) fn record_domain(&self) -> &'static str {
-        if self.is_shipped() {
+        if self.is_original_behavior_workflow() {
+            "pure-original-checking-workflow"
+        } else if self.is_behavior_workflow() {
+            "pure-behavior-checking-workflow"
+        } else if matches!(self.scope, Scope::CatalogueOriginalWorkflow) {
+            "catalogue-original-checking-workflow"
+        } else if self.is_shipped() {
             "shipped-pure-r1"
         } else if self.is_workflow() {
             "catalogue-checking-workflow"
@@ -137,7 +213,18 @@ impl Profile {
         &self,
         tx: &Transaction<'_>,
     ) -> Result<(), RebornBuildError> {
+        match (&self.pure_original, self.is_original_behavior_workflow()) {
+            // The original Source owner verifies its own prerequisite Contexts;
+            // box this boundary to keep their shared async verification finite.
+            (Some(original), true) => Box::pin(original.verify(tx)).await?,
+            (None, false) => (),
+            _ => return Err(invalid("original Pure workflow input scope differs")),
+        }
         for (original, bytes) in &self.native_inputs {
+            if matches!(self.scope, Scope::CatalogueOriginalWorkflow) {
+                catalogue_workflow::originals::verify_input(tx, original, bytes).await?;
+                continue;
+            }
             let stored = evidence::read_evidence(tx, original.id)
                 .await?
                 .ok_or_else(|| invalid("original native fixture facts missing"))?;
@@ -189,6 +276,7 @@ impl Profile {
         claim: &Claim,
         limits: Option<ContractLimits>,
     ) -> Result<String, RebornBuildError> {
+        self.require_original_pure_input(claim)?;
         let subject = &self.drafts[&self.subject];
         let document = subject.document();
         let interface = self.interface(document, subject.dependencies());
@@ -209,10 +297,22 @@ impl Profile {
         let mut value = json!({"format":self.scope.format("claim"),"scope":self.scope.name(),"base":base,
             "subject_closure":self.components(claim)?,"private_signatures":pin(document["preload"]["private_functions"].clone()),
             "prerequisites":self.prerequisites});
-        if self.is_workflow() {
-            value["workflow_fixture_source_checksum"] = json!(evidence::checksum(include_str!(
-                "bootstrap_catalogue_workflow.rs"
+        if let Some(original) = &self.pure_original {
+            value["original_pure_checking_inputs"] = original.qualification_reference();
+            value["original_pure_fixture_source_checksum"] = json!(evidence::checksum(
+                include_str!("bootstrap_pure_original_workflow.rs")
+            ));
+            value["original_pure_input_owner_checksum"] = json!(evidence::checksum(include_str!(
+                "pure_behavior_case_set.rs"
             )));
+        }
+        if self.is_workflow() {
+            let source = if self.is_behavior_workflow() {
+                include_str!("bootstrap_pure_behavior_workflow.rs")
+            } else {
+                include_str!("bootstrap_catalogue_workflow.rs")
+            };
+            value["workflow_fixture_source_checksum"] = json!(evidence::checksum(source));
         }
         if function_checker_ids().contains(&self.subject) {
             value["joint_fixture_sources"] = json!({
@@ -266,6 +366,7 @@ impl Profile {
         proof: &SourceProof,
         bytes: &str,
     ) -> Result<(RecordRef, BTreeMap<String, String>), RebornBuildError> {
+        self.require_original_pure_input(&context.claim)?;
         if proof.format != context.format("source")
             || proof.operation != context.op()
             || proof.root != context.claim.root
@@ -358,7 +459,7 @@ impl Profile {
         }
         let root = &snapshot.revisions()[&context.claim.root.uuid];
         if self.is_workflow() {
-            catalogue_workflow::require_program(program)?;
+            self.require_workflow_program(program)?;
             if !proof.exports.is_empty() {
                 return Err(invalid("Recipe workflow has no Python export"));
             }
@@ -803,12 +904,115 @@ pub(crate) struct CheckedFunctionCheckerClosure {
     checked: CheckedCheckerExtension,
 }
 
-/// Independent checking functions, not complete class-23 Q1 or phase authority.
+/// Independent checking functions and the fixed literal checking-data workflow.
+/// This authenticates no original candidate phase or complete-Q1 profile.
+pub(crate) struct CheckedPureBehaviorCheckerClosure {
+    checked: CheckedCheckerExtension,
+    workflow: behavior_workflow::CheckedWorkflow,
+    original: Option<CheckedOriginalPureWorkflow>,
+}
+/// Original-backed checking qualification, still separate from candidate Q1.
+pub(crate) struct CheckedOriginalPureWorkflow {
+    checked: behavior_workflow::originals::CheckedOriginalWorkflow,
+    profile: behavior_workflow::profile::Original,
+}
+impl CheckedOriginalPureWorkflow {
+    pub(crate) async fn verify_in_transaction(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+        behavior: &CheckedPureBehaviorCheckerClosure,
+    ) -> Result<(), RebornBuildError> {
+        let functions = behavior.checked.proof_references(tx, pure).await?;
+        self.checked
+            .verify(tx, &behavior.checked, pure, &functions)
+            .await?;
+        self.profile.verify(tx).await
+    }
+    #[cfg(test)]
+    pub(crate) fn profile(&self) -> &behavior_workflow::profile::Original {
+        &self.profile
+    }
+}
+impl CheckedPureBehaviorCheckerClosure {
+    pub(crate) fn profile_program(&self) -> Option<Arc<RetainedToolProgram>> {
+        self.original
+            .as_ref()
+            .map(|original| original.profile.program())
+    }
+    pub(crate) async fn qualified_profile(
+        &self,
+        tx: &Transaction<'_>,
+        worker: &PackagedExecutableImage,
+        validator_bytes: &str,
+    ) -> Result<Option<&QualifiedPureProfile>, RebornBuildError> {
+        let Some(original) = &self.original else {
+            return Ok(None);
+        };
+        if !original.profile.matches(validator_bytes, worker)? {
+            return Ok(None);
+        }
+        original.profile.verify(tx).await?;
+        Ok(Some(&original.profile))
+    }
+    #[cfg(test)]
+    pub(crate) async fn qualify_original_cases(
+        &self,
+        base: SessionInput,
+        pure: &CheckedPureCheckerClosure,
+        cases: Vec<(String, Arc<crate::pure_behavior_review::OriginalInputs>)>,
+    ) -> Result<CheckedOriginalPureWorkflow, RebornBuildError> {
+        let checked =
+            behavior_workflow::originals::qualify(base.clone(), &self.checked, pure, cases).await?;
+        let profile = behavior_workflow::profile::prepare(
+            &base,
+            pure,
+            &self.checked,
+            &self.workflow,
+            &checked,
+        )
+        .await?;
+        Ok(CheckedOriginalPureWorkflow { checked, profile })
+    }
+    pub(crate) async fn verify_in_transaction(
+        &self,
+        tx: &Transaction<'_>,
+        pure: &CheckedPureCheckerClosure,
+    ) -> Result<(), RebornBuildError> {
+        let functions = self.checked.proof_references(tx, pure).await?;
+        self.workflow
+            .verify(tx, pure, &self.checked, &functions)
+            .await?;
+        if let Some(original) = &self.original {
+            original.verify_in_transaction(tx, pure, self).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Independent checking functions and the distinct complete checking profile.
+/// Neither is a candidate verdict, phase execution or dispatch permission.
 pub(crate) struct CheckedCatalogueCheckerClosure {
     checked: CheckedCheckerExtension,
     workflow: catalogue_workflow::CheckedWorkflow,
+    profile: QualifiedCatalogueProfile,
 }
 impl CheckedCatalogueCheckerClosure {
+    pub(crate) fn profile_program(&self) -> Arc<RetainedToolProgram> {
+        self.profile.program()
+    }
+    pub(crate) async fn qualified_profile(
+        &self,
+        tx: &Transaction<'_>,
+        worker: &PackagedExecutableImage,
+        validator_bytes: &str,
+    ) -> Result<Option<&QualifiedCatalogueProfile>, RebornBuildError> {
+        if !self.profile.matches(validator_bytes, worker)? {
+            return Ok(None);
+        }
+        self.profile.verify(tx).await?;
+        Ok(Some(&self.profile))
+    }
     pub(crate) async fn qualified_check_set(
         &self,
         tx: &Transaction<'_>,
@@ -829,7 +1033,8 @@ impl CheckedCatalogueCheckerClosure {
         let functions = self.checked.proof_references(tx, pure).await?;
         self.workflow
             .verify(tx, pure, &self.checked, &functions)
-            .await
+            .await?;
+        self.profile.verify(tx).await
     }
 }
 
@@ -837,12 +1042,14 @@ impl CheckedCatalogueCheckerClosure {
 enum CheckerExtensionKind {
     FunctionSource,
     Catalogue,
+    PureBehavior,
 }
 impl CheckerExtensionKind {
     fn subjects(self) -> Vec<Uuid> {
         match self {
             Self::FunctionSource => function_checker_ids().to_vec(),
             Self::Catalogue => catalogue_checker_ids().to_vec(),
+            Self::PureBehavior => pure_behavior_checker_ids().to_vec(),
         }
     }
 }
@@ -871,6 +1078,16 @@ fn catalogue_checker_ids() -> [Uuid; 5] {
         components::structural_validator_aggregate_id(23),
         components::structural_validator_receipt_id(23),
     ]
+}
+fn pure_behavior_checker_ids() -> [Uuid; 5] {
+    [
+        "comparison",
+        "plan",
+        "guarded-comparison",
+        "collect",
+        "receipt",
+    ]
+    .map(|part| packaged_component_id(&format!("validator:pure-behavior-{part}")))
 }
 impl CheckedFunctionCheckerClosure {
     pub(crate) fn require_program(
@@ -1027,8 +1244,38 @@ pub(crate) async fn qualify_catalogue(
     pure: &CheckedPureCheckerClosure,
 ) -> Result<CheckedCatalogueCheckerClosure, RebornBuildError> {
     let checked = qualify_extension(base.clone(), pure, CheckerExtensionKind::Catalogue).await?;
-    let workflow = catalogue_workflow::qualify(base, &checked, pure).await?;
-    Ok(CheckedCatalogueCheckerClosure { checked, workflow })
+    let workflow = catalogue_workflow::qualify(base.clone(), &checked, pure).await?;
+    let profile = workflow.complete_profile(&base, pure, &checked).await?;
+    Ok(CheckedCatalogueCheckerClosure {
+        checked,
+        workflow,
+        profile,
+    })
+}
+pub(crate) async fn qualify_pure_behavior(
+    base: SessionInput,
+    pure: &CheckedPureCheckerClosure,
+) -> Result<CheckedPureBehaviorCheckerClosure, RebornBuildError> {
+    let checked = qualify_extension(base.clone(), pure, CheckerExtensionKind::PureBehavior).await?;
+    let workflow = behavior_workflow::qualify(base.clone(), &checked, pure).await?;
+    let original = if crate::shipped_validation::transferring() {
+        let original =
+            behavior_workflow::originals::qualify(base.clone(), &checked, pure, vec![]).await?;
+        let profile =
+            behavior_workflow::profile::prepare(&base, pure, &checked, &workflow, &original)
+                .await?;
+        Some(CheckedOriginalPureWorkflow {
+            checked: original,
+            profile,
+        })
+    } else {
+        None
+    };
+    Ok(CheckedPureBehaviorCheckerClosure {
+        checked,
+        workflow,
+        original,
+    })
 }
 async fn qualify_extension(
     base: SessionInput,
@@ -1059,6 +1306,11 @@ async fn qualify_extension(
             CheckerExtensionKind::Catalogue => drafts.extend(
                 crate::builtin_bootstrap::validator_recipe_drafts_for_class(23).map_err(invalid)?,
             ),
+            CheckerExtensionKind::PureBehavior => {
+                // The shared builtin inventory already contains the comparator.
+                // Select this exact canonical family once, without duplicates.
+                drafts = behavior_cases::drafts()?.into_values().collect();
+            }
         }
         drafts.retain(|draft| subjects.contains(&draft.uuid()));
         if drafts.len() != subjects.len()
@@ -1123,6 +1375,7 @@ async fn qualify_extension(
     let mut specs = match kind {
         CheckerExtensionKind::FunctionSource => cases::function_specs(&base).await?,
         CheckerExtensionKind::Catalogue => catalogue_cases::specs()?,
+        CheckerExtensionKind::PureBehavior => behavior_cases::specs()?,
     };
     if specs
         .iter()

@@ -57,6 +57,10 @@ struct State {
     feeding_preload: bool,
     stage: Option<&'static str>,
     native_failure: Option<ProcessFailure>,
+    // Issued only by a checked terminal ResourceLimit receipt. It permits
+    // acknowledgement of that child's release, never further execution or
+    // treating missing consumption as zero.
+    failed_task_account: Option<String>,
     failure_facts: Option<Value>,
     #[cfg(any(test, feature = "test-support"))]
     test_subject: Option<(uuid::Uuid, String)>,
@@ -485,22 +489,22 @@ impl BoundPureContext {
         let receipt = self
             .exchange(state, RecipeCommand::CancelContext { context })
             .await?;
-        match receipt.outcome.map_err(process_error)?.recipe.as_ref() {
-            Some(RecipeEvent::Released {
-                task: None,
-                contexts,
-                parent_host: Some(parent),
-            }) if parent.task == self.inner.task
-                && parent.context == self.inner.parent
-                && parent.key == self.inner.host_key
-                && contexts.len() == 1
-                && contexts[0].context == context
-                && contexts[0].pending_host.is_none() =>
-            {
-                Ok(())
-            }
-            _ => Err(invalid("Pure child release was not acknowledged exactly")),
+        if self.exact_release(&receipt.outcome.map_err(process_error)?.recipe, context) {
+            Ok(())
+        } else {
+            Err(invalid("Pure child release was not acknowledged exactly"))
         }
+    }
+
+    fn exact_release(&self, event: &Option<RecipeEvent>, context: RecipeContextId) -> bool {
+        matches!(event, Some(RecipeEvent::Released {
+            task: None, contexts, parent_host: Some(parent),
+        }) if parent.task == self.inner.task
+            && parent.context == self.inner.parent
+            && parent.key == self.inner.host_key
+            && contexts.len() == 1
+            && contexts[0].context == context
+            && contexts[0].pending_host.is_none())
     }
 
     async fn exchange(
@@ -586,17 +590,13 @@ impl BoundPureContext {
             Ok(snapshot) => Some(snapshot),
             Err(error) => error.snapshot.as_deref(),
         };
-        if snapshot.is_none() {
-            return Err(invalid(
-                "Pure transport receipt has no confirmed worker snapshot",
-            ));
-        }
-        if snapshot.is_some_and(|snapshot| {
-            snapshot.boundary.is_some()
-                || snapshot.admitted_task.is_some()
-                || !snapshot.withheld_answers.is_empty()
-                || !snapshot.stdout.is_empty()
-        }) {
+        let snapshot = snapshot
+            .ok_or_else(|| invalid("Pure transport receipt has no confirmed worker snapshot"))?;
+        if snapshot.boundary.is_some()
+            || snapshot.admitted_task.is_some()
+            || !snapshot.withheld_answers.is_empty()
+            || !snapshot.stdout.is_empty()
+        {
             self.inner
                 .root_reconciliation_required
                 .store(true, Ordering::Release);
@@ -604,24 +604,75 @@ impl BoundPureContext {
                 "Pure child returned unrelated protected-root events; supervised reconciliation required",
             ));
         }
-        if snapshot.is_some_and(|snapshot| {
-            snapshot.root != Some(self.inner.root)
-                || snapshot.lifecycle != Lifecycle::Ready
-                || snapshot
-                    .task_accounting
-                    .iter()
-                    .filter(|a| a.task == self.inner.task)
-                    .count()
-                    != 1
-                || snapshot
-                    .task_accounting
-                    .iter()
-                    .find(|a| a.task == self.inner.task)
-                    .is_none_or(|a| a.compute_time.is_none() || a.failure.is_some())
-        }) {
+        let mut accounts = snapshot
+            .task_accounting
+            .iter()
+            .filter(|a| a.task == self.inner.task);
+        let account = accounts.next();
+        if snapshot.root != Some(self.inner.root)
+            || snapshot.lifecycle != Lifecycle::Ready
+            || account.is_none()
+            || accounts.next().is_some()
+        {
+            self.inner
+                .root_reconciliation_required
+                .store(true, Ordering::Release);
             return Err(invalid(
                 "Pure receipt lost its original live root or task account",
             ));
+        }
+        let account = account.ok_or_else(|| invalid("Pure task account missing"))?;
+        if account.compute_time.is_none() || account.failure.is_some() {
+            let failed_child = match &original {
+                WorkerCommand::Recipe {
+                    command: RecipeCommand::Open { task, parent },
+                } if *task == self.inner.task
+                    && *parent == Some(self.inner.parent)
+                    && state.context.is_none() =>
+                {
+                    matches!(
+                        snapshot.recipe,
+                        Some(RecipeEvent::Failed { context: None, .. })
+                    )
+                }
+                WorkerCommand::Recipe {
+                    command:
+                        RecipeCommand::Preload { context, .. }
+                        | RecipeCommand::Start { context, .. }
+                        | RecipeCommand::ResumeControl { context, .. },
+                } if Some(*context) == state.context => {
+                    matches!(snapshot.recipe, Some(RecipeEvent::Failed { context: Some(actual), .. })
+                        if actual == *context)
+                }
+                _ => false,
+            };
+            let terminal_failure = receipt.transport_started
+                && failed_child
+                && matches!(&receipt.outcome, Err(error)
+                    if error.kind == ProcessFailure::Vm(VmFailure::ResourceLimit));
+            let release = match &original {
+                WorkerCommand::Recipe {
+                    command: RecipeCommand::CancelContext { context },
+                } if Some(*context) == state.context && receipt.outcome.is_ok() => {
+                    self.exact_release(&snapshot.recipe, *context)
+                        && state.failed_task_account.as_ref() == account.failure.as_ref()
+                }
+                _ => false,
+            };
+            if account.compute_time.is_some()
+                || account.failure.is_none()
+                || !(terminal_failure || release)
+            {
+                self.inner
+                    .root_reconciliation_required
+                    .store(true, Ordering::Release);
+                return Err(invalid(
+                    "Pure receipt has no authenticated terminal task accounting",
+                ));
+            }
+            if terminal_failure {
+                state.failed_task_account = account.failure.clone();
+            }
         }
         let next = state
             .receipt_count

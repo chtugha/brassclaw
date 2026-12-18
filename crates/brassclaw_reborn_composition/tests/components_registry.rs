@@ -1,9 +1,9 @@
 //! Phase E — `reborn_components` registry (V061, FIND-IBS-02 resolution).
 //!
-//! Integration tests for `lookup_component_class` against a real Postgres-16
+//! Integration tests for `lookup_component_class` against real native PostgreSQL
 //! schema with the V061 `reborn_components` registry + the
 //! `maintain_components_registry` triggers on all 14 class tables. The `engine`
-//! crate has no testcontainers dev-dep, so these DB-backed tests live in the
+//! crate has no native fixture, so these DB-backed tests live in the
 //! composition `tests/` tier (established Phase B/C/D pattern) and mirror
 //! `intent_step_link`.
 //!
@@ -18,9 +18,9 @@
 //! - T4: an absent UUID returns `None` (soft-skip contract — a missing include
 //!   is a soft authoring gap, not a hard error).
 //!
-//! Each test starts an isolated Postgres-16 testcontainer and runs the full
-//! migration set (V000–V061, so `reborn_components` + its triggers exist), and
-//! returns early (pass) when docker/testcontainers is unavailable. Gated to
+//! Each test starts the bundled PostgreSQL with pgvector in its own temporary
+//! directory and runs the complete migration set. Initialization errors fail
+//! the test; unavailable Docker never becomes a passing database check. Gated to
 //! `skills-db` because `lookup_component_class` is skills-db-only.
 
 #![cfg(feature = "skills-db")]
@@ -28,63 +28,8 @@
 use brassclaw_engine::memory::{ComponentScope, retrieval_source::lookup_component_class};
 use uuid::Uuid;
 
-struct PgRig {
-    // Held for the test's lifetime so the container stays up.
-    _container: testcontainers_modules::testcontainers::ContainerAsync<
-        testcontainers_modules::postgres::Postgres,
-    >,
-    pool: deadpool_postgres::Pool,
-}
-
-/// Start an isolated Postgres-16 testcontainer, build a pool, and run every
-/// migration (V000–V061, so `reborn_components` + its triggers exist). Returns
-/// `None` (skip) when docker is unavailable.
-async fn pg_rig_or_skip() -> Option<PgRig> {
-    use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
-
-    let image = testcontainers_modules::postgres::Postgres::default()
-        .with_db_name("brassclaw_test")
-        .with_user("postgres")
-        .with_password("postgres")
-        .with_tag("16-alpine");
-    let container = match image.start().await {
-        Ok(c) => c,
-        Err(error) => {
-            eprintln!(
-                "skipping components_registry tests: docker/testcontainers unavailable ({error})"
-            );
-            return None;
-        }
-    };
-    let host = match container.get_host().await {
-        Ok(h) => h,
-        Err(error) => {
-            eprintln!("skipping components_registry tests: no host ({error})");
-            return None;
-        }
-    };
-    let port = match container.get_host_port_ipv4(5432).await {
-        Ok(p) => p,
-        Err(error) => {
-            eprintln!("skipping components_registry tests: no port ({error})");
-            return None;
-        }
-    };
-    let url = format!("postgres://postgres:postgres@{host}:{port}/brassclaw_test");
-    let cfg: tokio_postgres::Config = url.parse().expect("testcontainer url parses");
-    let manager = deadpool_postgres::Manager::new(cfg, tokio_postgres::NoTls);
-    let pool = deadpool_postgres::Pool::builder(manager)
-        .max_size(4)
-        .build()
-        .expect("Postgres pool must build");
-    brassclaw_pg::migrations::run_migrations(&pool)
-        .await
-        .expect("migrations must apply");
-    Some(PgRig {
-        _container: container,
-        pool,
-    })
-}
+#[path = "common/native_pg.rs"]
+mod native_pg;
 
 /// A fresh, isolated scope per test (unique tenant) so parallel tests never
 /// collide on `reborn_components` rows.
@@ -174,10 +119,7 @@ async fn insert_action_row(
 
 #[tokio::test]
 async fn t1_skill_insert_resolves_class_via_registry() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = native_pg::NativePostgres::start().await;
     let scope = unique_scope();
     let skill_id = insert_skill_row(&rig.pool, &scope, 3).await;
 
@@ -193,10 +135,7 @@ async fn t1_skill_insert_resolves_class_via_registry() {
 
 #[tokio::test]
 async fn t2_action_insert_resolves_class_via_registry() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = native_pg::NativePostgres::start().await;
     let scope = unique_scope();
     let action_id = insert_action_row(&rig.pool, &scope, 16).await;
 
@@ -212,10 +151,7 @@ async fn t2_action_insert_resolves_class_via_registry() {
 
 #[tokio::test]
 async fn t3_foreign_tenant_scope_returns_none() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = native_pg::NativePostgres::start().await;
     let scope_a = unique_scope();
     let skill_id = insert_skill_row(&rig.pool, &scope_a, 3).await;
 
@@ -236,10 +172,7 @@ async fn t3_foreign_tenant_scope_returns_none() {
 
 #[tokio::test]
 async fn t4_absent_uuid_returns_none() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = native_pg::NativePostgres::start().await;
     let scope = unique_scope();
     let absent = Uuid::new_v4();
 

@@ -3,9 +3,8 @@
 use std::sync::Arc;
 
 use brassclaw_skills::{
-    association_contract::ComponentRevisionRef,
-    component_revision::RetainedComponentSnapshot,
-    review_submission_store::{PgReviewSubmissionStore, selection::SourceProofReference},
+    association_contract::ComponentRevisionRef, component_revision::RetainedComponentSnapshot,
+    review_submission_store::selection::SourceProofReference,
 };
 use brassclaw_turns::private_work::PrivateExecutionContext;
 use serde::{Deserialize, Serialize};
@@ -76,7 +75,7 @@ impl CheckedOriginalPureCase {
             inputs,
             context: context.clone(),
         };
-        let snapshot = Self::snapshot(tx, source).await?;
+        let snapshot = source.snapshot(tx).await?;
         let bytes = serde_json::to_string(&original).map_err(invalid)?;
         Ok(Self {
             original,
@@ -84,24 +83,6 @@ impl CheckedOriginalPureCase {
             bytes,
             snapshot,
         })
-    }
-
-    async fn snapshot(
-        tx: &Transaction<'_>,
-        source: &CheckedPureSourceOriginal,
-    ) -> Result<Arc<RetainedComponentSnapshot>, RebornBuildError> {
-        let stored =
-            PgReviewSubmissionStore::read_in_transaction(tx, source.subject().submission_id())
-                .await
-                .map_err(invalid)?
-                .ok_or_else(|| invalid("original Pure subject missing"))?;
-        if stored.checksum != source.subject().subject_checksum()
-            || stored.candidate != source.subject().candidate()
-            || stored.function_partner.is_some()
-        {
-            return Err(invalid("original Pure subject selection differs"));
-        }
-        Ok(Arc::new(stored.snapshot))
     }
 
     pub(crate) fn id(&self) -> Uuid {

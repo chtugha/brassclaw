@@ -43,6 +43,7 @@ async fn cancellation_while_dcr_post_is_running_captures_return_and_cleans_same_
     let manager: Arc<dyn AuthFlowManager> =
         Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),
@@ -101,7 +102,7 @@ async fn cancellation_while_dcr_post_is_running_captures_return_and_cleans_same_
     assert_eq!(egress.inner.deletes.load(Ordering::SeqCst), 1);
 }
 
-struct CleanupEgress {
+pub(super) struct CleanupEgress {
     status: u16,
     body: Vec<u8>,
     unknown: bool,
@@ -112,7 +113,7 @@ struct CleanupEgress {
     sent_urls: Mutex<Vec<String>>,
 }
 impl CleanupEgress {
-    fn new(status: u16, body: &[u8], unknown: bool) -> Self {
+    pub(super) fn new(status: u16, body: &[u8], unknown: bool) -> Self {
         Self {
             status,
             body: body.to_vec(),
@@ -123,6 +124,14 @@ impl CleanupEgress {
             posts: AtomicUsize::new(0),
             sent_urls: Mutex::new(vec![]),
         }
+    }
+
+    #[cfg(feature = "skills-db")]
+    pub(super) fn effect_counts(&self) -> (usize, usize) {
+        (
+            self.posts.load(Ordering::SeqCst),
+            self.deletes.load(Ordering::SeqCst),
+        )
     }
 }
 #[async_trait]
@@ -192,6 +201,7 @@ async fn malformed_client_reply_still_retains_and_cleans_valid_management_origin
     let manager: Arc<dyn AuthFlowManager> =
         Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),
@@ -242,6 +252,7 @@ async fn original(
     manager: &Arc<dyn AuthFlowManager>,
 ) -> DcrRegistrationState {
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: {
             let mut scope = sample_auth_scope();
@@ -472,6 +483,7 @@ async fn canceled_pre_dispatch_original_closes_all_local_names_without_issuer_ef
     let manager: Arc<dyn AuthFlowManager> =
         Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
     let request = DcrOriginalStart {
+        selected_installation: None,
         requirement_setup: None,
         scope: sample_auth_scope(),
         flow_id: AuthFlowId::new(),

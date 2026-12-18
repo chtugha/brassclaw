@@ -44,6 +44,11 @@ impl PgAuthProductServices {
             existing.action.original.verify(&original)?;
             return Ok(existing);
         }
+        if original.selected_installation.is_some() {
+            // Managed private input and flow commit together. A missing half
+            // cannot be repaired by adopting today's account snapshot.
+            return Err(AuthProductError::BackendConflict);
+        }
         if original.expires_at <= Utc::now() {
             return self
                 .retire_dcr_preparation_owned(original, brassclaw_auth::DcrCleanupReason::Expired)
@@ -114,7 +119,9 @@ impl PgAuthProductServices {
         let document = StoredAuthFlow {
             flow,
             auth_custody,
+            manual_installation: None,
             fs_callback_publication: None,
+            native_callback: None,
         };
         if let Err(error) = self.write_flow_document(&document, None).await {
             return match self
@@ -135,7 +142,7 @@ impl PgAuthProductServices {
         &self,
         original: &DcrRegistrationOriginal,
     ) -> Result<DcrRegistrationAdmission, AuthProductError> {
-        let (mut document, version) = self
+        let (mut document, _) = self
             .read_flow_document(&original.scope, original.flow_id)
             .await?
             .ok_or(AuthProductError::UnknownOrExpiredFlow)?;
@@ -147,22 +154,10 @@ impl PgAuthProductServices {
         if matches!(admission, DcrRegistrationAdmission::Original(_)) {
             return Ok(admission);
         }
-        crate::auth_dcr_custody::preparation(self.secret_store.as_ref(), original).await?;
-        if let Err(error) = self.write_flow_document(&document, Some(version)).await {
-            // A committed write with a lost acknowledgement MUST NOT regain
-            // dispatch authority from readback, even when it is our own claim.
-            return match self
-                .read_dcr_original(&original.scope, original.flow_id)
-                .await?
-            {
-                Some(after) => {
-                    after.action.original.verify(original)?;
-                    Ok(DcrRegistrationAdmission::Original(after))
-                }
-                None => Err(error),
-            };
-        }
-        Ok(admission)
+        // Original readback above grants no new issuer dispatch. Every fresh
+        // native PG admission uses the existing transactional owner, including
+        // historical definitions without installation provenance.
+        self.claim_installed_dcr_original(original).await
     }
 
     pub(super) async fn record_dcr_original(
@@ -219,12 +214,9 @@ impl PgAuthProductServices {
         // Reading an already committed original is independent of a later
         // input retirement. Only a new publication needs live output proofs.
         if before.action.publication == brassclaw_auth::DcrChallengePublication::Pending {
-            crate::auth_dcr_custody::outputs(
-                self.secret_store.as_ref(),
-                &before.action,
-                &challenge,
-            )
-            .await?;
+            return self
+                .publish_unselected_dcr_challenge(original, challenge)
+                .await;
         }
         let after = document.auth_custody.publish_dcr_challenge(
             &mut document.flow,

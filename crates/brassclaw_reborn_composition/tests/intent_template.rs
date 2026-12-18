@@ -3,9 +3,8 @@
 //!
 //! Integration tests for the V076 template columns (`is_template` /
 //! `template_prefix` / `template_suffix`) against a real Postgres-16 schema
-//! with the full migration set (V000–V076). Mirrors the `intent_step_link`
-//! rig pattern (established Phase B/C/D pattern: each DB-backed intent test
-//! file owns its own `PgRig` + `pg_rig_or_skip`).
+//! with the full migration set. Reuses the existing native PostgreSQL owner
+//! with bundled pgvector and supervised shutdown.
 //!
 //! Verifies the three §0.17.1 dispatch paths through `resolve_intent`:
 //! - T1: prefix-anchored template `"show me all files in the % directory"`
@@ -23,9 +22,8 @@
 //!   Path 2 (functional B-tree index on `reverse(template_suffix)`) →
 //!   `Match { is_template: true, input_text: "% directory" }`.
 //!
-//! Each test starts an isolated Postgres-16 testcontainer, runs every
-//! migration (V000–V076, so the template columns + partial indexes exist), and
-//! returns early (pass) when docker/testcontainers is unavailable. Gated to
+//! Each test starts an isolated native PostgreSQL, runs every migration,
+//! and fails on initialization errors. Database checks never silently skip. Gated to
 //! `skills-db` because `resolve_intent` / `seed_intent_input` are
 //! skills-db-only.
 
@@ -36,64 +34,8 @@ use brassclaw_engine::memory::intent_system::{
 };
 use uuid::Uuid;
 
-struct PgRig {
-    // Held for the test's lifetime so the container stays up.
-    _container: testcontainers_modules::testcontainers::ContainerAsync<
-        testcontainers_modules::postgres::Postgres,
-    >,
-    pool: deadpool_postgres::Pool,
-}
-
-/// Start an isolated Postgres-16 testcontainer, build a pool, and run every
-/// migration (V000–V076, so `reborn_intent_inputs.is_template` +
-/// `template_prefix` + `template_suffix` + the two partial indexes exist).
-/// Returns `None` (skip) when docker is unavailable.
-async fn pg_rig_or_skip() -> Option<PgRig> {
-    use testcontainers_modules::testcontainers::{ImageExt, runners::AsyncRunner};
-
-    let image = testcontainers_modules::postgres::Postgres::default()
-        .with_db_name("brassclaw_test")
-        .with_user("postgres")
-        .with_password("postgres")
-        .with_tag("16-alpine");
-    let container = match image.start().await {
-        Ok(c) => c,
-        Err(error) => {
-            eprintln!(
-                "skipping intent_template tests: docker/testcontainers unavailable ({error})"
-            );
-            return None;
-        }
-    };
-    let host = match container.get_host().await {
-        Ok(h) => h,
-        Err(error) => {
-            eprintln!("skipping intent_template tests: no host ({error})");
-            return None;
-        }
-    };
-    let port = match container.get_host_port_ipv4(5432).await {
-        Ok(p) => p,
-        Err(error) => {
-            eprintln!("skipping intent_template tests: no port ({error})");
-            return None;
-        }
-    };
-    let url = format!("postgres://postgres:postgres@{host}:{port}/brassclaw_test");
-    let cfg: tokio_postgres::Config = url.parse().expect("testcontainer url parses");
-    let manager = deadpool_postgres::Manager::new(cfg, tokio_postgres::NoTls);
-    let pool = deadpool_postgres::Pool::builder(manager)
-        .max_size(4)
-        .build()
-        .expect("Postgres pool must build");
-    brassclaw_pg::migrations::run_migrations(&pool)
-        .await
-        .expect("migrations must apply");
-    Some(PgRig {
-        _container: container,
-        pool,
-    })
-}
+#[path = "common/native_pg.rs"]
+mod native_pg;
 
 /// A fresh, isolated scope per test (unique tenant) so parallel tests never
 /// collide on `reborn_intent_inputs` rows or the per-scope score rate-limit
@@ -113,10 +55,7 @@ fn unique_scope() -> IntentScope {
 
 #[tokio::test]
 async fn t1_prefix_anchored_template_matches_path1() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = native_pg::NativePostgres::start().await;
     let scope = unique_scope();
     let component_id = Uuid::new_v4();
     // Template expression with a non-empty prefix anchor.
@@ -163,10 +102,7 @@ async fn t1_prefix_anchored_template_matches_path1() {
 
 #[tokio::test]
 async fn t2_exact_match_outranks_template_for_same_component() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = native_pg::NativePostgres::start().await;
     let scope = unique_scope();
     // Both intent rows point at the SAME component so the per-component_id
     // dedup collapses them to a single Match (§0.17.1 exact-beats-template).
@@ -230,10 +166,7 @@ async fn t2_exact_match_outranks_template_for_same_component() {
 
 #[tokio::test]
 async fn t3_suffix_anchored_template_matches_path2_reverse_index() {
-    let rig = match pg_rig_or_skip().await {
-        Some(r) => r,
-        None => return,
-    };
+    let rig = native_pg::NativePostgres::start().await;
     let scope = unique_scope();
     let component_id = Uuid::new_v4();
     // Leading-% template: prefix is empty, suffix is " directory".

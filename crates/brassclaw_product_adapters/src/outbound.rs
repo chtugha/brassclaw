@@ -1,10 +1,9 @@
 //! Outbound envelope, projection-derived payloads, and projection cursor.
 
 use brassclaw_host_api::{
-    CapabilityId, ExtensionId, InvocationId, ProcessId, RuntimeKind, ThreadId,
+    CapabilityId, ExtensionId, InvocationId, ProcessId, RuntimeKind, ThreadId, Timestamp,
 };
 use brassclaw_turns::{ReplyTargetBindingRef, SanitizedFailure, TurnRunId};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
@@ -186,14 +185,14 @@ impl<'de> Deserialize<'de> for ProjectionCursor {
 pub struct FinalReplyView {
     pub turn_run_id: TurnRunId,
     pub text: String,
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgressUpdateView {
     pub turn_run_id: TurnRunId,
     pub kind: ProgressKind,
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,7 +224,7 @@ pub struct CapabilityActivityView {
     pub process_id: Option<ProcessId>,
     pub output_bytes: Option<u64>,
     pub error_kind: Option<String>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl Serialize for CapabilityActivityView {
@@ -248,7 +247,7 @@ impl Serialize for CapabilityActivityView {
             process_id: &'a Option<ProcessId>,
             output_bytes: Option<u64>,
             error_kind: &'a Option<String>,
-            updated_at: &'a DateTime<Utc>,
+            updated_at: &'a Timestamp,
         }
 
         Wire {
@@ -307,7 +306,7 @@ pub struct CapabilityActivityViewInput {
     pub process_id: Option<ProcessId>,
     pub output_bytes: Option<u64>,
     pub error_kind: Option<String>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl<'de> Deserialize<'de> for CapabilityActivityView {
@@ -328,7 +327,7 @@ impl<'de> Deserialize<'de> for CapabilityActivityView {
             process_id: Option<ProcessId>,
             output_bytes: Option<u64>,
             error_kind: Option<String>,
-            updated_at: DateTime<Utc>,
+            updated_at: Timestamp,
         }
         let wire = Wire::deserialize(deserializer)?;
         Self::new(CapabilityActivityViewInput {
@@ -375,7 +374,7 @@ pub struct CapabilityDisplayPreviewView {
     pub output_bytes: Option<u64>,
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl CapabilityDisplayPreviewView {
@@ -464,7 +463,7 @@ impl Serialize for CapabilityDisplayPreviewView {
             output_bytes: Option<u64>,
             result_ref: &'a Option<String>,
             truncated: bool,
-            updated_at: &'a DateTime<Utc>,
+            updated_at: &'a Timestamp,
         }
 
         Wire {
@@ -506,7 +505,7 @@ pub struct CapabilityDisplayPreviewViewInput {
     pub output_bytes: Option<u64>,
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl<'de> Deserialize<'de> for CapabilityDisplayPreviewView {
@@ -533,7 +532,7 @@ impl<'de> Deserialize<'de> for CapabilityDisplayPreviewView {
             output_bytes: Option<u64>,
             result_ref: Option<String>,
             truncated: bool,
-            updated_at: DateTime<Utc>,
+            updated_at: Timestamp,
         }
         let wire = Wire::deserialize(deserializer)?;
         Self::new(CapabilityDisplayPreviewViewInput {
@@ -612,7 +611,7 @@ pub struct AuthPromptView {
     pub authorization_url: Option<String>,
     /// Challenge expiry. Present when the auth flow has a bounded TTL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -975,6 +974,7 @@ impl ProductOutboundEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
 
     // Last index of a range used to generate a preview at exactly 241 lines (the per-line limit).
     const TEST_PREVIEW_LINE_LAST_IDX: usize = 240;

@@ -21,6 +21,13 @@ use brassclaw_secrets::SecretStore;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 
+#[cfg(feature = "postgres")]
+#[path = "oauth_provider_client_native.rs"]
+pub(crate) mod native_callback;
+#[cfg(feature = "postgres")]
+#[path = "oauth_provider_client_native_refresh.rs"]
+pub(crate) mod native_refresh;
+
 /// Host input for the existing original owner, never a browser expiry override.
 /// A gate captures its first expiry at preparation; repeats adopt that original.
 #[derive(Clone, Copy)]
@@ -120,6 +127,30 @@ pub(crate) struct OAuthClientMaterial {
 
 #[async_trait]
 pub(crate) trait OAuthClientMaterialSource: Send + Sync + fmt::Debug {
+    /// Select metadata only. The native Auth transaction reads the selected
+    /// bytes and owns any retained read marker under its lifecycle fence.
+    #[cfg(feature = "postgres")]
+    async fn select_native_refresh_client(
+        &self,
+        _scope: &ResourceScope,
+        _previous: &SecretHandle,
+        _replacement: &SecretHandle,
+    ) -> Result<native_refresh::NativeRefreshClientSelection, AuthProductError> {
+        Err(AuthProductError::BackendUnavailable)
+    }
+    /// One actual private client selection for native callback custody. Only
+    /// known factory sources support this port; a default refusal performs no
+    /// issuer request or output write.
+    #[cfg(feature = "postgres")]
+    async fn prepare_native_callback_material(
+        &self,
+        _scope: &ResourceScope,
+        _flow_id: AuthFlowId,
+        _refresh_secret: &SecretHandle,
+    ) -> Result<native_callback::NativeCallbackClientMaterial, AuthProductError> {
+        Err(AuthProductError::BackendUnavailable)
+    }
+
     async fn exchange_material(
         &self,
         scope: &ResourceScope,
@@ -183,6 +214,30 @@ impl fmt::Debug for StaticOAuthClientMaterialSource {
 
 #[async_trait]
 impl OAuthClientMaterialSource for StaticOAuthClientMaterialSource {
+    #[cfg(feature = "postgres")]
+    async fn select_native_refresh_client(
+        &self,
+        _scope: &ResourceScope,
+        _previous: &SecretHandle,
+        _replacement: &SecretHandle,
+    ) -> Result<native_refresh::NativeRefreshClientSelection, AuthProductError> {
+        Ok(native_refresh::NativeRefreshClientSelection::Static(
+            self.material.clone(),
+        ))
+    }
+    #[cfg(feature = "postgres")]
+    async fn prepare_native_callback_material(
+        &self,
+        _scope: &ResourceScope,
+        _flow_id: AuthFlowId,
+        _refresh_secret: &SecretHandle,
+    ) -> Result<native_callback::NativeCallbackClientMaterial, AuthProductError> {
+        Ok(native_callback::NativeCallbackClientMaterial {
+            material: self.material.clone(),
+            refresh_binding: None,
+        })
+    }
+
     async fn exchange_material(
         &self,
         _scope: &ResourceScope,

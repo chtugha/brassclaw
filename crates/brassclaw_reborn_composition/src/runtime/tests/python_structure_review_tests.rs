@@ -445,6 +445,18 @@ async fn check_private_structure_recipe(pure: bool) {
     )
     .await
     .unwrap();
+    let settings = runtime.monty_settings_owner.store();
+    let current = settings.get("default", "default").await.unwrap();
+    // Ordinary startup transfers validation. This test needs a genuine native
+    // original first, before its read-only baseline and acknowledged reduction.
+    crate::validator_inventory_review::prepare_original_installation_fixture(
+        catalogue,
+        rig.pool.clone(),
+        catalogue.startup_executor.clone(),
+        brassclaw_monty_host::utility::UtilityLimits::from_execution(current.execution_limits)
+            .unwrap(),
+    )
+    .await;
     let qualification_calls_before = rig
         .pool
         .get()
@@ -456,8 +468,6 @@ async fn check_private_structure_recipe(pure: bool) {
         .get::<_, i64>(0);
     let readback_pool =
         Arc::new(brassclaw_pg::pool::build_pool_with_max_size(rig.url.expose_secret(), 1).unwrap());
-    let settings = runtime.monty_settings_owner.store();
-    let current = settings.get("default", "default").await.unwrap();
     let mut reduced = current.execution_limits;
     reduced.max_source_bytes /= 2;
     reduced.max_stdout_bytes /= 2;

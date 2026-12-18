@@ -350,41 +350,58 @@ pub(crate) async fn verify_routing_metadata(
             ));
         }
     }
-    // One coherent read checks all canonical anchors, including duplicate input
-    // classes. A missing or corrupt row is not hidden by batching. Keep the same
-    // ordered class arrays and exact checksum document as the former N queries.
-    let rows = tx.query("WITH wanted AS (
-        SELECT * FROM unnest($5::uuid[],$6::text[],$7::text[],$8::boolean[],$9::text[],$10::text[])
-            WITH ORDINALITY AS w(component_id,step_link,input_text,is_template,prefix,suffix,ordinal)
-        ) SELECT w.ordinal,
-            array_agg(i.input_class ORDER BY i.input_class) FILTER (WHERE i.id IS NOT NULL),
-            bool_and(i.is_template=w.is_template
-                AND i.template_prefix IS NOT DISTINCT FROM w.prefix
-                AND i.template_suffix IS NOT DISTINCT FROM w.suffix) FILTER (WHERE i.id IS NOT NULL)
-        FROM wanted w LEFT JOIN reborn_intent_inputs i
-            ON i.tenant_id=$1 AND i.user_id=$2 AND i.agent_id=$3 AND i.project_id=$4
-                AND i.component_id=w.component_id AND i.component_class_code=21
-                AND i.step_link=w.step_link AND i.input_text=w.input_text AND i.needs_review=false
-        GROUP BY w.ordinal ORDER BY w.ordinal", &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,
-            &ids,&links,&templates,&flags,&prefixes,&suffixes]).await.map_err(unavailable)?;
-    if rows.len() != keys.len() {
-        return Err(McpDiscoveryError::Unqualified);
+    // Read each selected component's physical routes once. Fresh uncommitted
+    // rows have no statistics: correlated lookups can choose the component
+    // index and scan every route again for every wanted anchor. Do the exact
+    // anchor lookup here, independently of PostgreSQL's join/index cost guesses.
+    let wanted: BTreeMap<_, _> = (0..keys.len())
+        .map(|index| ((ids[index], links[index], templates[index]), index))
+        .collect();
+    let component_ids: Vec<_> = ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let rows = tx.query("SELECT component_id,step_link,input_text,input_class,is_template,template_prefix,template_suffix
+        FROM reborn_intent_inputs
+        WHERE tenant_id=$1 AND user_id=$2 AND agent_id=$3 AND project_id=$4
+            AND component_id=ANY($5::uuid[]) AND component_class_code=21 AND needs_review=false",
+        &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&component_ids]).await.map_err(unavailable)?;
+    let mut classes = vec![Vec::<i16>::new(); keys.len()];
+    for row in rows {
+        let component_id: Uuid = row.get(0);
+        let link: Option<String> = row.get(1);
+        let template: String = row.get(2);
+        // SQL's former i.step_link=w.step_link never matched NULL anchors.
+        if link.is_none() {
+            continue;
+        }
+        let Some(&index) = wanted.get(&(component_id, link.as_deref(), template.as_str())) else {
+            // Other variants/learned aliases of this component are not canonical
+            // anchors of the selected instructions and do not enter the proof.
+            continue;
+        };
+        if row.get::<_, bool>(4) != flags[index]
+            || row.get::<_, Option<String>>(5) != prefixes[index]
+            || row.get::<_, Option<String>>(6) != suffixes[index]
+        {
+            return Err(McpDiscoveryError::Unqualified);
+        }
+        classes[index].push(row.get(3));
+    }
+    for values in &mut classes {
+        values.sort_unstable();
     }
     let mut observed = BTreeMap::new();
-    for (index, row) in rows.iter().enumerate() {
-        let ordinal = i64::try_from(index)
-            .ok()
-            .and_then(|n| n.checked_add(1))
-            .ok_or(McpDiscoveryError::Contract)?;
-        let classes = row
-            .get::<_, Option<Vec<i16>>>(1)
-            .filter(|v| !v.is_empty())
-            .ok_or(McpDiscoveryError::Unqualified)?;
-        if row.get::<_, i64>(0) != ordinal || row.get::<_, Option<bool>>(2) != Some(true) {
+    for (index, key) in keys.iter().enumerate() {
+        let physical_index = wanted[&(ids[index], links[index], templates[index])];
+        let classes = &classes[physical_index];
+        if classes.is_empty() {
             return Err(McpDiscoveryError::Unqualified);
         }
         observed.insert(
-            keys[index].clone(),
+            key.clone(),
             json!({"step_link":links[index],"is_template":flags[index],
             "prefix":prefixes[index],"suffix":suffixes[index],"classes":classes}),
         );

@@ -544,7 +544,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         let ctx = EventTriggeredHookContext {
             tenant_id: tenant,
             event: &event,

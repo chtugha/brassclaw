@@ -11,8 +11,8 @@ use std::{borrow::Cow, time::Duration};
 
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeDelta, Timelike, format::StrftimeItems};
 use monty_types::{
-    MontyTimeZone, OsFunctionCall, ProcessTime, ResourceTracker, SandboxTimeZone, SleepError, SleepMode, TimeCaller,
-    local_wall_clock, sleep_duration, unix_seconds,
+    ClockDateTime, MontyTimeZone, OsFunctionCall, ProcessTime, ResourceTracker, SandboxTimeZone, SleepError, SleepMode,
+    TimeCaller, local_wall_clock, sleep_duration, unix_seconds,
 };
 use num_traits::ToPrimitive;
 use smallvec::smallvec;
@@ -28,7 +28,7 @@ use crate::{
     string_builder::StringBuilder,
     types::{
         Module, NamedTuple, PyTrait, date, datetime as datetime_type,
-        datetime::{sandbox_instant, sandbox_local_wall_clock},
+        datetime::{clock_instant, sandbox_instant, sandbox_local_wall_clock},
         str::allocate_string,
         timezone::tzname_string,
         tuple::allocate_tuple,
@@ -101,7 +101,7 @@ pub fn create_module(vm: &mut VM<'_>) -> HeapId {
 /// year. A named zone needs that year from the session clock, so the four are
 /// unset when the clock is `CallHost`: module creation cannot suspend.
 fn set_zone_constants(module: &mut Module, vm: &mut VM<'_>) {
-    let year = vm.env.os_policy.datetime.read().map(|utc| utc.year());
+    let year = vm.env.os_policy.datetime.read().map(ClockDateTime::year);
     let Some(constants) = vm.env.os_policy.timezone.constants(year) else {
         return;
     };
@@ -152,7 +152,9 @@ fn clock(vm: &mut VM<'_>, args: ArgValues, caller: TimeCaller, reading: Option<C
         return Ok(suspend_for_clock(caller, reading));
     };
     match reading {
-        None => Ok(CallResult::Value(Value::Float(unix_seconds(utc)))),
+        None => Ok(CallResult::Value(Value::Float(unix_seconds(
+            clock_instant(utc).ok_or_else(ExcType::timestamp_out_of_range)?,
+        )))),
         Some(reading) => reading.apply(utc, vm).map(CallResult::Value),
     }
 }
@@ -381,7 +383,7 @@ fn mktime(vm: &mut VM<'_>, args: ArgValues) -> RunResult<CallResult> {
         .env
         .os_policy
         .timezone
-        .utc_from_local(wall?)
+        .utc_from_local(clock_instant(wall?).ok_or_else(ExcType::mktime_out_of_range)?)
         .ok_or_else(ExcType::mktime_out_of_range)?;
     Ok(CallResult::Value(Value::Float(unix_seconds(utc).floor())))
 }
@@ -651,7 +653,11 @@ fn localtime_value(utc: NaiveDateTime, vm: &mut VM<'_>) -> RunResult<Value> {
 /// The session zone's reading of `utc`, with `tm_isdst` set from whether the
 /// zone is on its daylight half at that instant.
 fn local_fields(utc: NaiveDateTime, vm: &VM<'_>) -> RunResult<TimeFields> {
-    let zone = vm.env.os_policy.timezone.at(utc);
+    let zone = vm
+        .env
+        .os_policy
+        .timezone
+        .at(clock_instant(utc).ok_or_else(ExcType::timestamp_out_of_range)?);
     let isdst = i64::from(is_daylight(&vm.env.os_policy.timezone, utc, &zone));
     let wall = sandbox_local_wall_clock(vm, utc)?;
     Ok(TimeFields::zoned(wall, zone, isdst))
@@ -884,7 +890,11 @@ fn instant_from_seconds(seconds: f64) -> RunResult<NaiveDateTime> {
     let nanos = (((seconds - floored) * 1e9).round() as u32).min(999_999_999);
     DateTime::from_timestamp(whole, nanos)
         .map(|utc| utc.naive_utc())
-        .filter(|utc| local_wall_clock(*utc, 0).is_some())
+        .filter(|utc| {
+            clock_instant(*utc)
+                .and_then(|instant| local_wall_clock(instant, 0))
+                .is_some()
+        })
         .ok_or_else(ExcType::timestamp_out_of_range)
 }
 

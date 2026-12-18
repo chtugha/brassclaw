@@ -28,6 +28,31 @@ What authority metadata do they request?
 
 It does **not** execute capabilities.
 
+### Selected native installation generation transactions
+
+`PgExtensionInstallationStore::lock_selected_installation` is a same-transaction
+lifecycle fence for an already selected tenant, installation, extension and
+generation. It locks the exact non-tombstoned row `FOR SHARE`, validates its
+stored identity and then separately checks removal custody. Combining the
+removal predicate with the first statement can retain a pre-wait snapshot.
+Missing, changed or removing state returns the opaque technical
+`SelectedInstallationUnavailable` error, never proof that an extension is
+unmanaged or a request for Auth. The existing removal owner always updates its selected
+row; a stale higher-isolation transaction must refuse that changed row lock.
+
+Callers must use the same native database/transaction as their publication and
+acquire this fence before flow, account or secret locks. End the transaction
+before provider/network I/O. Success is not reusable permission for another
+transaction and grants no Auth or Tool authority. Late issuer-result custody
+still belongs to its existing Auth/Secret owner; refusing account publication
+must not discard a returned effect.
+
+This infrastructure prerequisite has focused native macOS and Linux PostgreSQL
+acceptance. It does not connect Auth writers, pin originals before private preparation, implement a filesystem
+transaction fence or complete public tenant-wide uninstall. Those callers and
+their real acceptance remain required before enabling credential cleanup from
+the public lifecycle flow.
+
 Execution belongs to (Reborn v2):
 
 - `brassclaw_mcp` for MCP adapter calls

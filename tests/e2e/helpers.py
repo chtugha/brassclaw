@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import hmac
+import json
 import os
 import re
 import signal
@@ -216,18 +217,29 @@ OWNER_SCOPE_ID = "e2e-owner-scope"
 HTTP_WEBHOOK_SECRET = "e2e-http-webhook-secret"
 
 
-async def wait_for_ready(url: str, *, timeout: float = 60, interval: float = 0.5):
+async def wait_for_ready(url: str, *, timeout: float = 60, interval: float = 0.5,
+                         headers: dict[str, str] | None = None, require_json: bool = False):
     """Poll a URL until it returns 200 or timeout."""
     deadline = time.monotonic() + timeout
     async with httpx.AsyncClient() as client:
         while time.monotonic() < deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
-                resp = await client.get(url, timeout=5)
+                resp = await client.get(url, timeout=min(5, remaining), headers=headers)
                 if resp.status_code == 200:
+                    if require_json:
+                        if not resp.headers.get("content-type", "").lower().startswith("application/json"):
+                            raise RuntimeError(f"Readiness route {url} returned non-JSON content; refusing an HTML/static fallback")
+                        try:
+                            resp.json()
+                        except ValueError as error:
+                            raise RuntimeError(f"Readiness route {url} returned invalid JSON") from error
                     return
             except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException):
                 pass
-            await asyncio.sleep(interval)
+            await asyncio.sleep(min(interval, max(0, deadline - time.monotonic())))
     raise TimeoutError(f"Service at {url} not ready after {timeout}s")
 
 
@@ -622,11 +634,14 @@ async def _start_engine_v2_server(
     label: str,
     env_overrides: dict[str, str] | None = None,
 ) -> AsyncIterator[str]:
-    """Start an ENGINE_V2 brassclaw process and yield its base URL.
+    """Start the current product for retained auth scenarios.
 
-    Centralises the subprocess-lifecycle boilerplate shared across all three
-    v2 auth E2E server fixtures.
+    Historical scenario settings are context, not evidence that their removed
+    APIs or Skill-directory loader are supported by the current product.
     """
+    # These owners import helpers themselves; resolve them after module loading.
+    from gateway_model_fixture import configure_mock_model
+    from gateway_process import start_gateway, stop_gateway, wait_gateway_ready
     env: dict[str, str] = {
         **_ENGINE_V2_BASE_ENV,
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -643,23 +658,148 @@ async def _start_engine_v2_server(
         env.update(env_overrides)
     _forward_coverage_env(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-        env=env,
-    )
+    proc = await start_gateway(brassclaw_binary, env, port)
     base_url = f"http://127.0.0.1:{port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        try:
+            await wait_gateway_ready(proc, base_url, timeout=60)
+        except (TimeoutError, RuntimeError) as error:
+            pytest.fail(f"{label} failed to start on port {port}: {error}")
+        await configure_mock_model(base_url, mock_llm_server)
         yield base_url
-    except TimeoutError:
-        if proc.returncode is None:
-            await stop_process(proc, timeout=2)
-        pytest.fail(f"{label} failed to start on port {port}")
     finally:
-        if proc.returncode is None:
-            await stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await stop_process(proc, sig=signal.SIGTERM, timeout=5)
+        await stop_gateway(proc)
+
+
+# Current WebChat v2 helpers return the actual correlated MessageRecord DTO.
+async def create_v2_thread(base_url: str) -> str:
+    response = await api_post(
+        base_url, "/api/webchat/v2/threads",
+        json={"client_action_id": str(uuid.uuid4())}, timeout=15,
+    )
+    response.raise_for_status()
+    return response.json()["thread"]["thread_id"]
+
+
+async def send_v2_message(base_url: str, thread_id: str, content: str) -> str:
+    response = await api_post(
+        base_url,
+        f"/api/webchat/v2/threads/{thread_id}/messages",
+        json={"content": content, "client_action_id": str(uuid.uuid4())},
+        timeout=30,
+    )
+    assert response.status_code in (200, 202), response.text
+    result = response.json()
+    assert result["outcome"] == "submitted", result
+    assert result["thread_id"] == thread_id, result
+    return result["run_id"]
+
+
+async def wait_v2_final_reply(
+    base_url: str,
+    thread_id: str,
+    expected_user_input: str,
+    *,
+    run_id: str,
+    timeout: float = 45.0,
+) -> dict:
+    last_history = {}
+    for _ in range(int(timeout * 2)):
+        response = await api_get(
+            base_url,
+            f"/api/webchat/v2/threads/{thread_id}/timeline",
+            timeout=15,
+        )
+        response.raise_for_status()
+        history = response.json()
+        last_history = history
+        assert history["thread"]["thread_id"] == thread_id, history
+        messages = history["messages"]
+        matching = [message for message in messages
+                    if message["kind"] == "assistant"
+                    and message["turn_run_id"] == run_id
+                    and message["status"] == "finalized"]
+        if matching:
+            assert len(matching) == 1, matching
+            assert any(message["kind"] == "user" and message["content"] == expected_user_input
+                       for message in messages), messages
+            return matching[0]
+        await asyncio.sleep(0.5)
+
+    raise AssertionError(
+        f"Timed out waiting for terminal turn containing {expected_user_input!r}. "
+        f"Last history: {last_history}"
+    )
+
+
+async def submit_v2_ui_message(page, base_url, prompt, expected):
+    import re
+    from playwright.async_api import expect
+
+    async with page.expect_response(
+        lambda response: response.request.method == "POST"
+        and re.search(r"/api/webchat/v2/threads/[^/]+/messages$", response.url),
+        timeout=30000,
+    ) as submitted:
+        await page.locator("textarea").fill(prompt)
+        await page.locator("textarea").press("Enter")
+    response = await submitted.value
+    assert response.status in (200, 202), await response.text()
+    result = await response.json()
+    assert result["outcome"] == "submitted", result
+    message = await wait_v2_final_reply(
+        base_url, result["thread_id"], prompt, run_id=result["run_id"],
+    )
+    assert expected in message["content"], message
+    # No reload or API injection: the active view must receive its own reply.
+    await expect(page.locator("main .markdown-body").last).to_contain_text(
+        expected, timeout=15000,
+    )
+    return result
+
+
+async def wait_v2_completed_projection(response, run):
+    """Retain the actual cursor of a correlated completed run projection.
+
+    Ordinary serve publishes metadata run status; transcript text is read from
+    timeline. A schema variant alone does not mean this caller emits it.
+    """
+    return await wait_v2_run_projection(response, run, status="completed")
+
+
+async def wait_v2_run_completed(base_url: str, thread_id: str, run_id: str):
+    """Await the original Run ACK after a finalized reply, before resubmission."""
+    async with sse_stream(
+        base_url, path=f"/api/webchat/v2/threads/{thread_id}/events",
+    ) as response:
+        assert response.status == 200
+        assert "text/event-stream" in response.headers.get("Content-Type", "")
+        return await wait_v2_completed_projection(response, run_id)
+
+
+async def wait_v2_run_projection(response, run, *, status):
+    """Read an actual correlated terminal metadata projection and its cursor."""
+    assert status in {"completed", "failed", "cancelled", "killed"}, status
+    cursor = None
+    data = []
+    async with asyncio.timeout(30):
+        while True:
+            line = await response.content.readline()
+            assert line, f"SSE closed before the correlated {status} run"
+            line = line.decode().rstrip("\r\n")
+            if line.startswith("id:"):
+                cursor = line[3:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].lstrip(" "))
+            elif line == "" and data:
+                # Field order is unspecified: Axum can write data before id.
+                # Dispatch only after the blank line terminating the event.
+                frame = json.loads("\n".join(data))
+                data = []
+                assert "error" not in frame, frame
+                if frame.get("type") in ("projection_snapshot", "projection_update"):
+                    for item in frame["state"]["items"]:
+                        projected = item.get("run_status", {})
+                        if projected.get("run_id") == run and projected.get("status") == status:
+                            assert cursor, frame
+                            return cursor, frame

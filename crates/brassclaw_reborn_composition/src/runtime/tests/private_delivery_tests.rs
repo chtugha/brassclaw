@@ -249,6 +249,16 @@ async fn private_delivery_cold_process_reads_only_original_ack() {
     let home = tempfile::tempdir().unwrap();
     let runtime = start(&rig, home.path()).await;
     let deadline = timeout(&runtime).await;
+    // This observer waits for complete native Work, not one backend response.
+    // Capture the acknowledged task budget once; do not renew it at delivery.
+    use brassclaw_product_workflow::MontyVmSettingsStore;
+    let settings = runtime
+        .monty_settings_owner
+        .store()
+        .get("default", "default")
+        .await
+        .unwrap();
+    let completion_window = Duration::from_secs(settings.max_duration_secs);
     let id = Uuid::new_v4();
     let run = brassclaw_turns::TurnRunId::from_uuid(id);
     let original_context = context(&runtime);
@@ -259,9 +269,13 @@ async fn private_delivery_cold_process_reads_only_original_ack() {
         .private_completion_waiter(run)
         .unwrap();
     submit_prefix(&runtime, id).await;
-    tokio::time::timeout(timeout(&runtime).await, factory_pause.reached.notified())
-        .await
-        .unwrap();
+    let completion_deadline = tokio::time::Instant::now() + completion_window;
+    let reached =
+        tokio::time::timeout_at(completion_deadline, factory_pause.reached.notified()).await;
+    if reached.is_err() {
+        crate::runtime::test_pg::describe_private_timeout(&rig.pool, &[id]).await;
+    }
+    reached.unwrap();
     let detail =
         serde_json::to_value(runtime.inspect_prefix_job("base-prompt", id).await.unwrap()).unwrap();
     assert_eq!(detail["delivery_pending"], true);
@@ -296,7 +310,7 @@ async fn private_delivery_cold_process_reads_only_original_ack() {
         "admission closure is not native producer completion"
     );
     factory_pause.release.notify_one();
-    let driven = tokio::time::timeout(timeout(&runtime).await, original_completion)
+    let driven = tokio::time::timeout_at(completion_deadline, original_completion)
         .await
         .unwrap()
         .unwrap();
@@ -414,13 +428,16 @@ async fn private_delivery_lost_commit_ack_does_not_reexecute_source_compiler() {
         .private_completion_waiter(run)
         .unwrap();
     submit_prefix(&runtime, id).await;
-    tokio::time::timeout(timeout(&runtime).await, pause.reached.notified())
+    // This waits for the complete native driver to reach/settle the private
+    // delivery, rather than one preparation-policy response. Match Fixture.drive.
+    let driver_watchdog = Duration::from_secs(60);
+    tokio::time::timeout(driver_watchdog, pause.reached.notified())
         .await
         .unwrap();
     transport.arm(1).unwrap();
     pause.release.notify_one();
     assert!(
-        tokio::time::timeout(timeout(&runtime).await, waiter.wait())
+        tokio::time::timeout(driver_watchdog, waiter.wait())
             .await
             .unwrap()
             .is_ok(),

@@ -39,9 +39,13 @@ from helpers import (
     _start_engine_v2_server,
     api_get,
     api_post,
+    create_v2_thread,
+    send_v2_message,
     stop_process,
     wait_for_pending_auth_gate,
     wait_for_ready,
+    wait_v2_final_reply,
+    wait_v2_run_completed,
 )
 from fixtures.mock_oauth_idp import (
     issue_oauth_code,
@@ -156,6 +160,22 @@ async def v2_gsuite_server(brassclaw_binary, mock_llm_server, mock_idp, mock_goo
         yield base_url
 
 
+@pytest.fixture
+async def current_google_setup_server(managed_gateway_server):
+    """Configure only the owned current gateway; no issuer endpoint override."""
+    server = managed_gateway_server
+    await server.stop()
+    server.env.update({
+        "BRASSCLAW_REBORN_GOOGLE_CLIENT_ID": "e2e-original-google-client",
+        "BRASSCLAW_REBORN_GOOGLE_CLIENT_SECRET": "e2e-original-private-google-client",
+        "BRASSCLAW_REBORN_GOOGLE_OAUTH_REDIRECT_URI": (
+            server.base_url + "/api/reborn/product-auth/oauth/google/callback"
+        ),
+    })
+    await server.start()
+    yield server
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -163,40 +183,66 @@ async def v2_gsuite_server(brassclaw_binary, mock_llm_server, mock_idp, mock_goo
 class TestGSuiteOAuthWireShape:
     """Verify oauth_url challenge fields on the auth_required SSE event."""
 
-    async def test_oauth_start_route_is_reachable(self, v2_gsuite_server):
-        """POST /api/reborn/product-auth/oauth/start is mounted."""
-        import secrets
-        import hashlib
-        import base64
+    async def test_oauth_start_route_is_reachable(self, current_google_setup_server):
+        """Actual Google setup survives restart with its original client/PKCE URL.
 
-        verifier = secrets.token_urlsafe(32)
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode()).digest()
-        ).rstrip(b"=").decode()
-        state = secrets.token_urlsafe(16)
+        This exercises setup and original readback, not Google token exchange,
+        Gmail dispatch, browser authorization or chat continuation.
+        """
+        from datetime import datetime, timedelta, timezone
+        from urllib.parse import parse_qs
+        from uuid import uuid4
 
-        r = await api_post(
-            v2_gsuite_server,
-            "/api/reborn/product-auth/oauth/start",
-            json={
-                "provider": "google",
-                "authorization_url": "https://accounts.google.com/o/oauth2/auth?scope=email",
-                "opaque_state": state,
-                "pkce_verifier": verifier,
-                "expires_at": "2030-01-01T00:00:00Z",
-            },
-            timeout=15,
-        )
-        if r.status_code == 404:
-            pytest.skip(
-                "Reborn product-auth routes not mounted; "
-                "need webui-v2-beta feature or Reborn binary"
-            )
-        # Route is mounted: 200, 400 (invalid body), or 422 are all acceptable.
-        assert r.status_code != 405, "405 means the route is not mounted"
-        assert r.status_code in (200, 400, 422), (
-            f"unexpected status {r.status_code}: {r.text[:200]}"
-        )
+        server = current_google_setup_server
+        redirect = server.base_url + "/api/reborn/product-auth/oauth/google/callback"
+        original_secret = "e2e-original-private-google-client"
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=120)
+        request = {
+            "flow_id": str(uuid4()),
+            "invocation_id": str(uuid4()),
+            "account_label": "Current Google setup fixture",
+            "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+            "expires_at": expiry.isoformat(),
+        }
+        path = "/api/reborn/product-auth/oauth/google/start"
+        response = await api_post(server.base_url, path, json=request)
+        assert response.status_code == 200, response.text
+        original = response.json()
+        assert original["flow_id"] == request["flow_id"]
+        assert original["callback_scope"]["invocation_id"] == request["invocation_id"]
+        assert original["provider"] == "google"
+        assert original["status"] == "awaiting_user"
+        assert original["continuation"] == {"type": "setup_only"}
+        assert original["terminal"] is False and original["expired"] is False
+        assert datetime.fromisoformat(original["expires_at"].replace("Z", "+00:00")) == expiry
+        url = urlparse(original["authorization_url"])
+        assert url.scheme == "https" and url.hostname == "accounts.google.com"
+        query = parse_qs(url.query)
+        assert query["client_id"] == ["e2e-original-google-client"]
+        assert query["redirect_uri"] == [redirect]
+        assert query["scope"] == request["scopes"]
+        assert query["code_challenge_method"] == ["S256"]
+        assert len(query["code_challenge"][0]) == 43
+        assert query["state"][0]
+        assert original_secret not in response.text
+
+        repeated = await api_post(server.base_url, path, json=request)
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json() == original
+
+        # The same immutable original must survive an actual process restart;
+        # today's configured client cannot replace its original client or PKCE.
+        replacement_secret = "e2e-replacement-private-google-client"
+        server.env.update({
+            "BRASSCLAW_REBORN_GOOGLE_CLIENT_ID": "e2e-replacement-google-client",
+            "BRASSCLAW_REBORN_GOOGLE_CLIENT_SECRET": replacement_secret,
+        })
+        await server.restart()
+        recovered = await api_post(server.base_url, path, json=request)
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json() == original
+        assert original_secret not in recovered.text
+        assert replacement_secret not in recovered.text
 
     async def test_pending_auth_gate_appears_for_gmail_capability(self, v2_gsuite_server):
         """When Gmail capability is invoked without OAuth, an auth gate appears."""
@@ -354,65 +400,113 @@ class TestGSuiteOAuthWireShape:
         assert valid_r.json()["access_token"].startswith("fake_access_")
         assert unknown_r.status_code == 400
 
-    async def test_oauth_secrets_not_in_history(self, v2_gsuite_server, mock_idp):
-        """No raw access_token or refresh_token appears in chat history."""
-        r = await api_post(v2_gsuite_server, "/api/chat/thread/new", timeout=15)
-        thread_id = r.json()["id"]
+    async def test_oauth_secrets_not_in_history(
+        self, current_google_setup_server, mock_llm_server,
+    ):
+        """Actual Google setup stays outside ordinary chat/provider projections.
 
-        await api_post(
-            v2_gsuite_server,
-            "/api/chat/send",
-            json={"content": "summarize my last 3 emails", "thread_id": thread_id},
-            timeout=15,
-        )
-        await wait_for_pending_auth_gate(v2_gsuite_server, thread_id)
-
-        history_r = await api_get(
-            v2_gsuite_server, f"/api/chat/history?thread_id={thread_id}", timeout=15
-        )
-        history_text = json.dumps(history_r.json())
-        match = _OAUTH_SECRET_RE.search(history_text)
-        assert match is None, (
-            f"OAuth secret found in history: {match.group()!r}\n"
-            f"(first 500): {history_text[:500]}"
-        )
-
-    async def test_per_thread_auth_isolation(self, v2_gsuite_server):
-        """Concurrent threads for the same user get independent auth gates.
-
-        This verifies per-thread isolation: two threads belonging to the
-        same user each receive their own ``request_id`` so resolving one
-        gate does not accidentally resume the other thread.
-
-        Cross-user (multi-tenant) isolation is out of scope for this fixture
-        because the server is started with a single GATEWAY_USER_ID.
+        This protects the configured client secret and original callback URL /
+        state. SetupOnly does not mint Google access/refresh tokens or resume a
+        chat auth gate; those requirements remain separate.
         """
-        # Thread A
-        r_a = await api_post(v2_gsuite_server, "/api/chat/thread/new", timeout=15)
-        thread_a = r_a.json()["id"]
-        await api_post(
-            v2_gsuite_server,
-            "/api/chat/send",
-            json={"content": "list my gmail", "thread_id": thread_a},
-            timeout=15,
-        )
-        gate_a = await wait_for_pending_auth_gate(v2_gsuite_server, thread_a)
+        from datetime import datetime, timedelta, timezone
+        from urllib.parse import parse_qs
+        from uuid import uuid4
 
-        # Thread B — same user, different thread; gate must be independent.
-        r_b = await api_post(v2_gsuite_server, "/api/chat/thread/new", timeout=15)
-        thread_b = r_b.json()["id"]
-        await api_post(
-            v2_gsuite_server,
-            "/api/chat/send",
-            json={"content": "list my gmail", "thread_id": thread_b},
-            timeout=15,
-        )
-        gate_b = await wait_for_pending_auth_gate(v2_gsuite_server, thread_b)
+        base = current_google_setup_server.base_url
+        thread_id = await create_v2_thread(base)
+        before = "History before private Google setup"
+        before_run = await send_v2_message(base, thread_id, before)
+        await wait_v2_final_reply(base, thread_id, before, run_id=before_run)
+        await wait_v2_run_completed(base, thread_id, before_run)
 
-        # Each thread must have its own distinct gate request_id.
-        assert gate_a["request_id"] != gate_b["request_id"], (
-            "concurrent threads must have independent auth gates"
-        )
+        original = {
+            "flow_id": str(uuid4()), "invocation_id": str(uuid4()),
+            "thread_id": thread_id, "account_label": "Google history isolation",
+            "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+            "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat(),
+        }
+        response = await api_post(base, "/api/reborn/product-auth/oauth/google/start", json=original)
+        assert response.status_code == 200, response.text
+        flow = response.json()
+        assert flow["flow_id"] == original["flow_id"]
+        assert flow["callback_scope"]["invocation_id"] == original["invocation_id"]
+        assert flow["callback_scope"]["thread_id"] == thread_id
+        assert flow["provider"] == "google" and flow["status"] == "awaiting_user"
+        assert flow["continuation"] == {"type": "setup_only"}
+        authorization_url = flow["authorization_url"]
+        parsed = urlparse(authorization_url)
+        assert parsed.scheme == "https" and parsed.hostname == "accounts.google.com"
+        state = parse_qs(parsed.query)["state"][0]
+        assert state
+        client_secret = "e2e-original-private-google-client"
+        assert client_secret not in response.text
+
+        after = "History after private Google setup"
+        after_run = await send_v2_message(base, thread_id, after)
+        await wait_v2_final_reply(base, thread_id, after, run_id=after_run)
+        await wait_v2_run_completed(base, thread_id, after_run)
+        history_r = await api_get(base, f"/api/webchat/v2/threads/{thread_id}/timeline")
+        assert history_r.status_code == 200, history_r.text
+        timeline = history_r.json()
+        assert timeline["thread"]["thread_id"] == thread_id
+        assert not timeline.get("next_cursor")
+        assert [m["content"] for m in timeline["messages"] if m["kind"] == "user"] == [before, after]
+        for run in (before_run, after_run):
+            assert any(m["kind"] == "assistant" and m["status"] == "finalized"
+                       and m["turn_run_id"] == run for m in timeline["messages"])
+        protected = (client_secret, authorization_url, state)
+        assert all(value not in history_r.text for value in protected)
+        assert _OAUTH_SECRET_RE.search(history_r.text) is None
+        request = await api_get(mock_llm_server, "/__mock/last_chat_request")
+        assert request.status_code == 200, request.text
+        assert any(m.get("role") == "user" and after in str(m.get("content"))
+                   for m in request.json()["messages"])
+        assert all(value not in request.text for value in protected)
+
+    async def test_per_thread_auth_isolation(self, current_google_setup_server):
+        """Current original OAuth flows are isolated between actual chat threads.
+
+        Both flows belong to the same authenticated user. This tests exact
+        setup ownership/readback, not chat-gate resolution or cross-user scope.
+        """
+        from datetime import datetime, timedelta, timezone
+        from uuid import uuid4
+
+        base = current_google_setup_server.base_url
+        threads = [await create_v2_thread(base), await create_v2_thread(base)]
+        assert threads[0] != threads[1]
+        expiry = (datetime.now(timezone.utc) + timedelta(seconds=120)).isoformat()
+        path = "/api/reborn/product-auth/oauth/google/start"
+        requests, originals = [], []
+        for thread_id in threads:
+            request = {
+                "flow_id": str(uuid4()), "invocation_id": str(uuid4()),
+                "thread_id": thread_id, "account_label": "Thread isolation fixture",
+                "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+                "expires_at": expiry,
+            }
+            response = await api_post(base, path, json=request)
+            assert response.status_code == 200, response.text
+            original = response.json()
+            assert original["flow_id"] == request["flow_id"]
+            assert original["callback_scope"]["invocation_id"] == request["invocation_id"]
+            assert original["callback_scope"]["thread_id"] == thread_id
+            assert original["status"] == "awaiting_user"
+            assert original["continuation"] == {"type": "setup_only"}
+            assert original["authorization_url"]
+            requests.append(request)
+            originals.append(original)
+        assert originals[0]["flow_id"] != originals[1]["flow_id"]
+        assert originals[0]["authorization_url"] != originals[1]["authorization_url"]
+        for index, request in enumerate(requests):
+            foreign = {**request, "thread_id": threads[1 - index]}
+            denied = await api_post(base, path, json=foreign)
+            assert denied.status_code == 403, denied.text
+            assert originals[index]["authorization_url"] not in denied.text
+            recovered = await api_post(base, path, json=request)
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json() == originals[index]
 
 
 # ---------------------------------------------------------------------------

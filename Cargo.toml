@@ -9,6 +9,9 @@ members = ["crates/brassclaw_model_encoding", "crates/brassclaw_common", "crates
 # is wired elsewhere — see plan.md Phase 6).
 exclude = [
     "vendor/minijinja-compat",
+    # Exact Deadpool compatibility source; pool/permit regression tests remain
+    # outside ordinary first-party workspace targets.
+    "vendor/deadpool-resize",
     # Vendored Monty retains its own upstream workspace and pinned manifests.
     "vendor/onig-sys-allocator",
     "vendor/monty-control",
@@ -81,8 +84,8 @@ eventsource-stream = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots", "stream"] }
 
 # Serialization
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 # Database - PostgreSQL (default, feature-gated)
 deadpool-postgres = { version = "0.14", optional = true }
@@ -113,7 +116,6 @@ toml = "0.8"
 # Core types
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.10"
 iana-time-zone = "0.1"
 rust_decimal = { version = "1", features = ["serde", "serde-with-str", "maths"] }
 rust_decimal_macros = "1"
@@ -128,9 +130,6 @@ clap = { version = "4", features = ["derive", "env"] }
 axum = { version = "0.8", features = ["ws"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "cors", "set-header", "catch-panic"] }
-
-# Cron scheduling for routines
-cron = "0.13"
 
 # JSON Schema validation (workspace document metadata).
 # default-features disabled to avoid pulling a second `reqwest` major version
@@ -401,5 +400,6 @@ aarch64-apple-darwin = "macos-14"
 
 # Python-compatible eager sequence concatenation for exact chat-template encoding.
 [patch.crates-io]
+deadpool = { path = "vendor/deadpool-resize" }
 onig_sys = { path = "vendor/onig-sys-allocator" }
 minijinja = { path = "vendor/minijinja-compat" }

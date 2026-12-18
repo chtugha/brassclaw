@@ -5,6 +5,10 @@
 //!   - `brassclaw_identity_users`        — user_id → email / display_name
 //!   - `brassclaw_identity_email_index`  — (tenant_id, email_lower) → user_id
 //!
+//! V020 stores clocks as TIMESTAMPTZ. Bind the canonical UTC string as TEXT,
+//! then let PostgreSQL parse it explicitly; a Rust string is not its binary
+//! timestamp codec. Existing rows and schema stay unchanged.
+//!
 //! Concurrency contract follows the `FilesystemRebornIdentityStore`: a
 //! per-process lock on the identity key serializes same-key concurrent first
 //! logins within the process; DB UNIQUE constraints and ON CONFLICT DO NOTHING
@@ -13,9 +17,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::timestamp;
 use async_trait::async_trait;
 use brassclaw_host_api::UserId;
-use chrono::{SecondsFormat, Utc};
 use deadpool_postgres::Pool;
 use uuid::Uuid;
 
@@ -112,7 +116,7 @@ impl PgRebornIdentityStore {
                 "INSERT INTO brassclaw_identities \
                      (id, tenant_id, surface_kind, provider_kind, provider_instance_id, \
                       external_subject_id, user_id, email, email_verified, created_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::timestamptz) \
                      ON CONFLICT (tenant_id, surface_kind, provider_kind, \
                                   provider_instance_id, external_subject_id) DO NOTHING",
                 &[
@@ -195,7 +199,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
             return Ok(user_id);
         }
 
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
 
         // Link by verified email to an existing user in the same tenant.
         if let Some(ref email) = lower_email {
@@ -231,7 +235,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
                 .execute(
                     "INSERT INTO brassclaw_identity_users \
                          (user_id, email, display_name, created_at) \
-                         VALUES ($1, $2, $3, $4) \
+                         VALUES ($1, $2, $3, $4::text::timestamptz) \
                          ON CONFLICT (user_id) DO NOTHING",
                     &[
                         &new_user_id.as_str(),
@@ -252,7 +256,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
                     .execute(
                         "INSERT INTO brassclaw_identity_email_index \
                              (tenant_id, email_lower, user_id, created_at) \
-                             VALUES ($1, $2, $3, $4) \
+                             VALUES ($1, $2, $3, $4::text::timestamptz) \
                              ON CONFLICT (tenant_id, email_lower) DO NOTHING",
                         &[
                             &tenant,
@@ -328,7 +332,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
             .map(|v| v.as_str())
             .unwrap_or("");
         let subject = key.external_subject_id.as_str();
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
         let id = ulid::Ulid::new().to_string();
 
         let client = self.connect().await?;
@@ -337,7 +341,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
                 "INSERT INTO brassclaw_identities \
                      (id, tenant_id, surface_kind, provider_kind, provider_instance_id, \
                       external_subject_id, user_id, email, email_verified, created_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, false, $8) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, false, $8::text::timestamptz) \
                      ON CONFLICT (tenant_id, surface_kind, provider_kind, \
                                   provider_instance_id, external_subject_id) \
                      DO UPDATE SET user_id = EXCLUDED.user_id",
@@ -371,7 +375,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
             .map(|v| v.as_str())
             .unwrap_or("");
         let subject = identity.external_subject_id.as_str();
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
         let id = ulid::Ulid::new().to_string();
 
         // Seed identity row (DO NOTHING so a returning user's existing row wins).
@@ -382,7 +386,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
                     "INSERT INTO brassclaw_identities \
                          (id, tenant_id, surface_kind, provider_kind, provider_instance_id, \
                           external_subject_id, user_id, email, email_verified, created_at) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::timestamptz) \
                          ON CONFLICT (tenant_id, surface_kind, provider_kind, \
                                       provider_instance_id, external_subject_id) DO NOTHING",
                     &[
@@ -409,7 +413,7 @@ impl RebornIdentityResolver for PgRebornIdentityStore {
                 .execute(
                     "INSERT INTO brassclaw_identity_email_index \
                          (tenant_id, email_lower, user_id, created_at) \
-                         VALUES ($1, $2, $3, $4) \
+                         VALUES ($1, $2, $3, $4::text::timestamptz) \
                          ON CONFLICT (tenant_id, email_lower) DO NOTHING",
                     &[&tenant, &email.as_str(), &user_id.as_str(), &now.as_str()],
                 )

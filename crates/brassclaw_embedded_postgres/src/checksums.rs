@@ -1,11 +1,11 @@
-//! SHA-256 checksums for the PostgreSQL 16 binary archives downloaded by
-//! `postgresql_embedded`. These are compiled into the binary so an attacker
+//! SHA-256 checksums for the PostgreSQL 16 archives selected by build.rs.
+//! These are compiled into the binary so an attacker
 //! who can set env vars (e.g. `POSTGRESQL_VERSION`) cannot swap in a different
 //! archive version.
 //!
 //! # Archive source
 //!
-//! `postgresql_embedded` 0.21 downloads from the **theseus-rs** GitHub releases:
+//! Build-time bundling uses the **theseus-rs** GitHub releases:
 //! `https://github.com/theseus-rs/postgresql-binaries/releases/download/{version}/postgresql-{version}-{target}.tar.gz`
 //!
 //! Platform keys are **Rust target triples** (`target_triple::TARGET`), matching
@@ -16,12 +16,14 @@
 //! When the pinned PostgreSQL version changes:
 //! 1. Download the `.sha256` sidecar for each target from the theseus-rs release:
 //!    `curl -sL https://github.com/theseus-rs/postgresql-binaries/releases/download/{ver}/postgresql-{ver}-{target}.tar.gz.sha256`
-//! 2. Update every entry below and the `PG_VERSION` constant in the same commit.
+//! 2. Update the version/digest pair in `archive_identity.rs` together, with
+//!    applicable native loader, extension and existing-data upgrade acceptance.
 //! 3. The PR description must include the download source URL and digest for each platform.
 
-/// Pinned PostgreSQL release used for embedded deployments.
-/// Matches the version string expected by `postgresql_embedded`.
-pub const PG_VERSION: &str = "16.4.0";
+/// Pinned PostgreSQL release embedded for this compilation target. Build/runtime
+/// use the same reviewed target/version/digest pair. This is not a runtime
+/// environment override and does not imply other targets use this release.
+pub const PG_VERSION: &str = env!("BRASSCLAW_EMBEDDED_PG_VERSION");
 
 /// Compiled-in checksums keyed by **Rust target triple** string.
 ///
@@ -34,8 +36,8 @@ pub const PG_VERSION: &str = "16.4.0";
 /// - `x86_64-apple-darwin`       (macOS Intel)
 /// - `x86_64-pc-windows-msvc`    (Windows amd64)
 ///
-/// All digests are SHA-256 of `postgresql-{PG_VERSION}-{target}.tar.gz`
-/// from `https://github.com/theseus-rs/postgresql-binaries/releases/download/{PG_VERSION}/`.
+/// Each digest belongs to that target's exact reviewed archive/version in
+/// `archive_identity.rs`; different targets can retain different minor releases.
 pub struct Checksums;
 
 impl Checksums {
@@ -43,44 +45,7 @@ impl Checksums {
     /// Returns `None` for unsupported targets, which causes `verify_archive` to
     /// return `UnsupportedPlatform` rather than silently skipping verification.
     pub fn for_platform(target: &str) -> Option<&'static str> {
-        match target {
-            // Linux amd64 — glibc
-            // Source: postgresql-16.4.0-x86_64-unknown-linux-gnu.tar.gz.sha256
-            "x86_64-unknown-linux-gnu" => {
-                Some("1059350056c24e6dd3974af7582199c2a4d06078ecb2beb9f4b26b6debea6d37")
-            }
-            // Linux amd64 — musl
-            // Source: postgresql-16.4.0-x86_64-unknown-linux-musl.tar.gz.sha256
-            "x86_64-unknown-linux-musl" => {
-                Some("7cc4ba47dd1ceb61876b59094ed7e09bf118e903ef23dbc8ff453f4a3d782f17")
-            }
-            // Linux arm64 — glibc
-            // Source: postgresql-16.4.0-aarch64-unknown-linux-gnu.tar.gz.sha256
-            "aarch64-unknown-linux-gnu" => {
-                Some("62736e25b44c92ca8621987df9a8940ccbad158ad30dcbda105b4587fa5db2b3")
-            }
-            // Linux arm64 — musl
-            // Source: postgresql-16.4.0-aarch64-unknown-linux-musl.tar.gz.sha256
-            "aarch64-unknown-linux-musl" => {
-                Some("9013ef13b7677693ecf69cf09d6e4e64789809b910c02517deb118e995cac2e1")
-            }
-            // macOS Apple Silicon (arm64)
-            // Source: postgresql-16.4.0-aarch64-apple-darwin.tar.gz.sha256
-            "aarch64-apple-darwin" => {
-                Some("0ec91e77eff381e43e3963f012aff3acb9de12ad3739a625e57cce9671b28b0f")
-            }
-            // macOS Intel (x86_64)
-            // Source: postgresql-16.4.0-x86_64-apple-darwin.tar.gz.sha256
-            "x86_64-apple-darwin" => {
-                Some("3193b9747c610139990c9913ff5fd5ad73cd38cefcd5ffcdc46079fd1479406e")
-            }
-            // Windows amd64
-            // Source: postgresql-16.4.0-x86_64-pc-windows-msvc.tar.gz.sha256
-            "x86_64-pc-windows-msvc" => {
-                Some("e01be1f09d72f989f998845765786c779f78128eae0edb99380285838d34c447")
-            }
-            _ => None,
-        }
+        crate::archive_identity::expected_pg_sha256(target)
     }
 }
 
@@ -117,6 +82,12 @@ mod tests {
         assert!(
             Checksums::for_platform(current).is_some(),
             "missing checksum for current build target: {current}"
+        );
+        assert_eq!(
+            crate::archive_identity::for_target(current)
+                .unwrap()
+                .version,
+            PG_VERSION
         );
     }
 

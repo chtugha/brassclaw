@@ -50,7 +50,7 @@ mod cleanup;
 
 #[path = "oauth_dcr_original.rs"]
 mod original;
-use original::DcrOriginalStart;
+pub(crate) use original::DcrOriginalStart;
 
 use crate::auth_prompt::AuthChallengeView;
 use crate::oauth_dcr_protocol::{
@@ -77,6 +77,10 @@ struct CapturedDcrHttpLimits {
 #[path = "oauth_dcr_limits_tests.rs"]
 mod limits_tests;
 
+#[cfg(all(test, feature = "skills-db"))]
+#[path = "oauth_dcr_installation_tests.rs"]
+mod installation_tests;
+
 #[derive(Debug, Clone)]
 pub(crate) struct OAuthDcrProviderConfig {
     pub(crate) spec: HostOAuthProviderSpec,
@@ -99,6 +103,8 @@ pub(crate) struct OAuthDcrProvider {
     capability_id: CapabilityId,
     metadata_cache: Arc<RwLock<Option<CachedAuthorizationServerMetadata>>>,
     primitive_settings: Option<Arc<dyn brassclaw_host_runtime::HostPrimitiveSettingsSource>>,
+    #[cfg(feature = "postgres")]
+    native_auth_owner: Option<Arc<crate::pg_auth_product_services::PgAuthProductServices>>,
 }
 
 impl OAuthDcrProvider {
@@ -123,6 +129,8 @@ impl OAuthDcrProvider {
             capability_id,
             metadata_cache: Arc::new(RwLock::new(None)),
             primitive_settings: None,
+            #[cfg(feature = "postgres")]
+            native_auth_owner: None,
         })
     }
 
@@ -148,13 +156,26 @@ impl OAuthDcrProvider {
 
     pub(crate) async fn challenge_for_blocked_gate(
         &self,
-        flow_manager: &Arc<dyn AuthFlowManager>,
-        flow_source: &Arc<dyn AuthFlowRecordSource>,
-        scope: &TurnScope,
-        owner_user_id: &brassclaw_host_api::UserId,
-        run_id: TurnRunId,
-        gate_ref: &AuthGateRef,
+        request: DcrGateChallengeRequest<'_>,
     ) -> Result<AuthChallengeView, AuthProductError> {
+        let DcrGateChallengeRequest {
+            services,
+            flow_manager,
+            flow_source,
+            requirements,
+            scope,
+            owner_user_id,
+            run_id,
+            gate_ref,
+        } = request;
+        let requirement = match requirements {
+            [requirement] => Some(requirement),
+            [] if services.is_none() => None,
+            _ => return Err(AuthProductError::BackendConflict),
+        };
+        if let Some(services) = services {
+            services.verify_gate_flow_owner(flow_manager)?;
+        }
         let mut auth_scope = auth_scope_for_blocked_turn(scope, owner_user_id);
         let seed = serde_json::to_vec(&(
             "brassclaw-dcr-gate-original/1",
@@ -193,6 +214,13 @@ impl OAuthDcrProvider {
                 .read_dcr_registration(&existing.scope, existing.id)
                 .await?
             {
+                crate::auth::verify_gate_oauth_requirement(
+                    &retained.flow.scope,
+                    requirement,
+                    retained.action.original.requirement_setup.as_deref(),
+                    &retained.action.original.provider,
+                    &retained.action.original.requested_scopes,
+                )?;
                 self.continue_original_registration(flow_manager, retained)
                     .await?
             } else {
@@ -207,19 +235,25 @@ impl OAuthDcrProvider {
         // Encrypted preparation can commit before the Auth flow is published.
         // Recover that accepted original before deriving any new expiry, PKCE
         // or provider defaults. Its exact gate provenance still has to agree.
-        let request = match self
+        let retained = self
             .retained_preparation_original(&auth_scope, flow_id)
-            .await?
-        {
+            .await?;
+        let fresh = retained.is_none();
+        let request = match retained {
             Some(original) => {
-                if original.continuation != continuation
-                    || original.requirement_setup.is_some()
-                    || original.update_binding.is_some()
-                {
+                if original.continuation != continuation || original.update_binding.is_some() {
                     return Err(AuthProductError::BackendConflict);
                 }
+                crate::auth::verify_gate_oauth_requirement(
+                    &auth_scope,
+                    requirement,
+                    original.requirement_setup.as_deref(),
+                    &original.provider,
+                    &original.requested_scopes,
+                )?;
                 DcrOriginalStart {
-                    requirement_setup: None,
+                    selected_installation: original.selected_installation,
+                    requirement_setup: original.requirement_setup,
                     scope: auth_scope,
                     flow_id,
                     account_label: original.account_label,
@@ -230,6 +264,7 @@ impl OAuthDcrProvider {
                 }
             }
             None => DcrOriginalStart {
+                selected_installation: None,
                 requirement_setup: None,
                 scope: auth_scope,
                 flow_id,
@@ -240,6 +275,19 @@ impl OAuthDcrProvider {
                 deadline: OAuthSetupDeadline::GateDefault,
             },
         };
+        crate::auth::verify_gate_oauth_requirement(
+            &request.scope,
+            requirement,
+            request.requirement_setup.as_deref(),
+            &AuthProviderId::new(self.spec.provider_id)?,
+            &request.provider_scopes,
+        )?;
+        if fresh && let (Some(services), Some(requirement)) = (services, requirement) {
+            let flow = services
+                .start_dcr_gate_original(flow_manager, self, request, requirement)
+                .await?;
+            return challenge_view_from_flow(&flow);
+        }
         let flow = self
             .start_original_registration(flow_manager, request)
             .await?;
@@ -608,6 +656,120 @@ impl fmt::Debug for OAuthDcrProvider {
 
 #[async_trait]
 impl OAuthClientMaterialSource for OAuthDcrProvider {
+    #[cfg(feature = "postgres")]
+    async fn select_native_refresh_client(
+        &self,
+        scope: &ResourceScope,
+        previous: &SecretHandle,
+        replacement: &SecretHandle,
+    ) -> Result<
+        crate::oauth_provider_client::native_refresh::NativeRefreshClientSelection,
+        AuthProductError,
+    > {
+        use crate::oauth_provider_client::native_refresh::{
+            NativeRefreshClientBinding, NativeRefreshClientSelection,
+        };
+        if previous == replacement {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let handle = refresh_secret_handle(&self.spec, previous)?;
+        let reference = self
+            .secret_store
+            .record_reference(scope, &handle)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?
+            .ok_or(AuthProductError::CredentialMissing)?;
+        Ok(NativeRefreshClientSelection::Bound(
+            NativeRefreshClientBinding::Ordinary {
+                source: brassclaw_secrets::SecretCustodySource {
+                    scope: scope.clone(),
+                    handle,
+                    reference,
+                },
+                replacement: refresh_secret_handle(&self.spec, replacement)?,
+            },
+        ))
+    }
+
+    #[cfg(feature = "postgres")]
+    async fn prepare_native_callback_material(
+        &self,
+        scope: &ResourceScope,
+        flow_id: AuthFlowId,
+        refresh_secret: &SecretHandle,
+    ) -> Result<
+        crate::oauth_provider_client::native_callback::NativeCallbackClientMaterial,
+        AuthProductError,
+    > {
+        use crate::oauth_provider_client::native_callback::{
+            NativeCallbackClientMaterial, NativeCallbackRefreshBinding,
+        };
+        let legacy = self.read_legacy_selection(scope, flow_id).await?;
+        let (handle, expected) = match &legacy {
+            Some(selection) => {
+                let selected = self
+                    .retain_dcr_output(
+                        scope,
+                        flow_secret_handle(&self.spec, flow_id, "legacy-selection-read")?,
+                        selection.retained.clone(),
+                    )
+                    .await?;
+                (selected.handle, Some(selected.reference))
+            }
+            None => (flow_secret_handle(&self.spec, flow_id, "client")?, None),
+        };
+        let selected = self
+            .secret_store
+            .custody(scope, &handle)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        if selected.scope != *scope
+            || selected.handle != handle
+            || expected
+                .as_ref()
+                .is_some_and(|expected| expected != &selected.reference)
+            || !matches!(
+                selected.state,
+                brassclaw_secrets::SecretCustodyState::Retained { .. }
+            )
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
+        let lease = self
+            .secret_store
+            .lease_once_if_record_reference(scope, &handle, &selected.reference)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        let raw = self
+            .secret_store
+            .consume(scope, lease.id)
+            .await
+            .map_err(|_| AuthProductError::BackendUnavailable)?;
+        let client = match legacy {
+            Some(selection) => {
+                let payload = private_material::DcrLegacyPayload::decode(&raw)?;
+                legacy::validate_payload(&selection.original, &payload)?;
+                payload.client
+            }
+            None => serde_json::from_str::<StoredDcrClientMaterial>(raw.expose_secret())
+                .map_err(|_| AuthProductError::BackendConflict)?,
+        };
+        let material = client.clone().into_client_material()?;
+        Ok(NativeCallbackClientMaterial {
+            material,
+            refresh_binding: Some(NativeCallbackRefreshBinding::Ordinary {
+                handle: refresh_secret_handle(&self.spec, refresh_secret)?,
+                material: SecretString::from(
+                    serde_json::to_string(&client)
+                        .map_err(|_| AuthProductError::BackendUnavailable)?,
+                ),
+                source: selected,
+            }),
+        })
+    }
+
     async fn exchange_material(
         &self,
         scope: &ResourceScope,
@@ -678,6 +840,42 @@ pub(crate) struct OAuthDcrProviderRegistry {
 }
 
 impl OAuthDcrProviderRegistry {
+    /// Test-only issuer boundary substitution. All actual native owners,
+    /// settings and obligation handling remain on their factory instances.
+    #[cfg(test)]
+    pub(crate) fn with_egress_for_test(&self, egress: Arc<dyn RuntimeHttpEgress>) -> Self {
+        Self {
+            providers: self
+                .providers
+                .iter()
+                .map(|(name, provider)| {
+                    let mut provider = provider.as_ref().clone();
+                    provider.egress = egress.clone();
+                    provider.metadata_cache = Arc::new(RwLock::new(None));
+                    (name.clone(), Arc::new(provider))
+                })
+                .collect(),
+        }
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) fn with_native_auth_owner(
+        &self,
+        owner: Arc<crate::pg_auth_product_services::PgAuthProductServices>,
+    ) -> Self {
+        Self {
+            providers: self
+                .providers
+                .iter()
+                .map(|(name, provider)| {
+                    let mut provider = provider.as_ref().clone();
+                    provider.native_auth_owner = Some(owner.clone());
+                    (name.clone(), Arc::new(provider))
+                })
+                .collect(),
+        }
+    }
+
     pub(crate) fn new(providers: Vec<Arc<OAuthDcrProvider>>) -> Self {
         Self {
             providers: providers
@@ -687,20 +885,16 @@ impl OAuthDcrProviderRegistry {
         }
     }
 
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    pub(crate) fn provider(&self, provider: &AuthProviderId) -> Option<&Arc<OAuthDcrProvider>> {
+        self.providers.get(provider.as_str())
+    }
+
     pub(crate) async fn challenge_for_blocked_gate(
         &self,
         request: DcrGateChallengeRequest<'_>,
     ) -> Result<Option<AuthChallengeView>, AuthProductError> {
-        let DcrGateChallengeRequest {
-            flow_manager,
-            flow_source,
-            requirements,
-            scope,
-            owner_user_id,
-            run_id,
-            gate_ref,
-        } = request;
-        let [requirement] = requirements else {
+        let [requirement] = request.requirements else {
             return Ok(None);
         };
         let provider = requirement.provider.as_str();
@@ -708,14 +902,7 @@ impl OAuthDcrProviderRegistry {
             return Ok(None);
         };
         dcr_provider
-            .challenge_for_blocked_gate(
-                flow_manager,
-                flow_source,
-                scope,
-                owner_user_id,
-                run_id,
-                gate_ref,
-            )
+            .challenge_for_blocked_gate(request)
             .await
             .map(Some)
     }
@@ -796,6 +983,7 @@ impl OAuthDcrProviderRegistry {
         &self,
         flow_manager: &Arc<dyn AuthFlowManager>,
         request: DcrSetupFlowRequest,
+        installation: Option<&brassclaw_extensions::ExtensionInstallation>,
     ) -> Result<Option<brassclaw_auth::AuthFlowRecord>, AuthProductError> {
         let DcrSetupFlowRequest {
             requirement_setup,
@@ -810,20 +998,31 @@ impl OAuthDcrProviderRegistry {
         let Some(dcr_provider) = self.providers.get(provider.as_str()) else {
             return Ok(None);
         };
+        let start = DcrOriginalStart {
+            selected_installation: None,
+            requirement_setup,
+            flow_id,
+            scope,
+            account_label,
+            provider_scopes,
+            update_binding,
+            deadline: OAuthSetupDeadline::Exact(expires_at),
+            continuation: AuthContinuationRef::SetupOnly,
+        };
+        if let Some(installation) = installation {
+            #[cfg(feature = "postgres")]
+            return dcr_provider
+                .start_installed_registration(flow_manager, start, installation)
+                .await
+                .map(Some);
+            #[cfg(not(feature = "postgres"))]
+            {
+                let _ = installation;
+                return Err(AuthProductError::BackendUnavailable);
+            }
+        }
         dcr_provider
-            .start_original_registration(
-                flow_manager,
-                DcrOriginalStart {
-                    requirement_setup,
-                    flow_id,
-                    scope,
-                    account_label,
-                    provider_scopes,
-                    update_binding,
-                    deadline: OAuthSetupDeadline::Exact(expires_at),
-                    continuation: AuthContinuationRef::SetupOnly,
-                },
-            )
+            .start_original_registration(flow_manager, start)
             .await
             .map(Some)
     }
@@ -852,6 +1051,7 @@ impl CachedAuthorizationServerMetadata {
 }
 
 pub(crate) struct DcrGateChallengeRequest<'a> {
+    pub(crate) services: Option<&'a crate::auth::RebornProductAuthServices>,
     pub(crate) flow_manager: &'a Arc<dyn AuthFlowManager>,
     pub(crate) flow_source: &'a Arc<dyn AuthFlowRecordSource>,
     pub(crate) requirements: &'a [RuntimeCredentialAuthRequirement],
@@ -1044,6 +1244,9 @@ fn challenge_view_from_flow(
 pub(crate) use tests::FaultingDcrSecretStore as TestSecretFaultStore;
 
 #[cfg(test)]
+pub(crate) use tests::RecordingDcrSetupEgress;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use brassclaw_auth::NewAuthFlow;
@@ -1187,14 +1390,16 @@ mod tests {
             AuthGateRef::new("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".to_string()).unwrap();
 
         let view = provider
-            .challenge_for_blocked_gate(
-                &flow_manager,
-                &flow_source,
-                &scope,
-                &owner,
+            .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                services: None,
+                requirements: &[],
+                flow_manager: &flow_manager,
+                flow_source: &flow_source,
+                scope: &scope,
+                owner_user_id: &owner,
                 run_id,
-                &gate_ref,
-            )
+                gate_ref: &gate_ref,
+            })
             .await
             .unwrap();
 
@@ -1242,6 +1447,7 @@ mod tests {
             .start_original_registration(
                 &flow_manager,
                 DcrOriginalStart {
+                    selected_installation: None,
                     requirement_setup: None,
                     flow_id: AuthFlowId::new(),
                     scope: sample_auth_scope(),
@@ -1298,6 +1504,7 @@ mod tests {
             .start_original_registration(
                 &flow_manager,
                 DcrOriginalStart {
+                    selected_installation: None,
                     requirement_setup: None,
                     flow_id: AuthFlowId::new(),
                     scope: sample_auth_scope(),
@@ -1435,6 +1642,7 @@ mod tests {
                 let label = CredentialAccountLabel::new("original notion").unwrap();
                 let expiry = Utc::now() + ChronoDuration::seconds(600);
                 let request = DcrOriginalStart {
+                    selected_installation: None,
                     requirement_setup: None,
                     flow_id,
                     scope: scope.clone(),
@@ -1529,7 +1737,16 @@ mod tests {
         let gate = AuthGateRef::new("original-dcr-gate").unwrap();
         assert!(
             provider
-                .challenge_for_blocked_gate(&manager, &source, &scope, &owner, run, &gate)
+                .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                    services: None,
+                    requirements: &[],
+                    flow_manager: &manager,
+                    flow_source: &source,
+                    scope: &scope,
+                    owner_user_id: &owner,
+                    run_id: run,
+                    gate_ref: &gate
+                })
                 .await
                 .is_err()
         );
@@ -1553,7 +1770,16 @@ mod tests {
         assert_eq!(before.status, brassclaw_auth::AuthFlowStatus::Pending);
         assert!(
             provider
-                .challenge_for_blocked_gate(&manager, &source, &scope, &owner, run, &gate)
+                .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                    services: None,
+                    requirements: &[],
+                    flow_manager: &manager,
+                    flow_source: &source,
+                    scope: &scope,
+                    owner_user_id: &owner,
+                    run_id: run,
+                    gate_ref: &gate
+                })
                 .await
                 .is_ok()
         );
@@ -1586,14 +1812,16 @@ mod tests {
         let source: Arc<dyn AuthFlowRecordSource> =
             Arc::new(brassclaw_auth::InMemoryAuthProductServices::new());
         let result = provider
-            .challenge_for_blocked_gate(
-                &manager,
-                &source,
-                &sample_turn_scope(),
-                &brassclaw_host_api::UserId::new("user").unwrap(),
-                TurnRunId::new(),
-                &AuthGateRef::new("unavailable-original").unwrap(),
-            )
+            .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                services: None,
+                requirements: &[],
+                flow_manager: &manager,
+                flow_source: &source,
+                scope: &sample_turn_scope(),
+                owner_user_id: &brassclaw_host_api::UserId::new("user").unwrap(),
+                run_id: TurnRunId::new(),
+                gate_ref: &AuthGateRef::new("unavailable-original").unwrap(),
+            })
             .await;
         assert_eq!(result.unwrap_err(), AuthProductError::BackendUnavailable);
         assert!(
@@ -2124,18 +2352,18 @@ mod tests {
     }
 
     #[derive(Debug)]
-    struct RecordingDcrSetupEgress {
+    pub(crate) struct RecordingDcrSetupEgress {
         requests: Mutex<Vec<(NetworkMethod, String)>>,
     }
 
     impl RecordingDcrSetupEgress {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self {
                 requests: Mutex::new(Vec::new()),
             }
         }
 
-        fn requests(&self) -> Vec<(NetworkMethod, String)> {
+        pub(crate) fn requests(&self) -> Vec<(NetworkMethod, String)> {
             self.requests
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())

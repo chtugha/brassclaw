@@ -94,6 +94,15 @@ inspection is `/private/tmp/brassclaw-temporal-source-review-20261129/`.
   Add a real first-party dispatch regression for UTC and named-zone formatting;
   do not hide the panic with `catch_unwind`, a fabricated result or a new Tool.
 
+The additional relaxed Timestamp JSON baseline is locally accepted on
+2026-12-13: eleven fixed original/canonical pairs and eight rejected strings,
+with actual public-type round trips and strict host-API lint. It captures
+unpadded/whitespace/UTC forms, offset variants, excess fraction handling and an
+offset leap second that a strict RFC 3339 replacement would not preserve.
+See [the exact receipt](../validation/2026-12-13-pr3-relaxed-timestamp-wire.md).
+These examples extend the compatibility baseline; they neither implement the
+maintained representation nor close the advisory or retained-worker gate.
+
 These are implementation prerequisites and findings, not a completed temporal
 replacement or evidence that any successor worker/dump is compatible.
 
@@ -114,6 +123,17 @@ The actual lockfile includes direct workspace temporal consumers plus `cron`
 The initial bounded source inventory identifies 383 matching Rust/manifest files
 under crates/src/tests. Include standalone manifests and the vendored VM too;
 this count is navigation, never a completeness or runtime limit.
+
+Registry/advisory recheck on **2026-12-13**: the [Chrono registry](https://crates.io/api/v1/crates/chrono)
+now lists non-yanked `0.4.46`, released on December 10, with MSRV 1.62. Its
+[active advisory](https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/chrono/RUSTSEC-2026-0543.md)
+still covers every version and lists no patched version. The
+[Chrono-TZ registry](https://crates.io/api/v1/crates/chrono-tz) still lists
+`0.10.4`, and its [active advisory](https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/chrono-tz/RUSTSEC-2026-0555.md)
+also lists no patched version. A Chrono patch bump alone therefore does not close
+this dependency gate. No lockfile update or advisory exemption follows from this
+read-only recheck. Observations are retained in
+`target/validation/pr3-temporal-metadata-recheck-20261213.json`.
 
 ### Investigation checkpoints, not a selected replacement
 
@@ -157,6 +177,46 @@ No replacement library, new date limit or compatibility shim is implemented or
 qualified by this investigation. Complete steps 3–4 before source conversion.
 
 ## Connected implementation steps
+
+### Serialization patch selection — 2026-12-13, scoped native checks passed
+
+The PR's `bd64e6f` cargo-deny job
+[151098661752](https://github.com/chtugha/brassclaw/actions/runs/49119884221/job/151098661752)
+also reports serde_json 1.0.151 advisories
+[RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html),
+[0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and
+[0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html), plus yanked
+serde/core/derive 1.0.229 and pin-project-lite 0.2.17. Preserve this failure;
+the temporal migration below remains independently required.
+
+Selected published non-yanked patches, verified through crates.io metadata and
+archive checksums before source conversion:
+
+| Package | Version | SHA-256 | MSRV |
+| --- | --- | --- | --- |
+| serde | 1.0.230 | `8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9` | 1.71 |
+| serde_core | 1.0.230 | `10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28` | 1.71 |
+| serde_derive | 1.0.230 | `b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e` | 1.71 |
+| serde_json | 1.0.157 | `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc` | 1.71 |
+| pin-project-lite | 0.2.19 | `f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe` | 1.37 |
+
+These satisfy the workspace MSRV. Keep serde's existing derive and JSON's
+existing production features. The JSON preserve_order feature adds its foldhash
+0.2 dependency; inspect the resolved edge rather than allowing unrelated package
+upgrades. Test-only raw_value exercises rejection of invalid borrowed RawValue
+maps and nested private RawValue input; it does not change runtime admission.
+Also exercise non-ASCII boolean-key errors, existing deep shared JSON cleanup,
+canonical timestamp/wire fixtures and affected architecture boundaries. Never
+execute the undefined-behavior reproducer against the vulnerable old version.
+
+Update the current application lock precisely under the existing Cargo lock;
+inventory independent historical test locks separately and preserve their
+comparison provenance. Local contract execution and immutable remote compilation
+must use the reviewed new graph. Actual rebuilt worker bytes receive a new
+identity; ordinary codec tests do not establish old-worker upgrade restoration.
+The existing retained-worker prerequisite in step 6 remains open. No advisory
+ignore, safety-check change or green-CI/installed-uptake claim follows from this
+selection. Record observed acceptance separately after execution.
 
 1. Preserve the original CI result, job URL, dependency versions and advisory
    texts. Inspect direct declarations, enabled optional features and all reverse
@@ -211,7 +271,7 @@ qualified by this investigation. Complete steps 3–4 before source conversion.
    persistence, auth-expiry, lease/cancellation, resource-period, scheduling/DST,
    event replay, retained-original and Monty/Python datetime cases. Reuse frozen
    old-wire fixtures for before/after semantics. Run affected strict lint and
-   `cargo deny check --all-features` against the current advisory database;
+   `cargo deny --locked --all-features check` against the current advisory database;
    no zero/skipped case or merely direct-dependency removal closes the gate.
    Requalify affected native/component artifacts through the explicit development
    owner before shipping; installed startup continues to transfer exact shipped

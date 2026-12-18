@@ -518,6 +518,7 @@ async fn start_google_oauth_flow(
                 requirement_setup,
                 update_binding,
                 update_account_snapshot: None,
+                selected_installation: None,
                 deadline: crate::oauth_provider_client::OAuthSetupDeadline::Exact(
                     request.expires_at,
                 ),

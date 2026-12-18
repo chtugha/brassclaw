@@ -45,8 +45,13 @@ mod lifecycle;
 mod outbound_delivery;
 mod pg_safety_config_store;
 mod policy;
+mod pure_behavior_review;
 mod reborn_services;
 mod recipes;
+pub use pure_behavior_review::{
+    PureBehaviorCase, PureBehaviorPlanView, PureBehaviorPlannedCaseView, PureBehaviorSourceView,
+    SubmitPureBehaviorPlanRequest,
+};
 mod reduction_rules;
 mod safety_config;
 mod safety_config_store;
@@ -159,6 +164,9 @@ pub use recipes::{
     CatalogueActivationStatus, CataloguePublicationStatus, CatalogueRecipeSelection,
     CatalogueSourceComponent, CatalogueSourceExport, CatalogueWorkflowClass, ComponentAuditStatus,
     ComponentDeploymentPlan, ComponentFunctionReviewPartner, ComponentFunctionReviewPartnerReceipt,
+    ComponentHumanReviewGates, ComponentHumanReviewQueueStatus, ComponentHumanReviewStatus,
+    ComponentHumanReviewView, ComponentHumanReviewer, ComponentReviewDecision,
+    ComponentReviewDecisionReceipt, ComponentReviewDecisionRequest,
     ComponentReviewSubmissionReceipt, ComponentReviewSubmissionView, ComponentRevisionHeadView,
     ComponentRevisionSelection, DeploymentSubjectPin, OriginalPureCaseReadiness,
     OriginalPureCaseStatus, OriginalPureCaseView, OriginalReviewBindingState,
@@ -167,12 +175,13 @@ pub use recipes::{
     RecipeDetail, RecipeKind, RecipeListRequest, RecipeListResponse, RecipeStore, RecipeStoreError,
     RecipeSummary, RecordOutcomeRequest, RecordOutcomeResponse, ReviewCheckerPrerequisiteView,
     ReviewDispositionReceipt, ReviewDispositionRequest, ReviewDispositionView,
-    ReviewPhasePreparationView, ReviewQualificationOrigin, ReviewQualificationReference,
-    ReviewQueueBindingStatus, ReviewReconciliationReceipt, ReviewReconciliationRequest,
-    ReviewWorkStatus, ReviewWorkView, SubmitComponentReviewRequest, SubmitOriginalPureCaseRequest,
-    ToolSkillDetail, ToolSkillListResponse, ToolSkillSummary, UpdateValidationStatusRequest,
-    UpdateValidationStatusResponse, ValidationQueueCountResponse, ValidationQueueFilter,
-    ValidationQueueItem, ValidationQueueListResponse, ValidationStatusValue,
+    ReviewPhasePreparationView, ReviewPhaseQualificationStatus, ReviewPhaseQualificationView,
+    ReviewPhaseWorkStatus, ReviewPhaseWorkView, ReviewQualificationOrigin,
+    ReviewQualificationReference, ReviewQueueBindingStatus, ReviewReconciliationReceipt,
+    ReviewReconciliationRequest, ReviewWorkStatus, ReviewWorkView, SubmitComponentReviewRequest,
+    SubmitOriginalPureCaseRequest, ToolSkillDetail, ToolSkillListResponse, ToolSkillSummary,
+    UpdateValidationStatusRequest, UpdateValidationStatusResponse, ValidationQueueCountResponse,
+    ValidationQueueFilter, ValidationQueueItem, ValidationQueueListResponse, ValidationStatusValue,
 };
 pub use reduction_rules::{
     AuthorReductionRuleRequest, AuthorReductionRuleResponse, REDUCTION_RULES_MAX_PER_USER,

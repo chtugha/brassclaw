@@ -1,6 +1,9 @@
 //! Existing AuthProduct flow transactions. No connection spans issuer I/O.
 use super::*;
 use crate::auth_flow_custody::StoredAuthFlow;
+#[path = "pg_auth_callback_native.rs"]
+pub(crate) mod native;
+
 use brassclaw_auth::{
     AuthErrorCode, OAuthCallbackAction, OAuthCallbackAdmission, OAuthCallbackCompletion,
     OAuthCallbackOutcome, OAuthCallbackReference, OAuthCallbackState, OpaqueStateHash,
@@ -85,10 +88,28 @@ pub(super) async fn save_account(
     account: &CredentialAccount,
     revision: Option<i64>,
 ) -> Result<(), AuthProductError> {
-    let data = serde_json::to_value(account).map_err(|_| AuthProductError::BackendUnavailable)?;
+    save_account_with_installation(transaction, account, revision, None).await
+}
+pub(super) async fn save_account_with_installation(
+    transaction: &tokio_postgres::Transaction<'_>,
+    account: &CredentialAccount,
+    revision: Option<i64>,
+    installation: Option<super::account_installation::AccountInstallation>,
+) -> Result<(), AuthProductError> {
+    let document = super::account_installation::StoredAccount {
+        account: account.clone(),
+        auth_lifecycle_cleanup: Vec::new(),
+        auth_installation_origin: installation,
+    };
+    document.validate(&account.scope, account.id)?;
+    let data = serde_json::to_value(document).map_err(|_| AuthProductError::BackendUnavailable)?;
+    let update = format!(
+        "UPDATE brassclaw_product_auth_accounts SET data={},revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4",
+        super::account_installation::UPDATE_ACCOUNT_DATA,
+    );
     let changed=match revision {
         Some(revision)=>transaction.execute(
-            "UPDATE brassclaw_product_auth_accounts SET data=jsonb_set($3::jsonb,'{auth_lifecycle_cleanup}',COALESCE(data->'auth_lifecycle_cleanup','[]'::jsonb),true),revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4",
+            &update,
             &[&account.scope.resource.tenant_id.as_str(),&account.id.to_string(),&data,&revision],
         ).await.map_err(db_err)?,
         None=>transaction.execute(
@@ -122,6 +143,15 @@ impl PgAuthProductServices {
         scope: &AuthProductScope,
         request: OAuthCallbackClaimRequest,
     ) -> Result<OAuthCallbackAdmission, AuthProductError> {
+        self.admit_callback_input(scope, request, None).await
+    }
+
+    async fn admit_callback_input(
+        &self,
+        scope: &AuthProductScope,
+        request: OAuthCallbackClaimRequest,
+        private_input: Option<secrecy::SecretString>,
+    ) -> Result<OAuthCallbackAdmission, AuthProductError> {
         if !scope_matches(scope, &request.original.scope) {
             return Err(AuthProductError::CrossScopeDenied);
         }
@@ -137,12 +167,37 @@ impl PgAuthProductServices {
             original.action.original.verify(&request.original)?;
             return Ok(OAuthCallbackAdmission::Original(original));
         }
+        if initial.native_callback.is_some() {
+            // A native marker without its original action is not repairable by
+            // adopting a new callback or replacing its private input.
+            return Err(AuthProductError::BackendConflict);
+        }
         let selected = target(&initial);
-        let mut client = self.pool.get().await.map_err(pool_err)?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
         let transaction = client.transaction().await.map_err(db_err)?;
-        // Use the same flow-before-account order as final publication.
+        // Installation -> flow -> account, matching manual and final OAuth
+        // publication. Original actions above remain readable after removal.
+        super::oauth_installation::lock_original_installation(self, &transaction, &initial).await?;
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
-        if target(&document) != selected {
+        if target(&document) != selected
+            || document.flow.update_binding != initial.flow.update_binding
+            || document.auth_custody.requirement_setup != initial.auth_custody.requirement_setup
+            || document.auth_custody.update_account_snapshot
+                != initial.auth_custody.update_account_snapshot
+            || document.auth_custody.oauth_setup != initial.auth_custody.oauth_setup
+            || document
+                .auth_custody
+                .dcr_registration
+                .as_ref()
+                .map(|action| &action.original)
+                != initial
+                    .auth_custody
+                    .dcr_registration
+                    .as_ref()
+                    .map(|action| &action.original)
+        {
             return Err(AuthProductError::BackendConflict);
         }
         let current = locked_account(&transaction, scope, selected).await?;
@@ -155,8 +210,23 @@ impl PgAuthProductServices {
         );
         match result {
             Ok(OAuthCallbackAdmission::Dispatch(state)) => {
-                save_flow(&transaction, &document, revision).await?;
+                if let Some(input) = private_input {
+                    self.retain_native_callback_input(
+                        &transaction,
+                        &mut document,
+                        &state.action,
+                        input,
+                    )
+                    .await?;
+                }
+                if document.native_callback.is_some() {
+                    self.save_native_callback_flow(&transaction, &document, revision)
+                        .await?;
+                } else {
+                    save_flow(&transaction, &document, revision).await?;
+                }
                 transaction.commit().await.map_err(db_err)?;
+                client.recycle_after_commit();
                 Ok(OAuthCallbackAdmission::Dispatch(state))
             }
             Ok(OAuthCallbackAdmission::Original(state)) => {
@@ -167,6 +237,7 @@ impl PgAuthProductServices {
                 if document != before && document.flow.status == AuthFlowStatus::Expired {
                     save_flow(&transaction, &document, revision).await?;
                     transaction.commit().await.map_err(db_err)?;
+                    client.recycle_after_commit();
                 }
                 Err(error)
             }
@@ -194,6 +265,13 @@ impl PgAuthProductServices {
             .auth_custody
             .original_state(&document.flow, &reference)?
             .ok_or(AuthProductError::BackendUnavailable)?;
+        // Native callbacks retain the actual raw reply and publish token
+        // generations/account metadata in their own connected transaction.
+        // A legacy result/failure writer cannot replace that custody with an
+        // unproved Returned or Unknown outcome.
+        if document.native_callback.is_some() {
+            return Err(AuthProductError::BackendConflict);
+        }
         let before = document.clone();
         let action = document
             .auth_custody
@@ -233,9 +311,41 @@ impl PgAuthProductServices {
             return Ok(initial);
         }
         let selected = initial.action.target_account_id();
+        let (initial_document, _) = self
+            .read_flow_document(scope, reference.flow_id)
+            .await?
+            .ok_or(AuthProductError::BackendUnavailable)?;
+        if initial_document.native_callback.is_some() {
+            return Err(AuthProductError::BackendConflict);
+        }
         let mut client = self.pool.get().await.map_err(pool_err)?;
         let transaction = client.transaction().await.map_err(db_err)?;
+        super::oauth_installation::lock_original_installation(
+            self,
+            &transaction,
+            &initial_document,
+        )
+        .await?;
         let (mut document, revision) = locked_flow(&transaction, scope, reference.flow_id).await?;
+        if document.flow.update_binding != initial_document.flow.update_binding
+            || document.auth_custody.requirement_setup
+                != initial_document.auth_custody.requirement_setup
+            || document.auth_custody.update_account_snapshot
+                != initial_document.auth_custody.update_account_snapshot
+            || document.auth_custody.oauth_setup != initial_document.auth_custody.oauth_setup
+            || document
+                .auth_custody
+                .dcr_registration
+                .as_ref()
+                .map(|action| &action.original)
+                != initial_document
+                    .auth_custody
+                    .dcr_registration
+                    .as_ref()
+                    .map(|action| &action.original)
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
         let locked = document
             .auth_custody
             .original_state(&document.flow, reference)?
@@ -262,12 +372,17 @@ impl PgAuthProductServices {
             action: action.clone(),
         };
         if let Some(account) = account {
+            let installation = super::account_installation::AccountInstallation::from_flow(
+                &account,
+                &initial_document,
+            )?;
             self.publish_requirement_in_transaction(&transaction, &mut document, &account)
                 .await?;
-            save_account(
+            save_account_with_installation(
                 &transaction,
                 &account,
                 current.as_ref().map(|(_, revision)| *revision),
+                installation,
             )
             .await?;
         }

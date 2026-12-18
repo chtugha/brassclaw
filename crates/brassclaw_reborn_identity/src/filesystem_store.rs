@@ -32,6 +32,7 @@ mod tests;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
+use crate::timestamp;
 use async_trait::async_trait;
 use brassclaw_filesystem::{
     CasExpectation, ContentType, Entry, FilesystemError, FilesystemOperation, RootFilesystem,
@@ -40,7 +41,6 @@ use brassclaw_filesystem::{
 use brassclaw_host_api::{
     AgentId, InvocationId, ProjectId, ResourceScope, ScopedPath, TenantId, UserId,
 };
-use chrono::{SecondsFormat, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
@@ -248,7 +248,7 @@ where
             return to_user_id(record.user_id);
         }
 
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
 
         // Link by a VERIFIED email to an existing user in the SAME tenant.
         if let Some(email) = &lower_email {
@@ -382,7 +382,7 @@ where
             instance,
             key.external_subject_id.as_str(),
         )?;
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
         let lock = self.lock_for(format!("identity:{}", path.as_str()));
         let _guard = lock.lock().await;
         // Re-binding the same key re-points it at `user_id` (upsert). Channel
@@ -429,7 +429,7 @@ where
             .unwrap_or("");
         let subject = identity.external_subject_id.as_str();
         let id_path = identity_path(tenant, surface, provider, instance, subject)?;
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = timestamp::now()?;
 
         // Idempotent: a returning user may have already resolved (creating the
         // canonical record) before the one-time fold ran. Never clobber an

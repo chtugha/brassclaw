@@ -111,6 +111,7 @@ pub(crate) fn source_inventory_candidate_tools(
         pure_case: None,
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
         mounts: MountView::default(),
         answers: native_answers::NativeToolAnswers::default(),
         model_responses: None,

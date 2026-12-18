@@ -13,9 +13,9 @@ dist = false
 
 [dependencies]
 base64 = "0.22"
-chrono-tz = "0.10"
 dirs = "6"
 hex = "0.4"
+jiff-tzdb = "=0.1.8"
 rand = "0.8"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
@@ -23,6 +23,7 @@ serde_json = { version = "1", features = ["unbounded_depth"] }
 serde_stacker = "0.1.14"
 thiserror = "2"
 tracing = "0.1"
+tz-rs = "=0.7.3"
 
 [lints]
 workspace = true

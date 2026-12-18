@@ -1,18 +1,21 @@
 //! Pluggable time source for trust-policy evaluation.
 //!
-//! The default [`SystemClock`] reads `chrono::Utc::now()`, which is what
-//! production deployments want for accurate audit timestamps. Tests can
+//! The default [`SystemClock`] checks the host's wall-clock observation before
+//! policy evaluation. Tests can
 //! inject a deterministic clock via [`HostTrustPolicy::with_clock`]
 //! (defined in `crate::policy`) so `evaluated_at` is reproducible across
 //! runs.
 #![allow(dead_code)] // Scaffolding; some items kept for future use.
 
-use brassclaw_host_api::Timestamp;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::{Timestamp, checked_timestamp_from_system_time};
+use std::time::SystemTime;
+
+use crate::TrustError;
 
 /// Time source consumed by `HostTrustPolicy`.
 pub trait Clock: Send + Sync {
-    fn now(&self) -> Timestamp;
+    /// An unavailable or unrepresentable clock is an evaluation failure.
+    fn now(&self) -> Result<Timestamp, TrustError>;
 }
 
 /// Default production clock — reads the system wall clock.
@@ -20,8 +23,8 @@ pub trait Clock: Send + Sync {
 pub(crate) struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> Timestamp {
-        Utc::now()
+    fn now(&self) -> Result<Timestamp, TrustError> {
+        checked_timestamp_from_system_time(SystemTime::now()).ok_or(TrustError::ClockUnavailable)
     }
 }
 
@@ -32,17 +35,17 @@ impl Clock for SystemClock {
 /// replay harnesses, fuzzers).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FixedClock {
-    pub instant: DateTime<Utc>,
+    pub instant: Timestamp,
 }
 
 impl FixedClock {
-    pub(crate) fn new(instant: DateTime<Utc>) -> Self {
+    pub(crate) fn new(instant: Timestamp) -> Self {
         Self { instant }
     }
 }
 
 impl Clock for FixedClock {
-    fn now(&self) -> Timestamp {
-        self.instant
+    fn now(&self) -> Result<Timestamp, TrustError> {
+        Ok(self.instant)
     }
 }

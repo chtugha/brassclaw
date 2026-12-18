@@ -1212,6 +1212,10 @@ mod model_quote_settings;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod monty_kernel;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod pure_behavior_plan;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod pure_behavior_review;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod pure_case_evidence;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod pure_case_execution;
@@ -1235,7 +1239,11 @@ mod source_inspection_components;
 pub(crate) mod validator_inventory_review;
 
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod catalogue_review_preparation;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod installed_monty_catalogue;
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod original_human_review;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod private_work_definition;
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
@@ -1247,6 +1255,9 @@ mod review_work_reconciliation;
 
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod task_tool_credentials;
+
+#[cfg(all(feature = "postgres", feature = "skills-db"))]
+mod native_tool_auth;
 
 #[cfg(all(feature = "postgres", feature = "skills-db"))]
 mod authored_monty_catalogue;
@@ -1321,6 +1332,8 @@ mod validator_component_tests;
 #[cfg(all(test, feature = "skills-db"))]
 mod validator_preload_tests;
 #[cfg(all(test, feature = "skills-db"))]
+mod validator_pure_behavior_tests;
+#[cfg(all(test, feature = "skills-db"))]
 mod validator_python_contract_tests;
 #[cfg(all(test, feature = "skills-db"))]
 mod validator_recursive_contract_tests;
@@ -1371,6 +1384,9 @@ mod native_secret_reference_tests;
 #[cfg(all(test, feature = "skills-db"))]
 #[path = "native_bounded_record_tests.rs"]
 mod native_bounded_record_tests;
+
+#[cfg(all(test, feature = "skills-db"))]
+mod native_event_scope_tests;
 
 #[cfg(all(test, feature = "skills-db"))]
 #[path = "native_entry_delete_tests.rs"]

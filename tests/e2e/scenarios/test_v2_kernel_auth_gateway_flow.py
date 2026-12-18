@@ -13,9 +13,7 @@ which fails for skill credentials (not extensions) and permanently blocks input.
 
 import asyncio
 import os
-import signal
 import socket
-import tempfile
 from pathlib import Path
 
 import httpx
@@ -24,15 +22,20 @@ import pytest
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from helpers import api_get, api_post, AUTH_TOKEN, wait_for_ready
+from helpers import api_get, api_post, AUTH_TOKEN
+from gateway_model_fixture import configure_mock_model
+from gateway_process import (
+    GatewayTestDirectory, gateway_diagnostics, start_gateway, stop_gateway,
+    wait_gateway_ready,
+)
 
 # Re-enabled — this fixture covers the gateway auth-card path which is the
 # UI side of the v2 preflight gate that the v2 mission flows now share.
 
 
 ROOT = Path(__file__).resolve().parent.parent.parent.parent
-_DB_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-gw-auth-e2e-")
-_HOME_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-gw-auth-e2e-home-")
+_DB_TMPDIR = GatewayTestDirectory(prefix="brassclaw-gw-auth-e2e-")
+_HOME_TMPDIR = GatewayTestDirectory(prefix="brassclaw-gw-auth-e2e-home-")
 
 
 def _forward_coverage_env(env: dict):
@@ -40,26 +43,6 @@ def _forward_coverage_env(env: dict):
         if key.startswith(("CARGO_LLVM_COV", "LLVM_", "CARGO_ENCODED_RUSTFLAGS",
                            "CARGO_INCREMENTAL")):
             env[key] = os.environ[key]
-
-
-async def _stop_process(proc, sig=signal.SIGINT, timeout=5):
-    async def _drain_pipes():
-        try:
-            await asyncio.wait_for(proc.communicate(), timeout=1)
-        except (asyncio.TimeoutError, ValueError):
-            pass
-
-    try:
-        proc.send_signal(sig)
-    except ProcessLookupError:
-        await _drain_pipes()
-        return
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-    await _drain_pipes()
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +173,7 @@ async def v2_server(brassclaw_binary, mock_llm_server, mock_api):
         "BRASSCLAW_REBORN_WEBUI_TOKEN": AUTH_TOKEN,
         "GATEWAY_USER_ID": "e2e-gw-auth-tester",
         "BRASSCLAW_REBORN_WEBUI_USER_ID": "e2e-gw-auth-tester",
+        "BRASSCLAW_OWNER_ID": "e2e-gw-auth-tester",
         "HTTP_HOST": "127.0.0.1",
         "HTTP_PORT": str(http_port),
         "CLI_ENABLED": "false",
@@ -210,35 +194,17 @@ async def v2_server(brassclaw_binary, mock_llm_server, mock_api):
     }
     _forward_coverage_env(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
+    proc = await start_gateway(brassclaw_binary, env, gateway_port)
 
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        await wait_gateway_ready(proc, base_url, timeout=60)
+        await configure_mock_model(base_url, mock_llm_server)
         yield base_url
     except TimeoutError:
-        if proc.returncode is None:
-            await _stop_process(proc, timeout=2)
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-        pytest.fail(
-            f"Server failed to start: {stderr_bytes.decode('utf-8', errors='replace')}"
-        )
+        pytest.fail(f"Gateway startup failed on port {gateway_port}.\n{gateway_diagnostics(proc)}")
     finally:
-        if proc.returncode is None:
-            await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await _stop_process(proc, sig=signal.SIGTERM, timeout=5)
+        await stop_gateway(proc)
 
 
 @pytest.fixture(autouse=True)

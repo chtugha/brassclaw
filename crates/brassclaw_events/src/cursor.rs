@@ -147,9 +147,10 @@ pub struct EventLogEntry<T> {
 
 /// Bounded replay response from a durable event/audit log.
 ///
-/// `next_cursor` is suitable for the next `read_after_cursor` call. When
-/// `entries` is empty, `next_cursor` echoes the requested cursor so the
-/// consumer can resume cleanly.
+/// `next_cursor` is suitable for the next `read_after_cursor` call. It may
+/// advance past records excluded by `ReadScope`, even when `entries` is empty.
+/// If no later records were scanned, it echoes the requested cursor. Consumers
+/// must retain this opaque progress cursor rather than infer it from entries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventReplay<T> {
     pub entries: Vec<EventLogEntry<T>>,

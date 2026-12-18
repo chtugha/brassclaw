@@ -275,6 +275,7 @@ async fn verify_legacy(manager: Arc<dyn AuthFlowManager>, store: Arc<dyn SecretS
         .start_original_registration(
             &manager,
             original::DcrOriginalStart {
+                selected_installation: None,
                 requirement_setup: None,
                 scope: old.scope.clone(),
                 flow_id: old.id,

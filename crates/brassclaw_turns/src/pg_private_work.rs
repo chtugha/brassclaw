@@ -57,6 +57,22 @@ fn read_request(row: &tokio_postgres::Row) -> Result<(PrivateWorkRequest, [u8; 3
         PrivateOriginalRef::ValidatorStructural { submission_id, .. } => {
             (Some(*submission_id), None, None)
         }
+        PrivateOriginalRef::ValidatorPhaseV1 {
+            submission_id,
+            phase,
+            qualification_checksum,
+            ..
+        } => {
+            let expected = crate::private_work::validator_phase_work_id(
+                *submission_id,
+                *phase,
+                *qualification_checksum,
+            );
+            if request.work_id() != expected || request.run_id().as_uuid() != expected {
+                return Err(invalid());
+            }
+            (Some(*submission_id), None, None)
+        }
         PrivateOriginalRef::PrefixSourceOnly { job_id, .. } => (None, Some(*job_id), None),
         PrivateOriginalRef::OriginalPureCaseV1 { case_id, .. } => {
             if request.work_id() != *case_id || request.run_id().as_uuid() != *case_id {
@@ -186,6 +202,22 @@ impl PgTurnStateStore {
         let digest = checksum(&bytes);
         let (validator, prefix, pure_case) = match request.original() {
             PrivateOriginalRef::ValidatorStructural { submission_id, .. } => {
+                (Some(*submission_id), None, None)
+            }
+            PrivateOriginalRef::ValidatorPhaseV1 {
+                submission_id,
+                phase,
+                qualification_checksum,
+                ..
+            } => {
+                let expected = crate::private_work::validator_phase_work_id(
+                    *submission_id,
+                    *phase,
+                    *qualification_checksum,
+                );
+                if request.work_id() != expected || request.run_id().as_uuid() != expected {
+                    return Err(invalid());
+                }
                 (Some(*submission_id), None, None)
             }
             PrivateOriginalRef::PrefixSourceOnly { job_id, .. } => (None, Some(*job_id), None),

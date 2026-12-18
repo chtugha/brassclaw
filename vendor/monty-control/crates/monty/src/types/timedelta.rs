@@ -1,17 +1,19 @@
 //! Python `datetime.timedelta` implementation.
 //!
-//! Monty stores timedeltas using `chrono::TimeDelta`, while preserving CPython's
-//! normalized `(days, seconds, microseconds)` semantics for constructors, arithmetic,
-//! and formatting.
+//! Monty stores normalized integer seconds/nanoseconds, while preserving CPython's
+//! `(days, seconds, microseconds)` semantics. The retained tuple encoding and hash
+//! inputs stay compatible with original interpreter dumps. The remaining calendar
+//! adapter below is separate from the stored representation.
 
 use std::{
     cmp::Ordering,
     collections::hash_map::DefaultHasher,
-    fmt::Write,
+    fmt::{self, Write},
     hash::{Hash, Hasher},
 };
 
 use chrono::TimeDelta as ChronoTimeDelta;
+use serde::de::{Error as DeserializeError, Visitor};
 use smallvec::smallvec;
 
 use crate::{
@@ -41,9 +43,66 @@ pub(crate) const DAY_MICROSECONDS: i128 = (DAY_SECONDS as i128) * MICROSECONDS_P
 const HOUR_MICROSECONDS: i128 = (SECONDS_PER_HOUR as i128) * MICROSECONDS_PER_SECOND;
 const MINUTE_MICROSECONDS: i128 = (SECONDS_PER_MINUTE as i128) * MICROSECONDS_PER_SECOND;
 
-/// `datetime.timedelta` storage backed by `chrono::TimeDelta`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct TimeDelta(pub(crate) ChronoTimeDelta);
+/// Normalized duration storage. Field order is also the retained hash contract:
+/// the original newtype hashed signed seconds followed by nonnegative i32 nanos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct TimeDelta {
+    seconds: i64,
+    nanoseconds: i32,
+}
+
+impl TimeDelta {
+    /// Preserve the complete original stored range, including historical
+    /// nanosecond values not produced by Python's microsecond constructors.
+    fn from_stored_parts(seconds: i64, nanoseconds: i32) -> Option<Self> {
+        // The original codec accepted +/- i64::MAX milliseconds. Its negative
+        // endpoint has a nonnegative fractional remainder, rather than a signed
+        // subsecond component.
+        const MAX_SECONDS: i64 = i64::MAX / 1_000;
+        const MAX_NANOS: i64 = (i64::MAX % 1_000) * 1_000_000;
+        const MIN_SECONDS: i64 = -MAX_SECONDS - 1;
+        const MIN_NANOS: i64 = 1_000_000_000 - MAX_NANOS;
+        if !(MIN_SECONDS..=MAX_SECONDS).contains(&seconds)
+            || !(0..1_000_000_000).contains(&nanoseconds)
+            || (seconds == MAX_SECONDS && i64::from(nanoseconds) > MAX_NANOS)
+            || (seconds == MIN_SECONDS && i64::from(nanoseconds) < MIN_NANOS)
+        {
+            return None;
+        }
+        Some(Self { seconds, nanoseconds })
+    }
+}
+
+impl serde::Serialize for TimeDelta {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Keep both the outer newtype and its original positional pair. Turning
+        // this into a derived named map would change persisted interpreter data.
+        serializer.serialize_newtype_struct("TimeDelta", &(self.seconds, self.nanoseconds))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TimeDelta {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DurationVisitor;
+        impl<'de> Visitor<'de> for DurationVisitor {
+            type Value = TimeDelta;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a normalized duration pair")
+            }
+
+            fn visit_newtype_struct<D: serde::Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> Result<Self::Value, D::Error> {
+                let (seconds, nanoseconds) = <(i64, i32) as serde::Deserialize>::deserialize(deserializer)?;
+                TimeDelta::from_stored_parts(seconds, nanoseconds)
+                    .ok_or_else(|| DeserializeError::custom("TimeDelta out of bounds"))
+            }
+        }
+        deserializer.deserialize_newtype_struct("TimeDelta", DurationVisitor)
+    }
+}
 
 /// Creates a normalized timedelta value from CPython components.
 pub(crate) fn new(days: i32, seconds: i32, microseconds: i32) -> RunResult<TimeDelta> {
@@ -73,7 +132,7 @@ pub(crate) fn components(delta: &TimeDelta) -> (i32, i32, i32) {
     let seconds = rem / MICROSECONDS_PER_SECOND;
     let micros = rem % MICROSECONDS_PER_SECOND;
     (
-        i32::try_from(days).expect("chrono day range fits CPython i32 day bounds"),
+        i32::try_from(days).expect("duration days fit CPython i32 day bounds"),
         i32::try_from(seconds).expect("seconds are bounded by one day"),
         i32::try_from(micros).expect("microseconds are bounded by one second"),
     )
@@ -82,12 +141,10 @@ pub(crate) fn components(delta: &TimeDelta) -> (i32, i32, i32) {
 /// Returns the duration as total microseconds.
 #[must_use]
 pub(crate) fn total_microseconds(delta: &TimeDelta) -> i128 {
-    // `subsec_nanos` can be negative for negative durations; summing both parts
-    // yields an exact signed duration as long as we keep microsecond precision.
-    let seconds = i128::from(delta.0.num_seconds());
-    let microseconds =
-        i128::from(delta.0.subsec_nanos() / i32::try_from(MILLISECONDS_PER_SECOND).expect("1000 fits in i32"));
-    seconds * MICROSECONDS_PER_SECOND + microseconds
+    // Historical nanosecond values truncate toward zero at this boundary, just
+    // like the original signed num_seconds/subsec_nanos conversion. Do not floor
+    // the fractional part of a negative duration independently.
+    (i128::from(delta.seconds) * 1_000_000_000 + i128::from(delta.nanoseconds)) / MILLISECONDS_PER_SECOND
 }
 
 /// Returns the duration as total whole seconds plus fractional microseconds.
@@ -107,10 +164,11 @@ pub(crate) fn exact_total_seconds(delta: &TimeDelta) -> Option<i128> {
     }
 }
 
-/// Exposes the underlying chrono duration for datetime/date arithmetic.
+/// Temporary bridge for the existing calendar arithmetic owner. Storage and
+/// checkpoint encoding no longer depend on this calendar representation.
 #[must_use]
-pub(crate) fn chrono_delta(delta: &TimeDelta) -> ChronoTimeDelta {
-    delta.0
+pub(crate) fn chrono_delta(delta: &TimeDelta) -> Option<ChronoTimeDelta> {
+    ChronoTimeDelta::new(delta.seconds, u32::try_from(delta.nanoseconds).ok()?)
 }
 
 /// Divides a timedelta by an integer divisor using CPython's rounding rule.
@@ -166,12 +224,12 @@ pub(crate) fn from_total_microseconds(total_microseconds: i128) -> RunResult<Tim
 
     let seconds = i64::try_from(seconds)
         .map_err(|_| SimpleException::new_msg(ExcType::OverflowError, "timedelta value out of range"))?;
-    let nanos = u32::try_from(micros * MILLISECONDS_PER_SECOND)
-        .expect("microsecond remainder is in 0..1_000_000 and fits u32 nanoseconds");
+    let nanos = i32::try_from(micros * MILLISECONDS_PER_SECOND)
+        .expect("microsecond remainder is in 0..1_000_000 and fits i32 nanoseconds");
 
-    let delta = ChronoTimeDelta::new(seconds, nanos)
+    let delta = TimeDelta::from_stored_parts(seconds, nanos)
         .ok_or_else(|| SimpleException::new_msg(ExcType::OverflowError, "timedelta value out of range"))?;
-    Ok(TimeDelta(delta))
+    Ok(delta)
 }
 
 /// Total microseconds of a `timedelta` divisor, or `None` if `other` is not one.
@@ -553,6 +611,134 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, TimeDelta> {
             Some(StaticStrings::Seconds) => Ok(Some(CallResult::Value(Value::Int(i64::from(seconds))))),
             Some(StaticStrings::Microseconds) => Ok(Some(CallResult::Value(Value::Int(i64::from(microseconds))))),
             _ => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod stored_duration_compatibility_tests {
+    use std::mem::size_of;
+
+    use super::*;
+
+    // The original storage/newtype shape, retained as the differential oracle
+    // while calendar arithmetic still uses the explicit Chrono adapter.
+    #[derive(Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+    #[serde(rename = "TimeDelta")]
+    struct OriginalTimeDelta(ChronoTimeDelta);
+
+    fn hash(value: &impl Hash) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn encode(value: &impl serde::Serialize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        value
+            .serialize(&mut minicbor_serde::Serializer::new(&mut bytes))
+            .unwrap();
+        bytes
+    }
+
+    fn compare_original(seconds: i64, nanoseconds: i32) {
+        let old = u32::try_from(nanoseconds)
+            .ok()
+            .and_then(|nanos| ChronoTimeDelta::new(seconds, nanos));
+        let current = TimeDelta::from_stored_parts(seconds, nanoseconds);
+        assert_eq!(current.is_some(), old.is_some(), "{seconds}/{nanoseconds}");
+        let wire = serde_json::to_string(&(seconds, nanoseconds)).unwrap();
+        assert_eq!(serde_json::from_str::<OriginalTimeDelta>(&wire).is_ok(), old.is_some());
+        assert_eq!(serde_json::from_str::<TimeDelta>(&wire).is_ok(), old.is_some());
+        if let (Some(old), Some(current)) = (old, current) {
+            let original = OriginalTimeDelta(old);
+            assert_eq!(hash(&current), hash(&original));
+            assert_eq!(
+                serde_json::to_string(&current).unwrap(),
+                serde_json::to_string(&original).unwrap()
+            );
+            let before = encode(&original);
+            let after = encode(&current);
+            assert_eq!(after, before);
+            let decoded =
+                <TimeDelta as serde::Deserialize>::deserialize(&mut minicbor_serde::Deserializer::new(&before))
+                    .unwrap();
+            assert_eq!(decoded, current);
+            let decoded =
+                <OriginalTimeDelta as serde::Deserialize>::deserialize(&mut minicbor_serde::Deserializer::new(&after))
+                    .unwrap();
+            assert_eq!(decoded, original);
+            assert_eq!(chrono_delta(&current), Some(old));
+            assert_eq!(
+                total_microseconds(&current),
+                i128::from(old.num_seconds()) * MICROSECONDS_PER_SECOND + i128::from(old.subsec_nanos() / 1_000),
+            );
+        }
+    }
+
+    #[test]
+    fn integer_duration_preserves_original_codec_hash_bounds_and_fractional_truncation() {
+        const MAX_SECONDS: i64 = i64::MAX / 1_000;
+        assert_eq!(size_of::<TimeDelta>(), size_of::<OriginalTimeDelta>());
+        for seconds in [
+            i64::MIN,
+            -MAX_SECONDS - 2,
+            -MAX_SECONDS - 1,
+            -86_399_999_913_600,
+            -86_400,
+            -2,
+            -1,
+            0,
+            1,
+            86_400,
+            86_399_999_999_999,
+            MAX_SECONDS,
+            MAX_SECONDS + 1,
+            i64::MAX,
+        ] {
+            for nanos in [
+                i32::MIN,
+                -1,
+                0,
+                1,
+                999,
+                1_000,
+                192_999_999,
+                193_000_000,
+                807_000_000,
+                807_000_001,
+                999_999_999,
+                1_000_000_000,
+                i32::MAX,
+            ] {
+                compare_original(seconds, nanos);
+            }
+        }
+        let mut sample = 0x4d4f_4e54_5900_bc05_u64;
+        for _ in 0..4_096 {
+            sample = sample.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let seconds = i64::try_from(sample % 172_799_999_999_999).unwrap() - 86_399_999_999_999;
+            sample = sample.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let nanos = i32::try_from(sample % 1_000_000_000).unwrap();
+            compare_original(seconds, nanos);
+        }
+    }
+
+    #[test]
+    fn integer_duration_preserves_original_malformed_tuple_refusals() {
+        for wire in [
+            "null",
+            "{}",
+            "[]",
+            "[0]",
+            "[0,0,0]",
+            "[0,null]",
+            "[0,0.5]",
+            "[0,2147483648]",
+            "[9223372036854775808,0]",
+        ] {
+            assert!(serde_json::from_str::<OriginalTimeDelta>(wire).is_err(), "{wire}");
+            assert!(serde_json::from_str::<TimeDelta>(wire).is_err(), "{wire}");
         }
     }
 }

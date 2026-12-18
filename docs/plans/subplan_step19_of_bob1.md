@@ -1,11 +1,20 @@
 # B1-04/B1-07/B1-08 — qualified later Q1 under the original subject
 
-Status: source/contract inventory in progress; implementation and acceptance
-remain open. Subplan 18 finished the canonical structural inventory. That list
-and a passing structural observation are not complete class Q1. This package
-must connect actual complete-check qualification, distinct phase Work, native
-delivery and the existing queue transition together. No stub or positive label
-may stand in for any missing prerequisite.
+Status: scoped current Catalogue metadata Q1/profile/phase cutover accepted,
+2026-12-07. R532/R536 pass the profile/preparation and positive/negative,
+cancelled/changed phase cases; corrected combined original/confirmation-ACK/
+pre-submit-cancellation runs pass in Linux R542 and macOS R544. R529/R540 strict,
+actual Linux/Apple builds and R546's historical Pure Case/single/joint Source
+consumers pass. Preserve the earlier failures and exact historical scopes. See
+[the connected receipt](../validation/2026-12-07-qualified-catalogue-q1-phase.md).
+Subplan 51's pool prerequisite is accepted in commit `3dcca1dbe`. Native/provisioning
+checking-profile evidence remains distinct from candidate approval. Other classes,
+behavior/human Q2, B2 historical worker compatibility/publication and B3 remain
+open; no Bob plan is closed by this metadata slice.
+
+Earlier milestones below retain their original narrower meanings; their pending
+statements describe that historical checkpoint, superseded only for the current
+metadata slice by the connected receipt above.
 
 First connected source slice: the three actual Recipe fields identified in
 step 2 are now refused by the existing Catalogue function. Six independent
@@ -125,6 +134,19 @@ artificial Python-Source Work; existing structural originals remain untouched.
 
 ## 3. Admit and settle distinct phase Work
 
+Current connected implementation, 2026-12-07: implement the successor
+below against the reviewed profile20 source. Nothing from this phase batch is
+activated or accepted yet. A separate `validator_phase/1` original and explicit
+Q1 identity retain the original submission plus exact passive-selection and
+positive-binding checksums. The existing submission-only Work uniqueness must
+become original/phase uniqueness together with the whole current V223 guards,
+V225 envelope parser, actual private Work writer/readers, native input capture,
+observation identity and terminal/confirmation/queue cutover. No enum branch is
+integrated independently. The deterministic identity uses an explicit UTF-8/raw
+UUID/digest framing and SHA-256 with UUID custom-version bits; Rust and native
+SQL acceptance must agree on independent literal vectors. Existing original
+Work IDs and evidence bytes retain their historical algorithms.
+
 7. Add a closed phase-original variant in `PrivateOriginalRef` and corresponding
    `DomainCapture` support. Bind original submission/checksum, explicit phase,
    selection and qualification identity. Derive a deterministic versioned Work/
@@ -195,3 +217,51 @@ artificial Python-Source Work; existing structural originals remain untouched.
     actual accepted class/scope and continue all remaining B1 checks, behavior,
     exact human Q2 and B2/B3 handoffs. This plan is not permission to stop after
     a commit or claim all Bob plans complete from one supported class.
+
+## Source work in progress — 2026-12-07
+
+The leading checkout now contains distinct UUIDv8 phase correlation,
+V227 origin/capsule/index/confirmation guards, an opaque positive phase original,
+input-capture `/2`, and reuse of the real private Work/claim/global-worker path.
+Observation IDs/indexes explicitly separate `original` and `q1`; old evidence
+bytes and original confirmation records are preserved. A native post-Factory
+complete verdict and positive profile are both required before the actual queue
+owner can compare and advance the unchanged candidate. Negative complete results
+retain every diagnostic at state 1. Cancellation, unresolved delivery and passive
+preparation produce no verdict. Confirmation uses the existing joined physical
+PostgreSQL retirement and original-only readback after an unknown ACK.
+
+Fresh Work admission reuses the actual queue-before-component locked capture,
+not a read-only freshness check. Original author and component storage owner are
+independent, as in the existing original review path; tenant/agent and explicit
+project remain bounded by the installed worker context. Metadata without Python
+Source has its own phase and never receives fabricated Source execution.
+
+The existing reconciler has independent later-phase discovery, and the operator
+view separates preparation, qualification binding, Work, delivery and full
+verdict. Native tests have been written for positive/negative outcomes, racing
+preparers, SQL tampering, cancellation before claim, changed originals, retained
+settings, cold owner restoration, and independent SQL/Rust correlation vectors.
+The ordinary preparation test is updated to expect the real separately prepared
+Work while its worker is deliberately stopped; it still asserts no Source,
+observation, full verdict or activation. The rollback-only native qualification
+fixture remains rollback-only.
+
+**Scoped acceptance complete.** R542/R544 execute the corrected original/ACK
+case through its final real pre-submit cancellation branch on both native
+platforms. R546 also accepts the existing Pure Case and Source consumers after
+V227. Retain the failed R532/R536 oracles and the actual correction receipt. Broader class validation, behavior/human Q2, B2 and B3 remain open.
+
+Self-review also found the V214 authored pure-approval trigger among the actual
+V202 consumers. V227 and its Rust reader both restrict that older entrance to
+`original`; the new metadata phase cannot broaden it. New phase confirmation
+reconstructs the complete factual check summary from the native acknowledged
+receipt, rather than accepting a database pass flag. Metadata IO reuses the
+existing installed ConfirmationIo owner for acquire/backend identity/retirement,
+with joined acknowledgement before fresh original readback; cancellation leaves
+custody with that owner. Real ACK-cut tests cover both Work sealing and native
+phase-confirmation COMMIT, including the atomic queue state transition. The
+actual gated-worker fixture also retains a previously executed Source original,
+competes real native claims, refuses terminal replay, and cancels another real
+phase claim before native submission. The last combined original/confirmation/cancellation case now also passes in
+R542/R544. No authored Q2 or broader publication gate is enabled by those passes.

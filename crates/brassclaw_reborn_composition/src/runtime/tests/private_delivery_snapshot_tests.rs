@@ -101,14 +101,33 @@ async fn actual_delivery_commit_ack_loss_reads_original_in_read_only_snapshot_wi
         .private_completion_waiter(claim.attempt().run_id)
         .unwrap();
     let mut drive = Box::pin(driver.drive_private(claim.clone()));
-    tokio::time::timeout(Duration::from_secs(30), async {
+    // Same finite task watchdog as Fixture::drive. Hosted execution can still
+    // be doing the actual prefix Tool calls after 30s; this is not a storage,
+    // Tool, claim or acknowledgement deadline.
+    let reached = tokio::time::timeout(Duration::from_secs(60), async {
         tokio::select! {
             _ = pause.reached.notified() => (),
             _ = &mut drive => panic!("hold the real completed Factory settlement"),
         }
     })
-    .await
-    .unwrap();
+    .await;
+    if reached.is_err() {
+        let observed = tokio::time::timeout(Duration::from_secs(3), async {
+            let mut client = rig.pool.get().await.map_err(|error| error.to_string())?;
+            let tx = client.build_transaction().read_only(true).start().await
+                .map_err(|error| error.to_string())?;
+            let row = tx.query_one(
+                "SELECT status,private_claim_attempts,(SELECT count(*) FROM brassclaw_monty_task_admissions WHERE private_work_id=$1),(SELECT count(*) FROM brassclaw_monty_private_terminals WHERE work_id=$1) FROM brassclaw_turns WHERE work_id=$1",
+                &[&id],
+            ).await.map_err(|error| error.to_string())?;
+            let snapshot = (row.get::<_,String>(0),row.get::<_,i64>(1),row.get::<_,i64>(2),row.get::<_,i64>(3));
+            tx.commit().await.map_err(|error| error.to_string())?;
+            Ok::<_,String>(snapshot)
+        }).await;
+        panic!(
+            "actual pre-settlement watchdog expired; read-only status/attempt/admission/terminal counts: {observed:?}"
+        );
+    }
     transport.arm(1).unwrap();
     pause.release.notify_one();
     tokio::time::timeout(Duration::from_secs(30), &mut drive)

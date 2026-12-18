@@ -281,8 +281,10 @@ pub struct SubmitComponentReviewRequest {
     /// IDs are selectors only; the host verifies the complete candidate and scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue_ids: Vec<String>,
-    /// Create the supported legacy projection in this explicitly selected project.
-    /// Tenant/actor/agent remain host-derived; candidate bytes remain original.
+    /// Create a queue operation in this explicitly selected project. Supported
+    /// class-22 standalone successors of authored projections use an explicit
+    /// base/allocation head and preserve the validated live row until Q2; others retain
+    /// their supported new-component scope. Tenant/actor/agent are host-derived.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create_queue_project: Option<String>,
     pub submission_id: String,
@@ -406,6 +408,97 @@ pub struct ComponentReviewSubmissionView {
     /// Original custody only. Structural completion does not qualify full Q1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<ReviewWorkView>,
+    /// Exact original facts for human review, never human evidence or approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_review: Option<ComponentHumanReviewView>,
+    /// Strict original decision readback. This decision did not publish a
+    /// catalogue generation; the contained approval ID is not dispatch authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_decision: Option<ComponentReviewDecisionReceipt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentHumanReviewStatus {
+    UnsupportedSubject,
+    OwnerUnavailable,
+    OriginalPreparationMissing,
+    OriginalInputsPending,
+    QualifiedQ1Pending,
+    QualifiedQ1Failed,
+    QualifiedQ1Passed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentHumanReviewQueueStatus {
+    Unbound,
+    Q1PendingExact,
+    Q2PendingExact,
+    Changed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentHumanReviewGates {
+    pub status: ComponentHumanReviewStatus,
+    pub queue: ComponentHumanReviewQueueStatus,
+    /// These facts do not perform the eventual decision's locked base CAS.
+    pub current_base_checked: bool,
+    pub semantic_review_required: bool,
+    pub q2_decision_supported: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentHumanReviewView {
+    /// Complete bounded original envelope; includes these exact gates.
+    pub review_bytes: String,
+    /// SHA-256 with the component-human-review/1 domain, over review_bytes.
+    pub review_checksum: String,
+    pub gates: ComponentHumanReviewGates,
+}
+
+/// Supplied only by the authenticated review facade after operator-route auth.
+/// No JSON constructor/serialization or public actor constructor: component
+/// management/model ports cannot turn a posted human marker into this context.
+pub struct ComponentHumanReviewer {
+    caller: crate::WebUiAuthenticatedCaller,
+}
+impl ComponentHumanReviewer {
+    pub(crate) fn authenticated(caller: crate::WebUiAuthenticatedCaller) -> Self {
+        Self { caller }
+    }
+    pub fn caller(&self) -> &crate::WebUiAuthenticatedCaller {
+        &self.caller
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComponentReviewDecision {
+    Approve,
+    Reject,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentReviewDecisionRequest {
+    pub decision_id: String,
+    pub review_checksum: String,
+    pub decision: ComponentReviewDecision,
+    pub semantic_review: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentReviewDecisionReceipt {
+    pub decision_id: String,
+    pub submission_id: String,
+    pub decision: ComponentReviewDecision,
+    pub review_checksum: String,
+    pub approval_id: Option<String>,
+    pub catalogue_activated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -449,6 +542,51 @@ pub struct ReviewPhasePreparationView {
     /// None includes an old/different graph whose qualification this installed
     /// owner cannot authenticate. Never substitute the current graph for it.
     pub checker_prerequisite: Option<ReviewCheckerPrerequisiteView>,
+    /// An actual immutable qualification binding. Even a checked preparation
+    /// is not a candidate verdict, phase execution, human Q2 or activation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualification_binding: Option<ReviewPhaseQualificationView>,
+    /// A separately authenticated later Work; original Source identifiers and
+    /// structural-only confirmations remain in the enclosing original view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<ReviewPhaseWorkView>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewPhaseWorkView {
+    pub status: ReviewPhaseWorkStatus,
+    pub work_id: String,
+    pub run_id: String,
+    pub delivery_checksum: Option<String>,
+    pub confirmation_checksum: Option<String>,
+    pub checks_succeeded: Option<bool>,
+    pub q1_qualified: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewPhaseWorkStatus {
+    AwaitingPreparation,
+    Ready,
+    Running,
+    ReconciliationRequired,
+    Cancelled,
+    NativeTerminalUnacknowledged,
+    DeliveryAwaitingConfirmation,
+    QualifiedQ1Passed,
+    QualifiedQ1Failed,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ReviewPhaseQualificationView {
+    pub scope: String,
+    pub status: ReviewPhaseQualificationStatus,
+    pub binding_checksum: String,
+    pub profile: ReviewQualificationReference,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewPhaseQualificationStatus {
+    CheckedPreparation,
+    UnsupportedOriginalProfile,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -816,6 +954,47 @@ pub trait RecipeStore: Send + Sync {
         ))
     }
 
+    async fn prepare_pure_behavior_plan(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _request: crate::SubmitPureBehaviorPlanRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        _caller: &crate::WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "original Pure behavior owner unavailable".into(),
+        ))
+    }
+
     async fn submit_original_pure_case(
         &self,
         _request: SubmitOriginalPureCaseRequest,
@@ -850,6 +1029,20 @@ pub trait RecipeStore: Send + Sync {
     ) -> Result<ComponentReviewSubmissionView, RecipeStoreError> {
         Err(RecipeStoreError::Unavailable(
             "immutable review submissions are unavailable".into(),
+        ))
+    }
+
+    /// One original-submission decision surface. The store dispatches from the
+    /// sealed subject/profile; request data cannot select human/S provenance.
+    async fn decide_component_review(
+        &self,
+        _reviewer: ComponentHumanReviewer,
+        _submission_id: &str,
+        _request: ComponentReviewDecisionRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<ComponentReviewDecisionReceipt, RecipeStoreError> {
+        Err(RecipeStoreError::Unavailable(
+            "exact original human review decision owner unavailable".into(),
         ))
     }
 

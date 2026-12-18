@@ -14,7 +14,8 @@ use chrono::{
     format::{Parsed, StrftimeItems, parse as chrono_parse, parse_and_remainder},
 };
 use monty_types::{
-    DateTimeSource, MontyDateTime, MontyTimeZone, OsFunctionCall, ResourceTracker, SandboxTimeZone, local_wall_clock,
+    ClockDateTime, DateTimeSource, MontyDateTime, MontyTimeZone, OsFunctionCall, ResourceTracker, SandboxTimeZone,
+    local_wall_clock,
 };
 
 use crate::{
@@ -334,7 +335,9 @@ fn astimezone(dt: &DateTime, vm: &mut VM<'_>, args: ArgValues) -> RunResult<Call
         to_utc_naive(dt).filter(|utc| year_in_python_range(utc.year()))
     } else {
         probe_neighbouring_days(dt.naive.date())?;
-        zone.utc_from_local(dt.naive)
+        clock_instant(dt.naive)
+            .and_then(|local| zone.utc_from_local(local))
+            .and_then(naive_clock_reading)
     }
     .ok_or_else(date_out_of_range)?;
     let target = match tz {
@@ -342,7 +345,7 @@ fn astimezone(dt: &DateTime, vm: &mut VM<'_>, args: ArgValues) -> RunResult<Call
             offset_seconds: tz.offset_seconds,
             name: tz.name,
         },
-        None => zone.at(utc),
+        None => zone.at(clock_instant(utc).ok_or_else(date_out_of_range)?),
     };
     let mut converted =
         from_utc_naive_with_timezone_parts(utc, target.offset_seconds, target.name).ok_or_else(date_out_of_range)?;
@@ -382,15 +385,33 @@ struct AstimezoneArgs {
 pub(crate) fn sandbox_instant(vm: &VM<'_>) -> RunResult<Option<NaiveDateTime>> {
     match vm.env.os_policy.datetime {
         DateTimeSource::CallHost => Ok(None),
-        source => source.read().map(Some).ok_or_else(date_out_of_range),
+        source => source
+            .read()
+            .and_then(naive_clock_reading)
+            .map(Some)
+            .ok_or_else(date_out_of_range),
     }
 }
 
 /// Converts UTC to the session zone's wall clock for naive `now()` and `today()`;
 /// out-of-range years raise `OverflowError`.
 pub(crate) fn sandbox_local_wall_clock(vm: &VM<'_>, utc: NaiveDateTime) -> RunResult<NaiveDateTime> {
+    let utc = clock_instant(utc).ok_or_else(date_out_of_range)?;
     let offset = vm.env.os_policy.timezone.at(utc).offset_seconds;
-    local_wall_clock(utc, offset).ok_or_else(date_out_of_range)
+    local_wall_clock(utc, offset)
+        .and_then(naive_clock_reading)
+        .ok_or_else(date_out_of_range)
+}
+
+/// Explicit bridge while interpreter calendar storage retains its original
+/// representation. Clock policy never depends on that implementation type.
+pub(crate) fn clock_instant(naive: NaiveDateTime) -> Option<ClockDateTime> {
+    let utc = naive.and_utc();
+    ClockDateTime::from_timestamp(utc.timestamp(), utc.timestamp_subsec_nanos())
+}
+
+fn naive_clock_reading(instant: ClockDateTime) -> Option<NaiveDateTime> {
+    chrono::DateTime::from_timestamp(instant.timestamp(), instant.nanosecond()).map(|utc| utc.naive_utc())
 }
 
 fn date_out_of_range() -> RunError {
@@ -884,7 +905,7 @@ fn chrono_strptime_formats(fmt: &str) -> Vec<String> {
 
 /// `datetime + timedelta`
 pub(crate) fn py_add(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) -> Option<Value> {
-    let chrono_delta = timedelta::chrono_delta(delta);
+    let chrono_delta = timedelta::chrono_delta(delta)?;
 
     let next = if let Some(offset) = datetime.offset_seconds {
         let utc = to_utc_naive(datetime)?;
@@ -902,7 +923,7 @@ pub(crate) fn py_add(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) ->
 
 /// `datetime - timedelta`
 pub(crate) fn py_sub_timedelta(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) -> Option<Value> {
-    let chrono_delta = timedelta::chrono_delta(delta);
+    let chrono_delta = timedelta::chrono_delta(delta)?;
 
     let next = if let Some(offset) = datetime.offset_seconds {
         let utc = to_utc_naive(datetime)?;
@@ -1157,7 +1178,8 @@ fn compute_timestamp(dt: &DateTime, zone: &SandboxTimeZone) -> RunResult<f64> {
         offset
     } else {
         probe_local_offset(dt.naive, zone)?;
-        zone.offset_for_local(dt.naive).ok_or_else(date_out_of_range)?
+        zone.offset_for_local(clock_instant(dt.naive).ok_or_else(date_out_of_range)?)
+            .ok_or_else(date_out_of_range)?
     };
     // Seconds, not a datetime: the instant may fall outside the range a `datetime`
     // holds at either end of it, and CPython still returns the number.
@@ -1173,7 +1195,10 @@ fn compute_timestamp(dt: &DateTime, zone: &SandboxTimeZone) -> RunResult<f64> {
 /// depends on the offset: at the last representable day only a zone east of UTC
 /// shifts past the end.
 fn probe_local_offset(naive: NaiveDateTime, zone: &SandboxTimeZone) -> RunResult<()> {
-    let offset = ChronoTimeDelta::seconds(i64::from(zone.at(naive).offset_seconds));
+    let offset = ChronoTimeDelta::seconds(i64::from(
+        zone.at(clock_instant(naive).ok_or_else(date_out_of_range)?)
+            .offset_seconds,
+    ));
     // chrono's range is far wider than Python's, so a shift of at most a day lands.
     let shifted = naive.checked_add_signed(offset).unwrap_or(naive).year();
     if naive

@@ -37,6 +37,14 @@ use super::{RebornRuntime, build_reborn_runtime};
 #[path = "manual_token_browser.rs"]
 mod manual_token_browser;
 
+#[cfg(feature = "skills-db")]
+#[path = "gmail_oauth_setup.rs"]
+mod gmail_oauth_setup;
+
+#[cfg(feature = "skills-db")]
+#[path = "installed_oauth_gate.rs"]
+mod installed_oauth_gate;
+
 #[derive(Debug)]
 struct UnusedModelGateway;
 

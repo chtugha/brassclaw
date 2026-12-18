@@ -1,0 +1,21 @@
+{
+  "format": "catalogue-q1-checking-contract/1",
+  "subject_kind": "queue-bound-single-root-extension-catalogue",
+  "class_code": 23,
+  "conditions": {
+    "original_identity": "retained subject, actor, candidate/base and complete dependency graph",
+    "queue_custody": "nonempty exact original queue, scope and fixed V206 proposed projection",
+    "stored_projection": "V053 plus V055/V064; every semantic, host and lifecycle field classified",
+    "metadata_structure": "catalogue_structure",
+    "original_references": "catalogue_workflow_references",
+    "structural_presence": "structural_presence",
+    "execution": "complete retained typed edges, collection, aggregate and original receipt",
+    "native_originals": "catalogue-rollback-original-observation/5 with acknowledged rollback",
+    "administration": "complete original Settings detail/list and foreign-tenant refusal",
+    "public_delivery": "pending/private exclusion, independent of administrative visibility",
+    "native_custody": "original claim, attempt/generation, completion, quiescence and durable close"
+  },
+  "human_semantic_agreement": "separate human Q2",
+  "candidate_verdict": "requires separate exact phase execution, settlement and queue CAS",
+  "inventory_membership_grants_approval": false
+}

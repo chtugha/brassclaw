@@ -65,7 +65,9 @@ jobs:
     timeout-minutes: 5
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Split macOS work across hosted pools after ARM64 jobs failed to
+        # acquire runners. Memory/control retain their ARM64 coverage below.
+        os: [ubuntu-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -74,11 +76,9 @@ jobs:
       - name: Install GNU Screen for helper regressions
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y screen
-      - name: Select GNU Screen for macOS helper regressions
+      - name: Build pinned GNU Screen for macOS helper regressions
         if: runner.os == 'macOS'
-        run: |
-          brew list --versions screen || brew install screen
-          echo "$(brew --prefix screen)/bin" >> "$GITHUB_PATH"
+        run: bash scripts/ci/setup-macos-screen.sh
       - name: Validate installer and uninstaller file operations
         run: |
           bash -n install.sh uninstall.sh
@@ -90,6 +90,31 @@ jobs:
           python3 scripts/test_sweepfix.py
           python3 tests/screen/test_deferred_notifications.py
           bash scripts/ci/test-classify-test-scope.sh
+          python3 .github/scripts/test-pr-labeler.py
+
+  # Independent setup must not consume the installer's five-minute budget:
+  # Modal's CBOR dependency may need a source build on Intel macOS.
+  modal-polling:
+    name: Original Modal result polling (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - name: Install Python for original Modal result polling tests
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Validate original Modal result polling without cloud jobs
+        run: |
+          python -m venv "$RUNNER_TEMP/modal-poll-tests"
+          "$RUNNER_TEMP/modal-poll-tests/bin/python" -m pip install --disable-pip-version-check modal==1.6.3
+          "$RUNNER_TEMP/modal-poll-tests/bin/python" scripts/test_modal_build_poll.py
 
   native-memory-gate:
     name: Native memory capacity (${{ matrix.os }})
@@ -145,7 +170,13 @@ jobs:
           persist-credentials: false
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxml2
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: "1.96.0"
@@ -264,7 +295,13 @@ jobs:
           persist-credentials: false
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxml2
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: "1.96.0"
@@ -306,11 +343,16 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        os: [ubuntu-24.04, macos-latest]
+        # The release matrix already supports this Intel macOS image. Keep
+        # every native Composition check; memory/control still run on ARM64.
+        os: [ubuntu-24.04, macos-15-intel]
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      # Native image retention compares the signed copy to the running cdhash.
+      # Intel's linker does not add the ad-hoc signature by default (ARM does).
+      CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: "-C link-arg=-Wl,-adhoc_codesign"
       ANTHROPIC_API_KEY: ""
       OPENAI_API_KEY: ""
     steps:
@@ -320,7 +362,13 @@ jobs:
           persist-credentials: false
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxml2
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: "1.96.0"
@@ -337,6 +385,13 @@ jobs:
         run: |
           cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib retained_execution_tests:: -- --test-threads=1 --nocapture
           cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib pg_association_review::tests::native_evidence:: -- --test-threads=1 --nocapture
+      - name: Test native Gmail Auth and HTTP through the shared factory
+        run: |
+          cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib native_gmail_global_auth_tests:: -- --test-threads=1 --nocapture
+      - name: Test native local DCR retirement through its existing Auth owner
+        run: |
+          cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib oauth_dcr::installation_tests::uninstall::local_retirement:: -- --test-threads=1 --nocapture
+
       - name: Test model-host compatibility through the actual Composition owners
         run: |
           cargo test -p brassclaw_reborn_composition --locked --features skills-db,test-support --lib model_host_compatibility:: -- --test-threads=1 --nocapture
@@ -464,6 +519,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       packages: ${{ steps.packages.outputs.packages }}
+      matrix: ${{ steps.packages.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -503,6 +559,14 @@ jobs:
           fi
 
           echo "packages=${packages}" >> "$GITHUB_OUTPUT"
+          # Full Composition exceeded the hosted six-hour limit even with
+          # sequential cases. Separate runners retain the complete inventory;
+          # each runner still executes only one native case at a time.
+          matrix="$(printf '%s\n' "${packages}" | jq -c '{include: [.[] |
+            if . == "brassclaw_reborn_composition" then
+              . as $package | range(0;8) | {package:$package, partition:., partitions:8}
+            else {package:., partition:0, partitions:1} end]}')"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
           echo "Testing Reborn package crates:"
           printf '%s\n' "${packages}" | jq -r '.[] | "- " + .'
 
@@ -529,7 +593,7 @@ jobs:
           fi
 
   crate-tests:
-    name: Test ${{ matrix.package }}
+    name: Test ${{ matrix.package }}${{ matrix.partitions > 1 && format(' ({0}/{1})', matrix.partition, matrix.partitions) || '' }}
     needs: [changes, package-matrix, boundary-tests]
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.has_reborn_tests == 'true'
     # Match the release ABI: the retained PostgreSQL archive needs libxml2.so.2.
@@ -543,9 +607,8 @@ jobs:
       OLLAMA_BASE_URL: ""
       OPENAI_API_KEY: ""
     strategy:
-      fail-fast: true
-      matrix:
-        package: ${{ fromJSON(needs.package-matrix.outputs.packages) }}
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.package-matrix.outputs.matrix) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -554,7 +617,13 @@ jobs:
           persist-credentials: false
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxml2
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -565,6 +634,10 @@ jobs:
           key: reborn-tests-${{ matrix.package }}
           save-if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.full_validation) }}
           cache-on-failure: true
+
+      - name: Verify complete Composition partition scheduling
+        if: matrix.package == 'brassclaw_reborn_composition' && matrix.partition == 0
+        run: python3 scripts/ci/test_run_composition_partition.py
 
       - name: Prepare the independent model-encoding oracle
         if: matrix.package == 'brassclaw_monty_host' || matrix.package == 'brassclaw_reborn_composition'
@@ -605,11 +678,20 @@ jobs:
             read -r -a feature_flags <<< "$feature_flag_text"
           fi
 
-          # CLI smoke cases each own an entire PostgreSQL/Monty instance.
-          # Serialize those cases on the shared runner instead of saturating
-          # its CPUs and invalidating the application's real I/O deadlines.
-          if [ "${{ matrix.package }}" = brassclaw_reborn_cli ]; then
-            export RUST_TEST_THREADS=1
+          # Reborn, CLI and Composition cases own PostgreSQL/Monty instances, including
+          # native qualification workers. Run one case at a time on the shared
+          # runner so unrelated fixtures cannot consume each other's real I/O
+          # deadlines. Keep every test and its production limits unchanged.
+          case "${{ matrix.package }}" in
+            brassclaw_reborn|brassclaw_reborn_cli|brassclaw_reborn_composition)
+              export RUST_TEST_THREADS=1
+              ;;
+          esac
+
+          if [ "${{ matrix.package }}" = "brassclaw_reborn_composition" ]; then
+            python3 scripts/ci/run-composition-partition.py \
+              --partition "${{ matrix.partition }}" --partitions "${{ matrix.partitions }}"
+            exit "$?"
           fi
 
           cargo test --locked -p "${{ matrix.package }}" "${feature_flags[@]}" --all-targets -- --nocapture
@@ -651,7 +733,13 @@ jobs:
           persist-credentials: false
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxml2
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -675,7 +763,7 @@ jobs:
       (inputs.full_validation || needs.changes.outputs.has_runtime_heavy_risk == 'true')
     # Match the release ABI: the retained PostgreSQL archive needs libxml2.so.2.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -687,7 +775,13 @@ jobs:
           persist-credentials: false
       - name: Install the native PostgreSQL runtime ABI
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxml2
+        run: |
+          # Hosted images commonly already carry this exact runtime ABI. Avoid
+          # refreshing unrelated package feeds when installation is unnecessary.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
@@ -695,10 +789,17 @@ jobs:
           key: reborn-tests-heavy-integration
           save-if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.full_validation) }}
           cache-on-failure: true
+      # A cold root build exceeded the old combined 15-minute command limit
+      # before any test executable started. Keep the existing execution limit;
+      # admit compilation separately with the identical locked feature graph.
+      - name: Build thread scheduling integration tests
+        run: |
+          timeout --signal=INT --kill-after=30s 25m \
+            cargo test --locked --no-default-features --features postgres,libsql,integration --no-run
       - name: Run thread scheduling integration tests
         run: |
           timeout --signal=INT --kill-after=30s 15m \
-            cargo test --no-default-features --features postgres,libsql,integration -- --nocapture
+            cargo test --locked --no-default-features --features postgres,libsql,integration -- --nocapture
 
   windows-build:
     name: Windows Build (${{ matrix.name }})
@@ -860,6 +961,7 @@ jobs:
     needs:
       - changes
       - installer
+      - modal-polling
       - native-settings-browser
       - native-memory-gate
       - monty-upgrade-gate
@@ -897,6 +999,7 @@ jobs:
           fi
 
           require_success "installer" "${{ needs.installer.result }}"
+          require_success "modal-polling" "${{ needs.modal-polling.result }}"
 
           for flag in \
             "${{ needs.changes.outputs.docs_only }}" \

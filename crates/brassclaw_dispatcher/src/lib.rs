@@ -368,7 +368,17 @@ where
         .await
     }
 
-    async fn emit_event(&self, event: RuntimeEvent) -> Result<(), DispatchError> {
+    async fn emit_event(
+        &self,
+        event: Result<RuntimeEvent, brassclaw_events::EventError>,
+    ) -> Result<(), DispatchError> {
+        let event = match event {
+            Ok(event) => event,
+            Err(_) => {
+                tracing::debug!("runtime event construction failed");
+                return Ok(());
+            }
+        };
         tracing::debug!(
             event_kind = ?event.kind,
             capability_id = %event.capability_id,

@@ -6,7 +6,7 @@ use crate::{
     CredentialAccountLabel, CredentialAccountUpdateBinding, CredentialRequirementSetup,
     OAuthAuthorizationUrl, OpaqueStateHash, PkceVerifierHash, ProviderScope, Timestamp,
 };
-use brassclaw_host_api::SecretHandle;
+use brassclaw_host_api::{ExtensionId, SecretHandle, TenantId};
 use serde::{Deserialize, Serialize};
 
 /// Exact first definition, captured together with private client/PKCE material.
@@ -24,11 +24,54 @@ pub struct OAuthSetupDefinition {
     pub requirement_setup: Option<Box<CredentialRequirementSetup>>,
     pub update_binding: Option<CredentialAccountUpdateBinding>,
     pub update_account_snapshot: Option<CredentialAccount>,
+    /// Host-selected metadata captured with the first private original. A
+    /// historical absence proves no installation provenance or permission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_installation: Option<OAuthSetupInstallation>,
     pub authorization_url: OAuthAuthorizationUrl,
     pub opaque_state_hash: OpaqueStateHash,
     pub pkce_verifier_hash: PkceVerifierHash,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
+}
+
+/// Safe original metadata, not an installation selector or an Auth grant.
+/// The native owner must fence these exact IDs in its publication transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthSetupInstallation {
+    pub tenant_id: TenantId,
+    pub installation_id: String,
+    pub generation: uuid::Uuid,
+    pub extension_id: ExtensionId,
+    pub manifest_hash: String,
+}
+
+impl OAuthSetupInstallation {
+    fn verify(&self, definition: &OAuthSetupDefinition) -> Result<(), AuthProductError> {
+        self.verify_usage(&definition.scope, definition.requirement_setup.as_deref())
+    }
+
+    pub(crate) fn verify_usage(
+        &self,
+        scope: &AuthProductScope,
+        requirement_setup: Option<&CredentialRequirementSetup>,
+    ) -> Result<(), AuthProductError> {
+        if self.tenant_id != scope.resource.tenant_id {
+            return Err(AuthProductError::CrossScopeDenied);
+        }
+        let setup = requirement_setup.ok_or(AuthProductError::BackendConflict)?;
+        if self.generation.is_nil()
+            || self.installation_id.trim().is_empty()
+            || self.installation_id.chars().any(char::is_control)
+            || self.manifest_hash.trim().is_empty()
+            || self.manifest_hash.chars().any(char::is_control)
+            || setup.requirement().requester_extension() != &self.extension_id
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
+        Ok(())
+    }
 }
 
 /// Authenticated encrypted generation. The actual host owner must authenticate
@@ -62,6 +105,9 @@ impl OAuthSetupDefinition {
         }
         if let Some(setup) = &self.requirement_setup {
             setup.verify_oauth(&self.scope, &self.provider, &self.requested_scopes)?;
+        }
+        if let Some(selected) = &self.selected_installation {
+            selected.verify(self)?;
         }
         match (&self.update_binding, &self.update_account_snapshot) {
             (None, None) => {}
@@ -181,7 +227,14 @@ impl OAuthSetupDefinition {
     /// No own generation reference appears here: context and private bytes are
     /// written atomically by the existing encrypted owner, without a hash cycle.
     pub fn preparation_context(&self) -> serde_json::Value {
-        serde_json::json!({"format":"oauth-setup-original/1", "definition":self})
+        // Original /1 bytes stay unchanged. Installation-bound originals have a
+        // distinct context; old records are never relabeled as managed inputs.
+        let format = if self.selected_installation.is_some() {
+            "oauth-setup-original/2"
+        } else {
+            "oauth-setup-original/1"
+        };
+        serde_json::json!({"format":format, "definition":self})
     }
 }
 

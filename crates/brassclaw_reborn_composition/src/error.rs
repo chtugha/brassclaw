@@ -2,6 +2,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum RebornBuildError {
+    #[cfg(feature = "postgres")]
+    #[error("Catalogue Q1 database operation failed")]
+    CatalogueDatabase(#[source] tokio_postgres::Error),
     #[error("native source inventory original could not be verified")]
     NativeInventoryOriginal {
         #[source]

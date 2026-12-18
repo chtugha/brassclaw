@@ -67,10 +67,21 @@ impl DcrRegistrationOriginal {
     /// Derive this original's already selected private namespace, never the
     /// latest provider configuration. No value-generation reference is invented.
     pub fn artifact_handle(&self, slot: DcrArtifactSlot) -> Result<SecretHandle, AuthProductError> {
+        self.definition()
+            .artifact_handle(&self.preparation.handle, slot)
+    }
+    pub fn absent_artifact_context(&self, slot: DcrArtifactSlot) -> Value {
+        serde_json::json!({"format":"dcr-unused-artifact/1","original":self,"usage":slot.usage()})
+    }
+}
+impl crate::DcrRegistrationDefinition {
+    pub fn artifact_handle(
+        &self,
+        preparation_handle: &SecretHandle,
+        slot: DcrArtifactSlot,
+    ) -> Result<SecretHandle, AuthProductError> {
         let suffix = format!("-oauth-dcr-flow-preparation-original-{}", self.flow_id);
-        let prefix = self
-            .preparation
-            .handle
+        let prefix = preparation_handle
             .as_str()
             .strip_suffix(&suffix)
             .filter(|prefix| !prefix.is_empty())
@@ -81,9 +92,6 @@ impl DcrRegistrationOriginal {
             self.flow_id
         ))
         .map_err(|_| AuthProductError::BackendConflict)
-    }
-    pub fn absent_artifact_context(&self, slot: DcrArtifactSlot) -> Value {
-        serde_json::json!({"format":"dcr-unused-artifact/1","original":self,"usage":slot.usage()})
     }
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,14 +293,17 @@ impl AuthFlowCustody {
         let state = self
             .dcr_original_state(flow, original)?
             .ok_or(AuthProductError::BackendConflict)?;
+        let revoked_completed_account = flow.status == crate::AuthFlowStatus::Completed
+            && state.action.uninstall_cleanup.is_some();
         if !state.action.cleanup.remote_confirmed()
-            || flow.credential_account_id.is_some()
-            || !matches!(
-                flow.status,
-                crate::AuthFlowStatus::Canceled
-                    | crate::AuthFlowStatus::Expired
-                    | crate::AuthFlowStatus::Failed
-            )
+            || (!revoked_completed_account
+                && (flow.credential_account_id.is_some()
+                    || !matches!(
+                        flow.status,
+                        crate::AuthFlowStatus::Canceled
+                            | crate::AuthFlowStatus::Expired
+                            | crate::AuthFlowStatus::Failed
+                    )))
         {
             return Err(AuthProductError::BackendConflict);
         }

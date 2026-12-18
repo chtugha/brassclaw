@@ -110,6 +110,18 @@ A busy boot can control-yield without falsely becoming Ready. This handshake is
 not production facade readiness, which also requires the documented migrations,
 instance lock, integrity, resource and ownership gates.
 
+A finish owner that observes its task's irreversible fence or the instance
+owner's explicit orderly shutdown can decline that completion with
+`PortFailure::cancelled_completion`. A closed or failed ownership check alone
+does not establish an orderly shutdown. This is not a completion
+receipt or evidence that effects did not occur. The service retains the actual
+result and permits only one subsequent failed finish with `task_cancelled`.
+The packaged root must consume that typed refusal without rerunning the Recipe.
+Typed review-storage refusals retain their existing exact failed-finish rule.
+Unclassified errors, mismatched outcomes, repeated finish refusals and panics
+still contain the instance. Accepted host callbacks remain owned through their
+actual settlement; cancellation neither drops them nor replaces the global VM.
+
 `GlobalVm::start_ready` drives that handshake before returning a root and checks
 an explicit startup deadline, including time spent constructing it. Zero or
 unrepresentable deadlines are rejected. Compiler/native work is synchronous:

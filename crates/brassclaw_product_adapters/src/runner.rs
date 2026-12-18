@@ -39,6 +39,8 @@ pub enum RunnerError {
     TooManyInFlight { max_in_flight: usize },
     #[error("product workflow task failed before producing an outcome")]
     WorkflowJoinFailed,
+    #[error("webhook reception clock unavailable")]
+    ClockUnavailable,
     #[error(transparent)]
     Adapter(#[from] ProductAdapterError),
 }
@@ -54,6 +56,7 @@ impl RunnerError {
             RunnerError::WorkflowPanicked
             | RunnerError::WorkflowTimeout { .. }
             | RunnerError::TooManyInFlight { .. }
+            | RunnerError::ClockUnavailable
             | RunnerError::WorkflowJoinFailed => true,
             RunnerError::Adapter(err) => err.is_retryable(),
         }
@@ -241,6 +244,7 @@ pub struct NativeProductAdapterRunner {
     auth: WebhookAuth,
     pub(crate) config: NativeProductAdapterRunnerConfig,
     admission: Arc<Semaphore>,
+    clock: fn() -> Option<brassclaw_host_api::Timestamp>,
     pub(crate) immediate_ack_tasks: Arc<tokio::sync::Mutex<JoinSet<()>>>,
 }
 
@@ -269,6 +273,9 @@ impl NativeProductAdapterRunner {
             workflow,
             auth,
             admission: Arc::new(Semaphore::new(config.max_in_flight())),
+            clock: || {
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            },
             immediate_ack_tasks: Arc::new(tokio::sync::Mutex::new(JoinSet::new())),
             config,
         }
@@ -341,10 +348,11 @@ impl NativeProductAdapterRunner {
         // Host stamps the trusted context (adapter id, installation id,
         // verified auth claim, received-at timestamp) before the workflow
         // ever sees the envelope. Adapters can't fabricate this surface.
+        let received_at = (self.clock)().ok_or(RunnerError::ClockUnavailable)?;
         let context = TrustedInboundContext::from_verified_evidence(
             self.adapter.adapter_id().clone(),
             self.adapter.installation_id().clone(),
-            chrono::Utc::now(),
+            received_at,
             evidence,
         )?;
         let envelope = ProductInboundEnvelope::from_trusted_parse(context, parsed)?;
@@ -759,6 +767,54 @@ mod tests {
             timeout,
             std::num::NonZeroUsize::new(max_in_flight).expect("nonzero"),
         )
+    }
+
+    #[tokio::test]
+    async fn unavailable_reception_clock_never_dispatches_or_acknowledges_and_releases_admission() {
+        for immediate_ack in [false, true] {
+            let seen_payloads = Arc::new(Mutex::new(Vec::new()));
+            let mut runner = NativeProductAdapterRunner::with_config(
+                Arc::new(StaticAdapter::new(sample_noop_parsed())),
+                Arc::new(RecordingWorkflow {
+                    seen_payloads: Arc::clone(&seen_payloads),
+                }),
+                shared_secret_auth(),
+                test_config(1, Duration::from_secs(1)),
+            );
+            runner.clock = || None;
+            let result = if immediate_ack {
+                runner
+                    .process_webhook_immediate_ack(&auth_headers(), b"{}")
+                    .await
+            } else {
+                runner.process_webhook(&auth_headers(), b"{}").await
+            };
+            let error = result.unwrap_err();
+            assert_eq!(error, RunnerError::ClockUnavailable);
+            assert!(error.is_retryable());
+            assert!(!error.is_auth_failure());
+            assert!(seen_payloads.lock().unwrap().is_empty());
+            assert!(runner.immediate_ack_tasks.lock().await.is_empty());
+            assert_eq!(runner.admission.available_permits(), 1);
+
+            // This original delivery was never acknowledged or submitted. A
+            // recovered clock permits its normal retry through the same runner.
+            runner.clock = || Some("2001-02-03T04:05:06Z".parse().unwrap());
+            let result = if immediate_ack {
+                runner
+                    .process_webhook_immediate_ack(&auth_headers(), b"{}")
+                    .await
+            } else {
+                runner.process_webhook(&auth_headers(), b"{}").await
+            };
+            assert!(result.is_ok());
+            runner.drain_immediate_ack_tasks().await;
+            assert_eq!(
+                *seen_payloads.lock().unwrap(),
+                vec![ProductInboundPayload::NoOp]
+            );
+            assert_eq!(runner.admission.available_permits(), 1);
+        }
     }
 
     #[tokio::test]

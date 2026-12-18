@@ -70,8 +70,10 @@ impl OAuthDcrProvider {
         manager: &Arc<dyn AuthFlowManager>,
         mut state: DcrRegistrationState,
     ) -> Result<AuthFlowRecord, AuthProductError> {
-        // A completed account still owns its registration for future refresh.
-        if state.flow.status == AuthFlowStatus::Completed
+        // A completed account retains its registration for refresh until the
+        // native lifecycle owner authenticates its original revocation receipts.
+        if (state.flow.status == AuthFlowStatus::Completed
+            && state.action.uninstall_cleanup.is_none())
             || (!brassclaw_auth::is_terminal_status(state.flow.status)
                 && state.flow.expires_at > Utc::now())
         {

@@ -61,11 +61,19 @@ pub(crate) use shipped_policy::OriginalPolicy as OriginalShippedR1Policy;
 #[path = "bootstrap_shipped_r1.rs"]
 mod shipped;
 pub(crate) use pure::CheckedCatalogueCheckerClosure;
+pub(crate) use pure::CheckedPureBehaviorCheckerClosure;
+pub(crate) use pure::QualifiedCatalogueProfile;
 pub(crate) use pure::qualify_catalogue as qualify_catalogue_checkers;
+pub(crate) use pure::qualify_pure_behavior as qualify_pure_behavior_checkers;
+pub(crate) use pure::require_catalogue_profile_wire;
+pub(crate) use pure::verify_catalogue_profile_pins;
 pub(crate) use pure::{
     CheckedFunctionCheckerClosure, qualify_function as qualify_function_checkers,
 };
 pub(crate) use pure::{CheckedPureCheckerClosure, pure_source_cases, qualify as qualify_pure};
+pub(crate) use pure::{QualifiedPureProfile, require_pure_profile_wire};
+#[cfg(test)]
+pub(crate) use pure::{original_pure_fixture_candidate, original_pure_fixture_candidate_for};
 pub(crate) use shipped::{ShippedFunction, qualify as qualify_shipped_function};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +179,15 @@ struct Admission {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PythonFailureStart {
+    request: Uuid,
+    context: brassclaw_monty_host::process::RecipeContextId,
+    source_checksum: String,
+    input_checksum: String,
+    aliases_empty: bool,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StepFact {
     id: String,
     input_checksum: String,
@@ -179,6 +196,9 @@ struct StepFact {
     max_nodes: usize,
     max_bytes: usize,
     python_failure_command: Option<String>,
+    // Existing immediate-Start /1 observations retain their exact shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    python_failure_start: Option<PythonFailureStart>,
     python_diagnostic: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -759,7 +779,10 @@ impl Context {
                 "qualified-own-function"
             }),
             scope: if workflow {
-                "installation-catalogue-checking-workflow-only"
+                self.profile
+                    .as_ref()
+                    .ok_or_else(|| invalid("checking workflow profile missing"))?
+                    .scope_name()
             } else if self.record_policy.is_some() {
                 "installation-shipped-pure-r1-only"
             } else {
@@ -1141,9 +1164,9 @@ async fn read_reservation(
     id: Uuid,
     subject: &str,
     components: &[Value],
-    shipped: bool,
+    framed: bool,
 ) -> Result<Option<(String, Option<shipped_policy::OriginalPolicy>)>, RebornBuildError> {
-    if !shipped {
+    if !framed {
         return Ok(io::read_record(&base.pool, base.storage.as_ref(), id)
             .await?
             .map(|bytes| (bytes, None)));
@@ -1361,7 +1384,7 @@ async fn qualify_specs_traced(
                 .instruction()
                 .retained_selection()
                 .map_err(invalid)?;
-            if profile.as_ref().is_some_and(|p| p.is_shipped()) {
+            if profile.as_ref().is_some_and(|p| p.uses_original_policy()) {
                 let s = selection.data_limits();
                 selection_parser_limits.insert(
                     suite.variant.clone(),
@@ -1378,9 +1401,18 @@ async fn qualify_specs_traced(
         }
         note("construct_fixture_claim");
         let shipped = profile.as_ref().is_some_and(|p| p.is_shipped());
+        let framed = profile.as_ref().is_some_and(|p| p.uses_original_policy());
         let workflow = profile.as_ref().is_some_and(|p| p.is_workflow());
+        let behavior_workflow = profile.as_ref().is_some_and(|p| p.is_behavior_workflow());
+        let original_behavior = profile
+            .as_ref()
+            .is_some_and(|p| p.is_original_behavior_workflow());
         let claim = Claim {
-            format: if workflow {
+            format: if original_behavior {
+                "pure-original-checking-execution-context/1"
+            } else if behavior_workflow {
+                "pure-behavior-checking-execution-context/1"
+            } else if workflow {
                 "catalogue-checking-execution-context/1"
             } else if shipped {
                 "shipped-pure-r1-execution-context/1"
@@ -1390,7 +1422,11 @@ async fn qualify_specs_traced(
                 "structural-checker-claim/1"
             }
             .into(),
-            scope: if workflow {
+            scope: if original_behavior {
+                "installation-pure-original-checking-fixture"
+            } else if behavior_workflow {
+                "installation-pure-behavior-checking-fixture"
+            } else if workflow {
                 "installation-catalogue-checking-fixture"
             } else if shipped {
                 "installation-shipped-pure-r1-fixture"
@@ -1430,7 +1466,7 @@ async fn qualify_specs_traced(
             // before parsing the full original or admitting execution below.
             Some(profile) => profile.claim_bytes(
                 &claim,
-                if profile.is_shipped() {
+                if profile.uses_original_policy() {
                     None
                 } else {
                     Some(REVISION_LIMITS)
@@ -1461,13 +1497,13 @@ async fn qualify_specs_traced(
             claim_id,
             &claim_checksum,
             &components,
-            shipped,
+            framed,
         )
         .await?
         {
             Some(original) => original,
             None => {
-                let policy = if shipped {
+                let policy = if framed {
                     Some(shipped_policy::OriginalPolicy::new(preparation.original())?)
                 } else {
                     None
@@ -1518,7 +1554,7 @@ async fn qualify_specs_traced(
                     claim_id,
                     &claim_checksum,
                     &components,
-                    shipped,
+                    framed,
                 )
                 .await?
                 .ok_or_else(|| invalid("checker reservation unresolved; no admission"))?

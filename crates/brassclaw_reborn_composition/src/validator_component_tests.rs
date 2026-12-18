@@ -20,6 +20,8 @@ use crate::pg_association_review::tests::native_evidence::support as observation
 
 #[path = "validator_catalogue_workflow_tests.rs"]
 mod catalogue_workflow;
+#[path = "validator_pure_plan_tests.rs"]
+pub(crate) mod pure_behavior_workflow;
 
 async fn observation_exchange(
     transport: &brassclaw_monty_host::transport_actor::TransportClient,

@@ -2,8 +2,16 @@
 #[path = "auth_native_codex.rs"]
 pub(crate) mod native_codex;
 
+#[cfg(feature = "postgres")]
+#[path = "auth_native_refresh.rs"]
+mod native_refresh;
+
 #[path = "auth_google_original.rs"]
 mod google_original;
+
+#[path = "auth_gate_original.rs"]
+mod gate_original;
+pub(crate) use gate_original::verify_gate_oauth_requirement;
 
 use std::sync::Arc;
 
@@ -572,20 +580,45 @@ impl RebornProductAuthServicePorts {
             services.primitive_settings = original.primitive_settings.clone();
             services.dcr_oauth_registry = original.dcr_oauth_registry.clone();
             services.oauth_gate_registry = original.oauth_gate_registry.clone();
+            services.extension_management = original.extension_management.clone();
+            #[cfg(feature = "postgres")]
+            {
+                services.native_auth_owner = original.native_auth_owner.clone();
+                // Provider overrides never inherit the old native HTTP view.
+                // The exact same registry Arc is the coherence boundary.
+                if Arc::ptr_eq(&services.provider_client, &original.provider_client) {
+                    services.native_oauth_client = original.native_oauth_client.clone();
+                }
+            }
             #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
             {
                 services.native_codex = original.native_codex.clone();
             }
         }
+        #[cfg(feature = "postgres")]
+        if services.native_auth_owner.is_some() {
+            services.rebind_original_refresh_service();
+        }
         services
     }
 
     pub fn with_provider_client(mut self, provider_client: Arc<dyn AuthProviderClient>) -> Self {
-        self.credential_account_service = Arc::new(ProviderBackedCredentialAccountService::new(
+        let service = ProviderBackedCredentialAccountService::new(
             self.credential_account_service,
             self.credential_setup_service.clone(),
             provider_client.clone(),
-        ));
+        );
+        #[cfg(feature = "postgres")]
+        let service = match self
+            .composed_support
+            .as_ref()
+            .and_then(|s| s.native_auth_owner.as_ref())
+        {
+            Some(owner) => service
+                .with_original_refresh_owner(native_refresh::original_owner(owner.clone(), None)),
+            None => service,
+        };
+        self.credential_account_service = Arc::new(service);
         self.provider_client = provider_client;
         self
     }
@@ -621,6 +654,14 @@ pub struct RebornAuthCustodyStatus {
 #[derive(Clone)]
 pub struct RebornProductAuthServices {
     custody_state: RebornAuthCustodyState,
+    /// The same concrete Auth owner used by the trait ports, attached only by
+    /// native composition. No externally supplied port adopts another store.
+    #[cfg(feature = "postgres")]
+    native_auth_owner: Option<Arc<crate::pg_auth_product_services::PgAuthProductServices>>,
+    #[cfg(feature = "postgres")]
+    native_oauth_client: Option<crate::product_auth_providers::NativeOAuthProviderClient>,
+    extension_management:
+        Option<Arc<crate::extension_lifecycle::RebornLocalExtensionManagementPort>>,
     /// Native ownership is either the actual coherent composed pair or
     /// unavailable; externally supplied/non-PG Auth never adopts another store.
     #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
@@ -689,6 +730,70 @@ impl std::fmt::Debug for RebornProductAuthServices {
 }
 
 impl RebornProductAuthServices {
+    #[cfg(feature = "postgres")]
+    fn rebind_original_refresh_service(&mut self) {
+        let service = ProviderBackedCredentialAccountService::new(
+            self.credential_account_service.clone(),
+            self.credential_setup_service.clone(),
+            self.provider_client.clone(),
+        );
+        let service = match &self.native_auth_owner {
+            Some(owner) => service.with_original_refresh_owner(native_refresh::original_owner(
+                owner.clone(),
+                self.native_oauth_client.clone(),
+            )),
+            None => service,
+        };
+        self.credential_account_service = Arc::new(service);
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) fn with_native_auth_owner(
+        mut self,
+        owner: Arc<crate::pg_auth_product_services::PgAuthProductServices>,
+    ) -> Result<Self, AuthProductError> {
+        let flow_owner: Arc<dyn AuthFlowManager> = owner.clone();
+        if self.native_auth_owner.is_some() || !Arc::ptr_eq(&self.flow_manager, &flow_owner) {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if let Some(registry) = &self.dcr_oauth_registry {
+            self.dcr_oauth_registry =
+                Some(Arc::new(registry.with_native_auth_owner(owner.clone())));
+        }
+        self.native_auth_owner = Some(owner);
+        self.rebind_original_refresh_service();
+        Ok(self)
+    }
+
+    /// Bind only the factory's actual registry and host ports to the same
+    /// native flow owner. This capability cannot be constructed from public
+    /// product-auth traits or serialized callback input.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn with_native_oauth_client(
+        mut self,
+        client: Option<crate::product_auth_providers::NativeOAuthProviderClient>,
+    ) -> Result<Self, AuthProductError> {
+        if self.native_oauth_client.is_some()
+            || self.native_auth_owner.is_none()
+            || client
+                .as_ref()
+                .is_some_and(|client| !client.matches_client(&self.provider_client))
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
+        self.native_oauth_client = client;
+        self.rebind_original_refresh_service();
+        Ok(self)
+    }
+
+    pub(crate) fn with_extension_management(
+        mut self,
+        management: Arc<crate::extension_lifecycle::RebornLocalExtensionManagementPort>,
+    ) -> Self {
+        self.extension_management = Some(management);
+        self
+    }
+
     pub(crate) fn with_custody_state(mut self, state: RebornAuthCustodyState) -> Self {
         self.custody_state = state;
         self
@@ -802,6 +907,11 @@ impl RebornProductAuthServices {
         ));
         Self {
             custody_state: RebornAuthCustodyState::External,
+            #[cfg(feature = "postgres")]
+            native_auth_owner: None,
+            #[cfg(feature = "postgres")]
+            native_oauth_client: None,
+            extension_management: None,
             flow_manager,
             interaction_service,
             manual_token_flow_service,
@@ -934,13 +1044,47 @@ impl RebornProductAuthServices {
             provider_client.clone(),
         ));
         self.provider_client = provider_client;
+        #[cfg(feature = "postgres")]
+        {
+            self.native_oauth_client = None;
+            self.rebind_original_refresh_service();
+        }
         self
+    }
+
+    /// Controlled DCR transport fixture; retain the exact factory owners and
+    /// continuation dispatcher without exposing a lower store or key handle.
+    #[cfg(test)]
+    pub(crate) fn with_dcr_egress_for_test(
+        self: &Arc<Self>,
+        egress: Arc<dyn brassclaw_host_api::RuntimeHttpEgress>,
+    ) -> Result<Arc<Self>, AuthProductError> {
+        let registry = self
+            .dcr_oauth_registry
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .with_egress_for_test(egress);
+        Ok(Arc::new(
+            RebornProductAuthServicePorts::from_composed(self.clone())
+                .into_services(self.continuation_dispatcher.clone())
+                .with_dcr_oauth_registry(Arc::new(registry)),
+        ))
     }
 
     pub(crate) fn with_dcr_oauth_registry(
         mut self,
         registry: Arc<OAuthDcrProviderRegistry>,
     ) -> Self {
+        #[cfg(feature = "postgres")]
+        let registry = match &self.native_auth_owner {
+            Some(owner) => Arc::new(registry.with_native_auth_owner(owner.clone())),
+            None => registry,
+        };
+        #[cfg(feature = "postgres")]
+        {
+            self.native_oauth_client = None;
+            self.rebind_original_refresh_service();
+        }
         self.dcr_oauth_registry = Some(registry);
         self
     }
@@ -949,6 +1093,11 @@ impl RebornProductAuthServices {
         mut self,
         registry: Arc<GoogleOAuthGateProviderRegistry>,
     ) -> Self {
+        #[cfg(feature = "postgres")]
+        {
+            self.native_oauth_client = None;
+            self.rebind_original_refresh_service();
+        }
         self.oauth_gate_registry = Some(registry);
         self
     }
@@ -1091,6 +1240,107 @@ impl RebornProductAuthServices {
             .map_err(RebornCredentialLifecycleError::from)
     }
 
+    /// Trusted native lifecycle prerequisite, with an already retained removal
+    /// and exact original identity. This is not a public route or permission
+    /// flag. It retires only an Owned Manual source whose exact retained child
+    /// has authenticated cleanup confirmation; it does not settle all Auth.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_manual_original_for_uninstall(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+        scope: &AuthProductScope,
+        identity: ManualTokenSetupIdentity,
+    ) -> Result<(), RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_manual_original_for_uninstall(removal, scope, identity)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
+    /// Retire the private bytes of one applied native Owned callback only
+    /// after its exact output generations have confirmed lifecycle closure.
+    /// Unknown issuer outcomes and general Auth inventory remain unsettled.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_native_callback_for_uninstall(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+        scope: &AuthProductScope,
+        reference: &brassclaw_auth::OAuthCallbackReference,
+    ) -> Result<(), RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_native_callback_for_uninstall(removal, scope, reference)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
+    /// Retire the private bytes of one applied native Owned refresh after
+    /// exact output closure. This neither dispatches nor settles unknown effects.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_native_refresh_for_uninstall(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+        original: &brassclaw_auth::CredentialRefreshOriginal,
+    ) -> Result<(), RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_native_refresh_for_uninstall(removal, original)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
+    /// Locally retire one completed Owned DCR original after confirmed issuer
+    /// cleanup and exact account closure, under its retained removal fence.
+    /// This performs no issuer I/O and does not settle general Auth inventory.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_completed_dcr_original_for_uninstall(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+        original: &brassclaw_auth::DcrRegistrationOriginal,
+    ) -> Result<(), RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_completed_dcr_original_for_uninstall(removal, original)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
+    /// Bounded progress for known applied native originals, after retained
+    /// tenant account cleanup. The returned removal always retains pending
+    /// general Auth inventory; this method never confirms full settlement.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_known_native_originals_page(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+    ) -> Result<brassclaw_extensions::ExtensionRemoval, RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_known_native_originals_page(removal)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
+    /// Bounded native callback/refresh and completed Manual retirement through
+    /// the existing Auth owner. General inventory remains explicitly pending.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_known_private_originals_page(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+    ) -> Result<brassclaw_extensions::ExtensionRemoval, RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_known_private_originals_page(removal)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
     /// Resume only the retained explicit callback. This does not need a current
     /// provider configuration or the one-shot PKCE verifier that was consumed.
     pub(crate) async fn resume_oauth_callback_original(
@@ -1116,6 +1366,16 @@ impl RebornProductAuthServices {
         &self,
         original: brassclaw_auth::OAuthCallbackState,
     ) -> Result<AuthFlowRecord, AuthProductError> {
+        #[cfg(feature = "postgres")]
+        if let Some(owner) = &self.native_auth_owner
+            && let Some(state) = Box::pin(owner.recover_native_callback(
+                &original.action.original.scope,
+                &original.action.original.reference(),
+            ))
+            .await?
+        {
+            return state.completed_flow();
+        }
         let state = if original.action.needs_publication() {
             self.flow_manager
                 .reconcile_oauth_callback(
@@ -1186,14 +1446,43 @@ impl RebornProductAuthServices {
                             .prepare_callback(&context, &provider_request)
                             .await
                             .map_err(RebornOAuthCallbackError::from)?;
-                        self.flow_manager
-                            .claim_oauth_callback(
-                                &request.scope,
-                                OAuthCallbackClaimRequest {
-                                    original: original.clone(),
-                                    destinations,
-                                },
+                        let claim = OAuthCallbackClaimRequest {
+                            original: original.clone(),
+                            destinations,
+                        };
+                        #[cfg(feature = "postgres")]
+                        if let Some(provider) = &self.native_oauth_client {
+                            if !provider.matches_client(&self.provider_client) {
+                                return Err(AuthProductError::BackendConflict.into());
+                            }
+                            // Refuse unavailable native transport before owning
+                            // the one-shot input; no ordinary exchange fallback.
+                            let _egress = provider
+                                .original_egress()
+                                .map_err(RebornOAuthCallbackError::from)?;
+                            // Keep the native persistence future off the public
+                            // callback frame, including denied callback arms.
+                            Box::pin(
+                                self.native_auth_owner
+                                    .as_ref()
+                                    .ok_or(AuthProductError::BackendUnavailable)?
+                                    .admit_native_callback(
+                                        &request.scope,
+                                        claim,
+                                        &provider_request,
+                                    ),
                             )
+                            .await
+                            .map_err(RebornOAuthCallbackError::from)?
+                        } else {
+                            self.flow_manager
+                                .claim_oauth_callback(&request.scope, claim)
+                                .await
+                                .map_err(RebornOAuthCallbackError::from)?
+                        }
+                        #[cfg(not(feature = "postgres"))]
+                        self.flow_manager
+                            .claim_oauth_callback(&request.scope, claim)
                             .await
                             .map_err(RebornOAuthCallbackError::from)?
                     }
@@ -1210,6 +1499,27 @@ impl RebornProductAuthServices {
                             .map_err(RebornOAuthCallbackError::from)?
                     }
                     brassclaw_auth::OAuthCallbackAdmission::Dispatch(state) => {
+                        #[cfg(feature = "postgres")]
+                        if let Some(provider) = &self.native_oauth_client {
+                            if !provider.matches_client(&self.provider_client) {
+                                return Err(AuthProductError::BackendConflict.into());
+                            }
+                            let result = Box::pin(
+                                self.native_auth_owner
+                                    .as_ref()
+                                    .ok_or(AuthProductError::BackendUnavailable)?
+                                    .run_native_callback(provider, &state, &provider_request),
+                            )
+                            .await
+                            .map_err(RebornOAuthCallbackError::from)?;
+                            return self
+                                .finish_oauth_callback(
+                                    result
+                                        .completed_flow()
+                                        .map_err(RebornOAuthCallbackError::from)?,
+                                )
+                                .await;
+                        }
                         // Exactly this newly owned durable admission may call the
                         // issuer. All recovery below reads the same original.
                         state
@@ -1758,6 +2068,32 @@ impl RebornProductAuthServices {
         let Some(registry) = &self.dcr_oauth_registry else {
             return Ok(None);
         };
+        // Recovery precedes current installation/manifest selection. Historical
+        // absence is neither a fresh selection nor evidence of being unmanaged.
+        let retained = self
+            .flow_manager
+            .get_flow(&request.scope, request.flow_id)
+            .await?
+            .is_some()
+            || registry
+                .retained_setup_preparation(&request.scope, request.flow_id, &request.provider)
+                .await?
+                .is_some();
+        let installation = if !retained
+            && self.custody_state == RebornAuthCustodyState::Native
+            && let Some(setup) = &request.requirement_setup
+        {
+            Some(
+                self.extension_management
+                    .as_ref()
+                    .ok_or(AuthProductError::BackendUnavailable)?
+                    .selected_credential_installation(setup.requirement())
+                    .await
+                    .map_err(|_| AuthProductError::BackendUnavailable)?,
+            )
+        } else {
+            None
+        };
         registry
             .start_setup_flow(
                 &self.flow_manager,
@@ -1771,6 +2107,7 @@ impl RebornProductAuthServices {
                     update_binding: request.update_binding,
                     expires_at: request.expires_at,
                 },
+                installation.as_ref(),
             )
             .await
     }
@@ -1856,6 +2193,26 @@ impl RebornProductAuthServices {
         identity: ManualTokenSetupIdentity,
         request: RebornManualTokenSetupRequest,
     ) -> Result<RebornManualTokenSetupReceipt, RebornManualTokenError> {
+        self.request_original_manual_token_setup_selected(identity, request, None)
+            .await
+    }
+
+    pub(crate) async fn request_original_installed_manual_token_setup(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: RebornManualTokenSetupRequest,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<RebornManualTokenSetupReceipt, RebornManualTokenError> {
+        self.request_original_manual_token_setup_selected(identity, request, Some(installation))
+            .await
+    }
+
+    async fn request_original_manual_token_setup_selected(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: RebornManualTokenSetupRequest,
+        installation: Option<&brassclaw_extensions::ExtensionInstallation>,
+    ) -> Result<RebornManualTokenSetupReceipt, RebornManualTokenError> {
         let requested = ManualTokenSetupRequest {
             requirement_setup: request.requirement_setup,
             scope: request.scope,
@@ -1865,11 +2222,23 @@ impl RebornProductAuthServices {
             update_binding: request.update_binding,
             expires_at: request.expires_at,
         };
-        let flow = self
-            .manual_token_flow_service
-            .request_original_manual_token_flow(identity, requested.clone())
-            .await
-            .map_err(RebornManualTokenError::from)?;
+        let flow = match installation {
+            Some(installation) => {
+                self.manual_token_flow_service
+                    .request_original_installed_manual_token_flow(
+                        identity,
+                        requested.clone(),
+                        installation,
+                    )
+                    .await
+            }
+            None => {
+                self.manual_token_flow_service
+                    .request_original_manual_token_flow(identity, requested.clone())
+                    .await
+            }
+        }
+        .map_err(RebornManualTokenError::from)?;
         let mut original = requested.clone();
         original.expires_at = flow.expires_at;
         brassclaw_auth::domain::validate_original_manual_setup_flow(
@@ -2122,6 +2491,7 @@ impl AuthChallengeProvider for RebornProductAuthServices {
         if let Some(registry) = &self.oauth_gate_registry
             && let Some(view) = registry
                 .challenge_for_blocked_gate(OAuthGateChallengeRequest {
+                    services: Some(self),
                     flow_manager: &self.flow_manager,
                     flow_source: source,
                     requirements: credential_requirements,
@@ -2137,6 +2507,7 @@ impl AuthChallengeProvider for RebornProductAuthServices {
         if let Some(registry) = &self.dcr_oauth_registry
             && let Some(view) = registry
                 .challenge_for_blocked_gate(DcrGateChallengeRequest {
+                    services: Some(self),
                     flow_manager: &self.flow_manager,
                     flow_source: source,
                     requirements: credential_requirements,
@@ -2196,6 +2567,48 @@ mod tests {
 
     fn arc_data_ptr<T: ?Sized>(arc: &Arc<T>) -> *const () {
         Arc::as_ptr(arc) as *const ()
+    }
+
+    #[test]
+    fn callback_future_fits_the_default_tokio_worker_stack() {
+        // The authorized and denied arms share one future layout. A malformed
+        // input exercises construction and polling without calling a fake
+        // provider/backend. The actual HTTP denied cases cover flow semantics.
+        let services = RebornProductAuthServices::from_shared(
+            Arc::new(SharedAuthTestDouble),
+            Arc::new(NoopAuthContinuationDispatcher),
+        );
+        let scope = AuthProductScope::new(
+            brassclaw_host_api::ResourceScope::local_default(
+                brassclaw_host_api::UserId::new("callback-stack-test").unwrap(),
+                brassclaw_host_api::InvocationId::new(),
+            )
+            .unwrap(),
+            brassclaw_auth::AuthSurface::Callback,
+        );
+        let request = move || RebornOAuthCallbackRequest {
+            scope: scope.clone(),
+            flow_id: AuthFlowId::new(),
+            opaque_state_hash: OpaqueStateHash::new("a".repeat(64)).unwrap(),
+            outcome: RebornOAuthCallbackOutcome::Malformed,
+        };
+        let future = services.handle_oauth_callback(request());
+        let size = std::mem::size_of_val(&future);
+        println!("public callback future: {size} bytes");
+        assert!(size <= 128 * 1024, "callback future grew to {size} bytes");
+        drop(future);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let result =
+                tokio::spawn(async move { services.handle_oauth_callback(request()).await })
+                    .await
+                    .unwrap();
+            assert!(result.is_err());
+        });
     }
 
     #[test]

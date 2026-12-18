@@ -935,7 +935,7 @@ impl ProcessObligationLifecycleStore {
         }
     }
 
-    async fn emit_process_event(&self, event: RuntimeEvent) {
+    async fn emit_process_event(&self, event: Result<RuntimeEvent, brassclaw_events::EventError>) {
         let event_sink = match self.event_sink.lock() {
             Ok(slot) => slot.clone(),
             Err(error) => {
@@ -947,7 +947,7 @@ impl ProcessObligationLifecycleStore {
             }
         };
         if let Some(event_sink) = event_sink {
-            let _ = event_sink.emit(event).await;
+            let _ = event_sink.emit_constructed(event).await;
         }
     }
 

@@ -5,6 +5,9 @@ use super::*;
 use crate::auth_flow_custody::StoredAuthFlow;
 use brassclaw_secrets::{SecretCustodyMetadata, SecretCustodyState};
 
+#[path = "pg_auth_manual_uninstall.rs"]
+mod uninstall;
+
 const LEGACY_ORIGINAL_KIND: &str = "native-manual-token-publication/1";
 const ORIGINAL_KIND: &str = "native-manual-token-publication/2";
 
@@ -23,6 +26,73 @@ fn original_handle(id: AuthInteractionId) -> Result<SecretHandle, AuthProductErr
         .map_err(|_| AuthProductError::BackendUnavailable)
 }
 
+/// Candidate selection authenticates the existing Manual publication before
+/// projecting its ownership. The retirement owner separately rechecks exact
+/// removal, flow, interaction, account and closed-child proof before any write.
+pub(super) async fn known_manual_uninstall_candidate(
+    secrets: &PgSecretStore,
+    data: serde_json::Value,
+    tenant: &str,
+    user: &str,
+    id: &str,
+    extension: &brassclaw_host_api::ExtensionId,
+) -> Result<Option<(AuthProductScope, ManualTokenSetupIdentity)>, AuthProductError> {
+    let document: StoredAuthFlow =
+        serde_json::from_value(data).map_err(|_| AuthProductError::BackendConflict)?;
+    if document.flow.id.to_string() != id
+        || document.flow.scope.resource.tenant_id.as_str() != tenant
+        || document.flow.scope.resource.user_id.as_str() != user
+    {
+        return Err(AuthProductError::BackendConflict);
+    }
+    let Some(AuthChallenge::ManualTokenRequired { interaction_id, .. }) = &document.flow.challenge
+    else {
+        return Ok(None);
+    };
+    if document.flow.status != AuthFlowStatus::Completed {
+        // Absence of a completed local publication never proves general Auth
+        // settlement. The outer sweep retains inventory_required explicitly.
+        return Ok(None);
+    }
+    let handle = original_handle(*interaction_id)?;
+    let metadata = secrets
+        .custody(&document.flow.scope.resource, &handle)
+        .await
+        .map_err(|_| AuthProductError::BackendUnavailable)?
+        .ok_or(AuthProductError::BackendConflict)?;
+    if metadata.scope != document.flow.scope.resource || metadata.handle != handle {
+        return Err(AuthProductError::CrossScopeDenied);
+    }
+    let context = match metadata.state {
+        SecretCustodyState::Original { context }
+        | SecretCustodyState::RetiredOriginal { context, .. } => context,
+        _ => return Err(AuthProductError::BackendConflict),
+    };
+    let publication: ManualPublication =
+        serde_json::from_value(context).map_err(|_| AuthProductError::BackendConflict)?;
+    publication.verify(&document.flow.scope, *interaction_id)?;
+    publication.verify_flow_custody(&document)?;
+    if publication
+        .flow
+        .as_ref()
+        .is_none_or(|flow| flow.id != document.flow.id)
+    {
+        return Err(AuthProductError::BackendConflict);
+    }
+    if publication.account.ownership != CredentialOwnership::ExtensionOwned
+        || publication.account.owner_extension.as_ref() != Some(extension)
+    {
+        return Ok(None);
+    }
+    Ok(Some((
+        document.flow.scope.clone(),
+        ManualTokenSetupIdentity {
+            flow_id: document.flow.id,
+            interaction_id: *interaction_id,
+        },
+    )))
+}
+
 fn access_handle(
     account: CredentialAccountId,
     interaction: AuthInteractionId,
@@ -33,7 +103,8 @@ fn access_handle(
 
 impl ManualPublication {
     fn verify_flow_custody(&self, document: &StoredAuthFlow) -> Result<(), AuthProductError> {
-        if document.auth_custody.requirement_setup != self.interaction.requirement_setup
+        if document.manual_installation != self.interaction.selected_installation
+            || document.auth_custody.requirement_setup != self.interaction.requirement_setup
             || document.auth_custody.update_account_snapshot
                 != self.interaction.update_account_snapshot
         {
@@ -75,7 +146,12 @@ impl ManualPublication {
         scope: &AuthProductScope,
         interaction: AuthInteractionId,
     ) -> Result<(), AuthProductError> {
+        if let Some(selected) = &self.interaction.selected_installation {
+            selected.verify(scope, self.interaction.requirement_setup.as_deref())?;
+        }
         if !matches!(self.kind.as_str(), ORIGINAL_KIND | LEGACY_ORIGINAL_KIND)
+            || (self.kind == LEGACY_ORIGINAL_KIND
+                && self.interaction.selected_installation.is_some())
             || self.interaction.id != interaction
             || !scope_matches(scope, &self.interaction.scope)
             || self.interaction.consumed_at.is_some()
@@ -418,7 +494,9 @@ impl PgAuthProductServices {
     ) -> Result<(SecretSubmitResult, Option<AuthFlowRecord>), AuthProductError> {
         validate_secret(&request)?;
         let original = original_handle(request.interaction_id)?;
-        let mut client = self.pool.get().await.map_err(pool_err)?;
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
         let transaction = client.transaction().await.map_err(db_err)?;
         if let Some(metadata) = self
             .secret_store
@@ -437,9 +515,21 @@ impl PgAuthProductServices {
                 )
                 .await?;
             transaction.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
             return Ok(result);
         }
-        // Match callback publication's lock order: flow before account. The
+        let captured = self
+            .captured_manual_interaction(&transaction, scope, request.interaction_id)
+            .await?;
+        if let Some(pending) = &captured {
+            if let Some(selected) = &pending.selected_installation {
+                selected.lock(self, &transaction, scope).await?;
+            } else {
+                self.lock_unselected_manual_interaction(&transaction, pending)
+                    .await?;
+            }
+        }
+        // Installation precedes flow and account locks. The
         // interaction row serializes independent owners, not a process mutex.
         let mut flow = manual_flow(&transaction, scope, request.interaction_id).await?;
         if expected_flow.is_some()
@@ -480,6 +570,7 @@ impl PgAuthProductServices {
                 )
                 .await?;
             transaction.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
             return Ok(result);
         }
         if let Some((document, _)) = &flow {
@@ -497,6 +588,15 @@ impl PgAuthProductServices {
         let mut pending: StoredManualTokenInteraction =
             serde_json::from_value(row.get(0)).map_err(|_| AuthProductError::BackendUnavailable)?;
         let revision: i64 = row.get(1);
+        let mut captured = captured.ok_or(AuthProductError::BackendConflict)?;
+        // Cancellation/consumption keep their existing disposition below. All
+        // immutable inputs that named lifecycle boundaries must be identical;
+        // a later binding or usage cannot acquire authority under Auth locks.
+        captured.consumed_at = pending.consumed_at;
+        captured.canceled_at = pending.canceled_at;
+        if captured != pending {
+            return Err(AuthProductError::BackendConflict);
+        }
         if pending.id != request.interaction_id || !scope_matches(scope, &pending.scope) {
             return Err(AuthProductError::CrossScopeDenied);
         }
@@ -528,9 +628,14 @@ impl PgAuthProductServices {
         let selected = selected_account(&transaction, &pending).await?;
         let expected_account = selected.as_ref().map(|(account, _)| account.clone());
         let account = prepare_account(&pending, expected_account.as_ref(), now)?;
+        let installation = super::account_installation::AccountInstallation::from_manual(
+            &account,
+            pending.selected_installation.as_ref(),
+        )?;
         let target = access_handle(account.id, pending.id)?;
         if let Some((document, _)) = &mut flow {
-            if document.flow.provider != pending.provider
+            if document.manual_installation != pending.selected_installation
+                || document.flow.provider != pending.provider
                 || document.flow.continuation != pending.continuation
                 || document.flow.update_binding != pending.update_binding
                 || document.auth_custody.update_account_snapshot != pending.update_account_snapshot
@@ -584,10 +689,11 @@ impl PgAuthProductServices {
             self.publish_requirement_in_transaction(&transaction, document, &account)
                 .await?;
         }
-        callback::save_account(
+        callback::save_account_with_installation(
             &transaction,
             &account,
             selected.as_ref().map(|(_, revision)| *revision),
+            installation,
         )
         .await?;
         let mut consumed = pending;
@@ -605,6 +711,7 @@ impl PgAuthProductServices {
             callback::save_flow(&transaction, document, *revision).await?;
         }
         transaction.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
         // Never clean a new or preceding secret after an unknown commit. Both
         // exact generations remain retained for their existing owner references.
         Ok((publication.result(), publication.flow))

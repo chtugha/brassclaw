@@ -1082,6 +1082,7 @@ pub(super) fn make_specs(
             expected,
             prerequisites: vec![],
             native_inputs: native_inputs.to_vec(),
+            pure_original: None,
         });
         result.push(Spec {
             candidate: root.clone(),

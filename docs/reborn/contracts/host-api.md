@@ -124,6 +124,14 @@ pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
 If the implementation prefers `time::OffsetDateTime`, choose it once in PR 1 and use it everywhere in `brassclaw_host_api`.
 
+`checked_timestamp_from_system_time` validates a producer-supplied `SystemTime`
+as `Option<Timestamp>`, preserving negative fractional epochs and rejecting
+unrepresentable observations without clamping, panicking or reading a clock.
+Clock acquisition and failure policy stay with each producer: Trust refuses
+evaluation before mutation, Approval audit remains best-effort, and the Memory
+audit adapter returns its existing sink error. The alias and wire format above
+are unchanged.
+
 ---
 
 ## 5. ID and name contracts
@@ -961,6 +969,10 @@ Rules:
 ---
 
 ## 17. Audit envelope
+
+Audit constructors receive the producer-owned `Timestamp` explicitly. The neutral
+contract builder does not acquire a system clock. Audit field names, timestamp
+serialization and the existing best-effort emission policy remain unchanged.
 
 ```rust
 pub struct AuditEnvelope {

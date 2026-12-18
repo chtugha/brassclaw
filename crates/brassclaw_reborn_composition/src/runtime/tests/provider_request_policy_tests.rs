@@ -471,6 +471,8 @@ async fn native_provider_reload_failure_captured_and_reconciled_via_mutation() {
     struct ControllableReload {
         inner: Arc<crate::llm_reload::RebornLlmReloadAdapter>,
         handle: Arc<brassclaw_llm::LlmReloadHandle>,
+        admin: crate::RebornProviderAdmin,
+        keys: crate::LlmKeyStore,
         should_fail: Arc<AtomicBool>,
     }
 
@@ -480,7 +482,20 @@ async fn native_provider_reload_failure_captured_and_reconciled_via_mutation() {
             if self.should_fail.load(Ordering::SeqCst) {
                 // Capture the current desired target before failing so the
                 // failure record is meaningful (the thing we tried to publish).
-                let desired = self.inner.publication();
+                let captured = self
+                    .admin
+                    .capture_selection(
+                        crate::provider_admin::ProviderSelectionSource::Role(
+                            brassclaw_llm::ProviderRole::Kohai,
+                        ),
+                        &self.keys,
+                    )
+                    .await
+                    .map_err(|_| "original provider selection capture failed".to_owned())?
+                    .ok_or_else(|| "the fault fixture requires a selected provider".to_owned())?;
+                let desired = brassclaw_llm::ProviderPublication::Configured {
+                    selection: captured.revision,
+                };
                 self.handle
                     .publish_primary_from(|| {
                         let desired = desired.clone();
@@ -546,7 +561,7 @@ async fn native_provider_reload_failure_captured_and_reconciled_via_mutation() {
     let keys = crate::LlmKeyStore::new_postgres(Arc::new(
         brassclaw_secrets::PgSecretStore::new(
             rig.pool.as_ref().clone(),
-            secrecy::SecretString::from("k3-reload-failure-master-key"),
+            secrecy::SecretString::from("native-request-policy-retained-master-key"),
             "k3-reload-key-owner",
         )
         .unwrap(),
@@ -574,6 +589,8 @@ async fn native_provider_reload_failure_captured_and_reconciled_via_mutation() {
     let reload = Arc::new(ControllableReload {
         inner: Arc::clone(&inner),
         handle: Arc::clone(&handle),
+        admin: crate::RebornProviderAdmin::new(rig.pool.as_ref().clone(), tenant),
+        keys: keys.clone(),
         should_fail: Arc::clone(&should_fail),
     });
     let service =
@@ -587,14 +604,16 @@ async fn native_provider_reload_failure_captured_and_reconciled_via_mutation() {
         None,
     );
 
-    // --- Baseline: initial snapshot. desired == runtime (both Unconfigured
-    //     because no successful reload has run yet). ---
+    // The configured database target is desired; a manually supplied placeholder
+    // is untracked until the real reload acknowledges its actual publication.
     let initial = service.snapshot(caller.clone()).await.unwrap();
-    assert_eq!(
-        initial.desired_publications.get("kohai"),
+    assert!(matches!(initial.desired_publications.get("kohai"),
+        Some(brassclaw_llm::ProviderPublication::Configured { selection })
+            if selection.provider_id == "k3-provider" && selection.model == "k3-model-v1"));
+    assert!(matches!(
         initial.runtime_publications.get("kohai"),
-        "before any selection change, desired and runtime publications must agree"
-    );
+        Some(brassclaw_llm::ProviderPublication::Untracked)
+    ));
     assert!(
         !initial.runtime_publication_failures.contains_key("kohai"),
         "no failure before any selection is made"
@@ -678,11 +697,10 @@ async fn native_provider_reload_failure_captured_and_reconciled_via_mutation() {
         after_failure.runtime_publications["kohai"], working_desired,
         "runtime publication must still reflect the last successful reload"
     );
-    assert!(
-        after_failure
-            .runtime_publication_failures
-            .contains_key("kohai"),
-        "runtime_publication_failures must capture the failed reload target"
+    assert_eq!(
+        after_failure.runtime_publication_failures.get("kohai"),
+        after_failure.desired_publications.get("kohai"),
+        "failure must identify the newly captured target, not the previously working client"
     );
 
     // --- Reconcile while reload is still failing: must return Err. ---

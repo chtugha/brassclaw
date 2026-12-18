@@ -144,20 +144,22 @@ impl PgProviderDispatchGuard {
                 return Err(changed());
             }
         }
-        if text_bounds
-            && !final_encoding_selected
-            && facts.model == definition.default_model
-            && let Some(context) = definition.context_window_tokens
-            && (facts
-                .max_output_tokens
-                .is_some_and(|tokens| tokens > context)
-                || (facts.model == self.definition.default_model
-                    && self
-                        .definition
-                        .context_window_tokens
-                        .is_none_or(|old| context < old)))
-        {
-            return Err(changed());
+        if text_bounds && !final_encoding_selected {
+            let old = self.definition.configured_context_window(facts.model);
+            let context = definition.configured_context_window(facts.model);
+            let changed_context = match (old, context) {
+                (Some(_), None) => true,
+                (_, Some(context)) => {
+                    old.is_none_or(|old| context < old)
+                        || facts
+                            .max_output_tokens
+                            .is_some_and(|tokens| tokens > context)
+                }
+                (None, None) => false,
+            };
+            if changed_context {
+                return Err(changed());
+            }
         }
         Ok((current.definition, current.revision.definition_revision))
     }
@@ -176,11 +178,7 @@ impl PgProviderDispatchGuard {
             provider_id: definition.id.clone(),
             model: facts.model.to_owned(),
             model_token_limits: definition.model_token_limits.0.get(facts.model).copied(),
-            configured_context_window_tokens: if facts.model == definition.default_model {
-                definition.context_window_tokens
-            } else {
-                None
-            },
+            configured_context_window_tokens: definition.configured_context_window(facts.model),
             requested_output_tokens: facts.max_output_tokens,
         })
     }

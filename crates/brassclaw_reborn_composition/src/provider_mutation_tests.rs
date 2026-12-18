@@ -541,14 +541,15 @@ async fn native_provider_original_mutations_survive_commit_ack_loss_and_later_wr
     let tenant = "provider-original";
     let repo = Arc::new(crate::PgProviderRepo::new(pool.as_ref().clone(), tenant));
     repo.initialize().await.unwrap();
-    let keys = crate::LlmKeyStore::new_postgres(Arc::new(
+    let secrets = Arc::new(
         brassclaw_secrets::PgSecretStore::new(
             pool.as_ref().clone(),
             "original-provider-proof-master-fixture".into(),
             tenant,
         )
         .unwrap(),
-    ));
+    );
+    let keys = crate::LlmKeyStore::new_postgres(secrets.clone());
     let (api, sempai) = service(pool.clone(), keys.clone(), repo.clone(), tenant);
     let operator = caller(tenant);
     let original = upsert(ids[0], None, "fixture-key-alpha");
@@ -576,10 +577,53 @@ async fn native_provider_original_mutations_survive_commit_ack_loss_and_later_wr
         .map(|row| (row.get(0), row.get(1)))
         .collect();
     drop(client);
+    // Physical storage includes the two authenticated owner-index records.
+    // Check their actual target/owner correspondence through the store reader;
+    // a larger row-count allowance alone would not prove the joint write.
+    let owner = brassclaw_host_api::ResourceScope::system();
+    let inventory = secrets
+        .inventory_secret_candidates_for_host_setup(&owner.tenant_id, None)
+        .await
+        .unwrap();
+    assert_eq!(inventory.examined, 2);
+    assert!(inventory.next.is_none());
+    let mut handles = Vec::new();
+    for candidate in inventory.candidates {
+        let brassclaw_secrets::pg_store::SecretCandidate::Ordinary {
+            indexed_scope_hint,
+            handle,
+            encrypted_reference,
+        } = candidate
+        else {
+            panic!("provider credential and mutation proof have authenticated ordinary owners");
+        };
+        assert!(indexed_scope_hint.is_system());
+        assert_eq!(indexed_scope_hint.tenant_id, owner.tenant_id);
+        assert_eq!(indexed_scope_hint.user_id, owner.user_id);
+        assert!(indexed_scope_hint.agent_id.is_none());
+        assert!(indexed_scope_hint.project_id.is_none());
+        assert!(indexed_scope_hint.thread_id.is_none());
+        assert!(!encrypted_reference.is_empty());
+        handles.push(handle.as_str().to_owned());
+    }
+    handles.sort();
+    let mut expected = vec![
+        "llm_provider_receipt-provider_api_key".to_owned(),
+        format!("llm_mutation_{}_proof", ids[0]),
+    ];
+    expected.sort();
+    assert_eq!(handles, expected);
     assert_eq!(
         before.len(),
-        2,
-        "credential and encrypted original proof only"
+        inventory.examined * 2,
+        "two original targets and their joint encrypted owner-index records only"
+    );
+    assert_eq!(
+        before
+            .iter()
+            .filter(|(scope, _)| scope.starts_with("secret-owner-index-v1:"))
+            .count(),
+        inventory.examined
     );
     let replay = api
         .upsert_provider(

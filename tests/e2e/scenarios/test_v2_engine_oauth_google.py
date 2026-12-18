@@ -13,10 +13,8 @@ all received tokens so tests can assert credential injection behavior.
 
 import asyncio
 import os
-import signal
 import socket
 import sqlite3
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -27,7 +25,12 @@ import pytest
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from helpers import api_get, api_post, AUTH_TOKEN, wait_for_ready
+from helpers import api_get, api_post, AUTH_TOKEN
+from gateway_model_fixture import configure_mock_model
+from gateway_process import (
+    GatewayTestDirectory, gateway_diagnostics, start_gateway, stop_gateway,
+    wait_gateway_ready,
+)
 
 # Re-enabled — Google OAuth flows are exactly the path that v2 missions
 # and the routine_create alias depend on for hosted-credential scenarios.
@@ -38,8 +41,8 @@ from helpers import api_get, api_post, AUTH_TOKEN, wait_for_ready
 # ---------------------------------------------------------------------------
 
 ROOT = Path(__file__).resolve().parent.parent.parent.parent
-_GOOGLE_DB_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-v2-google-e2e-")
-_GOOGLE_HOME_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-v2-google-e2e-home-")
+_GOOGLE_DB_TMPDIR = GatewayTestDirectory(prefix="brassclaw-v2-google-e2e-")
+_GOOGLE_HOME_TMPDIR = GatewayTestDirectory(prefix="brassclaw-v2-google-e2e-home-")
 
 # Single source of truth for the OAuth client id advertised by this fixture.
 # The mock LLM's /oauth/refresh handler keys refresh behavior off this value
@@ -55,27 +58,6 @@ def _forward_coverage_env(env: dict):
         if key.startswith(("CARGO_LLVM_COV", "LLVM_", "CARGO_ENCODED_RUSTFLAGS",
                            "CARGO_INCREMENTAL")):
             env[key] = os.environ[key]
-
-
-async def _stop_process(proc, sig=signal.SIGINT, timeout=5):
-    """Send signal and wait for process to exit."""
-    async def _drain_pipes():
-        try:
-            await asyncio.wait_for(proc.communicate(), timeout=1)
-        except (asyncio.TimeoutError, ValueError):
-            pass
-
-    try:
-        proc.send_signal(sig)
-    except ProcessLookupError:
-        await _drain_pipes()
-        return
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-    await _drain_pipes()
 
 
 # ---------------------------------------------------------------------------
@@ -352,7 +334,7 @@ async def mock_google_api():
 
 @pytest.fixture(scope="module")
 async def v2_google_server(brassclaw_binary, mock_llm_server, mock_google_api):
-    """Start brassclaw with ENGINE_V2=true and a google_drive skill pointing to mock Google API."""
+    """Start the current gateway; Google dispatch remains a separate acceptance."""
     mock_api_url = mock_google_api["url"]
     mock_api_host = mock_api_url.replace("http://", "")
 
@@ -403,6 +385,7 @@ async def v2_google_server(brassclaw_binary, mock_llm_server, mock_google_api):
         "BRASSCLAW_REBORN_WEBUI_TOKEN": AUTH_TOKEN,
         "GATEWAY_USER_ID": "e2e-v2-google-tester",
         "BRASSCLAW_REBORN_WEBUI_USER_ID": "e2e-v2-google-tester",
+        "BRASSCLAW_OWNER_ID": "e2e-v2-google-tester",
         "HTTP_HOST": "127.0.0.1",
         "HTTP_PORT": str(http_port),
         "CLI_ENABLED": "false",
@@ -438,17 +421,12 @@ async def v2_google_server(brassclaw_binary, mock_llm_server, mock_google_api):
     }
     _forward_coverage_env(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
+    proc = await start_gateway(brassclaw_binary, env, gateway_port)
 
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        await wait_gateway_ready(proc, base_url, timeout=60)
+        await configure_mock_model(base_url, mock_llm_server)
         yield {
             "base_url": base_url,
             "db_path": db_path,
@@ -456,23 +434,9 @@ async def v2_google_server(brassclaw_binary, mock_llm_server, mock_google_api):
             "mock_google_url": mock_api_url,
         }
     except TimeoutError:
-        if proc.returncode is None:
-            await _stop_process(proc, timeout=2)
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-        pytest.fail(
-            f"v2 google brassclaw server failed to start on port {gateway_port}.\n"
-            f"stderr: {stderr_bytes.decode('utf-8', errors='replace')}"
-        )
+        pytest.fail(f"Gateway startup failed on port {gateway_port}.\n{gateway_diagnostics(proc)}")
     finally:
-        if proc.returncode is None:
-            await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await _stop_process(proc, sig=signal.SIGTERM, timeout=5)
+        await stop_gateway(proc)
 
 
 @pytest.fixture(autouse=True)
@@ -588,10 +552,9 @@ async def test_oauth_cancel_during_paste_flow(v2_google_server):
     # "Cancelled." turn because the chat-history endpoint can present
     # the original auth prompt and the cancel response within the same
     # turn slot depending on the channel adapter — that's the gateway's
-    # presentation contract, not a test invariant. The cancel SEMANTICS
-    # are pinned by `test_v2_engine_auth_cancel::TestV2EngineAuthCancel::
-    # test_cancel_during_auth` and `test_cancel_then_empty_same_thread`,
-    # so this test only needs to assert the cancel HTTP call doesn't error.
+    # historical presentation contract, not a current test invariant. The
+    # migrated test_v2_engine_auth_cancel module checks the protected retained
+    # Manual-token owner; it does not certify this legacy chat-gate workflow.
     cancel_resp = await api_post(
         server,
         "/api/chat/send",

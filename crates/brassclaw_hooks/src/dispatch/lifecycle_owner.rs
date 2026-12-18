@@ -191,7 +191,8 @@ mod tests {
             "panic",
             "test_failure",
             provider.map(ext),
-        );
+        )
+        .unwrap();
         // `hook_failed` always sets hook_id; clear it for the missing-anchor case.
         if hook_id_hex.is_none() {
             event.hook_id = None;

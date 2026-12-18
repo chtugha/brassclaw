@@ -8,7 +8,8 @@
 //! 1. Calls `RetainedValidatorCoverage::selection_bytes` to derive the pinned
 //!    `component-validator-selection/1` JSON.
 //! 2. Retains it in `reborn_component_validator_selections` via
-//!    `selection::retain_in_transaction` (idempotent).
+//!    `selection::retain_preparation_in_transaction` (idempotent), returning the
+//!    actual verified retained value in that same transaction.
 //!
 //! Actual task submission is handled by `ValidatorTaskDriver::submit`, which
 //! publishes private Ready Work and awaits the existing Worker/native driver.
@@ -64,22 +65,25 @@ pub(crate) async fn retain_validator_selection(
         RetainedValidatorCoverage::selection_bytes(subject, inspected, REVISION_LIMITS)
             .map_err(Q1AdmissionError::SelectionBytes)?;
 
-    let mut client = pool.get().await.map_err(|_| Q1AdmissionError::Pool)?;
+    let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+        pool.get().await.map_err(|_| Q1AdmissionError::Pool)?,
+    );
     let tx = client
         .build_transaction()
         .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
         .start()
         .await
         .map_err(|_| Q1AdmissionError::Pool)?;
-    selection::retain_in_transaction(&tx, &selection_bytes, REVISION_LIMITS)
-        .await
-        .map_err(|_| Q1AdmissionError::Retention)?;
-    let retained =
-        selection::read_preparation_in_transaction(&tx, subject.submission_id(), REVISION_LIMITS)
-            .await
-            .map_err(|_| Q1AdmissionError::Retention)?
-            .ok_or(Q1AdmissionError::Retention)?;
+    let retained = selection::retain_preparation_in_transaction(
+        &tx,
+        subject.submission_id(),
+        &selection_bytes,
+        REVISION_LIMITS,
+    )
+    .await
+    .map_err(|_| Q1AdmissionError::Retention)?;
     tx.commit().await.map_err(|_| Q1AdmissionError::Pool)?;
+    client.recycle_after_commit();
     Ok(retained)
 }
 

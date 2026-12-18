@@ -132,6 +132,15 @@ async fn verify(
     bytes: &str,
     limits: ContractLimits,
 ) -> Result<RetainedValidatorSelection, SubmissionStoreError> {
+    verify_with_subject(tx, bytes, limits, None).await
+}
+
+async fn verify_with_subject(
+    tx: &Transaction<'_>,
+    bytes: &str,
+    limits: ContractLimits,
+    checked_subject: Option<&super::RetainedReviewSubmission>,
+) -> Result<RetainedValidatorSelection, SubmissionStoreError> {
     let raw = strict_json(bytes, limits).map_err(|_| SubmissionStoreError::Invalid)?;
     let qualification_present = raw.get("qualification").is_some();
     let qualification_raw = raw.get("qualification").cloned();
@@ -169,9 +178,18 @@ async fn verify(
             return Err(SubmissionStoreError::Invalid);
         }
     }
-    let subject = PgReviewSubmissionStore::read_in_transaction(tx, value.submission_id)
-        .await?
-        .ok_or(SubmissionStoreError::Invalid)?;
+    let restored;
+    let subject = if let Some(subject) = checked_subject {
+        if subject.id != value.submission_id {
+            return Err(SubmissionStoreError::Invalid);
+        }
+        subject
+    } else {
+        restored = PgReviewSubmissionStore::read_in_transaction(tx, value.submission_id)
+            .await?
+            .ok_or(SubmissionStoreError::Invalid)?;
+        &restored
+    };
     // Historical preparations retain their original single-root scope. Only
     // the explicit qualified successor may bind a complete function subject.
     if subject.function_partner.is_some() != (profile == Some("function_source_structure"))
@@ -303,7 +321,58 @@ pub async fn retain_in_transaction(
     bytes: &str,
     limits: ContractLimits,
 ) -> Result<(), SubmissionStoreError> {
-    let id = verify(tx, bytes, limits).await?.submission_id;
+    let retained = verify(tx, bytes, limits).await?;
+    retain_verified(tx, &retained).await
+}
+
+/// Retain and return the exact preparation verified under this original's
+/// captured policy. The same coherent request/subject/graph checks as the
+/// historical reader precede the write; actual stored bytes must agree.
+/// This value proves neither COMMIT nor successful execution or approval.
+pub async fn retain_preparation_in_transaction(
+    tx: &Transaction<'_>,
+    id: Uuid,
+    bytes: &str,
+    limits: ContractLimits,
+) -> Result<RetainedValidatorSelection, SubmissionStoreError> {
+    let limits = original_preparation_limits(tx, id, limits).await?;
+    let retained = verify(tx, bytes, limits).await?;
+    if retained.submission_id != id {
+        return Err(SubmissionStoreError::Invalid);
+    }
+    retain_verified(tx, &retained).await?;
+    Ok(retained)
+}
+
+/// Same original/selection contract using only the subject checked by this
+/// owner in the exact still-open transaction. No raw subject or trust flag.
+/// The programme graph and actual stored selection bytes remain fully checked.
+pub async fn retain_preparation_for_checked_subject_in_transaction(
+    tx: &Transaction<'_>,
+    checked: &super::CheckedReviewSubmission<'_, '_>,
+    bytes: &str,
+    limits: ContractLimits,
+) -> Result<RetainedValidatorSelection, SubmissionStoreError> {
+    checked.require_transaction(tx)?;
+    let subject = checked.subject();
+    let limits = subject
+        .preparation
+        .as_ref()
+        .map(super::preparation_value_limits)
+        .transpose()?
+        .unwrap_or(limits);
+    super::verify_request(tx, subject.id, &subject.checksum).await?;
+    let retained = verify_with_subject(tx, bytes, limits, Some(subject)).await?;
+    retain_verified(tx, &retained).await?;
+    Ok(retained)
+}
+
+async fn retain_verified(
+    tx: &Transaction<'_>,
+    retained: &RetainedValidatorSelection,
+) -> Result<(), SubmissionStoreError> {
+    let id = retained.submission_id;
+    let bytes = retained.bytes.as_str();
     let checksum = hex(Sha256::digest(bytes.as_bytes()).into());
     tx.execute(
         "INSERT INTO reborn_component_validator_selections(submission_id,selection_bytes,checksum)
@@ -337,16 +406,7 @@ pub async fn read_preparation_in_transaction(
     id: Uuid,
     limits: ContractLimits,
 ) -> Result<Option<RetainedValidatorSelection>, SubmissionStoreError> {
-    let limits = super::read_original_preparation(tx, id)
-        .await?
-        .as_ref()
-        .map(super::preparation_value_limits)
-        .transpose()?
-        .unwrap_or(limits);
-    // Enforce coherent subject/request reads even when no selection exists yet.
-    PgReviewSubmissionStore::read_review_request_in_transaction(tx, id)
-        .await?
-        .ok_or(SubmissionStoreError::Invalid)?;
+    let limits = original_preparation_limits(tx, id, limits).await?;
     let Some(row) = tx.query_opt("SELECT selection_bytes,checksum FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'", &[&id]).await.map_err(database)? else { return Ok(None) };
     let bytes: String = row.get(0);
     if hex(Sha256::digest(bytes.as_bytes()).into()) != row.get::<_, String>(1) {
@@ -357,4 +417,48 @@ pub async fn read_preparation_in_transaction(
         return Err(SubmissionStoreError::Invalid);
     }
     Ok(Some(retained))
+}
+
+/// Same full original selection reader using the subject already checked by
+/// its owner in this exact transaction; no raw subject or external trust flag.
+pub async fn read_preparation_for_checked_subject_in_transaction(
+    tx: &Transaction<'_>,
+    checked: &super::CheckedReviewSubmission<'_, '_>,
+    limits: ContractLimits,
+) -> Result<Option<RetainedValidatorSelection>, SubmissionStoreError> {
+    checked.require_transaction(tx)?;
+    let subject = checked.subject();
+    let limits = subject
+        .preparation
+        .as_ref()
+        .map(super::preparation_value_limits)
+        .transpose()?
+        .unwrap_or(limits);
+    super::verify_request(tx, subject.id, &subject.checksum).await?;
+    let Some(row) = tx.query_opt("SELECT selection_bytes,checksum FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'", &[&subject.id]).await.map_err(database)? else {return Ok(None)};
+    let bytes: &str = row.get(0);
+    if hex(Sha256::digest(bytes.as_bytes()).into()) != row.get::<_, &str>(1) {
+        return Err(SubmissionStoreError::Invalid);
+    }
+    verify_with_subject(tx, bytes, limits, Some(subject))
+        .await
+        .map(Some)
+}
+
+async fn original_preparation_limits(
+    tx: &Transaction<'_>,
+    id: Uuid,
+    limits: ContractLimits,
+) -> Result<ContractLimits, SubmissionStoreError> {
+    let limits = super::read_original_preparation(tx, id)
+        .await?
+        .as_ref()
+        .map(super::preparation_value_limits)
+        .transpose()?
+        .unwrap_or(limits);
+    // Enforce coherent subject/request reads even when no selection exists yet.
+    PgReviewSubmissionStore::read_review_request_in_transaction(tx, id)
+        .await?
+        .ok_or(SubmissionStoreError::Invalid)?;
+    Ok(limits)
 }

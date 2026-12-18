@@ -9,12 +9,100 @@
 //! serve-loop + graceful-shutdown behaviour — by handing the ingress a
 //! trivial axum `Router`.
 
-use std::net::SocketAddr;
 use std::time::Duration;
+use std::{convert::Infallible, net::SocketAddr, sync::Arc};
 
 use axum::{Router, extract::ConnectInfo, routing::get};
 use brassclaw_reborn_webui_ingress::{RebornWebuiServeOptions, serve_webui_v2};
 use tokio::sync::oneshot;
+
+#[tokio::test]
+async fn shutdown_closes_open_sse_but_drains_ordinary_requests() {
+    for drop_sender in [false, true] {
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
+        let (bound_tx, bound_rx) = oneshot::channel();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let router = Router::new()
+            .route(
+                "/events",
+                get(|| async {
+                    axum::response::Sse::new(futures::stream::pending::<
+                        Result<axum::response::sse::Event, Infallible>,
+                    >())
+                    .keep_alive(
+                        axum::response::sse::KeepAlive::new().interval(Duration::from_millis(10)),
+                    )
+                }),
+            )
+            .route(
+                "/ordinary",
+                get({
+                    let entered = entered.clone();
+                    let release = release.clone();
+                    move || {
+                        let entered = entered.clone();
+                        let release = release.clone();
+                        async move {
+                            entered.notify_one();
+                            release.notified().await;
+                            "ordinary request completed"
+                        }
+                    }
+                }),
+            );
+        let serve_handle = tokio::spawn(serve_webui_v2(RebornWebuiServeOptions {
+            addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            router,
+            shutdown: shutdown_rx,
+            bound_addr_tx: Some(bound_tx),
+        }));
+        let bound = bound_rx.await.unwrap();
+        let client = test_client();
+        let mut events = client
+            .get(format!("http://{bound}/events"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(events.status(), 200);
+        assert!(
+            events.chunk().await.unwrap().is_some(),
+            "actual SSE body started"
+        );
+        let ordinary = tokio::spawn(async move {
+            client
+                .get(format!("http://{bound}/ordinary"))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        });
+        entered.notified().await;
+        if drop_sender {
+            drop(shutdown_tx);
+        } else {
+            shutdown_tx.send(()).unwrap();
+        }
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while events.chunk().await.unwrap().is_some() {}
+        })
+        .await
+        .expect("SSE must close without waiting for the browser to disconnect");
+        assert!(
+            !serve_handle.is_finished(),
+            "ordinary in-flight request must still drain"
+        );
+        release.notify_one();
+        assert_eq!(ordinary.await.unwrap(), "ordinary request completed");
+        tokio::time::timeout(Duration::from_secs(2), serve_handle)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+}
 
 async fn build_test_router() -> Router {
     Router::new()

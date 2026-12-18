@@ -762,10 +762,29 @@ impl PgPrefixAcceptances {
             .0
             .get(&specification.model)
             .ok_or_else(bad)?;
-        let context = (provider.definition.default_model == specification.model)
-            .then_some(provider.definition.context_window_tokens)
-            .flatten()
+        let context = provider
+            .definition
+            .configured_context_window(&specification.model)
             .ok_or_else(bad)?;
+        // A later configuration cannot invent capacity or input ceilings for an
+        // immutable original that recorded them as Unknown. Check both the
+        // original's contract and current dispatch constraints on the same counts.
+        let original_policy = brassclaw_skills::value_contract::strict_json(
+            &specification.specification_bytes,
+            super::prefix_model_designs::PROPOSAL_LIMITS,
+        )
+        .map_err(|_| bad())?;
+        let original_limits: brassclaw_llm::ModelTokenLimits =
+            serde_json::from_value(original_policy["model_token_limits"].clone())
+                .map_err(|_| bad())?;
+        let original_context = original_policy["configured_context_window"]
+            .as_u64()
+            .filter(|context| *context > 0)
+            .ok_or_else(bad)?;
+        let policies = [
+            (original_limits, original_context),
+            (*limits, u64::from(context)),
+        ];
         let prefix_token_ids_sha256 = report
             .probes
             .get(sdk_start)
@@ -802,17 +821,19 @@ impl PgPrefixAcceptances {
                 {
                     return Err(bad());
                 }
-                limits
-                    .check_measured_request(
-                        brassclaw_llm::ModelRequestTokenCounts {
-                            prefix_tokens: partition.prefix_tokens,
-                            prompt_tokens: partition.prompt_tokens,
-                            input_tokens: actual.token_count,
-                        },
-                        u64::from(context),
-                        u64::from(wire.reserved_output_tokens),
-                    )
-                    .map_err(|_| bad())?;
+                for (limits, context) in policies {
+                    limits
+                        .check_measured_request(
+                            brassclaw_llm::ModelRequestTokenCounts {
+                                prefix_tokens: partition.prefix_tokens,
+                                prompt_tokens: partition.prompt_tokens,
+                                input_tokens: actual.token_count,
+                            },
+                            context,
+                            u64::from(wire.reserved_output_tokens),
+                        )
+                        .map_err(|_| bad())?;
+                }
             }
         }
         for (body, actual) in sdk_bodies.iter().zip(&report.probes[sdk_start..]) {
@@ -832,17 +853,19 @@ impl PgPrefixAcceptances {
             {
                 return Err(bad());
             }
-            limits
-                .check_measured_request(
-                    brassclaw_llm::ModelRequestTokenCounts {
-                        prefix_tokens: partition.prefix_tokens,
-                        prompt_tokens: partition.prompt_tokens,
-                        input_tokens: actual.token_count,
-                    },
-                    u64::from(context),
-                    u64::from(wire.reserved_output_tokens),
-                )
-                .map_err(|_| bad())?;
+            for (limits, context) in policies {
+                limits
+                    .check_measured_request(
+                        brassclaw_llm::ModelRequestTokenCounts {
+                            prefix_tokens: partition.prefix_tokens,
+                            prompt_tokens: partition.prompt_tokens,
+                            input_tokens: actual.token_count,
+                        },
+                        context,
+                        u64::from(wire.reserved_output_tokens),
+                    )
+                    .map_err(|_| bad())?;
+            }
         }
         let native_hash = |name: &str| -> Result<String, Error> {
             let s = observation[name].as_str().ok_or_else(bad)?;

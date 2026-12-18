@@ -66,6 +66,19 @@ pub struct ContractError {
 }
 
 impl ContractError {
+    /// A resource/profile refusal is never an invalid-input behavioral result.
+    pub fn is_technical_bound(&self) -> bool {
+        matches!(
+            self.reason,
+            "invalid technical bounds"
+                | "technical value bound exceeded"
+                | "technical value capacity exceeded"
+                | "technical path bound exceeded"
+                | "node bound exceeded"
+                | "byte bound exceeded"
+        )
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -1057,14 +1070,26 @@ fn number_cmp(left: &Number, right: &Number) -> Ordering {
     if ln { magnitude.reverse() } else { magnitude }
 }
 
-struct SizeBudget {
+pub(crate) struct SizeBudget {
     limits: ContractLimits,
     nodes: usize,
     bytes: usize,
 }
 
 impl SizeBudget {
-    fn enter(&mut self, depth: usize, bytes: usize) -> Result<(), ContractError> {
+    /// Shared incremental accounting for a borrowed wire envelope. This is
+    /// data capacity only; callers still own their supported parser profile.
+    pub(crate) fn new(limits: ContractLimits) -> Result<Self, ContractError> {
+        Ok(Self {
+            limits: limits.validate_data()?,
+            nodes: 0,
+            bytes: 0,
+        })
+    }
+    pub(crate) fn value_at(&mut self, value: &Value, depth: usize) -> Result<(), ContractError> {
+        check_size_at(value, depth, self)
+    }
+    pub(crate) fn enter(&mut self, depth: usize, bytes: usize) -> Result<(), ContractError> {
         self.nodes = self
             .nodes
             .checked_add(1)

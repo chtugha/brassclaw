@@ -39,17 +39,20 @@ async fn webui_event_stream_drains_run_status_projection_from_event_stream_manag
     let invocation_id = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::model_started(
-            ResourceScope {
-                tenant_id: tenant_id.clone(),
-                user_id: user_id.clone(),
-                agent_id: Some(agent_id.clone()),
-                project_id: None,
-                thread_id: Some(thread_id.clone()),
-                invocation_id,
-            },
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                ResourceScope {
+                    tenant_id: tenant_id.clone(),
+                    user_id: user_id.clone(),
+                    agent_id: Some(agent_id.clone()),
+                    project_id: None,
+                    thread_id: Some(thread_id.clone()),
+                    invocation_id,
+                },
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -91,10 +94,13 @@ async fn webui_event_stream_drains_capability_activity_from_projection() {
     let capability = CapabilityId::new("script.echo").unwrap();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            capability.clone(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                capability.clone(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -162,13 +168,16 @@ async fn webui_event_stream_enriches_activity_with_display_preview_from_store() 
     display_previews.attach_timeline_message_id(invocation_id, timeline_message_id);
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_succeeded(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            capability.clone(),
-            ExtensionId::new("builtin").unwrap(),
-            RuntimeKind::FirstParty,
-            64,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                capability.clone(),
+                ExtensionId::new("builtin").unwrap(),
+                RuntimeKind::FirstParty,
+                64,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -276,10 +285,13 @@ async fn webui_event_stream_replays_capability_started_before_folded_completion(
     let provider = ExtensionId::new("script").unwrap();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::model_started(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, run_id),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, run_id),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -307,32 +319,38 @@ async fn webui_event_stream_replays_capability_started_before_folded_completion(
         .unwrap();
 
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(
-                &tenant_id,
-                &user_id,
-                &agent_id,
-                &thread_id,
-                capability_invocation,
-            ),
-            capability.clone(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(
+                    &tenant_id,
+                    &user_id,
+                    &agent_id,
+                    &thread_id,
+                    capability_invocation,
+                ),
+                capability.clone(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     event_log
-        .append(RuntimeEvent::dispatch_succeeded(
-            resource_scope(
-                &tenant_id,
-                &user_id,
-                &agent_id,
-                &thread_id,
-                capability_invocation,
-            ),
-            capability.clone(),
-            provider,
-            RuntimeKind::Mcp,
-            TEST_CAPABILITY_OUTPUT_VALUE,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                resource_scope(
+                    &tenant_id,
+                    &user_id,
+                    &agent_id,
+                    &thread_id,
+                    capability_invocation,
+                ),
+                capability.clone(),
+                provider,
+                RuntimeKind::Mcp,
+                TEST_CAPABILITY_OUTPUT_VALUE,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -376,13 +394,16 @@ async fn webui_event_stream_preserves_sanitized_capability_activity_error_kind()
     let invocation_id = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_failed(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            CapabilityId::new("script.echo").unwrap(),
-            Some(ExtensionId::new("script").unwrap()),
-            Some(RuntimeKind::Mcp),
-            "raw failure /tmp/private-host-path SECRET_SENTINEL_sk_live",
-        ))
+        .append(
+            RuntimeEvent::dispatch_failed(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                CapabilityId::new("script.echo").unwrap(),
+                Some(ExtensionId::new("script").unwrap()),
+                Some(RuntimeKind::Mcp),
+                "raw failure /tmp/private-host-path SECRET_SENTINEL_sk_live",
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -864,18 +885,24 @@ async fn webui_event_stream_live_cursor_does_not_poison_runtime_failure_resume()
 
     let runtime_scope = resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id);
     event_log_for_append
-        .append(RuntimeEvent::model_started(
-            runtime_scope.clone(),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                runtime_scope.clone(),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     event_log_for_append
-        .append(RuntimeEvent::loop_failed(
-            runtime_scope,
-            CapabilityId::new("loop.run").unwrap(),
-            "driver_unavailable",
-        ))
+        .append(
+            RuntimeEvent::loop_failed(
+                runtime_scope,
+                CapabilityId::new("loop.run").unwrap(),
+                "driver_unavailable",
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -1029,10 +1056,13 @@ async fn webui_event_stream_resumes_inside_multi_payload_runtime_projection_item
     let invocation_id = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            CapabilityId::new("script.echo").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                CapabilityId::new("script.echo").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -1100,10 +1130,13 @@ async fn webui_event_stream_accepts_legacy_partial_origin_cursor() {
     let invocation_id = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
-            CapabilityId::new("script.echo").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(&tenant_id, &user_id, &agent_id, &thread_id, invocation_id),
+                CapabilityId::new("script.echo").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -1237,16 +1270,19 @@ async fn webui_event_stream_bounds_large_activity_history_before_dto_constructio
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     for _ in 0..activity_count {
         event_log
-            .append(RuntimeEvent::dispatch_requested(
-                resource_scope(
-                    &tenant_id,
-                    &user_id,
-                    &agent_id,
-                    &thread_id,
-                    InvocationId::new(),
-                ),
-                capability.clone(),
-            ))
+            .append(
+                RuntimeEvent::dispatch_requested(
+                    resource_scope(
+                        &tenant_id,
+                        &user_id,
+                        &agent_id,
+                        &thread_id,
+                        InvocationId::new(),
+                    ),
+                    capability.clone(),
+                )
+                .unwrap(),
+            )
             .await
             .unwrap();
     }
@@ -1347,16 +1383,19 @@ async fn webui_event_stream_mints_resumable_cursors_for_long_valid_scope_ids() {
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     for _ in 0..(WEBUI_RUNTIME_ITEM_MAX_PAYLOADS + 1) {
         event_log
-            .append(RuntimeEvent::dispatch_requested(
-                resource_scope(
-                    &tenant_id,
-                    &user_id,
-                    &agent_id,
-                    &thread_id,
-                    InvocationId::new(),
-                ),
-                capability.clone(),
-            ))
+            .append(
+                RuntimeEvent::dispatch_requested(
+                    resource_scope(
+                        &tenant_id,
+                        &user_id,
+                        &agent_id,
+                        &thread_id,
+                        InvocationId::new(),
+                    ),
+                    capability.clone(),
+                )
+                .unwrap(),
+            )
             .await
             .unwrap();
     }
@@ -1396,16 +1435,19 @@ async fn webui_event_stream_rebases_stale_partial_activity_cursor() {
     let newer_invocation = InvocationId::new();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(
-                &tenant_id,
-                &user_id,
-                &agent_id,
-                &thread_id,
-                initial_invocation,
-            ),
-            capability.clone(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(
+                    &tenant_id,
+                    &user_id,
+                    &agent_id,
+                    &thread_id,
+                    initial_invocation,
+                ),
+                capability.clone(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -1435,16 +1477,19 @@ async fn webui_event_stream_rebases_stale_partial_activity_cursor() {
     let stale_cursor = initial_events[0].projection_cursor().clone();
 
     event_log
-        .append(RuntimeEvent::dispatch_requested(
-            resource_scope(
-                &tenant_id,
-                &user_id,
-                &agent_id,
-                &thread_id,
-                newer_invocation,
-            ),
-            capability,
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(
+                resource_scope(
+                    &tenant_id,
+                    &user_id,
+                    &agent_id,
+                    &thread_id,
+                    newer_invocation,
+                ),
+                capability,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -1502,35 +1547,41 @@ async fn webui_event_stream_drains_completed_and_failed_capability_activity_meta
     let provider = ExtensionId::new("script").unwrap();
     let event_log = Arc::new(InMemoryDurableEventLog::new());
     event_log
-        .append(RuntimeEvent::dispatch_succeeded(
-            resource_scope(
-                &tenant_id,
-                &user_id,
-                &agent_id,
-                &thread_id,
-                completed_invocation,
-            ),
-            capability.clone(),
-            provider.clone(),
-            RuntimeKind::Mcp,
-            64,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                resource_scope(
+                    &tenant_id,
+                    &user_id,
+                    &agent_id,
+                    &thread_id,
+                    completed_invocation,
+                ),
+                capability.clone(),
+                provider.clone(),
+                RuntimeKind::Mcp,
+                64,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
     event_log
-        .append(RuntimeEvent::dispatch_failed(
-            resource_scope(
-                &tenant_id,
-                &user_id,
-                &agent_id,
-                &thread_id,
-                failed_invocation,
-            ),
-            capability.clone(),
-            Some(provider),
-            Some(RuntimeKind::Mcp),
-            "policy_denied",
-        ))
+        .append(
+            RuntimeEvent::dispatch_failed(
+                resource_scope(
+                    &tenant_id,
+                    &user_id,
+                    &agent_id,
+                    &thread_id,
+                    failed_invocation,
+                ),
+                capability.clone(),
+                Some(provider),
+                Some(RuntimeKind::Mcp),
+                "policy_denied",
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 

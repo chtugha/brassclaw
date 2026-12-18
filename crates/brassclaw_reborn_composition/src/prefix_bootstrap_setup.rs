@@ -156,36 +156,56 @@ pub(crate) async fn select(
     {
         return Err(invalid("setup retained program differs"));
     }
-    let mut client = catalogue.pool.get().await.map_err(invalid)?;
-    let tx = client.transaction().await.map_err(invalid)?;
-    catalogue
-        .setup_qualification
-        .verify_in_transaction(&tx)
-        .await?;
-    let origin: Uuid =
-        serde_json::from_value(definition.request["origin_mutation"].clone()).map_err(invalid)?;
-    let mutation = crate::provider_mutation::read_original(
-        &*tx,
-        definition.origin.tenant_id().as_str(),
-        origin,
+    let (origin, original, setup) = crate::bootstrap_evidence::io::bounded_for(
+        catalogue.resource_store_settings.as_ref(),
+        "prefix-bootstrap-original-read",
+        definition.id,
+        async {
+            let mut client = crate::bootstrap_evidence::io::acquire(&catalogue.pool).await?;
+            let tx = client
+                .build_transaction()
+                .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .await
+                .map_err(invalid)?;
+            catalogue
+                .setup_qualification
+                .verify_in_transaction(&tx)
+                .await?;
+            let origin: Uuid =
+                serde_json::from_value(definition.request["origin_mutation"].clone())
+                    .map_err(invalid)?;
+            let mutation = crate::provider_mutation::read_original(
+                &*tx,
+                definition.origin.tenant_id().as_str(),
+                origin,
+            )
+            .await
+            .map_err(invalid)?;
+            if mutation.bootstrap_job_id != Some(definition.id) {
+                return Err(invalid("setup original mutation link differs"));
+            }
+            let store = crate::prefix_model_designs::PgPrefixModelDesigns::new(
+                catalogue.pool.clone(),
+                definition.origin.tenant_id().as_str().into(),
+            );
+            let original = store
+                .specification_in_transaction(&tx, specification)
+                .await
+                .map_err(invalid)?;
+            let setup = store
+                .retained_setup_in_transaction(&tx, specification, *setup_revision)
+                .await
+                .map_err(invalid)?;
+            tx.commit().await.map_err(invalid)?;
+            client.recycle_after_commit();
+            Ok((origin, original, setup))
+        },
     )
-    .await
-    .map_err(invalid)?;
-    if mutation.bootstrap_job_id != Some(definition.id) {
-        return Err(invalid("setup original mutation link differs"));
-    }
-    let store = crate::prefix_model_designs::PgPrefixModelDesigns::new(
-        catalogue.pool.clone(),
-        definition.origin.tenant_id().as_str().into(),
-    );
-    let original = store
-        .specification_in_transaction(&tx, specification)
-        .await
-        .map_err(invalid)?;
-    let setup = store
-        .retained_setup_in_transaction(&tx, specification, *setup_revision)
-        .await
-        .map_err(invalid)?;
+    .await?;
+    // Encode the captured original after releasing the acknowledged read-only
+    // transaction; this CPU work needs no database connection or I/O deadline.
     if inputs(
         definition.id,
         origin,
@@ -196,8 +216,6 @@ pub(crate) async fn select(
     {
         return Err(invalid("setup original input differs"));
     }
-    tx.commit().await.map_err(invalid)?;
-    drop(client);
     let RetainedProgram::Tools(program) = inspected.program() else {
         return Err(invalid("setup pure program missing"));
     };

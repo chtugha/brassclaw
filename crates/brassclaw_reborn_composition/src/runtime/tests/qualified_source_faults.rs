@@ -163,21 +163,30 @@ pub(super) async fn cancelled_author_commit(
     .unwrap();
     assert_eq!(held.backend_pid, pid);
     require_live(rig, pid).await;
-    let committed: i64 = rig
+    let committed = rig
         .pool
         .get()
         .await
         .unwrap()
         .query_one(
-            "SELECT count(*) FROM brassclaw_monty_private_preparations WHERE work_id=$1",
+            "SELECT
+             (SELECT count(*) FROM reborn_component_review_submissions WHERE submission_id=$1),
+             (SELECT count(*) FROM reborn_component_validator_selections WHERE submission_id=$1 AND phase='original'),
+             (SELECT count(*) FROM brassclaw_turns WHERE work_id=$1 AND status='awaiting_preparation' AND private_definition_checksum IS NULL),
+             (SELECT count(*) FROM brassclaw_monty_private_preparations WHERE work_id=$1)",
             &[&id],
         )
         .await
-        .unwrap()
-        .get(0);
+        .unwrap();
     assert_eq!(
-        committed, 1,
-        "the server really committed the original before its held acknowledgement"
+        (
+            committed.get::<_, i64>(0),
+            committed.get::<_, i64>(1),
+            committed.get::<_, i64>(2),
+            committed.get::<_, i64>(3)
+        ),
+        (1, 1, 1, 0),
+        "actual author COMMIT retains subject/selection/pending Work; the held capacity-one connection prevents later sealing"
     );
     producer.abort();
     assert!(producer.await.unwrap_err().is_cancelled());

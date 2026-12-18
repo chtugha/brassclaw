@@ -258,6 +258,16 @@ alone establishes structural execution, not complete class Q1 or behavior.
 
 - [ ] **B1-04 — Implement the required checks and a sealed verdict.**
 
+**Current Catalogue metadata cutover accepted — 2026-12-07:** a complete
+checking-profile original and V226 positive preparation now feed distinct V227
+phase Work, actual native execution/Factory delivery, exact settled Q1 and the
+whole-original queue CAS. Positive/negative, cancellation, retained originals,
+lost ACK and existing Pure/Source consumers pass on native Linux/macOS, with
+explicit default/full-feature strict lint. See [the connected receipt](docs/validation/2026-12-07-qualified-catalogue-q1-phase.md)
+and subplans 20/19. This closes their current class-23 metadata scope only;
+other classes, behavior/human Q2, trusted own approval and B2/B3 remain open.
+The earlier dated checkpoints below keep their narrower historical meanings.
+
 **Implemented narrow transport boundary:** B-00 now authenticates the exact
 observed verdict only after native terminal settlement; cancellation/incomplete
 execution cannot become a negative candidate verdict. The incomplete-execution
@@ -381,6 +391,22 @@ See [the completed subplan](docs/plans/subplan_step9_of_bob1.md) and
 Continue the complete required class check-sets, candidate prerequisite approval,
 full-Q1 phase Work/verdict, behavior and exact human Q2 in their existing owners.
 This checking-workflow prerequisite does not close B1-04 or any Bob plan.
+
+**Administrative original/description correction accepted, 2026-12-01:** the
+shared actual Settings queries now support the original author transaction and
+versioned native administration observations. Class-23 presence agrees with the
+supported empty-description contract; the separate mandatory structure rule
+retains type/length checks. Eight consumer cases, three presence cases, the
+corrected Modal build, actual-feature strict lint and native checking/restoration
+pass. See [subplan 25](docs/plans/subplan_step25_of_bob1.md) and
+[the scoped receipt](docs/validation/2026-12-01-catalogue-consumer-and-presence.md).
+Public-consumer exclusion is accepted separately by [the December 2 receipt](docs/validation/2026-12-02-catalogue-public-originals.md):
+actual ordinary query, explicit `/3`, preserved historical scopes, strict lint,
+Modal compilation/collection and four codec/native rollback/checking/restoration
+cases pass. Base/edit coverage, complete profile/phase/verdict, behavior and human
+Q2 remain open in subplans 20 and 19; [subplan 26](docs/plans/subplan_step26_of_bob1.md)
+refines the next original-base slice. Its prepared `/4` successor is not accepted
+by that receipt. B1-04 stays open.
 
 | Reviewed subject | Required coverage to implement/reuse before whole-subject Q1 |
 | --- | --- |

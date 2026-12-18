@@ -335,15 +335,27 @@ impl TurnRunnerWorker {
         }
         while !cancel.is_cancelled() {
             if !queue_empty && active.len() < capacity().max(1) {
-                tokio::select! {
-                    () = cancel.cancelled() => break,
-                    Some(()) = active.next(), if !active.is_empty() => {},
-                    claimed = self.claim_run(&cancel) => match claimed {
-                        Ok(Some(claimed)) => active.push(self.execute_claimed_run(claimed, &cancel)),
-                        Ok(None) => queue_empty = true,
-                        Err(error) => {
-                            warn!(%error, "ordinary turn claim failed");
-                            queue_empty = true;
+                // Claiming can commit before its response is collected. Keep
+                // this exact future while other executions complete; dropping
+                // it can orphan an already committed claim before its driver
+                // (and heartbeat) has ever been polled. Cancellation is checked
+                // by claim_run before claiming. Once storage is in flight,
+                // collect its result and drain that same claim under cancellation.
+                let claiming = self.claim_run(&cancel);
+                tokio::pin!(claiming);
+                loop {
+                    tokio::select! {
+                        Some(()) = active.next(), if !active.is_empty() => {},
+                        claimed = &mut claiming => {
+                            match claimed {
+                                Ok(Some(claimed)) => active.push(self.execute_claimed_run(claimed, &cancel)),
+                                Ok(None) => queue_empty = true,
+                                Err(error) => {
+                                    warn!(%error, "ordinary turn claim failed");
+                                    queue_empty = true;
+                                }
+                            }
+                            break;
                         }
                     }
                 }

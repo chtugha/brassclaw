@@ -155,6 +155,40 @@ values. Those consumers retain their explicit K3 step2/step4 ownership and
 acceptance requirements. Never compensate unknown publication with blind delete
 or recreate an original identity.
 
+### Native PostgreSQL owner metadata inventory
+
+`PgSecretStore::inventory_secret_candidates_for_host_setup` is a bounded,
+metadata-only trusted administration port for the existing authenticated tenant
+lifecycle owner. It is not part of `SecretStore`, a runtime/plugin handle listing,
+or an authorization grant. Its logical tenant selector is a filter, not proof
+that the caller may administer that tenant. The existing instance-token and
+lifecycle boundary must establish that authority before invoking it.
+
+New native secret writes retain an encrypted `secret-owner-index-v1` row in the
+same transaction as the target. Its distinct AAD binds the physical store and
+index row; its payload pins the exact target identity, encrypted generation and
+owner scope. Inventory authenticates both index and actual target before
+excluding another logical tenant or projecting metadata. Indexes contain no
+secret material and remain encrypted state for master-key replacement checks.
+They do not change existing target ciphertext/reference formats or lease rules.
+
+Custody candidates preserve the actual original scope and disposition. Ordinary
+candidates establish only their authenticated stable owner and encrypted
+reference: the indexed invocation is a hint, not Auth-original provenance.
+Missing, malformed or stale indexes and unprovable historical rows remain opaque
+unclassified candidates. Unknown ordinary data must be reconciled against actual
+Auth account/flow references or quarantined; it cannot be counted as settled.
+`capture_secret_owner_index_for_host_setup` authenticates a known owner's exact
+selected reference under the existing secret lock before recording metadata,
+without rewriting that target, creating a lease or manufacturing provenance.
+
+Each page is one read-only repeatable-read snapshot, bounded to 100 actual target
+rows in stable key order; the opaque continuation does not freeze later pages or
+fence concurrent writes. A page, exhausted cursor or account-cleanup result is
+never `AuthOriginalsSettled`. Auth/lifecycle retains effect custody, generation
+fences, late issuer outcomes, original closure and unresolved-quarantine decisions.
+These storage ports alone do not implement public uninstall or finish removal.
+
 Durable PostgreSQL storage is provided by `FilesystemSecretStore` and
 `FilesystemCredentialBroker` over the database-backed `RootFilesystem`
 implementations. Backend selection is now a property of the filesystem layer;

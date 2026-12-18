@@ -57,6 +57,7 @@ pub use source_inspection_fixture::{
     SourceInspectionFixtureProfile, SourceInspectionObservationSink,
     SourceInspectionPreparationFacts,
 };
+mod native_gmail;
 mod native_registration;
 mod obligations;
 mod planner;
@@ -133,6 +134,9 @@ pub use invocation_services::{
     InvocationServicesResolver, LocalInvocationServicesResolver, ToolCallHttpEgress,
 };
 pub use memory_embedding_port::{RuntimeMemoryEmbeddingPort, with_task_memory_embeddings};
+pub use native_gmail::{
+    linked_gmail_extension_package, register_native_gmail_first_party_handlers,
+};
 pub use native_image::{
     NativeExecutableImage, NativeImageError, NativeVerificationLimits, PackagedExecutableImage,
 };

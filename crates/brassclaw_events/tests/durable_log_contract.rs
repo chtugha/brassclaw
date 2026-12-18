@@ -49,20 +49,22 @@ async fn durable_event_log_appends_and_replays_in_order() {
     let log = InMemoryDurableEventLog::new();
     let scope = local_scope("alice", Some("default"));
 
-    let e1 = RuntimeEvent::dispatch_requested(scope.clone(), capability_id());
+    let e1 = RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap();
     let e2 = RuntimeEvent::runtime_selected(
         scope.clone(),
         capability_id(),
         extension_id(),
         RuntimeKind::FirstParty,
-    );
+    )
+    .unwrap();
     let e3 = RuntimeEvent::dispatch_succeeded(
         scope.clone(),
         capability_id(),
         extension_id(),
         RuntimeKind::FirstParty,
         TEST_TOKEN_COUNT,
-    );
+    )
+    .unwrap();
 
     let entry1 = log.append(e1).await.expect("append 1");
     let entry2 = log.append(e2).await.expect("append 2");
@@ -99,12 +101,9 @@ async fn read_after_next_cursor_returns_empty_replay() {
     let scope = local_scope("alice", Some("default"));
     let stream = EventStreamKey::from_scope(&scope);
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append");
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+        .await
+        .expect("append");
 
     let first = log
         .read_after_cursor(&stream, &ReadScope::any(), None, 10)
@@ -128,12 +127,9 @@ async fn replay_respects_limit_and_resumes_cleanly() {
     let stream = EventStreamKey::from_scope(&scope);
 
     for _ in 0..7 {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
-        .await
-        .expect("append");
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+            .await
+            .expect("append");
     }
 
     let first = log
@@ -165,28 +161,18 @@ async fn streams_partition_by_tenant_user_agent() {
     let bob = local_scope("bob", Some("default"));
     let alice_other_agent = local_scope("alice", Some("research"));
 
-    log.append(RuntimeEvent::dispatch_requested(
-        alice.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("alice append 1");
-    log.append(RuntimeEvent::dispatch_requested(
-        alice.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("alice append 2");
-    log.append(RuntimeEvent::dispatch_requested(
-        bob.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("bob append");
-    log.append(RuntimeEvent::dispatch_requested(
-        alice_other_agent.clone(),
-        capability_id(),
-    ))
+    log.append(RuntimeEvent::dispatch_requested(alice.clone(), capability_id()).unwrap())
+        .await
+        .expect("alice append 1");
+    log.append(RuntimeEvent::dispatch_requested(alice.clone(), capability_id()).unwrap())
+        .await
+        .expect("alice append 2");
+    log.append(RuntimeEvent::dispatch_requested(bob.clone(), capability_id()).unwrap())
+        .await
+        .expect("bob append");
+    log.append(
+        RuntimeEvent::dispatch_requested(alice_other_agent.clone(), capability_id()).unwrap(),
+    )
     .await
     .expect("alice research append");
 
@@ -282,18 +268,12 @@ async fn future_cursor_beyond_head_returns_replay_gap() {
     let stream = EventStreamKey::from_scope(&scope);
 
     // Append two records, then ask for replay after cursor 99.
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append 1");
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append 2");
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+        .await
+        .expect("append 1");
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+        .await
+        .expect("append 2");
 
     let result = log
         .read_after_cursor(&stream, &ReadScope::any(), Some(EventCursor::new(99)), 10)
@@ -320,12 +300,9 @@ async fn replay_gap_after_truncation_forces_snapshot_rebase() {
     let stream = EventStreamKey::from_scope(&scope);
 
     for _ in 0..5 {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
-        .await
-        .expect("append");
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+            .await
+            .expect("append");
     }
 
     log.truncate_before_or_at(&stream, EventCursor::new(3))
@@ -367,12 +344,9 @@ async fn truncate_beyond_head_is_rejected() {
     let stream = EventStreamKey::from_scope(&scope);
 
     for _ in 0..3 {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
-        .await
-        .expect("append");
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+            .await
+            .expect("append");
     }
 
     let result = log.truncate_before_or_at(&stream, EventCursor::new(STALE_CURSOR));
@@ -422,7 +396,8 @@ async fn dispatch_failed_redacts_unsafe_error_kind() {
         Some(extension_id()),
         Some(RuntimeKind::FirstParty),
         unsafe_message,
-    );
+    )
+    .unwrap();
 
     assert_eq!(event.error_kind.as_deref(), Some("Unclassified"));
 }
@@ -437,7 +412,8 @@ async fn dispatch_failed_preserves_safe_classification_token() {
         Some(extension_id()),
         Some(RuntimeKind::FirstParty),
         "missing_runtime_backend",
-    );
+    )
+    .unwrap();
 
     assert_eq!(event.error_kind.as_deref(), Some("missing_runtime_backend"));
 }
@@ -493,7 +469,8 @@ async fn deserialize_runtime_event_resanitizes_error_kind() {
             Some(extension_id()),
             Some(RuntimeKind::Mcp),
             "missing_runtime_backend",
-        );
+        )
+        .unwrap();
         serde_json::to_value(&event).expect("serialize")
     };
 
@@ -519,7 +496,8 @@ async fn appended_event_payload_omits_raw_payloads_by_construction() {
         extension_id(),
         RuntimeKind::FirstParty,
         128,
-    );
+    )
+    .unwrap();
 
     let json = serde_json::to_string(&event).expect("serialize event");
 
@@ -537,19 +515,19 @@ async fn best_effort_event_sink_records_emit_calls() {
     let sink = InMemoryEventSink::new();
     let scope = local_scope("alice", Some("default"));
 
-    sink.emit(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("emit");
-    sink.emit(RuntimeEvent::dispatch_succeeded(
-        scope,
-        capability_id(),
-        extension_id(),
-        RuntimeKind::FirstParty,
-        7,
-    ))
+    sink.emit(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+        .await
+        .expect("emit");
+    sink.emit(
+        RuntimeEvent::dispatch_succeeded(
+            scope,
+            capability_id(),
+            extension_id(),
+            RuntimeKind::FirstParty,
+            7,
+        )
+        .unwrap(),
+    )
     .await
     .expect("emit");
 
@@ -564,12 +542,9 @@ async fn durable_event_sink_appends_emit_calls_to_durable_log() {
     let sink = DurableEventSink::new(log.clone());
     let scope = local_scope("alice", Some("default"));
 
-    sink.emit(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("emit through durable sink");
+    sink.emit(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+        .await
+        .expect("emit through durable sink");
 
     let replay = log
         .read_after_cursor(
@@ -605,6 +580,7 @@ async fn durable_audit_log_appends_and_replays() {
     .expect("local default execution context");
 
     let denied = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         brassclaw_host_api::AuditStage::Denied,
         ActionSummary::from_action(&Action::Dispatch {
@@ -645,6 +621,7 @@ async fn approval_audit_records_partition_by_stream_key() {
         reusable_scope: None,
     };
     let alice_audit = AuditEnvelope::approval_resolved(
+        chrono::Utc::now(),
         &alice_scope,
         &alice_request,
         Principal::User(alice_scope.user_id.clone()),
@@ -663,6 +640,7 @@ async fn approval_audit_records_partition_by_stream_key() {
         reusable_scope: None,
     };
     let bob_audit = AuditEnvelope::approval_resolved(
+        chrono::Utc::now(),
         &bob_scope,
         &bob_request,
         Principal::User(bob_scope.user_id.clone()),
@@ -720,6 +698,7 @@ async fn approval_audit_envelope_serialization_excludes_raw_reason_and_fingerpri
     };
 
     let envelope = AuditEnvelope::approval_resolved(
+        chrono::Utc::now(),
         &scope,
         &request,
         Principal::User(scope.user_id.clone()),
@@ -756,6 +735,7 @@ async fn best_effort_audit_sink_captures_records() {
     )
     .expect("local default execution context");
     let record = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         brassclaw_host_api::AuditStage::Denied,
         ActionSummary::from_action(&Action::Dispatch {
@@ -784,6 +764,7 @@ async fn durable_audit_sink_appends_records_to_durable_log() {
     )
     .expect("local default execution context");
     let record = AuditEnvelope::denied(
+        chrono::Utc::now(),
         &ctx,
         brassclaw_host_api::AuditStage::Denied,
         ActionSummary::from_action(&Action::Dispatch {
@@ -814,7 +795,7 @@ async fn durable_audit_sink_appends_records_to_durable_log() {
 #[tokio::test]
 async fn parse_jsonl_round_trips_runtime_events() {
     let scope = local_scope("alice", Some("default"));
-    let event = RuntimeEvent::dispatch_requested(scope, capability_id());
+    let event = RuntimeEvent::dispatch_requested(scope, capability_id()).unwrap();
     let line = serde_json::to_vec(&event).expect("serialize event");
     let mut bytes = line;
     bytes.push(b'\n');
@@ -836,7 +817,7 @@ async fn replay_jsonl_advances_cursor_with_limit() {
     let scope = local_scope("alice", Some("default"));
     let mut bytes = Vec::new();
     for _ in 0..5 {
-        let event = RuntimeEvent::dispatch_requested(scope.clone(), capability_id());
+        let event = RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap();
         bytes.extend(serde_json::to_vec(&event).expect("serialize"));
         bytes.push(b'\n');
     }
@@ -866,7 +847,7 @@ async fn replay_jsonl_with_zero_limit_is_rejected() {
 #[tokio::test]
 async fn replay_jsonl_rejects_malformed_line_rather_than_silently_skipping() {
     let scope = local_scope("alice", Some("default"));
-    let event = RuntimeEvent::dispatch_requested(scope, capability_id());
+    let event = RuntimeEvent::dispatch_requested(scope, capability_id()).unwrap();
     let mut bytes = serde_json::to_vec(&event).expect("serialize event");
     bytes.push(b'\n');
     bytes.extend_from_slice(b"something not even json\n");
@@ -885,7 +866,7 @@ async fn replay_jsonl_with_future_cursor_returns_replay_gap() {
     let scope = local_scope("alice", Some("default"));
     let mut bytes = Vec::new();
     for _ in 0..2 {
-        let event = RuntimeEvent::dispatch_requested(scope.clone(), capability_id());
+        let event = RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap();
         bytes.extend(serde_json::to_vec(&event).expect("serialize"));
         bytes.push(b'\n');
     }
@@ -966,22 +947,19 @@ async fn read_scope_filter_isolates_project_within_same_stream() {
         invocation_id: InvocationId::new(),
     };
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_for(project_a.clone()),
-        capability_id(),
-    ))
+    log.append(
+        RuntimeEvent::dispatch_requested(scope_for(project_a.clone()), capability_id()).unwrap(),
+    )
     .await
     .expect("project a #1");
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_for(project_b.clone()),
-        capability_id(),
-    ))
+    log.append(
+        RuntimeEvent::dispatch_requested(scope_for(project_b.clone()), capability_id()).unwrap(),
+    )
     .await
     .expect("project b #1");
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_for(project_a.clone()),
-        capability_id(),
-    ))
+    log.append(
+        RuntimeEvent::dispatch_requested(scope_for(project_a.clone()), capability_id()).unwrap(),
+    )
     .await
     .expect("project a #2");
 
@@ -1030,18 +1008,14 @@ async fn read_scope_filter_excludes_records_with_none_field_when_filter_is_some(
         ..scope_with_project.clone()
     };
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_with_project.clone(),
-        capability_id(),
-    ))
+    log.append(
+        RuntimeEvent::dispatch_requested(scope_with_project.clone(), capability_id()).unwrap(),
+    )
     .await
     .expect("with project");
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_without_project,
-        capability_id(),
-    ))
-    .await
-    .expect("without project");
+    log.append(RuntimeEvent::dispatch_requested(scope_without_project, capability_id()).unwrap())
+        .await
+        .expect("without project");
 
     let stream = EventStreamKey::from_scope(&scope_with_project);
     let filter = ReadScope {
@@ -1076,12 +1050,9 @@ async fn head_cursor_reports_latest_appended_cursor() {
     );
 
     for _ in 0..3 {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
-        .await
-        .expect("append");
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+            .await
+            .expect("append");
     }
 
     // Head is the cursor of the most recently appended record, regardless of
@@ -1113,12 +1084,9 @@ async fn head_cursor_snapshot_classifies_later_appends_as_live() {
     let stream = EventStreamKey::from_scope(&scope);
 
     for _ in 0..3 {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
-        .await
-        .expect("seed append");
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+            .await
+            .expect("seed append");
     }
 
     // Snapshot the head at "subscription start".
@@ -1130,10 +1098,7 @@ async fn head_cursor_snapshot_classifies_later_appends_as_live() {
 
     // A record appended strictly after the snapshot is observed.
     let live = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
         .await
         .expect("live append");
 
@@ -1151,12 +1116,9 @@ async fn head_cursor_rejects_cursor_beyond_head_as_replay_gap() {
     let scope = local_scope("alice", Some("default"));
     let stream = EventStreamKey::from_scope(&scope);
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append");
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+        .await
+        .expect("append");
 
     // Probing from a cursor past the head must surface a ReplayGap rather than
     // silently echoing a head the stream never issued.

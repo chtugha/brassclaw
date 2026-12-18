@@ -1,7 +1,7 @@
 //! Coherent catalogue of packaged workflows and explicitly activated authored
 //! workflows. Row labels never establish approval. Each ordinary task captures
 //! its immutable generation before matching or execution.
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
 use async_trait::async_trait;
 use brassclaw_engine::{
@@ -24,7 +24,7 @@ use brassclaw_host_api::{
 };
 use brassclaw_host_runtime::{
     NativeExecutableImage, PackagedExecutableImage, RetainedFirstPartyCapability,
-    RuntimeCapabilityOutcome, RuntimeCapabilityRequest,
+    RuntimeCapabilityRequest,
 };
 use brassclaw_loop_support::SystemBundleSource;
 use brassclaw_monty_host::{
@@ -65,6 +65,8 @@ mod native_answers;
 #[path = "private_pure_case_work.rs"]
 mod private_pure_case_work;
 
+#[path = "catalogue_phase_work.rs"]
+mod catalogue_phase_work;
 #[path = "private_task_catalogue.rs"]
 mod private_tasks;
 #[path = "task_catalogue_binding.rs"]
@@ -147,9 +149,11 @@ pub(crate) struct InstalledCatalogueStartup<'a> {
 
 pub(crate) struct InstalledMontyCatalogue {
     pub(crate) confirmation_io: Arc<crate::review_work_confirmation::ConfirmationIo>,
-    pub(crate) source_review: crate::validator_inventory_review::QualifiedSourceReview,
+    pub(crate) source_review: Arc<crate::validator_inventory_review::QualifiedSourceReview>,
     pub(crate) checker_prerequisites:
         Arc<crate::bootstrap_validator_approval::CheckedPureCheckerClosure>,
+    pub(crate) behavior_checkers:
+        crate::bootstrap_validator_approval::CheckedPureBehaviorCheckerClosure,
     pub(crate) catalogue_checkers:
         crate::bootstrap_validator_approval::CheckedCatalogueCheckerClosure,
     pub(crate) case_harness: Option<Arc<crate::pure_case_qualification::QualifiedCaseHarness>>,
@@ -182,12 +186,18 @@ pub(crate) struct InstalledMontyCatalogue {
     pub(crate) active:
         tokio::sync::RwLock<Arc<crate::authored_monty_catalogue::CatalogueGeneration>>,
     pub(crate) activation: tokio::sync::Mutex<()>,
+    pub(crate) source_preparation_gates:
+        std::sync::Mutex<BTreeMap<Uuid, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     #[cfg(test)]
     pub(crate) capture_gate:
         tokio::sync::Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    #[cfg(test)]
+    pub(crate) source_preparation_pause:
+        tokio::sync::Mutex<Option<Arc<crate::validator_inventory_review::SourcePreparationPause>>>,
     captured_prefixes: std::sync::Mutex<BTreeMap<String, std::sync::Weak<TaskCatalogue>>>,
     tool_credential_sources:
         std::sync::OnceLock<Arc<crate::task_tool_credentials::ToolCredentialSourceOwner>>,
+    tool_auth: std::sync::OnceLock<Arc<crate::native_tool_auth::NativeToolAuthOwner>>,
     pub(crate) validator_service: std::sync::OnceLock<ValidatorServiceBridge>,
     child_tasks: child_tasks::ChildTasks,
     pub(crate) discovery_publication: tokio::sync::Mutex<()>,
@@ -221,6 +231,13 @@ pub(crate) struct InstalledMontyCatalogue {
 }
 
 impl InstalledMontyCatalogue {
+    pub(crate) fn bind_native_tool_auth(
+        &self,
+        owner: Arc<crate::native_tool_auth::NativeToolAuthOwner>,
+    ) -> Result<(), AgentLoopDriverError> {
+        self.tool_auth.set(owner).map_err(|_| failed())
+    }
+
     pub(crate) fn bind_tool_credential_sources(
         &self,
         owner: Arc<crate::task_tool_credentials::ToolCredentialSourceOwner>,
@@ -341,6 +358,7 @@ impl InstalledMontyCatalogue {
             pure_case: None,
             credential_policies: BTreeMap::new(),
             credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+            auth: None,
             mounts: MountView::default(),
             answers: native_answers::NativeToolAnswers::default(),
             model_responses: None,
@@ -568,23 +586,23 @@ impl InstalledMontyCatalogue {
         self.mcp_discovery.clone()
     }
 
-    pub(crate) async fn boot(
+    // The complete installation future is large. Construct it outside the
+    // caller's poll frame and keep it on the heap: nested startup poll frames
+    // otherwise exhaust a normal native thread stack before ingress opens.
+    #[inline(never)]
+    pub(crate) fn boot<'a>(
         pool: Arc<PgPool>,
         kernel: Arc<dyn MontyKernelSnapshot>,
         worker_image: Arc<PackagedExecutableImage>,
-        scope: &IntentScope,
+        scope: &'a IntentScope,
         memory_mounts: MountView,
-        startup: InstalledCatalogueStartup<'_>,
-    ) -> Result<Arc<Self>, RebornBuildError> {
-        crate::shipped_validation::installation(Self::install_packaged(
-            pool,
-            kernel,
-            worker_image,
-            scope,
-            memory_mounts,
-            startup,
+        startup: InstalledCatalogueStartup<'a>,
+    ) -> std::pin::Pin<
+        Box<impl std::future::Future<Output = Result<Arc<Self>, RebornBuildError>> + 'a>,
+    > {
+        Box::pin(crate::shipped_validation::installation(
+            Self::install_packaged(pool, kernel, worker_image, scope, memory_mounts, startup),
         ))
-        .await
     }
 
     async fn install_packaged(
@@ -942,18 +960,22 @@ impl InstalledMontyCatalogue {
                 "installed source inspection requires reply components",
             ));
         };
-        let mut inventory_components = crate::bootstrap_evidence::io::bounded(
+        // Verify the exact retained executable through its existing native owner
+        // before starting the separately acknowledged ResourceStore deadline.
+        let inspection =
+            crate::source_inspection_components::prepare(kernel.as_ref(), reply_components).await?;
+        let mut inventory_components = crate::bootstrap_evidence::io::bounded_for(
             resource_store_settings.as_ref(),
-            crate::source_inspection_components::retain(
-                pool.clone(),
-                kernel.as_ref(),
-                &scope.tenant_id,
-                reply_components,
-            ),
+            "boot_inspection_definition_retention",
+            reply_components.inputs().instruction().recipe().uuid,
+            crate::source_inspection_components::retain(pool.clone(), &scope.tenant_id, inspection),
         )
         .await?;
-        let checking_definitions =
-            crate::bootstrap_evidence::io::bounded(resource_store_settings.as_ref(), async {
+        let checking_definitions = crate::bootstrap_evidence::io::bounded_for(
+            resource_store_settings.as_ref(),
+            "boot_validator_structure_retention",
+            inventory_components.usage.recipe,
+            async {
                 crate::builtin_bootstrap::retain_validator_structure_drafts(
                     &pool,
                     inventory_components.usage,
@@ -964,8 +986,9 @@ impl InstalledMontyCatalogue {
                         "retain private validator structure drafts: {error}"
                     ))
                 })
-            })
-            .await?;
+            },
+        )
+        .await?;
         inventory_components
             .definitions
             .extend(checking_definitions)?;
@@ -1010,6 +1033,20 @@ impl InstalledMontyCatalogue {
             )
             .await?,
         );
+        let behavior_checkers =
+            crate::bootstrap_validator_approval::qualify_pure_behavior_checkers(
+                crate::bootstrap_validator_approval::SessionInput {
+                    pool: pool.clone(),
+                    worker: worker_image.clone(),
+                    root: root_definition.clone(),
+                    executor: startup_executor.clone(),
+                    preparation: initial_preparation.clone(),
+                    storage: resource_store_settings.clone(),
+                    application_checksum: hex::encode(image.checksum()),
+                },
+                &pure_checkers,
+            )
+            .await?;
         let catalogue_checkers = crate::bootstrap_validator_approval::qualify_catalogue_checkers(
             crate::bootstrap_validator_approval::SessionInput {
                 pool: pool.clone(),
@@ -1185,6 +1222,9 @@ impl InstalledMontyCatalogue {
         inventory_observations.verify_in_transaction(&tx).await?;
         structural_helpers.verify_in_transaction(&tx).await?;
         pure_checkers.verify_in_transaction(&tx).await?;
+        behavior_checkers
+            .verify_in_transaction(&tx, &pure_checkers)
+            .await?;
         catalogue_checkers
             .verify_in_transaction(&tx, &pure_checkers)
             .await?;
@@ -1321,12 +1361,15 @@ impl InstalledMontyCatalogue {
             case_unready,
             confirmation_io: Arc::new(crate::review_work_confirmation::ConfirmationIo::default()),
             checker_prerequisites: pure_checkers.clone(),
+            behavior_checkers,
             catalogue_checkers,
-            source_review: crate::validator_inventory_review::QualifiedSourceReview::new(
-                pure_workflow,
-                pure_checkers,
-                function_workflows,
-                function_checkers,
+            source_review: Arc::new(
+                crate::validator_inventory_review::QualifiedSourceReview::new(
+                    pure_workflow,
+                    pure_checkers,
+                    function_workflows,
+                    function_checkers,
+                ),
             ),
             initial_preparation,
             private_work_context: std::sync::OnceLock::new(),
@@ -1337,10 +1380,14 @@ impl InstalledMontyCatalogue {
             preparation_settings: std::sync::RwLock::new(None),
             captured_prefixes: std::sync::Mutex::new(BTreeMap::new()),
             tool_credential_sources: std::sync::OnceLock::new(),
+            tool_auth: std::sync::OnceLock::new(),
             validator_service: std::sync::OnceLock::new(),
             child_tasks: child_tasks::ChildTasks::default(),
             #[cfg(test)]
             capture_gate: tokio::sync::Mutex::new(None),
+            #[cfg(test)]
+            source_preparation_pause: tokio::sync::Mutex::new(None),
+            source_preparation_gates: std::sync::Mutex::new(BTreeMap::new()),
             worker: worker.to_owned(),
             worker_image,
             active: tokio::sync::RwLock::new(active),
@@ -1842,6 +1889,7 @@ pub(crate) fn bootstrap_reply_tools(
         pure_case: None,
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
         mounts: MountView::default(),
         answers: native_answers::NativeToolAnswers::default(),
         model_responses: None,
@@ -2064,6 +2112,7 @@ pub(crate) fn model_recipe_candidate_tools(
         pure_case: None,
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
     }))
 }
 
@@ -2089,6 +2138,7 @@ fn bootstrap_builtin_tools(
         pure_case: None,
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
         mounts: MountView::default(),
         answers: native_answers::NativeToolAnswers::default(),
         model_responses: None,
@@ -2160,6 +2210,7 @@ pub(crate) fn original_pure_case_tools(
         pure_case: Some(crate::pure_case_execution::NativeCaseBinding { operation, policy }),
         credential_policies: BTreeMap::new(),
         credentials: crate::task_tool_credentials::CapturedToolCredentials::Uncaptured,
+        auth: None,
         mounts: MountView::default(),
         answers: native_answers::NativeToolAnswers::default(),
         model_responses: None,
@@ -2378,6 +2429,7 @@ struct SelectedTools {
     pure_case: Option<crate::pure_case_execution::NativeCaseBinding>,
     credential_policies: BTreeMap<String, Arc<PgSelectedToolPolicy>>,
     credentials: crate::task_tool_credentials::CapturedToolCredentials,
+    auth: Option<Arc<crate::native_tool_auth::NativeToolAuthOwner>>,
     mounts: MountView,
     // A lost answer commit retains the actual result; it cannot justify replay.
     answers: native_answers::NativeToolAnswers,
@@ -2468,7 +2520,7 @@ impl RetainedToolPort for SelectedTools {
         // neither reconciliation operation dispatches or resumes execution.
         let answers = self
             .answers
-            .reconcile(self.model_responses.as_deref())
+            .reconcile(self.model_responses.as_deref(), &self.host)
             .await;
         case.and(answers)
     }
@@ -2544,65 +2596,107 @@ impl RetainedToolPort for SelectedTools {
                 Ok(received) => received,
                 Err(_) => return error(),
             };
-        let trust = TrustDecision {
-            effective_trust: EffectiveTrustClass::user_trusted(),
-            authority_ceiling: AuthorityCeiling {
-                allowed_effects: runtime.descriptor().effects.clone(),
-                max_resource_ceiling: None,
-            },
-            provenance: TrustProvenance::AdminConfig,
-            evaluated_at: chrono::Utc::now(),
-        };
         // Bind the captured family to this already journalled ORIGINAL native
         // invocation. A failed binding is retained as its answer; it cannot
         // abandon custody or cause a replacement dispatch/selection.
-        let native = self.runtime_for_invocation(
-            invocation.step_id(),
-            runtime,
-            &execution.resource_scope,
-            &invocation,
-        );
-        let answer = match native {
-            Err(_) => error(),
-            Ok(runtime) => match self
-                .host
-                .invoke_retained_tool(
-                    &runtime,
-                    RuntimeCapabilityRequest::new(
-                        execution,
-                        runtime.descriptor().id.clone(),
-                        ResourceEstimate::default(),
-                        arguments,
-                        trust,
-                    ),
+        // Metadata-only preflight precedes resource/secret preparation. The
+        // original port future and invocation stay live across this wait; the
+        // actual kernel invocation below is still made at most once.
+        let authentication = match self
+            .credentials
+            .missing_for_invocation(&self.host, &execution.resource_scope, runtime.descriptor())
+            .await
+        {
+            Err(_) => Err(error()),
+            Ok(missing) if missing.is_empty() => Ok(()),
+            Ok(missing) => {
+                let result = match &self.auth {
+                    Some(auth) => {
+                        auth.authenticate(
+                            &self.host,
+                            &execution.resource_scope,
+                            &self.credentials,
+                            &missing,
+                        )
+                        .await
+                    }
+                    None => Err(failed()),
+                };
+                result.map_err(|_| PortAnswer::TerminalError {
+                    reason_kind: "retained_tool_auth_required".into(),
+                })
+            }
+        };
+        let native = match authentication {
+            Err(answer) => Err(answer),
+            Ok(()) => self
+                .runtime_for_invocation(
+                    invocation.step_id(),
+                    runtime,
+                    &execution.resource_scope,
+                    &invocation,
                 )
-                .await
-            {
-                Ok(RuntimeCapabilityOutcome::Completed(completed)) => PortAnswer::Return {
-                    value: completed.output.into(),
-                },
-                Ok(RuntimeCapabilityOutcome::AuthRequired(gate)) => PortAnswer::TerminalError {
-                    reason_kind: match gate.boundary {
-                        brassclaw_host_api::AuthDispatchBoundary::BeforeDispatch => {
-                            "retained_tool_auth_required"
+                .map_err(|_| error())
+                .and_then(|runtime| {
+                    let observed =
+                        brassclaw_host_api::checked_timestamp_from_system_time(SystemTime::now())
+                            .ok_or_else(error)?;
+                    Ok((runtime, observed))
+                }),
+        };
+        let answer = match native {
+            Err(answer) => answer,
+            Ok((runtime, evaluated_at)) => {
+                // A human wait does not preserve old trust freshness. The real
+                // kernel still checks current policy and all dispatch limits.
+                let trust = TrustDecision {
+                    effective_trust: EffectiveTrustClass::user_trusted(),
+                    authority_ceiling: AuthorityCeiling {
+                        allowed_effects: runtime.descriptor().effects.clone(),
+                        max_resource_ceiling: None,
+                    },
+                    provenance: TrustProvenance::AdminConfig,
+                    evaluated_at,
+                };
+                match self
+                    .host
+                    .invoke_retained_tool(
+                        &runtime,
+                        RuntimeCapabilityRequest::new(
+                            execution,
+                            runtime.descriptor().id.clone(),
+                            ResourceEstimate::default(),
+                            arguments,
+                            trust,
+                        ),
+                    )
+                    .await
+                {
+                    Ok(outcome) => native_answers::answer(outcome),
+                    Err(host_error) => {
+                        if binding.capability_id()
+                            == brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID
+                            && let Some(case) = &self.pure_case
+                        {
+                            case.operation.dispatch_host_failure(host_error).await;
                         }
-                        _ => "retained_tool_auth_outcome_unresolved",
+                        // A fenced call may already have a real kernel outcome.
+                        // Transfer that exact original to this invocation's journal,
+                        // never replace it with the generic cancellation response.
+                        // The cancelled Recipe still receives no successful answer.
+                        match received.acknowledge_withheld(&self.host).await {
+                            Ok(true) => return error(),
+                            Ok(false) => {}
+                            Err(_) => {
+                                return PortAnswer::TerminalError {
+                                    reason_kind: "tool_answer_persistence_failed".into(),
+                                };
+                            }
+                        }
+                        error()
                     }
-                    .into(),
-                },
-                Ok(RuntimeCapabilityOutcome::Failed(failed)) => PortAnswer::TerminalError {
-                    reason_kind: format!("retained_tool_{}", failed.kind.as_str()),
-                },
-                Err(host_error) => {
-                    if binding.capability_id() == brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID
-                        && let Some(case) = &self.pure_case
-                    {
-                        case.operation.dispatch_host_failure(host_error).await;
-                    }
-                    error()
                 }
-                _ => error(),
-            },
+            }
         };
         let answer = match received.receive(answer) {
             Ok(answer) => answer,

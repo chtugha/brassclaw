@@ -1339,6 +1339,39 @@ pub trait RebornServicesApi: Send + Sync {
         Err(recipe_store_unavailable())
     }
 
+    async fn prepare_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _request: crate::SubmitPureBehaviorPlanRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
     async fn submit_original_pure_case(
         &self,
         _caller: WebUiAuthenticatedCaller,
@@ -1369,6 +1402,16 @@ pub trait RebornServicesApi: Send + Sync {
         _caller: WebUiAuthenticatedCaller,
         _submission_id: &str,
     ) -> Result<crate::recipes::ComponentReviewSubmissionView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn decide_component_review(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _submission_id: &str,
+        _request: crate::recipes::ComponentReviewDecisionRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::recipes::ComponentReviewDecisionReceipt, RebornServicesError> {
         Err(recipe_store_unavailable())
     }
 
@@ -4731,6 +4774,59 @@ impl RebornServicesApi for RebornServices {
             .map_err(map_recipe_store_error)
     }
 
+    async fn prepare_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .prepare_pure_behavior_plan(&caller, submission)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        request: crate::SubmitPureBehaviorPlanRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .submit_pure_behavior_plan(&caller, request, preparation)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .get_pure_behavior_plan(&caller, plan_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .admit_pure_behavior_plan_cases(&caller, plan_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
     async fn submit_original_pure_case(
         &self,
         _caller: WebUiAuthenticatedCaller,
@@ -4780,6 +4876,26 @@ impl RebornServicesApi for RebornServices {
             .as_ref()
             .ok_or_else(recipe_store_unavailable)?
             .get_component_review_submission(submission_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn decide_component_review(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        submission_id: &str,
+        request: crate::recipes::ComponentReviewDecisionRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::recipes::ComponentReviewDecisionReceipt, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .decide_component_review(
+                crate::recipes::ComponentHumanReviewer::authenticated(caller),
+                submission_id,
+                request,
+                preparation,
+            )
             .await
             .map_err(map_recipe_store_error)
     }
@@ -7459,15 +7575,14 @@ fn prefix_model_targets(snapshot: &LlmConfigSnapshot) -> Vec<PrefixModelTarget> 
             provider_revision: provider.revision,
             model: model.clone(),
             consumer: consumer.into(),
-            configured_context_window: (model == &provider.default_model)
-                .then_some(provider.context_window_tokens)
-                .flatten(),
+            configured_context_window: provider.configured_context_window(model),
         })
     })
     .collect();
     for provider in &snapshot.providers {
-        for model in
-            std::iter::once(&provider.default_model).chain(provider.model_token_limits.0.keys())
+        for model in std::iter::once(&provider.default_model)
+            .chain(provider.model_token_limits.0.keys())
+            .chain(provider.model_context_windows.0.keys())
         {
             if model.trim().is_empty()
                 || targets
@@ -7481,9 +7596,7 @@ fn prefix_model_targets(snapshot: &LlmConfigSnapshot) -> Vec<PrefixModelTarget> 
                 provider_revision: provider.revision,
                 model: model.clone(),
                 consumer: "configured".into(),
-                configured_context_window: (model == &provider.default_model)
-                    .then_some(provider.context_window_tokens)
-                    .flatten(),
+                configured_context_window: provider.configured_context_window(model),
             });
         }
     }

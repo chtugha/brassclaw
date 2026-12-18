@@ -42,7 +42,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         let document = StoredAuthFlow {
             flow,
             auth_custody,
+            manual_installation: None,
             fs_callback_publication: None,
+            native_callback: None,
         };
         if let Err(error) = self
             .write_flow_document(&document, CasExpectation::Absent)

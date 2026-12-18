@@ -82,6 +82,18 @@ pub trait SessionThreadService: Send + Sync {
         lookup: AcceptedInboundMessageLookup,
     ) -> Result<Option<AcceptedInboundMessageReplay>, InboundTurnError>;
 
+    /// Resolve a host-materialized transcript address from the already accepted
+    /// original, never from a retry's incoming content reference. The opaque
+    /// conversation message ID continues to own delivery/submission idempotency.
+    /// Backends retaining only opaque content keep that existing contract;
+    /// canonical transcript admission still independently validates its address.
+    async fn inbound_message_turn_input_ref(
+        &self,
+        message_ref: &AcceptedMessageRef,
+    ) -> Result<AcceptedMessageRef, InboundTurnError> {
+        Ok(message_ref.clone())
+    }
+
     async fn inbound_message_turn_submission(
         &self,
         message_ref: &AcceptedMessageRef,

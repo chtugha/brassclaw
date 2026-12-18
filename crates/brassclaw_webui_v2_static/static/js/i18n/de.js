@@ -1322,6 +1322,8 @@ registerPack("de", {
   "prefix.modelConfigStatus.observed-declarations": "Konfigurationsangaben geprüft",
   "prefix.modelConfigStatus.unsupported-or-invalid-config": "Konfiguration für diese Prüfung ungültig oder nicht unterstützt",
   "prefix.modelConfigStatus.inspection-capacity-exceeded": "Konfiguration überschreitet die Metadaten-Prüfkapazität; Original bleibt gespeichert",
+  "llm.modelContextWindow": "Konfiguriertes Kontextfenster (Tokens)",
+  "llm.modelContextWindowHelp": "Konfiguration für genau dieses Modell, getrennt von Eingabegrenzen und Ausgabereservierung; keine gemessene Modellkapazität. Ein expliziter Wert ersetzt die Standardmodell-Metadaten. Leer entfernt die Vorgabe; andere Modelle bleiben unbekannt.",
   "llm.modelTokenLimits": "Eingabegrenzen des Modells",
   "llm.modelTokenLimitsHelp": "Gemeinsam mit Inferenz- und Präfix-Einstellungen. Eine Anbieterrevision speichert diese Werte je Modell. Prompt umfasst Verlauf, Werkzeuge und Eingaberahmen; Ausgabetokens und physisches Kontextfenster sind getrennt. Null Präfixtokens deaktiviert die Präfixkapazität.",
   "llm.maxPrefixTokens": "Maximale Präfixtokens",

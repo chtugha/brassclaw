@@ -283,25 +283,18 @@ impl PostgresSource {
             split_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
-}
 
-#[cfg(feature = "skills-db")]
-#[async_trait]
-impl RetrievalSource for PostgresSource {
-    async fn fetch_for_consumer(
-        &self,
+    /// Read public prompt components through the ordinary consumer query in
+    /// an owned snapshot. This does not grant approval or bypass tenant,
+    /// validation, private-tag or consumer-tag filters. An explicit `None`
+    /// budget keeps all eligible rows; the caller owns transaction custody.
+    pub async fn fetch_for_consumer_with_client(
+        client: &(impl tokio_postgres::GenericClient + Sync),
         scope: &ComponentScope,
-        _query: &str,
         token_budget: Option<usize>,
         consumer_tag: &str,
     ) -> Result<Vec<ComponentItem>, RetrievalSourceError> {
         use tokio_postgres::types::ToSql;
-
-        let client = self
-            .pool
-            .get()
-            .await
-            .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
 
         // PERF-05: single UNION ALL across all component tables.
         // Each sub-select projects to (id, class_code, prompt_uid, name,
@@ -572,6 +565,26 @@ impl RetrievalSource for PostgresSource {
         }
 
         Ok(items)
+    }
+}
+
+#[cfg(feature = "skills-db")]
+#[async_trait]
+impl RetrievalSource for PostgresSource {
+    async fn fetch_for_consumer(
+        &self,
+        scope: &ComponentScope,
+        _query: &str,
+        token_budget: Option<usize>,
+        consumer_tag: &str,
+    ) -> Result<Vec<ComponentItem>, RetrievalSourceError> {
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
+
+        Self::fetch_for_consumer_with_client(&**client, scope, token_budget, consumer_tag).await
     }
 
     /// Intent-driven retrieval (v3 Phase E / plan §0.8 + subplan §7).

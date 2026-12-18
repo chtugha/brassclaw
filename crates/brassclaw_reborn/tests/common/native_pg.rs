@@ -21,7 +21,7 @@ impl NativePostgres {
             .acquire()
             .await
             .expect("native test capacity");
-        let directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
+        let mut directory = tempfile::tempdir().expect("isolated PostgreSQL directory");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("reserve native PostgreSQL test port");
@@ -35,9 +35,25 @@ impl NativePostgres {
             superuser: "brassclaw".to_owned(),
         };
         let url = config.connection_url();
-        let server = ManagedPostgres::start(config)
-            .await
-            .expect("start native PostgreSQL test server");
+        let server = match ManagedPostgres::start(config).await {
+            Ok(server) => server,
+            Err(error) => {
+                // The command wrapper's stderr does not include PostgreSQL's
+                // actual bind/shared-memory/configuration failure. Keep that
+                // private fixture diagnostic in the failing test output.
+                let log = directory.path().join("data/log/postgres-start.log");
+                let detail = std::fs::read_to_string(&log)
+                    .unwrap_or_else(|read| format!("startup log unavailable: {read}"));
+                // An unsuccessful start acknowledgement does not prove that
+                // every child exited, even if a PID file is absent. Preserve
+                // the dedicated files for diagnosis and supervised recovery.
+                directory.disable_cleanup(true);
+                panic!(
+                    "start native PostgreSQL test server; resources retained at {}: {error}; server log: {detail}",
+                    directory.path().display()
+                );
+            }
+        };
         let pool = Arc::new(brassclaw_pg::pool::build_pool(&url).expect("test pool"));
         // Construct the cleanup owner before migrations: failed initialization
         // also closes the pool and stops the private server.
@@ -80,7 +96,7 @@ impl Drop for NativePostgres {
         // runtime exits. A separate thread avoids nested block_on and keeps
         // pg_ctl completion supervised rather than spawning detached cleanup.
         // Borrow the owner: moving it into the cleanup thread would run its
-        // immediate-stop Drop fallback on a failed stop or a thread panic.
+        // Drop shutdown retry after a failed stop or a thread panic.
         // A scoped Builder also reports thread-start failure while ownership
         // remains here, instead of unwinding through the cluster directory.
         let result = std::thread::scope(|scope| {
@@ -101,7 +117,7 @@ impl Drop for NativePostgres {
                 // A failed orderly stop is not permission to force-stop or to
                 // delete live cluster files. Retain the directory for explicit
                 // recovery and deliberately retain this small Rust owner too:
-                // dropping it would send an immediate shutdown behind us.
+                // dropping it would retry shutdown without our explicit recovery.
                 self.directory.disable_cleanup(true);
                 std::mem::forget(server);
                 let reason = format!(

@@ -127,6 +127,15 @@ impl CredentialAccount {
         }
     }
 
+    /// Match a new refresh invocation to the retained account location. Every
+    /// other Auth/resource scope field remains exact. This metadata comparison
+    /// grants neither requester permission nor secret/transport access.
+    pub fn matches_refresh_scope(&self, scope: &AuthProductScope) -> bool {
+        let mut retained = self.scope.clone();
+        retained.resource.invocation_id = scope.resource.invocation_id;
+        retained == *scope
+    }
+
     pub fn is_authorized_for_requester(&self, requester_extension: Option<&ExtensionId>) -> bool {
         match self.ownership {
             CredentialOwnership::UserReusable => true,
@@ -739,12 +748,42 @@ pub trait CredentialSetupService: Send + Sync {
     ) -> Result<CredentialAccount, AuthProductError>;
 }
 
+/// Trusted original custodian for the selected durable backend. This port
+/// carries only existing Auth metadata; raw credentials and transport stay
+/// behind the concrete owner. A claimed original or an error must never become
+/// `None`, which would invite the ordinary provider path to submit again.
+#[async_trait]
+pub trait CredentialRefreshOriginalOwner: Send + Sync {
+    /// Authenticate this refresh's account location and requester through the
+    /// actual backend owner. Only the invocation may differ from storage;
+    /// every other scope field, provider and extension grant must still match.
+    async fn account_for_refresh(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<CredentialAccount, AuthProductError>;
+
+    async fn read_original(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<Option<crate::CredentialRefreshAction>, AuthProductError>;
+
+    /// Return `None` only when this owner does not select a native path and has
+    /// not admitted this request. The caller retains its account serialization;
+    /// the durable owner still authenticates admission and current policy.
+    async fn try_refresh(
+        &self,
+        request: &CredentialRefreshRequest,
+        expected_account: &CredentialAccount,
+    ) -> Result<Option<crate::CredentialRefreshAction>, AuthProductError>;
+}
+
 /// Credential account service that refreshes through the provider client and
 /// persists account mutations through the backing account/setup services.
 pub struct ProviderBackedCredentialAccountService {
     accounts: Arc<dyn CredentialAccountService>,
     setup: Arc<dyn CredentialSetupService>,
     provider: Arc<dyn AuthProviderClient>,
+    original_owner: Option<Arc<dyn CredentialRefreshOriginalOwner>>,
     refresh_locks: Mutex<HashMap<CredentialAccountId, Weak<tokio::sync::Mutex<()>>>>,
 }
 
@@ -758,7 +797,28 @@ impl ProviderBackedCredentialAccountService {
             accounts,
             setup,
             provider,
+            original_owner: None,
             refresh_locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Attach the same backend's trusted original custodian before exporting
+    /// this shared account service. This does not grant transport authority.
+    pub fn with_original_refresh_owner(
+        mut self,
+        owner: Arc<dyn CredentialRefreshOriginalOwner>,
+    ) -> Self {
+        self.original_owner = Some(owner);
+        self
+    }
+
+    async fn read_owned_original(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<Option<crate::CredentialRefreshAction>, AuthProductError> {
+        match &self.original_owner {
+            Some(owner) => owner.read_original(request).await,
+            None => Ok(None),
         }
     }
 
@@ -788,6 +848,20 @@ impl ProviderBackedCredentialAccountService {
             lookup = lookup.for_extension(requester_extension);
         }
         lookup
+    }
+
+    async fn account_for_refresh(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<CredentialAccount, AuthProductError> {
+        match &self.original_owner {
+            Some(owner) => owner.account_for_refresh(request).await,
+            None => self
+                .accounts
+                .get_account(Self::refresh_lookup_request(request))
+                .await?
+                .ok_or(AuthProductError::CredentialMissing),
+        }
     }
 
     async fn reconcile_known_original(
@@ -825,13 +899,9 @@ impl ProviderBackedCredentialAccountService {
         request: &CredentialRefreshRequest,
     ) -> Result<CredentialRefreshReport, AuthProductError> {
         action.original.verify(request)?;
-        let account = self
-            .accounts
-            .get_account(Self::refresh_lookup_request(request))
-            .await?
-            .ok_or(AuthProductError::CredentialMissing)?;
+        let account = self.account_for_refresh(request).await?;
         let recovery_request =
-            CredentialRecoveryRequest::new(request.scope.clone(), request.provider.clone());
+            CredentialRecoveryRequest::new(account.scope.clone(), request.provider.clone());
         // This read may fail independently of the original committed result.
         // Propagation is safe: an original retry never repeats the issuer call.
         let recovery = self
@@ -912,25 +982,29 @@ impl CredentialAccountService for ProviderBackedCredentialAccountService {
         &self,
         request: CredentialRefreshRequest,
     ) -> Result<CredentialRefreshReport, AuthProductError> {
-        let initial = self
-            .accounts
-            .get_account(Self::refresh_lookup_request(&request))
-            .await?
-            .ok_or(AuthProductError::CredentialMissing)?;
+        let initial = self.account_for_refresh(&request).await?;
+        if let Some(original) = self.read_owned_original(&request).await? {
+            return self.report_action(&original, &request).await;
+        }
         if let Some(original) = self.read_original_refresh(&request).await? {
             return self.report_action(&original, &request).await;
         }
         crate::domain::validate_refresh_target(&initial, &request)?;
         let _guard = self.acquire_refresh_lock(initial.id).await;
         // A waiting caller and an independent wrapper both read the original.
+        if let Some(original) = self.read_owned_original(&request).await? {
+            return self.report_action(&original, &request).await;
+        }
         if let Some(original) = self.read_original_refresh(&request).await? {
             return self.report_action(&original, &request).await;
         }
-        let current = self
-            .accounts
-            .get_account(Self::refresh_lookup_request(&request))
-            .await?
-            .ok_or(AuthProductError::CredentialMissing)?;
+        let current = self.account_for_refresh(&request).await?;
+        if current == initial
+            && let Some(owner) = &self.original_owner
+            && let Some(original) = owner.try_refresh(&request, &initial).await?
+        {
+            return self.report_action(&original, &request).await;
+        }
         let provider_request =
             initial
                 .refresh_secret

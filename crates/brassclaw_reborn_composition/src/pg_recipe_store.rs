@@ -1303,6 +1303,8 @@ impl RecipeLookup for PgRecipeLibrary {
 /// `tenant_id` and `agent_id` are fixed at construction time.
 #[cfg(feature = "postgres")]
 pub(crate) struct PgRecipeStoreFacade {
+    #[cfg(all(test, feature = "skills-db"))]
+    submission_io_for_tests: Option<brassclaw_resources::PgResourceStoreSettings>,
     #[cfg(feature = "skills-db")]
     catalogue: Option<Arc<crate::installed_monty_catalogue::InstalledMontyCatalogue>>,
     inner: PgRecipeStore,
@@ -1324,6 +1326,8 @@ impl PgRecipeStoreFacade {
     ) -> Self {
         let queue_store = ValidationQueueStore::new(Arc::clone(&pool));
         Self {
+            #[cfg(all(test, feature = "skills-db"))]
+            submission_io_for_tests: None,
             #[cfg(feature = "skills-db")]
             catalogue: None,
             tool_skills: crate::pg_tool_skill_store::PgToolSkillStore::new(Arc::clone(&pool)),
@@ -1340,6 +1344,18 @@ impl PgRecipeStoreFacade {
         catalogue: Arc<crate::installed_monty_catalogue::InstalledMontyCatalogue>,
     ) -> Self {
         self.catalogue = Some(catalogue);
+        self
+    }
+
+    /// Configure only the explicit non-global storage fixture with an actual
+    /// acknowledged policy. This adds no Source workflow or production override.
+    #[cfg(all(test, feature = "skills-db"))]
+    pub(crate) fn with_submission_io_for_tests(
+        mut self,
+        settings: brassclaw_resources::PgResourceStoreSettings,
+    ) -> Self {
+        assert!(self.catalogue.is_none());
+        self.submission_io_for_tests = Some(settings.validate().unwrap());
         self
     }
 
@@ -1637,6 +1653,18 @@ impl brassclaw_product_workflow::RecipeStore for PgRecipeStoreFacade {
             )
             .await;
         }
+        #[cfg(test)]
+        if let Some(settings) = self.submission_io_for_tests {
+            return crate::pg_review_submission::submit_with_io_for_tests(
+                &self.inner.pool,
+                actor,
+                &self.tenant_id,
+                &self.agent_id,
+                request,
+                settings,
+            )
+            .await;
+        }
         crate::pg_review_submission::submit(
             &self.inner.pool,
             actor,
@@ -1645,6 +1673,127 @@ impl brassclaw_product_workflow::RecipeStore for PgRecipeStoreFacade {
             request,
         )
         .await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn prepare_pure_behavior_plan(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        submission: &str,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorSourceView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .prepare_pure_behavior_plan(submission)
+            .await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn submit_pure_behavior_plan(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        request: brassclaw_product_workflow::SubmitPureBehaviorPlanRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorPlanView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .submit_pure_behavior_plan(caller.user_id.as_str(), request, preparation)
+            .await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn get_pure_behavior_plan(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorPlanView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .get_pure_behavior_plan(plan_id)
+            .await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        caller: &brassclaw_product_workflow::WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<
+        brassclaw_product_workflow::PureBehaviorPlanView,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        if caller.tenant_id.as_str() != self.tenant_id
+            || caller
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| agent.as_str() != self.agent_id)
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Invalid(
+                "original Pure review scope differs".into(),
+            ));
+        }
+        self.catalogue
+            .as_ref()
+            .ok_or_else(|| {
+                brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                    "original Pure behavior owner unavailable".into(),
+                )
+            })?
+            .admit_pure_behavior_plan_cases(plan_id)
+            .await
     }
 
     #[cfg(feature = "skills-db")]
@@ -1715,6 +1864,42 @@ impl brassclaw_product_workflow::RecipeStore for PgRecipeStoreFacade {
             .await;
         }
         crate::pg_review_submission::get(&self.inner.pool, submission_id).await
+    }
+
+    #[cfg(feature = "skills-db")]
+    async fn decide_component_review(
+        &self,
+        reviewer: brassclaw_product_workflow::ComponentHumanReviewer,
+        submission_id: &str,
+        request: brassclaw_product_workflow::ComponentReviewDecisionRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<
+        brassclaw_product_workflow::ComponentReviewDecisionReceipt,
+        brassclaw_product_workflow::RecipeStoreError,
+    > {
+        let owner = self.catalogue.as_deref().ok_or_else(|| {
+            brassclaw_product_workflow::RecipeStoreError::Unavailable(
+                "original Pure review owner unavailable".into(),
+            )
+        })?;
+        if reviewer.caller().tenant_id.as_str() != self.tenant_id
+            || reviewer.caller().agent_id.as_ref().map(|id| id.as_str())
+                != Some(self.agent_id.as_str())
+        {
+            return Err(brassclaw_product_workflow::RecipeStoreError::Conflict(
+                "original Pure review caller scope differs".into(),
+            ));
+        }
+        crate::pg_pure_component_approval::decide_original_pure(
+            &self.inner.pool,
+            &self.queue_store,
+            owner,
+            reviewer,
+            submission_id,
+            request,
+            preparation,
+        )
+        .await
     }
 
     #[cfg(feature = "skills-db")]
@@ -2358,6 +2543,71 @@ mod tests {
             .gate1_pass(&scope, id, &[])
             .await
             .unwrap();
+        // The review owner must be able to include legacy graduation in its
+        // complete decision transaction. An outer refusal/SQL failure cannot
+        // leave a graduated row, receipt, prefix invalidation or cursor update.
+        // This is a real PostgreSQL lifecycle fixture, not a v3 Q1/Q2 grant.
+        let snapshot_sql = "SELECT jsonb_build_object(
+            'component',(SELECT to_jsonb(c) FROM reborn_recipes c WHERE id=$1),
+            'queue',(SELECT to_jsonb(q) FROM reborn_validation_queue q WHERE component_id=$1),
+            'receipts',(SELECT count(*) FROM reborn_component_graduation_receipts WHERE component_id=$1),
+            'prefix',(SELECT to_jsonb(p) FROM reborn_basic_prompt_store p
+                WHERE tenant_id=$2 AND user_id=$3 AND agent_id=$4 AND project_id=$5),
+            'cursor',(SELECT to_jsonb(s) FROM reborn_monty_vm_settings s
+                WHERE tenant_id=$2 AND user_id=$3 AND agent_id=$4 AND project_id=$5))::text";
+        let mut client = rig.pool.get().await.unwrap();
+        let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[
+            &id,
+            &scope.tenant_id,
+            &scope.user_id,
+            &scope.agent_id,
+            &scope.project_id,
+        ];
+        let original: String = client.query_one(snapshot_sql, params).await.unwrap().get(0);
+        for fail_after_graduation in [false, true] {
+            let tx = client
+                .build_transaction()
+                .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                .start()
+                .await
+                .unwrap();
+            assert!(matches!(
+                facade
+                    .queue_store
+                    .graduate_reviewed_in_transaction(&tx, &scope, id, None)
+                    .await,
+                Err(ValidationQueueError::InvalidQ2Actor { .. })
+            ));
+            assert_eq!(
+                facade
+                    .queue_store
+                    .graduate_reviewed_in_transaction(&tx, &scope, id, Some("human"))
+                    .await
+                    .unwrap(),
+                id
+            );
+            let tentative: String = tx.query_one(snapshot_sql, params).await.unwrap().get(0);
+            let tentative: Value = serde_json::from_str(&tentative).unwrap();
+            assert!(tentative["queue"].is_null());
+            assert_eq!(tentative["component"]["validation_status"], "validated");
+            assert_eq!(tentative["receipts"], 1);
+            assert_eq!(tentative["prefix"]["is_stale"], true);
+            assert!(tentative["cursor"]["last_graduation_at"].is_string());
+            if fail_after_graduation {
+                let error = tx.batch_execute("SELECT 1 / 0").await.unwrap_err();
+                assert_eq!(
+                    error.code(),
+                    Some(&tokio_postgres::error::SqlState::DIVISION_BY_ZERO)
+                );
+            }
+            tx.rollback().await.unwrap();
+            let restored: String = client.query_one(snapshot_sql, params).await.unwrap().get(0);
+            assert_eq!(
+                restored, original,
+                "outer rollback restores every graduation effect"
+            );
+        }
+        drop(client);
         // A real SQL constraint makes the invalidation fail inside graduation.
         // It must also roll back the component, receipt, tag and queue deletion.
         rig.pool.get().await.unwrap().batch_execute(

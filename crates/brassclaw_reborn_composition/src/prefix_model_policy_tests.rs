@@ -248,3 +248,82 @@ async fn historical_missing_limits_and_nondefault_context_remain_unknown() {
     assert_eq!(catalogue.specifications.len(), 3);
     assert!(!catalogue.design_generation_available);
 }
+
+#[tokio::test]
+async fn exact_model_context_successor_preserves_default_only_originals() {
+    let (rig, repo, original, designs) = fixture().await;
+    let legacy = capture(&designs, &original, "other-model").await;
+    let legacy_value: Value = serde_json::from_str(&legacy.specification_bytes).unwrap();
+    assert_eq!(
+        legacy_value["format"],
+        "brassclaw-prefix-model-specification/1"
+    );
+    assert!(legacy_value["configured_context_window"].is_null());
+
+    let mut definition = original.definition.clone();
+    definition
+        .model_context_windows
+        .0
+        .insert("other-model".into(), 8);
+    definition.model_context_windows.0.insert(MODEL.into(), 7);
+    let successor = repo
+        .replace_revision(definition, Some(original.revision))
+        .await
+        .unwrap();
+    let exact = capture(&designs, &successor, "other-model").await;
+    let default = capture(&designs, &successor, MODEL).await;
+    let exact_value: Value = serde_json::from_str(&exact.specification_bytes).unwrap();
+    let default_value: Value = serde_json::from_str(&default.specification_bytes).unwrap();
+    assert_eq!(
+        exact_value["format"],
+        "brassclaw-prefix-model-specification/2"
+    );
+    assert_eq!(exact_value["configured_context_window"], 8);
+    assert_eq!(default_value["configured_context_window"], 7);
+    let (_, inputs) = designs
+        .read_model_input(
+            &exact.id,
+            Some(PrefixBuildReservations {
+                requested_prefix_tokens: 1,
+                reserved_output_tokens: 1,
+                additional_framing_tokens: 0,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(inputs.unwrap()["context_window_tokens"], 8);
+    let mut changed = successor.definition.clone();
+    changed
+        .model_context_windows
+        .0
+        .insert("other-model".into(), 9);
+    repo.replace_revision(changed, Some(successor.revision))
+        .await
+        .unwrap();
+    assert_eq!(
+        designs
+            .get_specification(&exact.id)
+            .await
+            .unwrap()
+            .specification_bytes,
+        exact.specification_bytes
+    );
+    assert_eq!(
+        designs
+            .get_specification(&legacy.id)
+            .await
+            .unwrap()
+            .specification_bytes,
+        legacy.specification_bytes
+    );
+    let mut forged = exact_value;
+    forged["configured_context_window"] = json!(4);
+    let id = retain_fixture(&rig, &forged).await;
+    assert!(
+        matches!(
+            designs.get_specification(&id).await,
+            Err(Error::Unavailable)
+        ),
+        "provider default context cannot stand in for the exact-model original"
+    );
+}

@@ -1,180 +1,79 @@
-"""Scenario 3: Skills search, install, and remove lifecycle."""
+"""Current read-only v3 Skill catalogue, without the retired ClawHub workflow.
 
-import json
-from urllib.parse import unquote, urlparse
+The real installed catalogue supplies all DTOs. These cases do not grant
+component approval, execute prose or claim external registry install support.
+"""
 
-from helpers import SEL
+from playwright.async_api import expect
 
-
-MOCK_CATALOG_SKILL = {
-    "slug": "e2e/markdown-helper",
-    "name": "Markdown Helper",
-    "description": "Deterministic E2E skill for markdown workflows.",
-    "version": "1.0.0",
-    "score": 1.0,
-    "updatedAt": 1778000000000,
-    "stars": 12,
-    "downloads": 3456,
-    "owner": "e2e",
-    "installed": False,
-}
-
-MOCK_INSTALLED_SKILL = {
-    "name": "markdown-helper",
-    "description": "Deterministic E2E skill for markdown workflows.",
-    "version": "1.0.0",
-    "trust": "Installed",
-    "source": "Installed",
-    "keywords": ["markdown", "e2e"],
-    "usage_hint": "Type `/markdown-helper` in chat to force-activate this skill.",
-    "has_requirements": False,
-    "has_scripts": False,
-}
+from helpers import api_get
 
 
-async def go_to_skills(page):
-    """Navigate to Settings > Skills subtab."""
-    await page.locator(SEL["tab_button"].format(tab="settings")).click()
-    await page.locator(SEL["settings_subtab"].format(subtab="skills")).click()
-    await page.locator(SEL["settings_subpanel"].format(subtab="skills")).wait_for(
-        state="visible", timeout=5000
-    )
+async def catalogue(base):
+    response = await api_get(base, "/api/settings/skills")
+    response.raise_for_status()
+    items = response.json()["items"]
+    skills = [item for item in items if item["class_code"] in (1, 2, 3)]
+    assert skills, "The installed canonical package must contain Skill usages"
+    return items, skills
 
 
-async def mock_skills_api(page):
-    """Mock skills API endpoints used by the browser lifecycle tests.
-
-    These tests validate the Settings > Skills UI contract, not live ClawHub
-    availability. Keeping the API local avoids skip-on-network behavior while
-    still exercising the real browser code paths.
-    """
-    installed = []
-    install_requests = []
-
-    async def fulfill_json(route, payload):
-        await route.fulfill(
-            json=payload,
-            headers={"Cache-Control": "no-store"},
-        )
-
-    async def handle(route):
-        nonlocal installed
-        request = route.request
-        path = urlparse(request.url).path
-
-        if path == "/api/skills" and request.method == "GET":
-            await fulfill_json(route, {"skills": installed, "count": len(installed)})
-            return
-
-        if path == "/api/skills/search" and request.method == "POST":
-            catalog_skill = dict(MOCK_CATALOG_SKILL)
-            catalog_skill["installed"] = any(
-                skill["name"] == MOCK_INSTALLED_SKILL["name"] for skill in installed
-            )
-            await fulfill_json(
-                route,
-                {
-                    "catalog": [catalog_skill],
-                    "installed": installed,
-                    "registry_url": "https://clawhub.example.test",
-                },
-            )
-            return
-
-        if path == "/api/skills/install" and request.method == "POST":
-            install_requests.append(json.loads(request.post_data or "{}"))
-            if not any(skill["name"] == MOCK_INSTALLED_SKILL["name"] for skill in installed):
-                installed = [dict(MOCK_INSTALLED_SKILL)]
-            await fulfill_json(
-                route,
-                {
-                    "success": True,
-                    "message": "Skill 'markdown-helper' installed",
-                },
-            )
-            return
-
-        if path.startswith("/api/skills/") and request.method == "DELETE":
-            name = unquote(path.removeprefix("/api/skills/"))
-            installed = [skill for skill in installed if skill["name"] != name]
-            await fulfill_json(
-                route,
-                {"success": True, "message": f"Skill '{name}' removed"},
-            )
-            return
-
-        await route.continue_()
-
-    await page.route("**/api/skills**", handle)
-    return {"install_requests": install_requests}
+def row(page, item):
+    return page.locator("main [role=button]").filter(has=page.get_by_text(item["name"], exact=True))
 
 
-async def test_skills_tab_visible(page):
-    """Skills subtab shows the search interface."""
-    await go_to_skills(page)
-
-    search_input = page.locator(SEL["skill_search_input"])
-    assert await search_input.is_visible(), "Skills search input not visible"
+async def open_skills(page, base):
+    await page.goto(f"{base}/settings/skills")
+    await expect(page.get_by_role("heading", name="Skill library", exact=True)).to_be_visible(timeout=15000)
 
 
-async def test_skills_search(page):
-    """Search renders deterministic catalog results without live ClawHub."""
-    await mock_skills_api(page)
-    await go_to_skills(page)
-
-    search_input = page.locator(SEL["skill_search_input"])
-    await search_input.fill("markdown")
-    await search_input.press("Enter")
-
-    results = page.locator(SEL["skill_search_result"])
-    await results.first.wait_for(state="visible", timeout=5000)
-
-    count = await results.count()
-    assert count >= 1, "Expected at least 1 search result"
-    assert "Markdown Helper" in await results.first.inner_text()
+async def test_skill_catalogue_lists_installed_usages_and_excludes_other_classes(page, brassclaw_server):
+    items, skills = await catalogue(brassclaw_server)
+    await open_skills(page, brassclaw_server)
+    for item in skills:
+        await expect(row(page, item)).to_have_count(1)
+        await expect(row(page, item)).to_contain_text(item["validation_status"])
+    for item in items:
+        if item["class_code"] not in (1, 2, 3):
+            await expect(row(page, item)).to_have_count(0)
 
 
-async def test_skills_install_and_remove(page):
-    """Install a mocked catalog skill from search results, then remove it."""
-    mock_api = await mock_skills_api(page)
-    await go_to_skills(page)
+async def test_skill_catalogue_keyboard_details_and_navigation_use_original_rows(page, brassclaw_server):
+    _, skills = await catalogue(brassclaw_server)
+    selected = skills[0]
+    await open_skills(page, brassclaw_server)
+    selected_row = row(page, selected)
+    await selected_row.focus()
+    await selected_row.press("Enter")
+    await expect(page.get_by_text(selected["id"], exact=True)).to_be_visible()
+    await selected_row.press("Space")
+    await expect(page.get_by_text(selected["id"], exact=True)).to_have_count(0)
+    await page.get_by_role("link", name="Tool Skills", exact=True).click()
+    await page.get_by_role("link", name="Skills", exact=True).click()
+    for item in skills:
+        await expect(row(page, item)).to_have_count(1)
 
-    search_input = page.locator(SEL["skill_search_input"])
-    await search_input.fill("markdown")
-    await search_input.press("Enter")
 
-    results = page.locator(SEL["skill_search_result"])
-    await results.first.wait_for(state="visible", timeout=5000)
-
-    install_btn = results.first.locator("button", has_text="Install")
-    assert await install_btn.count() == 1, "Expected mocked catalog skill to be installable"
-    async with page.expect_response(lambda r: "/api/skills/install" in r.url) as install_response:
-        await install_btn.click()
-    response = await install_response.value
-    assert response.ok
-    assert mock_api["install_requests"] == [
-        {"name": MOCK_CATALOG_SKILL["name"], "slug": MOCK_CATALOG_SKILL["slug"]}
-    ], "Install request should use the catalog skill name and slug"
-
-    # The app refreshes the installed-skills list after a successful install;
-    # waiting on the DOM keeps this as a black-box UI contract.
-    installed = page.locator(SEL["skill_installed"])
-    await installed.first.wait_for(state="visible", timeout=5000)
-
-    installed_count = await installed.count()
-    assert installed_count >= 1, "Skill should appear in installed list after install"
-    assert "markdown-helper" in await installed.first.inner_text()
-
-    remove_btn = installed.first.locator("button", has_text="Remove")
-    assert await remove_btn.count() == 1, "Installed mocked skill should be removable"
-    await remove_btn.click()
-
-    confirm_btn = page.locator(SEL["confirm_modal_btn"])
-    await confirm_btn.wait_for(state="visible", timeout=5000)
-    await confirm_btn.click()
-
-    await page.wait_for_function(
-        """(selector) => document.querySelectorAll(selector).length === 0""",
-        arg=SEL["skill_installed"],
-        timeout=5000,
-    )
+async def test_skill_details_preserve_installed_identity_and_body_without_writes(page, brassclaw_server):
+    before, skills = await catalogue(brassclaw_server)
+    selected = skills[0]
+    detail_response = await api_get(brassclaw_server, f"/api/settings/skills/{selected['id']}")
+    detail_response.raise_for_status()
+    detail = detail_response.json()
+    assert detail["id"] == selected["id"] and detail["class_code"] == selected["class_code"]
+    body = detail["component"]["body"]
+    assert isinstance(body, str) and body
+    writes = []
+    page.on("request", lambda request: writes.append((request.method, request.url))
+            if request.method not in ("GET", "HEAD", "OPTIONS") else None)
+    await open_skills(page, brassclaw_server)
+    await row(page, selected).click()
+    await expect(page.get_by_text(selected["id"], exact=True)).to_be_visible()
+    await expect(page.get_by_text(body, exact=True)).to_be_visible()
+    await row(page, selected).click()
+    await expect(page.get_by_text(selected["id"], exact=True)).to_have_count(0)
+    await page.reload()
+    await expect(row(page, selected)).to_have_count(1)
+    after, _ = await catalogue(brassclaw_server)
+    assert after == before, "Reading/navigation must not edit installed component rows"
+    assert writes == []

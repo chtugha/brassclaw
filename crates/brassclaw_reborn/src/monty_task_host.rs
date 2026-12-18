@@ -70,7 +70,33 @@ pub enum WithheldTaskPortValue {
     CapabilityResultReference(LoopMessageRef),
     FinalizedReplyReference(LoopMessageRef),
     PublishedReplyContent(String),
-    RetainedToolOutcome(brassclaw_host_runtime::RuntimeCapabilityOutcome),
+    RetainedToolOutcome(Arc<RetainedToolOutcome>),
+}
+
+/// Actual kernel outcome held after fencing, bound before dispatch to its
+/// native invocation. No caller constructor, serialization or continuation grant.
+pub struct RetainedToolOutcome {
+    invocation_id: brassclaw_host_api::InvocationId,
+    capability_id: brassclaw_host_api::CapabilityId,
+    outcome: brassclaw_host_runtime::RuntimeCapabilityOutcome,
+}
+impl RetainedToolOutcome {
+    pub fn outcome(&self) -> &brassclaw_host_runtime::RuntimeCapabilityOutcome {
+        &self.outcome
+    }
+}
+impl Drop for RetainedToolOutcome {
+    fn drop(&mut self) {
+        if let brassclaw_host_runtime::RuntimeCapabilityOutcome::Completed(completed) =
+            &mut self.outcome
+        {
+            // The late output may be deeply nested. Transfer its final cleanup
+            // to the existing iterative owner rather than recursively dropping it.
+            drop(brassclaw_host_api::JsonValue::from(std::mem::take(
+                &mut completed.output,
+            )));
+        }
+    }
 }
 
 // Keep only the current finalized reply; durable transcript storage remains
@@ -342,6 +368,8 @@ impl MontyTaskHost {
         request: brassclaw_host_runtime::RuntimeCapabilityRequest,
     ) -> Result<brassclaw_host_runtime::RuntimeCapabilityOutcome, AgentLoopHostError> {
         let call = self.begin_call()?;
+        let invocation_id = request.context.invocation_id;
+        let capability_id = request.capability_id.clone();
         let result = self
             .with_memory_embeddings(capability.invoke(request))
             .await
@@ -351,7 +379,67 @@ impl MontyTaskHost {
                     "retained kernel invocation failed",
                 )
             });
-        self.finish_call(call, result, WithheldTaskPortValue::RetainedToolOutcome)
+        self.finish_call(call, result, |outcome| {
+            WithheldTaskPortValue::RetainedToolOutcome(Arc::new(RetainedToolOutcome {
+                invocation_id,
+                capability_id,
+                outcome,
+            }))
+        })
+    }
+
+    /// Acknowledge one already received original through its existing journal
+    /// owner. The callback may only persist/verify evidence, never dispatch or
+    /// resume. Errors, cancellation and lost ACK retain the same host receipt.
+    /// Other result kinds and ambiguous identities remain untouched.
+    pub async fn reconcile_retained_tool_outcome<F, Fut>(
+        &self,
+        invocation_id: brassclaw_host_api::InvocationId,
+        capability_id: &str,
+        acknowledge: F,
+    ) -> Result<bool, AgentLoopHostError>
+    where
+        F: FnOnce(Arc<RetainedToolOutcome>) -> Fut,
+        Fut: std::future::Future<Output = Result<(), AgentLoopHostError>>,
+    {
+        let invalid = || {
+            AgentLoopHostError::new(
+                AgentLoopHostErrorKind::Unavailable,
+                "original retained Tool outcome requires reconciliation",
+            )
+        };
+        let (call_id, original) = {
+            let retained = self.withheld.lock();
+            let mut matching = retained.iter().filter_map(|entry| match &entry.value {
+                WithheldTaskPortValue::RetainedToolOutcome(original)
+                    if original.invocation_id == invocation_id
+                        && original.capability_id.as_str() == capability_id =>
+                {
+                    Some((entry.call_id, original))
+                }
+                _ => None,
+            });
+            let Some((id, original)) = matching.next() else {
+                return Ok(false);
+            };
+            if matching.next().is_some() {
+                return Err(invalid());
+            }
+            (id, original.clone())
+        };
+        acknowledge(original.clone()).await?;
+        let mut retained = self.withheld.lock();
+        if let Some(index) = retained.iter().position(|entry| entry.call_id == call_id) {
+            if !matches!(&retained[index].value,
+                WithheldTaskPortValue::RetainedToolOutcome(actual) if Arc::ptr_eq(actual, &original))
+            {
+                return Err(invalid());
+            }
+            retained.remove(index);
+        }
+        // A concurrent acknowledgement may already have removed this same
+        // immutable receipt. Our own exact journal ACK still precedes success.
+        Ok(true)
     }
 
     fn begin_call(&self) -> Result<MontyHostCall, AgentLoopHostError> {

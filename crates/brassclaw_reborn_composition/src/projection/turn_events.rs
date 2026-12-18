@@ -99,6 +99,59 @@ impl ModelFailureExplanationProvider {
 }
 
 impl TurnEventBridge {
+    pub(super) async fn remove_coordinated_runtime_statuses(
+        &self,
+        scope: &TurnScope,
+        payloads: &mut [(super::WebuiProjectionCursor, ProductOutboundPayload)],
+    ) -> Result<(), ProductAdapterError> {
+        let Self::Enabled { coordinator, .. } = self else {
+            return Ok(());
+        };
+        let mut coordinated = HashMap::new();
+        for (_, payload) in payloads {
+            let (ProductOutboundPayload::ProjectionSnapshot { state }
+            | ProductOutboundPayload::ProjectionUpdate { state }) = payload
+            else {
+                continue;
+            };
+            for item in &state.items {
+                let ProductProjectionItem::RunStatus { run_id, .. } = item else {
+                    continue;
+                };
+                if coordinated.contains_key(run_id) {
+                    continue;
+                }
+                let owned = match coordinator
+                    .get_run_state(GetRunStateRequest {
+                        scope: scope.clone(),
+                        run_id: *run_id,
+                    })
+                    .await
+                {
+                    Ok(run) if run.scope == *scope && run.run_id == *run_id => true,
+                    Err(TurnError::ScopeNotFound) => false,
+                    _ => {
+                        return Err(ProductAdapterError::WorkflowTransient {
+                            reason: RedactedString::new("turn status owner lookup failed"),
+                        });
+                    }
+                };
+                coordinated.insert(*run_id, owned);
+            }
+            state.items.retain(|item| match item {
+                ProductProjectionItem::RunStatus { run_id, .. } => {
+                    coordinated.get(run_id) != Some(&true)
+                }
+                _ => true,
+            });
+            if state.items.is_empty() {
+                // Preserve the original replay cursor and delivery offset.
+                *payload = ProductOutboundPayload::KeepAlive;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn enabled(
         source: Arc<dyn TurnEventProjectionSource>,
         coordinator: Arc<dyn TurnCoordinator>,

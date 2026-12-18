@@ -50,6 +50,8 @@ use crate::manual_token_flow::RebornManualTokenFlowService;
 
 type Pool = deadpool_postgres::Pool;
 
+#[path = "pg_auth_account_installation.rs"]
+mod account_installation;
 #[path = "pg_auth_callback.rs"]
 mod callback;
 #[path = "pg_auth_cleanup.rs"]
@@ -68,15 +70,31 @@ pub(crate) mod codex_refresh;
 mod codex_status;
 #[path = "pg_auth_dcr.rs"]
 mod dcr;
+#[path = "pg_auth_dcr_installation.rs"]
+mod dcr_installation;
+#[path = "pg_auth_dcr_local_retirement.rs"]
+mod dcr_local_retirement;
+#[path = "pg_auth_dcr_uninstall.rs"]
+mod dcr_uninstall;
 #[cfg(feature = "root-llm-provider")]
 #[path = "pg_auth_device.rs"]
 mod device;
 #[path = "pg_auth_filesystem_migration.rs"]
 mod filesystem_migration;
+#[path = "pg_auth_http_original.rs"]
+mod http_original;
 #[path = "pg_auth_manual.rs"]
 mod manual;
+#[path = "pg_auth_manual_installation.rs"]
+mod manual_installation;
 #[path = "pg_auth_manual_setup.rs"]
 mod manual_setup;
+#[path = "pg_auth_native_client_retirement.rs"]
+mod native_client_retirement;
+#[path = "pg_auth_native_retirement_pages.rs"]
+mod native_retirement_pages;
+#[path = "pg_auth_oauth_installation.rs"]
+pub(crate) mod oauth_installation;
 #[path = "pg_auth_oauth_setup.rs"]
 mod oauth_setup;
 #[path = "pg_auth_refresh.rs"]
@@ -323,7 +341,7 @@ impl PgAuthProductServices {
                 params.extend(extra_vals.iter());
                 let rev_param_idx = 4 + extra_names.len();
                 let data_expr = if table == "brassclaw_product_auth_accounts" {
-                    "jsonb_set($3::jsonb,'{auth_lifecycle_cleanup}',COALESCE(data->'auth_lifecycle_cleanup','[]'::jsonb),true)"
+                    account_installation::UPDATE_ACCOUNT_DATA
                 } else {
                     "$3"
                 };
@@ -408,6 +426,12 @@ impl PgAuthProductServices {
         account: &CredentialAccount,
         expected_revision: Option<i64>,
     ) -> Result<(), AuthProductError> {
+        if let Some(revision) = expected_revision {
+            return self.write_existing_account(account, revision).await;
+        }
+        if account.ownership == CredentialOwnership::ExtensionOwned {
+            return self.write_new_owned_account(account).await;
+        }
         let tenant_id = account.scope.resource.tenant_id.as_str().to_string();
         let user_id = account.scope.resource.user_id.as_str().to_string();
         let id = account.id.to_string();
@@ -578,24 +602,37 @@ impl PgAuthProductServices {
         Ok(record)
     }
 
-    async fn write_interaction(
+    async fn write_new_manual_interaction(
         &self,
         interaction: &StoredManualTokenInteraction,
-        expected_revision: Option<i64>,
     ) -> Result<(), AuthProductError> {
-        let tenant_id = interaction.scope.resource.tenant_id.as_str().to_string();
-        let user_id = interaction.scope.resource.user_id.as_str().to_string();
-        let id = interaction.id.to_string();
-        let user_id_ref: &str = &user_id;
-        self.put_record(
-            "brassclaw_product_auth_interactions",
-            &tenant_id,
-            &id,
-            &[("user_id", &user_id_ref as &(dyn ToSql + Sync))],
-            interaction,
-            expected_revision,
-        )
-        .await
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
+        let transaction = client.transaction().await.map_err(db_err)?;
+        self.lock_unselected_manual_interaction(&transaction, interaction)
+            .await?;
+        let data =
+            serde_json::to_value(interaction).map_err(|_| AuthProductError::BackendUnavailable)?;
+        let inserted = transaction.execute(
+            "INSERT INTO brassclaw_product_auth_interactions (tenant_id,id,user_id,data) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            &[&interaction.scope.resource.tenant_id.as_str(), &interaction.id.to_string(), &interaction.scope.resource.user_id.as_str(), &data],
+        ).await.map_err(db_err)?;
+        if inserted != 1 {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if let Some(expected) = &interaction.update_account_snapshot {
+            let current = callback::locked_account(&transaction, &interaction.scope, expected.id)
+                .await?
+                .ok_or(AuthProductError::CredentialMissing)?
+                .0;
+            if &current != expected {
+                return Err(AuthProductError::BackendConflict);
+            }
+        }
+        transaction.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     async fn abandon_manual_interaction_owned(
@@ -666,6 +703,8 @@ fn db_err(_e: tokio_postgres::Error) -> AuthProductError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredManualTokenInteraction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_installation: Option<manual_installation::SelectedManualInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     requirement_setup: Option<Box<brassclaw_auth::CredentialRequirementSetup>>,
     id: AuthInteractionId,
     scope: AuthProductScope,
@@ -689,6 +728,15 @@ struct StoredManualTokenInteraction {
 
 #[async_trait]
 impl AuthFlowManager for PgAuthProductServices {
+    async fn require_dcr_uninstall_cleanup(
+        &self,
+        original: &brassclaw_auth::DcrRegistrationOriginal,
+        removal_id: uuid::Uuid,
+    ) -> Result<brassclaw_auth::DcrRegistrationState, AuthProductError> {
+        self.require_dcr_uninstall_cleanup_owned(original, removal_id)
+            .await
+    }
+
     async fn requirement_setup(
         &self,
         scope: &AuthProductScope,
@@ -1092,6 +1140,7 @@ impl brassclaw_auth::AuthInteractionService for PgAuthProductServices {
             None
         };
         let interaction = StoredManualTokenInteraction {
+            selected_installation: None,
             requirement_setup: request.requirement_setup,
             id: AuthInteractionId::new(),
             scope: request.scope.clone(),
@@ -1105,7 +1154,7 @@ impl brassclaw_auth::AuthInteractionService for PgAuthProductServices {
             canceled_at: None,
             setup_flow_id: None,
         };
-        self.write_interaction(&interaction, None).await?;
+        self.write_new_manual_interaction(&interaction).await?;
         Ok(AuthChallenge::ManualTokenRequired {
             interaction_id: interaction.id,
             provider: request.provider,
@@ -1611,6 +1660,16 @@ impl RebornManualTokenFlowService for PgAuthProductServices {
         request: ManualTokenSetupRequest,
     ) -> Result<AuthFlowRecord, AuthProductError> {
         self.request_native_manual_setup_original(identity, request)
+            .await
+    }
+
+    async fn request_original_installed_manual_token_flow(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: ManualTokenSetupRequest,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
+        self.request_native_manual_setup_selected(identity, request, Some(installation.clone()))
             .await
     }
 

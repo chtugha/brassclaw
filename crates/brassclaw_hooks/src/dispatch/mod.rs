@@ -4221,7 +4221,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         let outcome = dispatcher
             .dispatch_event_triggered_at(tenant(), EventCursor::new(1), &event)
             .await;
@@ -4276,7 +4277,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         let outcome = dispatcher
             .dispatch_event_triggered_at(tenant(), EventCursor::new(1), &event)
             .await;
@@ -4344,7 +4346,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         // Defensive: explicitly clear provider in case the constructor
         // changes to populate it from `owning_extension` arg in future.
         event.provider = None;
@@ -4422,7 +4425,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         event.provider = Some(ext_a.clone());
 
         // The resolved provider must be the true owner (ext-B), never the
@@ -4486,7 +4490,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         let resolved = dispatcher.scope_provider_for_runtime_event(&event);
         assert!(
             resolved.is_none(),
@@ -4541,7 +4546,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         event.provider = Some(target.clone());
 
         let resolved = dispatcher.scope_provider_for_runtime_event(&event);
@@ -4598,7 +4604,8 @@ mod tests {
             "panic",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         event.provider = Some(target.clone());
 
         let resolved = dispatcher.scope_provider_for_runtime_event(&event);
@@ -4650,7 +4657,8 @@ mod tests {
             "timeout",
             "fail_isolated",
             None,
-        );
+        )
+        .unwrap();
         dispatcher
             .dispatch_event_triggered_at(tenant(), EventCursor::new(1), &event)
             .await;
