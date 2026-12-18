@@ -28,6 +28,10 @@ pub enum SecretCandidate {
     },
     Unclassified {
         opaque_reference: String,
+        /// Exact encrypted-generation correlation, computed before owner/target
+        /// authentication. It proves no scope, Auth provenance, closure or
+        /// eligibility. A missing/invalid physical handle has no such hint.
+        encrypted_reference_hint: Option<String>,
         reason: SecretCandidateQuarantine,
     },
 }
@@ -281,6 +285,9 @@ impl PgSecretStore {
                     );
                     candidates.push(SecretCandidate::Unclassified {
                         opaque_reference: format!("{:x}", Sha256::digest(input)),
+                        encrypted_reference_hint: handle.as_ref().ok().map(|handle| {
+                            self.encrypted_record_reference(&key, handle, &ciphertext, version)
+                        }),
                         reason,
                     });
                 }

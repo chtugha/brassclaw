@@ -747,3 +747,126 @@ async fn native_bulk_generation_fence_reuses_retained_writer_order_and_reports_c
     );
     f.assert_no_leases().await;
 }
+
+#[tokio::test]
+async fn native_inventory_unclassified_generation_hint_survives_backfill_and_matches_exact_retirement()
+ {
+    let f = Fixture::new().await;
+    let name = "unclassified-generation-hint";
+    let original = f.original(name).await;
+    let deleted = f.pg.pool.get().await.unwrap().execute(
+        "DELETE FROM brassclaw_secrets WHERE tenant_id='physical-inventory-a' AND scope LIKE 'secret-owner-index-v1:%'",
+        &[],
+    ).await.unwrap();
+    assert_eq!(deleted, 1);
+    let mut candidates = f.candidates().await;
+    assert_eq!(candidates.len(), 1);
+    let (opaque, hint) = match candidates.pop().unwrap() {
+        SecretCandidate::Unclassified {
+            opaque_reference,
+            encrypted_reference_hint: Some(hint),
+            reason,
+        } => {
+            assert!(matches!(
+                reason,
+                SecretCandidateQuarantine::MissingOwnerIndex
+            ));
+            (opaque_reference, hint)
+        }
+        _ => panic!("missing owner index must remain unclassified"),
+    };
+    assert_eq!(opaque.len(), 64);
+    assert_eq!(hint, original.reference);
+    // Knowing a generation does not authenticate a different owner or allow
+    // backfill under that caller's scope.
+    let mut wrong = f.owner.clone();
+    wrong.user_id = UserId::new("unclassified-wrong-owner").unwrap();
+    assert!(
+        !f.store
+            .capture_secret_owner_index_for_host_setup(&wrong, &original.handle, &hint,)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(f.candidates().await.as_slice(),
+        [SecretCandidate::Unclassified { opaque_reference, encrypted_reference_hint: Some(actual), .. }]
+        if opaque_reference == &opaque && actual == &hint));
+    assert!(
+        f.store
+            .capture_secret_owner_index_for_host_setup(&f.owner, &original.handle, &hint,)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(f.candidates().await.as_slice(),
+        [SecretCandidate::Authenticated(m)] if m.as_ref() == &original));
+    let retired = f
+        .store
+        .close_identity(
+            f.owner.clone(),
+            original.handle.clone(),
+            SecretIdentityClosure::Original {
+                reference: hint.clone(),
+                context: json!({"format":"inventory-test/1","name":name}),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(&retired.state,
+        SecretCustodyState::RetiredOriginal { original_reference, .. } if original_reference == &hint));
+    assert_ne!(retired.reference, hint);
+    assert!(matches!(f.candidates().await.as_slice(),
+        [SecretCandidate::Authenticated(m)] if m.as_ref() == &retired));
+    assert!(
+        f.store
+            .metadata(&f.owner, &original.handle)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    f.assert_no_leases().await;
+}
+
+#[tokio::test]
+async fn native_inventory_unclassified_hints_do_not_authenticate_copied_rows_or_invalid_handles() {
+    let f = Fixture::new().await;
+    let original = f.original("unclassified-copied-generation").await;
+    let foreign = PgSecretStore::new(
+        (*f.pg.pool).clone(),
+        "controlled-inventory-test-master-key-0123456789-ABCDEF".into(),
+        "physical-inventory-b",
+    )
+    .unwrap();
+    let copied = f.pg.pool.get().await.unwrap().execute(
+        "INSERT INTO brassclaw_secrets(tenant_id,scope,name,ciphertext,key_version) SELECT 'physical-inventory-b',scope,name,ciphertext,key_version FROM brassclaw_secrets WHERE tenant_id='physical-inventory-a'",
+        &[],
+    ).await.unwrap();
+    assert_eq!(copied, 2);
+    let page = foreign
+        .inventory_secret_candidates_for_host_setup(&f.owner.tenant_id, None)
+        .await
+        .unwrap();
+    assert_eq!(page.examined, 1);
+    assert!(matches!(page.candidates.as_slice(),
+        [SecretCandidate::Unclassified { encrypted_reference_hint: Some(hint), reason: SecretCandidateQuarantine::UnauthenticatedOwnerOrGeneration, .. }]
+        if hint.len() == 64 && hint != &original.reference));
+    f.pg.pool.get().await.unwrap().execute(
+        "INSERT INTO brassclaw_secrets(tenant_id,scope,name,ciphertext,key_version) VALUES('physical-inventory-a','secret-v2:zzzz-invalid-name','','controlled-invalid-ciphertext',1)",
+        &[],
+    ).await.unwrap();
+    let candidates = f.candidates().await;
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates.iter().any(|candidate| matches!(candidate,
+        SecretCandidate::Unclassified { opaque_reference, encrypted_reference_hint: None, reason: SecretCandidateQuarantine::MissingOwnerIndex }
+        if opaque_reference.len() == 64)));
+    assert!(candidates.iter().any(|candidate| matches!(candidate,
+        SecretCandidate::Authenticated(m) if m.as_ref() == &original)));
+    assert_eq!(
+        f.store
+            .custody(&f.owner, &original.handle)
+            .await
+            .unwrap()
+            .unwrap(),
+        original
+    );
+    f.assert_no_leases().await;
+}
