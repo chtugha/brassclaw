@@ -1,9 +1,10 @@
 #![cfg(test)]
 
 //! Closed retained usage on the actual instance VM. The native callback owner
-//! receives controlled issuer-boundary output; no real Google-provider success,
-//! ordinary catalogue activation, hot-install uptake or successful HTTP dispatch
-//! is claimed. A live policy block after Auth must prevent the sole dispatch.
+//! receives controlled issuer output. The positive case uses actual loopback
+//! issuer/Gmail HTTP through this factory's private host services and Reqwest
+//! cache. No live Google success, ordinary activation or public routing is claimed.
+//! A live policy block after Auth must still prevent the sole Tool dispatch.
 use super::*;
 use crate::{
     extension_lifecycle::ExtensionActivationMode, global_recipe_ports::InternalRecipeSource,
@@ -41,6 +42,9 @@ use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
+#[path = "native_gmail_http_fixture.rs"]
+mod http_fixture;
+
 #[derive(Debug)]
 struct RefuseModel;
 #[async_trait]
@@ -62,6 +66,7 @@ struct Source {
     tools: Arc<dyn RetainedToolPort>,
     inputs: Value,
     control_receipt: Option<String>,
+    native_receipt_nonce: Option<String>,
 }
 #[async_trait]
 impl crate::global_recipe_ports::InternalRecipeSource for Source {
@@ -88,6 +93,27 @@ impl crate::global_recipe_ports::InternalRecipeSource for Source {
         selected: &InspectedRetainedProgram,
         execution: &RetainedRecipeExecution,
     ) -> Result<(), PortFailure> {
+        if let Some(nonce) = &self.native_receipt_nonce {
+            let answers = execution.host_answers();
+            let actual_answer = matches!(answers,
+                [(step, brassclaw_monty_host::process::PortAnswer::Return { value })]
+                if step == "0:2" && value["status"] == 200
+                    && value["body"]["messages"][0]["id"] == nonce.as_str());
+            if receipt != "200"
+                || !std::ptr::eq(selected, self.inspected.as_ref())
+                || !execution.is_complete()
+                || execution.transport_failure().is_some()
+                || execution.observation_order() != Some(&["0:2".to_owned()][..])
+                || !actual_answer
+                || execution
+                    .observations()
+                    .values()
+                    .any(|o| !o.settled() || o.observation_error().is_some())
+            {
+                return Err(PortFailure::new("native_gmail_auth_http_receipt_invalid").unwrap());
+            }
+            return Ok(());
+        }
         if self.control_receipt.as_deref() != Some(receipt)
             || !std::ptr::eq(selected, self.inspected.as_ref())
             || !execution.is_complete()
@@ -250,6 +276,7 @@ async fn candidate_source(
         tools,
         inputs,
         control_receipt,
+        native_receipt_nonce: None,
     })
 }
 
@@ -269,12 +296,23 @@ fn input(admitted: &crate::bootstrap_validation::Admitted, source: &Source) -> T
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_after_callback() {
+    exercise_native_gmail_auth(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_gmail_auth_wait_completes_actual_issuer_and_gmail_http_on_the_same_instance_vm() {
+    exercise_native_gmail_auth(true).await;
+}
+
+async fn exercise_native_gmail_auth(allow_dispatch: bool) {
     let rig = crate::runtime::test_pg::pg_rig().await;
     let _database = rig.lock_db().await;
     rig.configure_runtime_memory(MontyMemoryMode::Manual).await;
+    let http = http_fixture::Fixture::start().await;
     let home = tempfile::tempdir().unwrap();
     let setup_input = || {
-        rig.build_input(crate::bootstrap_validation::INSTALLATION_ACTOR, home.path())
+        let mut input = rig
+            .build_input(crate::bootstrap_validation::INSTALLATION_ACTOR, home.path())
             .with_tenant_id(crate::bootstrap_validation::NAMESPACE)
             .with_runtime_policy(crate::local_dev_runtime_policy().unwrap())
             .with_google_oauth_backend(
@@ -284,7 +322,9 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
                     None,
                 )
                 .unwrap(),
-            )
+            );
+        input.http_network_fixture = Some(http.relocate());
+        input
     };
     // Install through the real lifecycle owner before constructing this VM's
     // immutable kernel snapshot. This does not claim hot-install adoption.
@@ -361,7 +401,7 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
     let (program, tool) =
         candidate_program(rig.pool.clone(), Some(native.native_identity().unwrap())).await;
     let tool = tool.unwrap();
-    let source = candidate_source(
+    let mut source = candidate_source(
         &runtime,
         &admitted,
         program,
@@ -369,6 +409,9 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
         None,
     )
     .await;
+    if allow_dispatch {
+        Arc::get_mut(&mut source).unwrap().native_receipt_nonce = Some(http.nonce.clone());
+    }
     let ports = Arc::new(crate::global_recipe_ports::GlobalRecipePorts::for_internal(
         admitted.host.clone(),
         admitted.admission.clone(),
@@ -447,86 +490,93 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
         .find(|r| r.tool_id == tool)
         .unwrap();
     assert!(policy.enabled);
-    settings
-        .update(
-            tool,
-            &UpdateInstanceToolSetting {
-                expected_revision: policy.revision,
-                enabled: false,
-                limits: policy.limits,
-            },
-        )
-        .await
-        .unwrap();
-    let d = &original.definition;
-    let prepared = OAuthCallbackPrepared {
-        original: OAuthCallbackOriginal {
-            scope: auth_scope.clone(),
-            flow_id,
-            provider: d.provider.clone(),
-            account_label: d.account_label.clone(),
-            requested_scopes: d.requested_scopes.clone(),
-            opaque_state_hash: d.opaque_state_hash.clone(),
-            pkce_verifier_hash: d.pkce_verifier_hash.clone(),
-            authorization_code_hash: brassclaw_auth::AuthorizationCodeHash::new("f".repeat(64))
-                .unwrap(),
-        },
-        destinations: OAuthTokenDestinations {
-            access_secret: brassclaw_host_api::SecretHandle::new(format!(
-                "gmail-global-access-{flow_id}"
-            ))
-            .unwrap(),
-            refresh_secret: brassclaw_host_api::SecretHandle::new(format!(
-                "gmail-global-refresh-{flow_id}"
-            ))
-            .unwrap(),
-        },
-    };
-    let OAuthCallbackAdmission::Dispatch(dispatched) = owner
-        .claim_oauth_callback(&auth_scope, prepared)
-        .await
-        .unwrap()
-    else {
-        panic!("one actual callback original")
-    };
-    let callback = dispatched.action.original.clone();
-    let access = dispatched.action.destinations.access_secret.clone();
-    secrets
-        .put(
-            auth_scope.resource.clone(),
-            access.clone(),
-            "controlled native issuer boundary output".into(),
-        )
-        .await
-        .unwrap();
-    owner
-        .complete_oauth_callback(
-            &auth_scope,
-            OAuthCallbackInput {
-                dispatched: Some(dispatched.action),
+    if !allow_dispatch {
+        settings
+            .update(
+                tool,
+                &UpdateInstanceToolSetting {
+                    expected_revision: policy.revision,
+                    enabled: false,
+                    limits: policy.limits,
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let callback = if allow_dispatch {
+        http.complete_callback(&auth, &auth_scope, &original).await
+    } else {
+        let d = &original.definition;
+        let prepared = OAuthCallbackPrepared {
+            original: OAuthCallbackOriginal {
+                scope: auth_scope.clone(),
                 flow_id,
-                opaque_state_hash: callback.opaque_state_hash.clone(),
-                outcome: ProviderCallbackOutcome::Authorized {
-                    exchange: OAuthProviderExchange {
-                        provider: callback.provider.clone(),
-                        account_label: callback.account_label.clone(),
-                        authorization_code_hash: callback.authorization_code_hash.clone(),
-                        pkce_verifier_hash: callback.pkce_verifier_hash.clone(),
-                        access_secret: access,
-                        access_expires_at: checked_timestamp_from_system_time(
-                            SystemTime::now()
-                                .checked_add(Duration::from_secs(3600))
-                                .unwrap(),
-                        ),
-                        refresh_secret: None,
-                        scopes: callback.requested_scopes.clone(),
-                        account_id: None,
+                provider: d.provider.clone(),
+                account_label: d.account_label.clone(),
+                requested_scopes: d.requested_scopes.clone(),
+                opaque_state_hash: d.opaque_state_hash.clone(),
+                pkce_verifier_hash: d.pkce_verifier_hash.clone(),
+                authorization_code_hash: brassclaw_auth::AuthorizationCodeHash::new("f".repeat(64))
+                    .unwrap(),
+            },
+            destinations: OAuthTokenDestinations {
+                access_secret: brassclaw_host_api::SecretHandle::new(format!(
+                    "gmail-global-access-{flow_id}"
+                ))
+                .unwrap(),
+                refresh_secret: brassclaw_host_api::SecretHandle::new(format!(
+                    "gmail-global-refresh-{flow_id}"
+                ))
+                .unwrap(),
+            },
+        };
+        let OAuthCallbackAdmission::Dispatch(dispatched) = owner
+            .claim_oauth_callback(&auth_scope, prepared)
+            .await
+            .unwrap()
+        else {
+            panic!("one actual callback original")
+        };
+        let callback = dispatched.action.original.clone();
+        let access = dispatched.action.destinations.access_secret.clone();
+        secrets
+            .put(
+                auth_scope.resource.clone(),
+                access.clone(),
+                "controlled native issuer boundary output".into(),
+            )
+            .await
+            .unwrap();
+        owner
+            .complete_oauth_callback(
+                &auth_scope,
+                OAuthCallbackInput {
+                    dispatched: Some(dispatched.action),
+                    flow_id,
+                    opaque_state_hash: callback.opaque_state_hash.clone(),
+                    outcome: ProviderCallbackOutcome::Authorized {
+                        exchange: OAuthProviderExchange {
+                            provider: callback.provider.clone(),
+                            account_label: callback.account_label.clone(),
+                            authorization_code_hash: callback.authorization_code_hash.clone(),
+                            pkce_verifier_hash: callback.pkce_verifier_hash.clone(),
+                            access_secret: access,
+                            access_expires_at: checked_timestamp_from_system_time(
+                                SystemTime::now()
+                                    .checked_add(Duration::from_secs(3600))
+                                    .unwrap(),
+                            ),
+                            refresh_secret: None,
+                            scopes: callback.requested_scopes.clone(),
+                            account_id: None,
+                        },
                     },
                 },
-            },
-        )
-        .await
-        .unwrap();
+            )
+            .await
+            .unwrap();
+        callback
+    };
     assert!(
         auth.resume_oauth_callback_original(&callback.reference())
             .await
@@ -537,11 +587,19 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
         .await
         .unwrap()
         .unwrap();
-    assert!(
-        matches!(receipt.outcome, TaskOutcome::Failed { .. }),
-        "{:?}",
-        receipt.outcome
-    );
+    if allow_dispatch {
+        assert!(
+            matches!(&receipt.outcome, TaskOutcome::InternalCompleted { receipt_ref } if receipt_ref == "200"),
+            "unexpected native Gmail completion: {:?}",
+            receipt.outcome
+        );
+    } else {
+        assert!(
+            matches!(receipt.outcome, TaskOutcome::Failed { .. }),
+            "{:?}",
+            receipt.outcome
+        );
+    }
     assert!(receipt.withheld.is_empty());
     assert_eq!(service.root_identity(), identity);
     let rows=rig.pool.get().await.unwrap().query("SELECT attempt_count::bigint,phase,answer_bytes FROM brassclaw_monty_tool_invocations WHERE run_id=$1",&[&attempt.run_id.as_uuid()]).await.unwrap();
@@ -549,10 +607,16 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
     assert_eq!(rows[0].get::<_, i64>(0), 1);
     assert_eq!(rows[0].get::<_, &str>(1), "answered");
     let answer: Value = serde_json::from_str(rows[0].get(2)).unwrap();
-    assert_eq!(
-        answer,
-        json!({"kind":"terminal_error","reason_kind":"retained_tool_authorization"})
-    );
+    if allow_dispatch {
+        assert_eq!(answer["kind"], "return");
+        assert_eq!(answer["value"]["status"], 200);
+        assert_eq!(answer["value"]["body"]["messages"][0]["id"], http.nonce);
+    } else {
+        assert_eq!(
+            answer,
+            json!({"kind":"terminal_error","reason_kind":"retained_tool_authorization"})
+        );
+    }
     let resumed = admitted
         .state
         .get_run_record(&context.scope, attempt.run_id)
@@ -566,7 +630,25 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
     assert!(secrets.leases_for_scope(&scope).await.unwrap().is_empty());
     let report = ports.settlement_report(&receipt).await.unwrap();
     assert_eq!(report["model_exchange_count"], 0);
-    admitted.admission.settle(json!({"status":"failed","reason_kind":"retained_tool_authorization","execution":report})).await.unwrap();
+    if allow_dispatch {
+        admitted.admission.settle(json!({"status":"completed","internal_receipt":"200",
+            "result_ref":crate::monty_result_reference::result_reference(attempt.run_id,"200").unwrap(),"execution":report})).await.unwrap();
+    } else {
+        admitted.admission.settle(json!({"status":"failed","reason_kind":"retained_tool_authorization","execution":report})).await.unwrap();
+    }
+    http.assert_calls(allow_dispatch);
+    let cache = runtime
+        .services()
+        .http_client_cache_control
+        .as_ref()
+        .unwrap()
+        .status()
+        .unwrap();
+    assert_eq!(
+        cache.retained_entries > 0,
+        allow_dispatch,
+        "the attached cache must belong to actual fixture HTTP, never an unused replacement transport"
+    );
     let control_receipt = format!("native-gmail-control:{}", identity.vm_id());
     let (control_program, none) = candidate_program(rig.pool.clone(), None).await;
     assert!(none.is_none());
@@ -608,16 +690,28 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
         "result_ref":crate::monty_result_reference::result_reference(control.attempt.run_id,&control_receipt).unwrap(),"execution":control_report})).await.unwrap();
     stop.send(true).unwrap();
     heartbeat.await.unwrap();
-    admitted
-        .state
-        .fail_run(FailRunRequest {
-            run_id: attempt.run_id,
-            runner_id: attempt.runner_id,
-            lease_token: attempt.lease_token,
-            failure: SanitizedFailure::new("retained_tool_authorization").unwrap(),
-        })
-        .await
-        .unwrap();
+    if allow_dispatch {
+        admitted
+            .state
+            .complete_run(CompleteRunRequest {
+                run_id: attempt.run_id,
+                runner_id: attempt.runner_id,
+                lease_token: attempt.lease_token,
+            })
+            .await
+            .unwrap();
+    } else {
+        admitted
+            .state
+            .fail_run(FailRunRequest {
+                run_id: attempt.run_id,
+                runner_id: attempt.runner_id,
+                lease_token: attempt.lease_token,
+                failure: SanitizedFailure::new("retained_tool_authorization").unwrap(),
+            })
+            .await
+            .unwrap();
+    }
     let a = control.attempt;
     control
         .state
@@ -639,4 +733,5 @@ async fn native_gmail_auth_wait_retains_the_instance_vm_and_rechecks_policy_afte
         .shutdown()
         .await
         .unwrap();
+    http.finish().await;
 }

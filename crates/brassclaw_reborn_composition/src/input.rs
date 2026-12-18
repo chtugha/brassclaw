@@ -154,7 +154,19 @@ pub struct RebornBuildInput {
     pub(crate) product_auth_ports: Option<RebornProductAuthServicePorts>,
     pub(crate) oauth_provider_configs: Vec<OAuthProviderBackendConfig>,
     pub(crate) oauth_dcr_provider_configs: Vec<OAuthDcrProviderBackendConfig>,
+    /// Tests only: mirrors the factory's hardened HTTP attachment before any
+    /// Auth or Tool ports are captured. The host still executes real HTTP with
+    /// the same Reqwest transport and acknowledged client-cache control.
+    #[cfg(test)]
+    pub(crate) http_network_fixture: Option<Arc<HttpNetworkFixture>>,
 }
+
+#[cfg(test)]
+pub(crate) type HttpNetworkFixture = dyn Fn(
+        &brassclaw_network::NetworkHttpRequest,
+    ) -> Result<(String, Vec<std::net::IpAddr>), brassclaw_network::NetworkHttpError>
+    + Send
+    + Sync;
 
 pub(crate) enum RebornStorageInput {
     Disabled,
@@ -548,6 +560,8 @@ impl RebornBuildInput {
             product_auth_ports: None,
             oauth_provider_configs: Vec::new(),
             oauth_dcr_provider_configs: Vec::new(),
+            #[cfg(test)]
+            http_network_fixture: None,
         }
     }
 }

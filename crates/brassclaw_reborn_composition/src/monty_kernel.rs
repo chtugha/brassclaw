@@ -13,8 +13,7 @@ use brassclaw_extensions::{
 use brassclaw_filesystem::RootFilesystem;
 use brassclaw_host_api::{
     CapabilityDescriptor, CapabilityId, CapabilityProfileSchemaRef, EffectKind, ExtensionId,
-    MountView, NetworkPolicy, PackageId, PermissionMode, RequestedTrustClass, TrustClass,
-    VirtualPath,
+    MountView, PackageId, PermissionMode, RequestedTrustClass, TrustClass, VirtualPath,
 };
 use brassclaw_host_runtime::{
     FirstPartyCapabilitySnapshot, HostRuntimeServices, NativeImplementationRef,
@@ -484,7 +483,13 @@ impl InstanceToolPolicySource for PgSelectedToolPolicy {
                 execution: ToolExecutionRules {
                     allowed_effects: self.effects.clone(),
                     mounts: self.mounts.clone(),
-                    network: NetworkPolicy::default(),
+                    // Preserve the registered GSuite primitive's existing
+                    // bounded host policy on the retained dispatch path too.
+                    // An empty policy is a refusal at obligation preparation.
+                    network: brassclaw_first_party_extensions::gsuite_network_policy_for(
+                        &descriptor.provider,
+                    )
+                    .unwrap_or_default(),
                     secrets: vec![],
                     resource_ceiling: output_limit.map(|bytes| {
                         brassclaw_host_api::ResourceCeiling {

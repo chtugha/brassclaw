@@ -385,6 +385,8 @@ jobs:
         run: |
           cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib retained_execution_tests:: -- --test-threads=1 --nocapture
           cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib pg_association_review::tests::native_evidence:: -- --test-threads=1 --nocapture
+      - name: Test native Gmail Auth and HTTP through the shared factory
+        run: cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib native_gmail_global_auth_tests:: -- --test-threads=1 --nocapture
       - name: Test model-host compatibility through the actual Composition owners
         run: |
           cargo test -p brassclaw_reborn_composition --locked --features skills-db,test-support --lib model_host_compatibility:: -- --test-threads=1 --nocapture

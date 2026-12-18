@@ -666,6 +666,10 @@ fn transfer_build_input_extras(
     dst.production_trust_policy = src.production_trust_policy.clone();
     dst.turn_run_wake_notifier = src.turn_run_wake_notifier.clone();
     dst.tenant_id = src.tenant_id.clone();
+    #[cfg(test)]
+    {
+        dst.http_network_fixture = src.http_network_fixture.clone();
+    }
     // Hybrid-path parity (Phase A.5 upgrade): thread configured workspace /
     // host-home overrides from a `Postgres` storage input into the inner
     // `LocalDev` filesystem substrate so the `/workspace` and `/host` workdir
@@ -768,6 +772,8 @@ async fn build_local_dev(
     input: RebornBuildInput,
     pg_pool: Option<Arc<deadpool_postgres::Pool>>,
 ) -> Result<RebornServices, RebornBuildError> {
+    #[cfg(test)]
+    let http_network_fixture = input.http_network_fixture.clone();
     let RebornBuildInput {
         storage,
         runtime_policy,
@@ -911,7 +917,7 @@ async fn build_local_dev(
     };
     let local_dev_trust_policy = Arc::new(local_dev_first_party_trust_policy()?);
     let local_dev_trust_invalidation_bus = Arc::new(brassclaw_trust::InvalidationBus::new());
-    let mut services = HostRuntimeServices::new(
+    let services = HostRuntimeServices::new(
         Arc::clone(&extension_registry),
         Arc::clone(&filesystem),
         Arc::clone(&store_graph.resource_governor),
@@ -920,15 +926,28 @@ async fn build_local_dev(
         CapabilitySurfaceVersion::new("reborn-app-v1")?,
     )
     .with_trust_policy(Arc::clone(&local_dev_trust_policy))
-    .with_secret_store_dyn(Arc::clone(&secret_store))
-    .try_with_hardened_http_transport_with_body_store(
+    .with_secret_store_dyn(Arc::clone(&secret_store));
+    #[cfg(test)]
+    let services = match http_network_fixture {
+        Some(wrap) => services.try_with_hardened_http_fixture_with_body_store(
+            move |request| wrap(request),
+            http_body_filesystem,
+        )?,
+        None => services.try_with_hardened_http_transport_with_body_store(
+            brassclaw_network::ReqwestNetworkTransport::default(),
+            http_body_filesystem,
+        )?,
+    };
+    #[cfg(not(test))]
+    let services = services.try_with_hardened_http_transport_with_body_store(
         brassclaw_network::ReqwestNetworkTransport::default(),
         http_body_filesystem,
-    )?
-    .with_run_state(Arc::clone(&store_graph.run_state))
-    .with_approval_requests(Arc::clone(&store_graph.approval_requests))
-    .with_capability_leases(Arc::clone(&store_graph.capability_leases))
-    .with_turn_state_and_transition_port(Arc::clone(&store_graph.turn_state));
+    )?;
+    let mut services = services
+        .with_run_state(Arc::clone(&store_graph.run_state))
+        .with_approval_requests(Arc::clone(&store_graph.approval_requests))
+        .with_capability_leases(Arc::clone(&store_graph.capability_leases))
+        .with_turn_state_and_transition_port(Arc::clone(&store_graph.turn_state));
     let local_dev_process_port = local_dev_process_port_for_policy(
         &runtime_policy,
         &workspace_root,
