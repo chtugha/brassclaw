@@ -10,6 +10,9 @@ use brassclaw_auth::{
 };
 use brassclaw_extensions::ExtensionRemovalProgress;
 
+#[path = "oauth_dcr_local_retirement_tests.rs"]
+mod local_retirement;
+
 struct Completed {
     fixture: Fixture,
     state: DcrRegistrationState,

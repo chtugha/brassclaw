@@ -145,6 +145,48 @@ pub(super) async fn select(
                 .ok_or(AuthProductError::BackendConflict)?,
         );
     }
+    if metadata
+        .as_ref()
+        .is_some_and(|value| value.scope != *scope || value.handle != handle)
+    {
+        return Err(AuthProductError::CrossScopeDenied);
+    }
+    let parent = match metadata.as_ref().map(|value| &value.state) {
+        Some(
+            SecretCustodyState::Retained { source }
+            | SecretCustodyState::RetiredRetained { source, .. },
+        ) => {
+            let source_slot = slot
+                .source_slot()
+                .ok_or(AuthProductError::BackendConflict)?;
+            if source.scope != *scope || source.handle != original.artifact_handle(source_slot)? {
+                return Err(AuthProductError::BackendConflict);
+            }
+            Some(
+                store
+                    .custody(scope, &source.handle)
+                    .await
+                    .map_err(|_| AuthProductError::BackendUnavailable)?
+                    .ok_or(AuthProductError::BackendConflict)?,
+            )
+        }
+        _ => None,
+    };
+    select_from_metadata(action, slot, metadata, parent)
+}
+
+/// Both callers authenticate these observations through their actual Secret
+/// owner. A missing custody observation must also exclude ordinary live bytes;
+/// a retained child requires its exact authenticated parent observation.
+pub(super) fn select_from_metadata(
+    action: &DcrRegistrationAction,
+    slot: Slot,
+    metadata: Option<SecretCustodyMetadata>,
+    parent: Option<SecretCustodyMetadata>,
+) -> Result<DcrRetirementSelection, AuthProductError> {
+    let original = &action.original;
+    let scope = &original.scope.resource;
+    let handle = original.artifact_handle(slot)?;
     let Some(metadata) = metadata else {
         return Ok(DcrRetirementSelection {
             slot,
@@ -181,11 +223,7 @@ pub(super) async fn select(
             if source.scope != *scope || source.handle != original.artifact_handle(source_slot)? {
                 return Err(AuthProductError::BackendConflict);
             }
-            let source_metadata = store
-                .custody(scope, &source.handle)
-                .await
-                .map_err(|_| AuthProductError::BackendUnavailable)?
-                .ok_or(AuthProductError::BackendConflict)?;
+            let source_metadata = parent.ok_or(AuthProductError::BackendConflict)?;
             if source_metadata.scope != *scope || source_metadata.handle != source.handle {
                 return Err(AuthProductError::CrossScopeDenied);
             }
@@ -199,7 +237,7 @@ pub(super) async fn select(
                 SecretCustodyState::RetiredRetained {
                     retained_reference, ..
                 } => retained_reference.clone(),
-                _ => unreachable!("same authenticated metadata variant"),
+                _ => return Err(AuthProductError::BackendConflict),
             };
             if let DcrChallengePublication::Ready(challenge) = &action.publication {
                 let selected = match slot {

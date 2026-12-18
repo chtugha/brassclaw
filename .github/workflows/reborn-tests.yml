@@ -388,6 +388,10 @@ jobs:
       - name: Test native Gmail Auth and HTTP through the shared factory
         run: |
           cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib native_gmail_global_auth_tests:: -- --test-threads=1 --nocapture
+      - name: Test native local DCR retirement through its existing Auth owner
+        run: |
+          cargo test -p brassclaw_reborn_composition --locked --features skills-db --lib oauth_dcr::installation_tests::uninstall::local_retirement:: -- --test-threads=1 --nocapture
+
       - name: Test model-host compatibility through the actual Composition owners
         run: |
           cargo test -p brassclaw_reborn_composition --locked --features skills-db,test-support --lib model_host_compatibility:: -- --test-threads=1 --nocapture

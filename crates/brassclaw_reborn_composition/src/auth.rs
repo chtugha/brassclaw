@@ -1293,6 +1293,23 @@ impl RebornProductAuthServices {
             .map_err(RebornCredentialLifecycleError::from)
     }
 
+    /// Locally retire one completed Owned DCR original after confirmed issuer
+    /// cleanup and exact account closure, under its retained removal fence.
+    /// This performs no issuer I/O and does not settle general Auth inventory.
+    #[cfg(feature = "postgres")]
+    pub async fn retire_completed_dcr_original_for_uninstall(
+        &self,
+        removal: &brassclaw_extensions::ExtensionRemoval,
+        original: &brassclaw_auth::DcrRegistrationOriginal,
+    ) -> Result<(), RebornCredentialLifecycleError> {
+        self.native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?
+            .retire_completed_dcr_original_for_uninstall(removal, original)
+            .await
+            .map_err(RebornCredentialLifecycleError::from)
+    }
+
     /// Bounded progress for known applied native originals, after retained
     /// tenant account cleanup. The returned removal always retains pending
     /// general Auth inventory; this method never confirms full settlement.

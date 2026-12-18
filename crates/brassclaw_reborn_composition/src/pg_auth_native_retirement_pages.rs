@@ -12,7 +12,8 @@ use brassclaw_host_api::ExtensionId;
 use std::collections::BTreeMap;
 
 const FORMAT: &str = "native-auth-retirement-page/1";
-const PRIVATE_FORMAT: &str = "known-private-auth-retirement-page/1";
+const LEGACY_PRIVATE_FORMAT: &str = "known-private-auth-retirement-page/1";
+const PRIVATE_FORMAT: &str = "known-private-auth-retirement-page/2";
 const PAGE: usize = 20;
 const MAX_DOCUMENT_BYTES: i32 = 262_144;
 
@@ -28,6 +29,7 @@ enum Phase {
     Refreshes,
     Callbacks,
     Manuals,
+    Dcrs,
     InventoryRequired,
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,11 +106,27 @@ impl Cursor {
             cursor.format = PRIVATE_FORMAT.into();
             cursor.phase = Phase::Manuals;
         }
+        // A terminal /1 private sweep covered Manuals, never DCR originals.
+        // Resume its partial phases with the old format/reference seed and old
+        // terminal transition. Only an unblocked terminal can enter /2 DCR work.
+        if kind == PageKind::Private
+            && cursor.format == LEGACY_PRIVATE_FORMAT
+            && cursor.phase == Phase::InventoryRequired
+            && cursor.after.is_none()
+            && checkpoint.quarantine().is_empty()
+        {
+            cursor.format = PRIVATE_FORMAT.into();
+            cursor.phase = Phase::Dcrs;
+        }
         let expected = match kind {
             PageKind::Native => FORMAT,
             PageKind::Private => PRIVATE_FORMAT,
         };
-        if cursor.format != expected || (kind == PageKind::Native && cursor.phase == Phase::Manuals)
+        let legacy_private = kind == PageKind::Private
+            && cursor.format == LEGACY_PRIVATE_FORMAT
+            && cursor.phase != Phase::Dcrs;
+        if (cursor.format != expected && !legacy_private)
+            || (kind == PageKind::Native && matches!(cursor.phase, Phase::Manuals | Phase::Dcrs))
         {
             return Err(AuthProductError::BackendConflict);
         }
@@ -125,7 +143,7 @@ impl Cursor {
                                 .bytes()
                                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
                     }
-                    Phase::Callbacks | Phase::Manuals => !after.scope_ref.is_empty(),
+                    Phase::Callbacks | Phase::Manuals | Phase::Dcrs => !after.scope_ref.is_empty(),
                     Phase::InventoryRequired => true,
                 }
             {
@@ -148,6 +166,8 @@ enum Selected {
         Box<brassclaw_auth::OAuthCallbackReference>,
     ),
     Manual(AuthProductScope, ManualTokenSetupIdentity),
+    Dcr(Box<brassclaw_auth::DcrRegistrationOriginal>),
+    UnresolvedDcrEffect,
 }
 fn callback_candidate(
     data: serde_json::Value,
@@ -187,6 +207,97 @@ fn callback_candidate(
     )))
 }
 
+fn retirement_problem(error: AuthProductError) -> ExtensionRemovalAuthProblem {
+    match error {
+        AuthProductError::BackendUnavailable => ExtensionRemovalAuthProblem::BackendUnavailable,
+        _ => ExtensionRemovalAuthProblem::IdentityConflict,
+    }
+}
+impl Selected {
+    async fn retire(
+        self,
+        owner: &PgAuthProductServices,
+        removal: &ExtensionRemoval,
+    ) -> Result<bool, ExtensionRemovalAuthProblem> {
+        let result = match self {
+            Self::Refresh(original) => {
+                owner
+                    .retire_native_refresh_for_uninstall(removal, &original)
+                    .await
+            }
+            Self::Callback(scope, reference) => {
+                owner
+                    .retire_native_callback_for_uninstall(removal, &scope, &reference)
+                    .await
+            }
+            Self::Manual(scope, identity) => {
+                Box::pin(owner.retire_manual_original_for_uninstall(removal, &scope, identity))
+                    .await
+            }
+            Self::Dcr(original) => {
+                owner
+                    .retire_completed_dcr_original_for_uninstall(removal, &original)
+                    .await
+            }
+            Self::UnresolvedDcrEffect => return Err(ExtensionRemovalAuthProblem::UnresolvedEffect),
+        };
+        result.map(|()| true).map_err(retirement_problem)
+    }
+}
+
+fn dcr_candidate(
+    data: serde_json::Value,
+    tenant: &str,
+    user: &str,
+    id: &str,
+    extension: &ExtensionId,
+) -> Result<Option<Selected>, AuthProductError> {
+    let document: StoredAuthFlow =
+        serde_json::from_value(data).map_err(|_| AuthProductError::BackendConflict)?;
+    if document.flow.id.to_string() != id
+        || document.flow.scope.resource.tenant_id.as_str() != tenant
+        || document.flow.scope.resource.user_id.as_str() != user
+    {
+        return Err(AuthProductError::BackendConflict);
+    }
+    let Some(action) = &document.auth_custody.dcr_registration else {
+        return Ok(None);
+    };
+    if document.flow.status != brassclaw_auth::AuthFlowStatus::Completed {
+        return Ok(None);
+    }
+    document
+        .auth_custody
+        .dcr_original_state(&document.flow, &action.original)?
+        .ok_or(AuthProductError::BackendConflict)?;
+    let callback = document
+        .auth_custody
+        .oauth_callback
+        .as_ref()
+        .ok_or(AuthProductError::BackendConflict)?;
+    let selected = document
+        .auth_custody
+        .original_state(&document.flow, &callback.original.reference())?
+        .ok_or(AuthProductError::BackendConflict)?;
+    let account = selected
+        .action
+        .published_account
+        .as_ref()
+        .ok_or(AuthProductError::BackendConflict)?;
+    let owned = account.ownership == CredentialOwnership::ExtensionOwned
+        && account.owner_extension.as_ref() == Some(extension);
+    selected.completed_flow()?;
+    if !owned {
+        return Ok(None);
+    }
+    // Selection only. The local owner authenticates every exact encrypted
+    // original and current removal/account fence; this scan grants no authority.
+    if !action.cleanup.remote_confirmed() {
+        return Ok(Some(Selected::UnresolvedDcrEffect));
+    }
+    Ok(Some(Selected::Dcr(Box::new(action.original.clone()))))
+}
+
 impl PgAuthProductServices {
     /// Retire one bounded page of known published native refresh/callback
     /// originals after retained tenant account cleanup. Unselected/legacy/unknown
@@ -198,9 +309,10 @@ impl PgAuthProductServices {
         self.retire_originals_page(removal, PageKind::Native).await
     }
 
-    /// Include authenticated completed Manual originals in the same bounded
-    /// owner. Native-only cursors retain their original meaning. Unknown and
-    /// unpublished material still requires general inventory and reconciliation.
+    /// Include completed Manual and known DCR originals in the same bounded
+    /// owner. Partial private /1 pages retain their original phases and seeds;
+    /// only their unblocked terminal enters /2 DCR work. Unknown and unpublished
+    /// material still requires general inventory and reconciliation.
     pub(crate) async fn retire_known_private_originals_page(
         &self,
         removal: &ExtensionRemoval,
@@ -251,7 +363,7 @@ impl PgAuthProductServices {
                      ORDER BY scope_ref,id LIMIT $4",
                     &[&removal.tenant_id().as_str(), &after_scope, &after_id, &limit, &MAX_DOCUMENT_BYTES, &reference_seed],
                 ).await.map_err(db_err)?,
-                Phase::Callbacks | Phase::Manuals => client.query(
+                Phase::Callbacks | Phase::Manuals | Phase::Dcrs => client.query(
                     "SELECT CASE WHEN octet_length(data::text)<=$4 THEN data ELSE NULL END AS data,
                      CASE WHEN octet_length(user_id)<=$4 THEN user_id ELSE NULL END AS user_id,
                      CASE WHEN octet_length(id)<=36 THEN id ELSE NULL END AS id,
@@ -331,26 +443,26 @@ impl PgAuthProductServices {
                             None => Err(AuthProductError::BackendConflict),
                         }
                     }
+                    Phase::Dcrs => {
+                        match row.try_get::<_, Option<&str>>("user_id").map_err(db_err)? {
+                            Some(user) => dcr_candidate(
+                                data,
+                                removal.tenant_id().as_str(),
+                                user,
+                                id,
+                                removal.installation().extension_id(),
+                            ),
+                            None => Err(AuthProductError::BackendConflict),
+                        }
+                    }
                     Phase::InventoryRequired => return Err(AuthProductError::BackendConflict),
                 },
                 _ => Err(AuthProductError::BackendConflict),
             };
             let result = match selected {
-                Ok(Some(Selected::Refresh(original))) => self
-                    .retire_native_refresh_for_uninstall(removal, &original)
-                    .await
-                    .map(|()| true),
-                Ok(Some(Selected::Callback(scope, reference))) => self
-                    .retire_native_callback_for_uninstall(removal, &scope, &reference)
-                    .await
-                    .map(|()| true),
-                Ok(Some(Selected::Manual(scope, identity))) => {
-                    Box::pin(self.retire_manual_original_for_uninstall(removal, &scope, identity))
-                        .await
-                        .map(|()| true)
-                }
+                Ok(Some(selected)) => selected.retire(self, removal).await,
                 Ok(None) => Ok(false),
-                Err(error) => Err(error),
+                Err(error) => Err(retirement_problem(error)),
             };
             match result {
                 Ok(true) => {
@@ -359,13 +471,7 @@ impl PgAuthProductServices {
                 // A previously quarantined row cannot disappear merely because
                 // mutable metadata now makes it ineligible for this sweep.
                 Ok(false) => {}
-                Err(error) => {
-                    let problem = match error {
-                        AuthProductError::BackendUnavailable => {
-                            ExtensionRemovalAuthProblem::BackendUnavailable
-                        }
-                        _ => ExtensionRemovalAuthProblem::IdentityConflict,
-                    };
+                Err(problem) => {
                     quarantine.insert(reference, problem);
                 }
             }
@@ -380,7 +486,12 @@ impl PgAuthProductServices {
                 cursor.phase = match cursor.phase {
                     Phase::Refreshes => Phase::Callbacks,
                     Phase::Callbacks if kind == PageKind::Private => Phase::Manuals,
-                    Phase::Callbacks | Phase::Manuals | Phase::InventoryRequired => {
+                    Phase::Manuals
+                        if kind == PageKind::Private && cursor.format == PRIVATE_FORMAT =>
+                    {
+                        Phase::Dcrs
+                    }
+                    Phase::Callbacks | Phase::Manuals | Phase::Dcrs | Phase::InventoryRequired => {
                         Phase::InventoryRequired
                     }
                 };

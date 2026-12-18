@@ -26,12 +26,39 @@ async fn manuals(f: &Fixture, mut removal: ExtensionRemoval) -> ExtensionRemoval
         if cursor(&removal)["phase"] == "manuals" {
             assert_eq!(
                 cursor(&removal)["format"],
-                "known-private-auth-retirement-page/1"
+                "known-private-auth-retirement-page/2"
             );
             return removal;
         }
     }
     panic!("bounded native fixture must reach Manual phase");
+}
+// These existing Manual fixtures contain no DCR originals, but must traverse
+// the real bounded pages, including the fixture with21rows. A resumed /1
+// Manual phase first retains its old terminal; only then may /2 visit DCR rows.
+async fn finish_empty_dcr_phase(f: &Fixture, mut removal: ExtensionRemoval) -> ExtensionRemoval {
+    assert!(
+        cursor(&removal)["phase"] == "dcrs"
+            || (cursor(&removal)["format"] == "known-private-auth-retirement-page/1"
+                && cursor(&removal)["phase"] == "inventory_required")
+    );
+    assert!(removal.auth_checkpoint().unwrap().quarantine().is_empty());
+    for _ in 0..8 {
+        removal = facade(f)
+            .retire_known_private_originals_page(&removal)
+            .await
+            .unwrap();
+        assert!(removal.auth_checkpoint().unwrap().quarantine().is_empty());
+        if cursor(&removal)["phase"] == "inventory_required" {
+            assert_eq!(
+                cursor(&removal)["format"],
+                "known-private-auth-retirement-page/2"
+            );
+            return removal;
+        }
+        assert_eq!(cursor(&removal)["phase"], "dcrs");
+    }
+    panic!("bounded Manual fixture must finish its empty DCR phase");
 }
 async fn actual(f: &Fixture) -> ExtensionRemoval {
     f.installations
@@ -61,6 +88,7 @@ async fn known_private_pages_retire_manual_originals_without_confirming_general_
         .retire_known_private_originals_page(&pending)
         .await
         .unwrap();
+    let done = finish_empty_dcr_phase(&f, done).await;
     assert_eq!(cursor(&done)["phase"], "inventory_required");
     assert!(done.auth_checkpoint().unwrap().quarantine().is_empty());
     assert!(done.auth_checkpoint().unwrap().has_unsettled_inventory());
@@ -167,8 +195,9 @@ async fn known_private_pages_adopt_only_unblocked_completed_native_cursor() {
         .unwrap();
     assert_eq!(
         cursor(&done)["format"],
-        "known-private-auth-retirement-page/1"
+        "known-private-auth-retirement-page/2"
     );
+    let done = finish_empty_dcr_phase(&f, done).await;
     assert_eq!(cursor(&done)["phase"], "inventory_required");
     assert!(retired(&f.original_metadata().await.unwrap()));
     assert!(!done.auth_originals_complete());
@@ -188,6 +217,7 @@ async fn known_private_pages_preserve_authenticated_shared_and_reusable_manual_s
             .retire_known_private_originals_page(&pending)
             .await
             .unwrap();
+        let done = finish_empty_dcr_phase(&f, done).await;
         assert_eq!(cursor(&done)["phase"], "inventory_required");
         assert!(done.auth_checkpoint().unwrap().quarantine().is_empty());
         assert_eq!(f.original_metadata().await, Some(original));
@@ -225,6 +255,7 @@ async fn known_private_manual_page_quarantines_lost_commit_ack_then_reconciles_e
         .retire_known_private_originals_page(&quarantined)
         .await
         .unwrap();
+    let done = finish_empty_dcr_phase(&f, done).await;
     assert_eq!(cursor(&done)["phase"], "inventory_required");
     assert!(done.auth_checkpoint().unwrap().quarantine().is_empty());
     assert_eq!(f.original_metadata().await, Some(closed));
@@ -253,6 +284,7 @@ async fn known_private_manual_page_failed_checkpoint_keeps_closed_source_for_met
         .retire_known_private_originals_page(&pending)
         .await
         .unwrap();
+    let done = finish_empty_dcr_phase(&f, done).await;
     assert_eq!(cursor(&done)["phase"], "inventory_required");
     assert_eq!(f.original_metadata().await, Some(closed));
     assert!(done.auth_checkpoint().unwrap().quarantine().is_empty());
@@ -285,6 +317,7 @@ async fn known_private_manual_pages_bound_pending_rows_without_claiming_absence_
         .retire_known_private_originals_page(&second)
         .await
         .unwrap();
+    let done = finish_empty_dcr_phase(&f, done).await;
     assert_eq!(cursor(&done)["phase"], "inventory_required");
     assert!(done.auth_checkpoint().unwrap().has_unsettled_inventory());
     assert!(!done.auth_originals_complete());
@@ -308,6 +341,23 @@ async fn known_private_manual_pages_quarantine_physical_scope_mismatch_until_can
     let original = f.original_metadata().await.unwrap();
     let removal = cleanup(&f).await;
     let pending = manuals(&f, removal).await;
+    // Resume a real old-format partial page and retain its quarantine seed.
+    let mut legacy = cursor(&pending);
+    legacy["format"] = "known-private-auth-retirement-page/1".into();
+    let pending = f
+        .installations
+        .checkpoint_removal_auth(
+            pending.initiated_by().clone(),
+            pending.removal_id(),
+            pending.revision(),
+            ExtensionRemovalAuthCheckpoint::new(
+                Some(serde_json::to_string(&legacy).unwrap()),
+                vec![],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
     let id = f.identity.flow_id.to_string();
     f.native.pool.get().await.unwrap().execute("UPDATE brassclaw_product_auth_flows SET user_id='controlled-wrong-physical-owner' WHERE id=$1",&[&id]).await.unwrap();
     let blocked = facade(&f)
@@ -315,6 +365,10 @@ async fn known_private_manual_pages_quarantine_physical_scope_mismatch_until_can
         .await
         .unwrap();
     assert_eq!(cursor(&blocked)["phase"], "manuals");
+    assert_eq!(
+        cursor(&blocked)["format"],
+        "known-private-auth-retirement-page/1"
+    );
     assert_eq!(blocked.auth_checkpoint().unwrap().quarantine().len(), 1);
     assert_eq!(f.original_metadata().await, Some(original));
     f.native
@@ -332,6 +386,12 @@ async fn known_private_manual_pages_quarantine_physical_scope_mismatch_until_can
         .retire_known_private_originals_page(&blocked)
         .await
         .unwrap();
+    assert_eq!(
+        cursor(&done)["format"],
+        "known-private-auth-retirement-page/1"
+    );
+    assert_eq!(cursor(&done)["phase"], "inventory_required");
+    let done = finish_empty_dcr_phase(&f, done).await;
     assert_eq!(cursor(&done)["phase"], "inventory_required");
     assert!(done.auth_checkpoint().unwrap().quarantine().is_empty());
     assert!(retired(&f.original_metadata().await.unwrap()));

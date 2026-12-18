@@ -72,6 +72,8 @@ mod codex_status;
 mod dcr;
 #[path = "pg_auth_dcr_installation.rs"]
 mod dcr_installation;
+#[path = "pg_auth_dcr_local_retirement.rs"]
+mod dcr_local_retirement;
 #[path = "pg_auth_dcr_uninstall.rs"]
 mod dcr_uninstall;
 #[cfg(feature = "root-llm-provider")]
