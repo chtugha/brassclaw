@@ -224,10 +224,17 @@ fn invalid(reason: impl Into<String>) -> RebornRuntimeError {
         reason: reason.into(),
     }
 }
+
+/// Host-supplied installation location; neither field is a task/model input.
+pub(crate) struct InstallationContext<'a> {
+    pub(crate) scope: &'a IntentScope,
+    pub(crate) storage_root: &'a std::path::Path,
+}
+
 pub(crate) async fn start(
     pool: Arc<PgPool>,
     kernel: Arc<dyn MontyKernelSnapshot>,
-    scope: &IntentScope,
+    installation: InstallationContext<'_>,
     mounts: MountView,
     primitive_settings: &Arc<crate::host_primitive_settings::AcknowledgedPrimitiveSettings>,
     source_inspection: &crate::source_inspection::ContainedSourceInspection,
@@ -243,6 +250,10 @@ pub(crate) async fn start(
     ),
     RebornRuntimeError,
 > {
+    let InstallationContext {
+        scope,
+        storage_root,
+    } = installation;
     let root = Arc::new(
         crate::global_root_seed::retain_packaged_global_root(
             pool.clone(),
@@ -305,6 +316,19 @@ pub(crate) async fn start(
         .await
         .map_err(|_| invalid("Monty retained worker preparation unavailable"))?
         .worker;
+    // Definitions name this exact executable. Make its immutable bytes durable
+    // before retaining or admitting any such definition; an archive failure is
+    // startup failure. This does not select old code for the running global VM.
+    let original_directory = std::fs::canonicalize(storage_root)
+        .map_err(|_| invalid("Monty original executable retention unavailable"))?
+        .join("native-executable-originals");
+    worker_image
+        .retain_at(
+            &original_directory,
+            settings.execution_limits.max_native_artifact_bytes,
+        )
+        .await
+        .map_err(|_| invalid("Monty original executable retention unavailable"))?;
     let executor = ControlledExecutorConfiguration::new(&settings)
         .map_err(|error| invalid(error.to_string()))?;
     let catalogue = InstalledMontyCatalogue::boot(

@@ -4,7 +4,7 @@
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use sha2::{Digest, Sha256};
@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 #[cfg(target_os = "windows")]
 #[path = "native_image_windows.rs"]
 mod windows;
+
+#[path = "native_image_retention.rs"]
+mod retention;
 
 /// Bounds for the native identity verifier, separate from artifact file size.
 /// The installation owner supplies its accepted preparation policy; these are
@@ -59,6 +62,7 @@ impl NativeVerificationLimits {
 pub struct PackagedExecutableImage {
     directory: tempfile::TempDir,
     checksum: [u8; 32],
+    retention_directory: OnceLock<std::path::PathBuf>,
 }
 const PACKAGED_EXECUTABLE_NAME: &str = if cfg!(windows) {
     "executable.exe"
@@ -138,6 +142,7 @@ fn stage_packaged(
     Ok(PackagedExecutableImage {
         directory,
         checksum: hash.finalize().into(),
+        retention_directory: OnceLock::new(),
     })
 }
 

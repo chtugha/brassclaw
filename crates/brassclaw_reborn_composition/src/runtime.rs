@@ -3138,7 +3138,10 @@ pub async fn build_reborn_runtime(
                         reason: "global Monty requires its captured kernel".into(),
                     }
                 })?,
-                &scope,
+                crate::global_monty_startup::InstallationContext {
+                    scope: &scope,
+                    storage_root: &storage_root,
+                },
                 substrate_memory_mounts.clone(),
                 primitive_settings,
                 services.source_inspection.as_ref().ok_or_else(|| {

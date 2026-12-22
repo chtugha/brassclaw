@@ -588,10 +588,15 @@ this consumer path is resolved.
    under the same name cannot satisfy old artifact identity. Preserve existing
    `PackagedExecutableImage`/native retention owners instead of copying another
    interpreter per product or task.
+   The [2026-12-22 bounded file prerequisite](docs/validation/2026-12-22-pr3-packaged-worker-retention.md)
+   qualifies the existing packaged-image archive, exact private-copy restoration,
+   actual nonexecuting utility use and startup refusal on Darwin/Linux. It does
+   not close this item: old-task/global-VM selection, native-vtable compatibility
+   and supported upgrade/drain remain open, with existing checksum refusals intact.
    The [dependency-health migration](docs/plans/subplan_step_b1_ci_dependency_health_of_bob1.md)
    consumes this boundary before replacing the temporal backing in the VM and
-   closing its upgrade acceptance. Today's temporary image copy and current-image
-   checksum comparison do not implement cross-upgrade artifact restoration.
+   closing its upgrade acceptance. Exact file archiving/private copies and the
+   current-image comparison do not implement compatible cross-upgrade dispatch.
    Connect that existing owner and B2-07, then execute the temporal migration's
    retained-wire/old-worker checks; do not substitute a new worker, weaken the
    checksum refusal or leave the dependency advisories permanently deferred.

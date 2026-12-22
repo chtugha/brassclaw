@@ -14,12 +14,19 @@ The representation/library migration itself is not implemented by those tests.
 
 Do not treat the earlier instruction to finish every temporal step before any
 ordinary Bob work as an independent architecture gate. Actual source inspection
-establishes a required existing-owner dependency: `PackagedExecutableImage` in
-`brassclaw_host_runtime/src/native_image.rs` retains only a `TempDir`, while
+established a required existing-owner dependency: `PackagedExecutableImage` in
+`brassclaw_host_runtime/src/native_image.rs` retained only a `TempDir`, while
 `private_task_catalogue` compares restored originals' worker checksums against
 the current image in both preparation readback and original capture. This is
 not durable cross-upgrade selection of the original worker. A new executable
 cannot satisfy the original checksum by being given the same filename.
+
+The [2026-12-22 packaged-file prerequisite](../validation/2026-12-22-pr3-packaged-worker-retention.md)
+now qualifies exact bounded file archiving/restoration, startup-before-definition
+retention/refusal and the actual nonexecuting utility caller on Darwin/Linux.
+It does not qualify old-task/global-VM or native-vtable restoration across an
+application replacement. The existing current-worker checksum refusals remain
+effective; the connected upgrade/continuation gate below is still open.
 
 Continue current-version B1 implementation, then use B2-06 item 5 and B2-07's
 actual restore/continuation path to supply the original native/worker artifact

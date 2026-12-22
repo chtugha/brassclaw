@@ -97,7 +97,8 @@ pub(crate) async fn verified_worker(
     worker: &brassclaw_host_runtime::PackagedExecutableImage,
     max_bytes: u64,
 ) -> Result<Arc<brassclaw_host_runtime::PackagedExecutableImage>, crate::RebornBuildError> {
-    let copy = brassclaw_host_runtime::PackagedExecutableImage::capture(&worker.path(), max_bytes)
+    let copy = worker
+        .restore_original(worker.checksum(), max_bytes)
         .await
         .map_err(crate::bootstrap_reply_validation::invalid)?;
     if copy.checksum() != worker.checksum() {

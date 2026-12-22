@@ -138,6 +138,57 @@ async fn native_source_inspection_is_registered_nonexecuting_and_uses_live_limit
         facts["worker_checksum"],
         hex::encode(inspection_worker.checksum())
     );
+    let originals =
+        super::super::test_pg::storage_root(root.path()).join("native-executable-originals");
+    assert!(
+        originals
+            .join(hex::encode(inspection_worker.checksum()))
+            .is_file()
+    );
+    // A different, nonexecuted package cannot stand in for the selected worker.
+    // Restore the actual archived worker and run its real nonexecuting parser;
+    // the already running global service keeps its original identity.
+    let unrelated = root.path().join("unrelated-package-bytes");
+    std::fs::write(&unrelated, b"different bytes, never executed").unwrap();
+    let chooser = brassclaw_host_runtime::PackagedExecutableImage::capture(&unrelated, 128)
+        .await
+        .unwrap();
+    let prepared = runtime
+        .services
+        .source_inspection
+        .as_ref()
+        .unwrap()
+        .prepare()
+        .await
+        .unwrap();
+    chooser
+        .retain_at(&originals, prepared.limits.max_native_artifact_bytes)
+        .await
+        .unwrap();
+    let restored_worker = chooser
+        .restore_original(
+            inspection_worker.checksum(),
+            prepared.limits.max_native_artifact_bytes,
+        )
+        .await
+        .unwrap();
+    assert_eq!(restored_worker.checksum(), inspection_worker.checksum());
+    let brassclaw_monty_host::utility::UtilityOutput::Inspected { structure } =
+        brassclaw_monty_host::utility::execute(
+            &restored_worker.path(),
+            brassclaw_monty_host::utility::UtilityRequest::InspectSource {
+                source: source.into(),
+                bounds: prepared.limits.bounds,
+            },
+            prepared.limits.process,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("the exact restored original must produce real parser facts")
+    };
+    assert_eq!(structure.source_checksum, facts["facts"]["source_checksum"]);
+    assert_eq!(runtime.global_monty_owner.client().root_identity(), vm);
     assert_eq!(
         facts["facts"]["source_checksum"],
         hex::encode(sha2::Sha256::digest(source.as_bytes()))
@@ -409,4 +460,29 @@ async fn native_source_inspection_is_registered_nonexecuting_and_uses_live_limit
         .unwrap();
     assert_eq!(runtime.global_monty_owner.client().root_identity(), vm);
     shutdown_shared_runtime(runtime).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_startup_refuses_an_unusable_original_worker_archive() {
+    let rig = super::super::test_pg::pg_rig().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let storage = super::super::test_pg::storage_root(root.path());
+    std::fs::create_dir_all(&storage).unwrap();
+    let unavailable = storage.join("native-executable-originals");
+    std::fs::write(&unavailable, b"not an artifact directory").unwrap();
+    let result = Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
+        rig.build_input("inspection-retention-refusal", root.path())
+            .with_runtime_policy(local_dev_runtime_policy()),
+    )))
+    .await;
+    assert!(
+        matches!(result, Err(crate::RebornRuntimeError::InvalidArgument { reason })
+        if reason == "Monty original executable retention unavailable")
+    );
+    assert_eq!(
+        std::fs::read(unavailable).unwrap(),
+        b"not an artifact directory"
+    );
 }

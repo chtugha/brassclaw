@@ -3068,22 +3068,41 @@ fn native_memory_counter_boundary_keeps_application_state_reads_forbidden() {
 }
 
 /// The native-image primitive opens the actual OS-identified running image and
-/// its private retained copy. These are executable artifacts, not persisted
-/// application state. Keep other read APIs and other open sites under the guard.
+/// its private retained copy, and verifies the installation owner's immutable
+/// executable archive. These are executable artifacts, not application records.
+/// Keep other read APIs and other open sites under the guard.
 fn is_native_executable_artifact_read(
     relative: &std::path::Path,
     production: &str,
     line_number: usize,
     line: &str,
 ) -> bool {
-    if relative != std::path::Path::new("crates/brassclaw_host_runtime/src/native_image.rs") {
-        return false;
-    }
     let enclosing = production
         .lines()
         .take(line_number + 1)
         .filter(|line| line.starts_with("fn "))
         .last();
+    if relative
+        == std::path::Path::new("crates/brassclaw_host_runtime/src/native_image_retention.rs")
+    {
+        return match enclosing {
+            Some("fn verify_retained(") => {
+                line.trim()
+                    == "let mut file = File::open(path).map_err(|_| NativeImageError::Storage)?;"
+            }
+            Some("fn retain_packaged(") => {
+                line.trim()
+                    == "let mut input = File::open(source).map_err(|_| NativeImageError::Storage)?;"
+            }
+            Some("fn sync_directory(_directory: &Path) -> Result<(), NativeImageError> {") => {
+                line.trim() == "File::open(_directory)"
+            }
+            _ => false,
+        };
+    }
+    if relative != std::path::Path::new("crates/brassclaw_host_runtime/src/native_image.rs") {
+        return false;
+    }
     match enclosing {
         Some("fn loaded_file() -> Result<File, NativeImageError> {") => matches!(
             line.trim(),
@@ -3127,6 +3146,20 @@ fn native_executable_artifact_boundary_keeps_unrelated_reads_forbidden() {
         ),
     )
     .unwrap();
+    std::fs::write(
+        src.join("native_image_retention.rs"),
+        concat!(
+            "fn verify_retained(\n",
+            "let mut file = File::open(path).map_err(|_| NativeImageError::Storage)?;\n",
+            "File::open(\"config.toml\")\n}\n",
+            "fn retain_packaged(\n",
+            "let mut input = File::open(source).map_err(|_| NativeImageError::Storage)?;\n}\n",
+            "fn sync_directory(_directory: &Path) -> Result<(), NativeImageError> {\n",
+            "File::open(_directory)\n}\n",
+            "fn other() {\nFile::open(_directory)\n}\n",
+        ),
+    )
+    .unwrap();
     let mut violations = Vec::new();
     scan_for_direct_fs_reads(
         &src,
@@ -3141,11 +3174,21 @@ fn native_executable_artifact_boundary_keeps_unrelated_reads_forbidden() {
         &mut violations,
     );
     std::fs::remove_dir_all(root).unwrap();
-    assert_eq!(violations.len(), 4, "{violations:?}");
+    assert_eq!(violations.len(), 6, "{violations:?}");
     assert!(violations.iter().any(|v| v.contains(":4 contains")));
     assert!(violations.iter().any(|v| v.contains(":5 contains")));
     assert!(violations.iter().any(|v| v.contains(":11 contains")));
     assert!(violations.iter().any(|v| v.contains(":15 contains")));
+    assert!(
+        violations
+            .iter()
+            .any(|v| { v.contains("native_image_retention.rs:3 contains") })
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| { v.contains("native_image_retention.rs:12 contains") })
+    );
 }
 
 /// Recognize the canonical first inner test gate after Rust whitespace and
