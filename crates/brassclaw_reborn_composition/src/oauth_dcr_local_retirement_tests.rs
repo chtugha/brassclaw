@@ -1,4 +1,6 @@
 //! Actual native local-only retirement after an interrupted issuer cleanup.
+#![cfg(test)]
+
 use super::*;
 use brassclaw_auth::{DcrArtifactSlot, DcrRegistrationOriginal};
 use brassclaw_secrets::{SecretCustodyMetadata, SecretStore};

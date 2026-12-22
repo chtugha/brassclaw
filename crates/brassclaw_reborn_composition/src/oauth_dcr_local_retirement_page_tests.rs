@@ -1,4 +1,6 @@
 //! Native DCR page continuation through the existing Auth/Secret owners.
+#![cfg(test)]
+
 use super::*;
 use brassclaw_extensions::{
     ExtensionRemoval, ExtensionRemovalAuthCheckpoint, ExtensionRemovalAuthProblem,
