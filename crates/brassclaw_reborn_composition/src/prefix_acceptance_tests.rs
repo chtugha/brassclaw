@@ -1,6 +1,8 @@
 //! Real storage, contained tokenizer and ordinary task-role caller regression.
 //! Synthetic reference/WordLevel model + loopback Chat protocol peer, never an
 //! expert-model/cache/deployment acceptance or installation approval bypass.
+#![cfg(test)]
+
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use brassclaw_host_api::{CapabilityId, InvocationId, ResourceScope};
@@ -362,6 +364,15 @@ fn denied() -> AgentLoopHostError {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_scoped_acceptance_retains_sources_and_guards_both_task_roles() {
+    scoped_acceptance_retains_sources_and_guards_both_task_roles(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_nondefault_model_context_retains_originals_and_guards_both_task_roles() {
+    scoped_acceptance_retains_sources_and_guards_both_task_roles(true).await;
+}
+
+async fn scoped_acceptance_retains_sources_and_guards_both_task_roles(nondefault: bool) {
     use axum::{Json, Router, extract::State, routing::post};
     type Calls = Arc<tokio::sync::Mutex<Vec<Value>>>;
     async fn receive(State(calls): State<Calls>, Json(body): Json<Value>) -> Json<Value> {
@@ -388,8 +399,8 @@ async fn native_scoped_acceptance_retains_sources_and_guards_both_task_roles() {
     repo.initialize().await.unwrap();
     let definition=serde_json::from_value(json!({"id":PROVIDER,"protocol":"open_ai_completions",
         "default_base_url":format!("http://{address}/v1"),"base_url_required":true,"api_key_required":false,
-        "model_env":"UNUSED_PREFIX_BINDING_MODEL","default_model":MODEL,"description":"Synthetic prefix binding transport fixture",
-        "context_window_tokens":200000,"model_token_limits":{MODEL:{"max_prefix_tokens":100000,"max_prompt_tokens":100000}},
+        "model_env":"UNUSED_PREFIX_BINDING_MODEL","default_model":if nondefault {"different-provider-default"} else {MODEL},"description":"Synthetic prefix binding transport fixture",
+        "context_window_tokens":if nondefault {1} else {200000},"model_context_windows":if nondefault {json!({MODEL:200000})} else {json!({})},"model_token_limits":{MODEL:{"max_prefix_tokens":100000,"max_prompt_tokens":100000}},
         "request_policy":brassclaw_llm::ProviderRequestPolicy {max_retries:0,..Default::default()}})).unwrap();
     let provider = repo.replace_revision(definition, None).await.unwrap();
     crate::db_config::save_config_changes(
@@ -398,6 +409,8 @@ async fn native_scoped_acceptance_retains_sources_and_guards_both_task_roles() {
         &[
             ("llm.default.provider_id", Some(PROVIDER)),
             ("llm.sempai.provider_id", Some(PROVIDER)),
+            ("llm.default.model", Some(MODEL)),
+            ("llm.sempai.model", Some(MODEL)),
         ],
         crate::db_config::ConfigWriteContext::Operator,
     )
@@ -796,7 +809,11 @@ async fn native_scoped_acceptance_retains_sources_and_guards_both_task_roles() {
         .get_mut(MODEL)
         .unwrap()
         .max_prefix_tokens = 100000;
-    changed.context_window_tokens = Some(16);
+    if nondefault {
+        changed.model_context_windows.0.insert(MODEL.into(), 16);
+    } else {
+        changed.context_window_tokens = Some(16);
+    }
     repo.replace_revision(changed, Some(prefix_tight.revision))
         .await
         .unwrap();
@@ -846,6 +863,12 @@ pub(crate) async fn qualify_for_existing_provider(
     target: PrefixModelTarget,
     profile: &str,
 ) -> NativePrefixFixture {
+    // Capture publication CAS before qualification. A successor may replace
+    // the binding only through the ordinary checked publisher, never raw SQL.
+    let expected_revision = pool.get().await.unwrap().query_opt(
+        "SELECT revision FROM reborn_prefix_target_bindings WHERE provider_namespace=$1 AND provider_id=$2 AND model=$3 AND profile_name=$4",
+        &[&scope.tenant_id.as_str(), &target.provider_id, &target.model, &profile],
+    ).await.unwrap().map_or(0, |row| u64::try_from(row.get::<_, i64>(0)).unwrap());
     let fixture = Fixture::new(
         pool,
         scope,
@@ -862,7 +885,7 @@ pub(crate) async fn qualify_for_existing_provider(
     let prepared = fixture.worker.prepare().await.unwrap();
     fixture
         .store()
-        .activate(id, 0, prepared.revision)
+        .activate(id, expected_revision, prepared.revision)
         .await
         .unwrap();
     NativePrefixFixture {
@@ -870,6 +893,42 @@ pub(crate) async fn qualify_for_existing_provider(
         governor: fixture.governor,
         reference,
     }
+}
+
+/// Qualify the exact current provider revision for a controlled ordinary Kohai
+/// test. This reuses the full native artifact/design/acceptance path above; it
+/// neither changes production defaults nor claims external model quality.
+pub(crate) async fn qualify_for_task_provider(
+    pool: Arc<PgPool>,
+    scope: &brassclaw_threads::ThreadScope,
+    provider_id: &str,
+    model: &str,
+) -> NativePrefixFixture {
+    let retained = crate::PgProviderRepo::new(pool.as_ref().clone(), scope.tenant_id.as_str())
+        .get_revision(provider_id, false)
+        .await
+        .unwrap()
+        .expect("actual provider revision");
+    qualify_for_existing_provider(
+        pool,
+        ResourceScope {
+            tenant_id: scope.tenant_id.clone(),
+            user_id: scope.owner_user_id.clone().expect("actual fixture actor"),
+            agent_id: Some(scope.agent_id.clone()),
+            project_id: scope.project_id.clone(),
+            thread_id: None,
+            invocation_id: InvocationId::new(),
+        },
+        PrefixModelTarget {
+            provider_id: provider_id.into(),
+            provider_revision: retained.revision,
+            model: model.into(),
+            consumer: "kohai".into(),
+            configured_context_window: retained.definition.configured_context_window(model),
+        },
+        "base-prompt",
+    )
+    .await
 }
 
 /// Exercises the actual shared writer in an explicit native fixture transaction;

@@ -12,7 +12,6 @@ use brassclaw_filesystem::LocalFilesystem;
 use brassclaw_host_api::*;
 use brassclaw_resources::*;
 use brassclaw_run_state::*;
-use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::{Value, json};
 
 mod support;
@@ -318,7 +317,12 @@ async fn capability_host_rejects_expired_approval_lease_before_dispatch() {
         &leases,
         &scope,
         approval_id,
-        Some(Utc::now() - ChronoDuration::seconds(1)),
+        Some(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test timestamp")
+                .checked_sub(time::SignedDuration::seconds(1))
+                .expect("test expiry"),
+        ),
     )
     .await
     .unwrap();

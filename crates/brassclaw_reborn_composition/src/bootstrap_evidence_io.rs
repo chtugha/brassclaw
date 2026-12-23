@@ -140,9 +140,21 @@ async fn bounded_operation<T>(
         .map_err(invalid)?
         .validate()
         .map_err(invalid)?;
-    tokio::time::timeout(selected.timeout, operation)
-        .await
-        .map_err(|_| deadline_error(context, selected))?
+    #[cfg(all(test, feature = "skills-db"))]
+    if let Some((stage, _)) = context {
+        crate::pg_review_submission_io::note_current(stage, "started", selected.revision);
+    }
+    let result = tokio::time::timeout(selected.timeout, operation).await;
+    #[cfg(all(test, feature = "skills-db"))]
+    if let Some((stage, _)) = context {
+        let status = match &result {
+            Ok(Ok(_)) => "ok",
+            Ok(Err(_)) => "error",
+            Err(_) => "deadline",
+        };
+        crate::pg_review_submission_io::note_current(stage, status, selected.revision);
+    }
+    result.map_err(|_| deadline_error(context, selected))?
 }
 
 fn deadline_error(

@@ -263,7 +263,6 @@ mod tests {
     use async_trait::async_trait;
     use brassclaw_host_api::{AgentId, ProjectId, TenantId, ThreadId, UserId};
     use brassclaw_turns::{ReplyTargetBindingRef, TurnActor, TurnScope};
-    use chrono::Utc;
 
     use super::*;
     use crate::{
@@ -470,7 +469,8 @@ mod tests {
         crate::ProjectionUpdateRef::new(value).expect("valid projection ref")
     }
 
-    fn now() -> chrono::DateTime<Utc> {
-        Utc::now()
+    fn now() -> brassclaw_host_api::Timestamp {
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
     }
 }

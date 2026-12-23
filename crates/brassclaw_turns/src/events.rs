@@ -1,5 +1,4 @@
 use async_trait::async_trait;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, sync::Mutex};
 use thiserror::Error;
@@ -104,7 +103,10 @@ impl TurnLifecycleEvent {
         Self {
             cursor: state.event_cursor,
             scope: state.scope.clone(),
-            occurred_at: Some(Utc::now()),
+            // Metadata follows a committed transition; absent time must not replay it.
+            occurred_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            ),
             owner_user_id: lifecycle_owner_user_id(
                 &state.scope,
                 state.actor.as_ref().map(|actor| &actor.user_id),
@@ -513,7 +515,10 @@ mod tests {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             checkpoint_id: None,
             gate_ref: Some(GateRef::new("gate:auth-a").expect("gate ref")),
             credential_requirements: Vec::new(),

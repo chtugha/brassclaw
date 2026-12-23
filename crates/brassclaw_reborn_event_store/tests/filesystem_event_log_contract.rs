@@ -50,7 +50,10 @@ fn audit_for(scope: &ResourceScope, status: &str) -> AuditEnvelope {
         event_id: AuditEventId::new(),
         correlation_id: CorrelationId::new(),
         stage: AuditStage::After,
-        timestamp: chrono::Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
         tenant_id: scope.tenant_id.clone(),
         user_id: scope.user_id.clone(),
         agent_id: scope.agent_id.clone(),
@@ -106,20 +109,20 @@ async fn filesystem_event_log_append_assigns_monotonic_cursors() {
     let scope = scope_for("alice", "project-a");
 
     let entry1 = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
         .await
         .expect("append 1");
     let entry2 = log
-        .append(RuntimeEvent::dispatch_succeeded(
-            scope.clone(),
-            capability_id(),
-            extension_id(),
-            RuntimeKind::Mcp,
-            7,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                scope.clone(),
+                capability_id(),
+                extension_id(),
+                RuntimeKind::Mcp,
+                7,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append 2");
 
@@ -143,12 +146,9 @@ async fn filesystem_event_log_head_cursor_reports_latest_and_rejects_future() {
     );
 
     for _ in 0..3 {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
-        .await
-        .expect("append");
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+            .await
+            .expect("append");
     }
 
     // Head is the latest appended cursor, read atomically from the tail.
@@ -184,12 +184,9 @@ async fn filesystem_event_log_replay_returns_records_in_order() {
     let stream = EventStreamKey::from_scope(&scope);
 
     for _ in 0..3 {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
-        .await
-        .expect("append");
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
+            .await
+            .expect("append");
     }
 
     let replay = log
@@ -209,13 +206,16 @@ async fn filesystem_event_log_replays_host_written_privileged_runtime_kind() {
     let scope = scope_for("alice", "project-a");
     let stream = EventStreamKey::from_scope(&scope);
 
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope,
-        capability_id(),
-        extension_id(),
-        RuntimeKind::System,
-        7,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            scope,
+            capability_id(),
+            extension_id(),
+            RuntimeKind::System,
+            7,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append host runtime event");
 
@@ -236,25 +236,22 @@ async fn filesystem_event_log_replay_filters_by_read_scope() {
     let scope_b = scope_for("alice", "project-b");
     let stream = EventStreamKey::from_scope(&scope_a);
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_a.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append a1");
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_b.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append b1");
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope_a.clone(),
-        capability_id(),
-        extension_id(),
-        RuntimeKind::Mcp,
-        7,
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability_id()).unwrap())
+        .await
+        .expect("append a1");
+    log.append(RuntimeEvent::dispatch_requested(scope_b.clone(), capability_id()).unwrap())
+        .await
+        .expect("append b1");
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            scope_a.clone(),
+            capability_id(),
+            extension_id(),
+            RuntimeKind::Mcp,
+            7,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append a2");
 
@@ -284,18 +281,12 @@ async fn filesystem_event_log_replay_advances_past_trailing_filtered_records() {
     let scope_b = scope_for("alice", "project-b");
     let stream = EventStreamKey::from_scope(&scope_a);
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_a.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append a");
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_b.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append b");
+    log.append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability_id()).unwrap())
+        .await
+        .expect("append a");
+    log.append(RuntimeEvent::dispatch_requested(scope_b.clone(), capability_id()).unwrap())
+        .await
+        .expect("append b");
 
     let project_a = ReadScope {
         project_id: scope_a.project_id.clone(),
@@ -365,18 +356,12 @@ async fn filesystem_event_log_distinct_streams_are_isolated() {
     let stream_a = EventStreamKey::from_scope(&scope_a);
     let stream_b = EventStreamKey::from_scope(&scope_b);
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_a.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append a");
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_b.clone(),
-        capability_id(),
-    ))
-    .await
-    .expect("append b");
+    log.append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability_id()).unwrap())
+        .await
+        .expect("append a");
+    log.append(RuntimeEvent::dispatch_requested(scope_b.clone(), capability_id()).unwrap())
+        .await
+        .expect("append b");
 
     let only_a = log
         .read_after_cursor(&stream_a, &ReadScope::any(), None, 10)
@@ -432,27 +417,24 @@ async fn filesystem_event_log_resume_after_cursor_returns_only_new_records() {
     let stream = EventStreamKey::from_scope(&scope);
 
     let e1 = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
         .await
         .expect("append 1");
     let _e2 = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
         .await
         .expect("append 2");
     let e3 = log
-        .append(RuntimeEvent::dispatch_succeeded(
-            scope.clone(),
-            capability_id(),
-            extension_id(),
-            RuntimeKind::Mcp,
-            7,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                scope.clone(),
+                capability_id(),
+                extension_id(),
+                RuntimeKind::Mcp,
+                7,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append 3");
 
@@ -478,10 +460,7 @@ async fn filesystem_event_log_caught_up_to_head_returns_empty_not_replay_gap() {
     let mut entries = Vec::new();
     for _ in 0..4 {
         let entry = log
-            .append(RuntimeEvent::dispatch_requested(
-                scope.clone(),
-                capability_id(),
-            ))
+            .append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
             .await
             .expect("append");
         entries.push(entry);
@@ -517,7 +496,7 @@ async fn filesystem_event_log_concurrent_appends_assign_distinct_cursors() {
         let log = Arc::clone(&log);
         let scope = scope.clone();
         tasks.push(tokio::spawn(async move {
-            log.append(RuntimeEvent::dispatch_requested(scope, capability_id()))
+            log.append(RuntimeEvent::dispatch_requested(scope, capability_id()).unwrap())
                 .await
                 .expect("concurrent append")
         }));

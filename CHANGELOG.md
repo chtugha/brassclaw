@@ -7,6 +7,404 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Maintained time and original application generations**: Replace active
+  Chrono/Chrono-TZ consumers with maintained temporal types while preserving
+  historical timestamp, SQL, calendar and worker encodings. Retain the actual
+  native application beside its packaged worker before catalogue publication;
+  refuse corrupt archives. Explicit whole-generation restoration preserves
+  supported pending Source work and settled results without replay. General
+  new-application native compatibility and fatal-crash recovery remain separate.
+
+- **Pure complete checking profile**: Bind the exact
+  standalone public-export Pure checking contract, independent checking-function
+  proofs, literal and original workflow proofs, worker/application identity and
+  separate provenance. Reuse existing immutable profile persistence. Add genuine
+  two-export and missing-export cases; strict, architecture and native profile/
+  restore/consumer checks pass. Candidate phase/Work/verdict and human
+  Q2/publication remain closed pending their connected cutover.
+
+- **Original-backed Pure checking workflow**: Authenticate
+  complete checking inputs by re-reading original Source, plan, Case and Factory
+  custody through the existing shared owner. Add a distinct contained qualification
+  scope for three genuine facade/runtime fixtures. Strict lint, architecture and
+  native original/restore/consumer checks pass. Candidate full Q1, phase/Work/
+  verdict, human Q2 and publication remain closed.
+
+- **Fixed Pure checking-workflow qualification**: Extend the
+  existing contained owner with a distinct literal workflow scope, exact
+  independent checking prerequisites, all five actual result/input edges and
+  complete receipts. Ordinary installation transfers reviewed definitions.
+  Strict lint, architecture and native workflow/history/receipt/reuse checks
+  pass; original-backed full candidate Q1 remains closed.
+
+- **Independent Pure behavior checker qualification — 2026-12-09**: Extend
+  the existing contained owner with five independent checking-function roots
+  and reuse the exact generic Pure Source aggregate in the private checking
+  Recipe. Strict lint, architecture and native own-root/history/reuse checks
+  pass. Whole-workflow qualification and full candidate Q1 remain closed.
+
+- **Original Pure input custody — 2026-12-08**: Share the coherent original
+  case-set reader while retaining exact case/settlement references. Extend the
+  common Engine technical observer for canonical subject-bound multi-input
+  data and identical live/historical input-edge verification. Exercise the
+  bounded four-string plan carrier through the contained native preparation
+  seam; production positive full-Q1 capture, qualification and approval remain
+  closed pending their connected profile and Work implementation.
+
+- **Fixed Pure behavior checking graph — 2026-12-08**: Add private reusable
+  plan-data checks and a fixed Recipe connecting their actual result to the
+  existing outcome comparator, collector, aggregate and complete receipt.
+  Preserve Source selections and comparator bytes. Negative or incomplete plan
+  data cannot become a positive comparison skip; semantic adequacy, qualified
+  full-Q1 custody, human Q2 and approval remain separate gates.
+
+- **Original Pure aggregate capacity — 2026-12-07**: Bound complete settled
+  observation sets and comparison input envelopes under their original plan's
+  captured policy before allocating copied JSON graphs. Check record lengths
+  before hydrating independently admitted cases with a wider execution policy;
+  capacity refusals preserve originals without replay or approval.
+
+- **Original Pure review plans — 2026-12-07**: Retain authenticated operator plans
+  against the exact displayed Source original before admitting their declared
+  single-case Work. Reserve case identities atomically, distinguish actual input
+  binding refusals from native invocations, and expose complete settled comparison
+  inputs without replaying cases or creating Q1, Q2 or approval.
+
+- **Original Pure behavior comparison — 2026-12-07**: Add a reusable checking
+  component for complete per-export plans and original case observations. Preserve
+  typed input/result distinctions, actual Python exceptions and output defects;
+  reject missing, duplicate or foreign cases. Comparison alone grants no semantic
+  adequacy, full Q1, human Q2 or component approval.
+
+- **PostgreSQL pool capacity — 2026-12-07**: Repair managed-pool permit
+  accounting when shrinking a partly filled pool, including borrowed objects,
+  failed creation and cancellation. Preserve size-one connection and native
+  acknowledgement assertions, and keep close/resize capacity coherent.
+
+- **Qualified Catalogue Q1 phase — 2026-12-07**: Connect positively prepared
+  metadata to distinct retained private Work and the existing global native
+  runner. Authenticate actual delivered results before the whole-original queue
+  transition, preserve original Source evidence, and retain physical database
+  custody across cancellation and lost acknowledgements. Human Q2 and activation
+  remain separate; this cutover is limited to qualified Catalogue metadata.
+
+- **Catalogue checking-profile preparation — 2026-12-07**: Bind the qualified
+  metadata checking programme and its exact original proofs to a queued Q1
+  preparation. Preserve native/provisioning origins and captured settings;
+  reconcile through the existing owner and expose read-only preparation status.
+  Candidate execution, verdict, human Q2 and activation remain separate gates.
+
+- **Catalogue original projection — 2026-12-07**: Retain the actual V206
+  semantic field inventory and proposed row in a distinct native qualification
+  observation. Compare the complete stored row, scoped queue and every projected
+  candidate field independently. Preserve historical observation formats and
+  opaque audit data; this prerequisite grants no candidate Q1 or activation.
+
+- **Held-ACK shutdown fixture — 2026-12-07**: Check the current exact aggregate
+  owner-loss error while retaining wire closure, original custody and no-replay
+  assertions for both BEGIN and COMMIT acknowledgement loss.
+
+- **Explicit qualification fixtures — 2026-12-04**: Pair journal and interrupted
+  generation tests enter the existing development qualification workflow,
+  preserving native proof/no-replay checks and ordinary installed validation
+  transfer.
+
+- **Private delivery prerequisite — 2026-12-04**: Refuse a missing durable
+  delivery pool before private host execution and publish the failure to its
+  completion waiter. Restored-catalogue fixtures attach the actual admission
+  pool while retaining the original claim and native delivery acknowledgement.
+
+- **Private preparation fixture original readback — 2026-12-04**: Preserve
+  coherent approval isolation and resolve a declined pre-commit preparation
+  only by authenticating its complete retained original on a fresh connection.
+  A lost commit acknowledgement stays explicitly unknown.
+
+- **Native state-fixture transcript admission — 2026-12-04**: Construct the
+  child-cancellation and WebUI approval/audit fixtures from actual accepted
+  parent and descendant messages before admission, preserving atomic transcript binding
+  and their complete state, isolation and redaction assertions.
+
+- **Large Catalogue routing verification — 2026-12-04**: Read the eligible
+  physical routes of each selected component once, then verify exact intent
+  anchors in the existing qualification owner. This avoids quadratic database
+  scans immediately after seeding, while preserving
+  every input class, corrupt/missing-row refusal and routing checksum. Store
+  deadlines and activation transaction semantics remain unchanged.
+  Publish retained intents in typed, protocol-bounded batches, folding duplicate
+  aliases while preserving operator-owned rows, existing IDs and scores.
+
+- **Canonical Catalogue checker restart — 2026-12-03**: Load the exact shipped
+  checking graph through the existing packaged installation profile even when
+  the operator has lowered admission limits for newly captured graphs. Explicit
+  development qualification and new authored graphs retain their captured limits;
+  canonical integrity, transferred validation and live Tool policy stay enforced.
+
+- **Exact-model configured context — 2026-12-03**: Keep model context windows
+  in the existing immutable provider revisions, separate from input ceilings
+  and output reservations. The shared Inference/Prefix editor, captured model
+  originals and live dispatch guard use the same exact-model configuration.
+  Legacy default-only Prefix originals retain their meaning; new model-scoped
+  originals use a versioned contract and never borrow another model's context.
+
+- **Provider test prerequisites and model-free setup originals — 2026-12-03**:
+  Controlled native provider tests use the exact reviewed Prefix binding for
+  each provider revision/model, including checked replacement after restoration.
+  Model-free setup reads its original qualification, mutation and setup through
+  one bounded RepeatableRead snapshot with uncertain-connection custody;
+  captured-input encoding occurs after releasing the acknowledged transaction.
+  Review submission entries isolate their complete Future state from facade
+  callers without raising compiler recursion limits.
+
+- **Native test PostgreSQL startup custody — 2026-12-03**: Retry only the
+  definite pre-start occupied-port refusal using a fresh ephemeral port.
+  Preserve the isolated directory across unacknowledged startup/cancellation,
+  then transfer cleanup to the acknowledged server owner. Other startup errors
+  remain visible and are never retried or force-stopped.
+
+- **Task-local outgoing value limits — 2026-12-03**: Refuse oversized authenticated
+  task arguments before dispatch without terminating the global Monty instance.
+  Preserve strict control/token checks, original effects and live limits. Actual
+  worker/file, native HTTP/PG and cancellation cases plus strict lint pass;
+  concurrent large-authoring behavior is tracked separately below.
+
+- **Source original preparation and seal — 2026-12-03**: Retain the immutable
+  pending original atomically, construct its full capture after author COMMIT,
+  and complete it through the existing reconciler without replacement work.
+  Reuse transaction-bound checked subjects; retain full conflict, qualification,
+  cancellation and uncertain-COMMIT checks while removing redundant large reads.
+  Strict lint, five current native coordination/recovery cases and two
+  simultaneous large HTTP/original cases pass after the Source-seal correction.
+  The distinct runtime-start deadline finding remains open; earlier failed
+  receipts retain their original scope.
+  Same-original capture construction now coordinates in the existing catalogue
+  before taking a PG connection; durable SQL lock/CAS checks remain unchanged.
+
+- **Native Pure failure custody — 2026-12-03**: Preserve actual task failure and
+  exact child cleanup; journal fenced Tool outcomes by their original invocation
+  before releasing retained results. Keep unknown/gated outcomes unresolved,
+  enforce full encoded-answer bounds and retire uncertain journal connections.
+  Strict lint, Modal compilation and native cancellation/ACK acceptance pass;
+  no candidate replay or installed requalification is introduced.
+
+- **Stopped Modal build reconciliation — 2026-12-03**: Add an explicit original-job
+  reconciliation action that verifies provider termination and retained request
+  identity before releasing build custody. Missing worker completion remains an
+  unknown compiler outcome; no result, artifact or retry is invented. Controller,
+  source-sync and worker tests pass, with genuine stopped-App verification.
+
+- **Provider and Secret CI fixtures — 2026-12-03**: Preserve exact failed reload
+  targets, visible unresolved selections and genuine immutable-history trigger
+  checks. Historical leases without a selected generation remain revocable and
+  cannot consume latest credentials. Four native PG cases, Modal/local builds
+  and strict lint pass; production security/publication contracts are unchanged.
+
+- **Original queue capture — 2026-12-03**: Remove redundant large-row exchanges
+  and duplicate checksum work while preserving complete original/SQL guards,
+  historical reads, request membership and unchanged deadlines. Reject invalid
+  legacy JSONB without panicking. Eight real PG queue cases and strict lint pass;
+  the real ownership-loss test also checks the current aggregate shutdown error.
+
+- **Native original-readback fixtures — 2026-12-03**: Prepare genuine development
+  originals before auditing settings-reduced restoration. Preserve complete
+  unchanged-audit and no-replay checks without adding installed qualification.
+  Both private Structure/Pure callers, Modal build and strict lint pass.
+
+- **Installation fault-test originals — 2026-12-03**: Scope injections to the
+  exact intended subject/operation while retaining legitimate later checking
+  workflows. Require acknowledged cancellation cleanup and bound immutable
+  closure for reservation ACK loss. Ten actual native fault/cancellation cases
+  and strict lint pass; production approval/startup contracts remain unchanged.
+
+- **Durable memory CI fixture — 2026-12-03**: Exercise registered memory Tools
+  through the fully initialized runtime and acknowledged shutdown across three
+  starts. Preserve fail-closed embedding attachment and actual unconfigured-role
+  resolution. Native persistence/search/patch acceptance and strict lint pass;
+  production behavior is unchanged.
+
+- **Admission transaction custody — 2026-12-03**: Detach unacknowledged PostgreSQL
+  snapshot/start transactions instead of recycling their connections. Preserve
+  confirmed rollback/CAS and exact original recovery without replay. Five native
+  PG cases, affected strict lint and 390 applicable native Linux contract cases
+  pass. Correct the obsolete local-checkpoint fixture and prove unsupported
+  local version CAS preserves original bytes; production refusal is unchanged.
+
+- **Historical inbound and review fixtures — 2026-12-02**: Rebuild only the
+  dedicated historical test schema through V175 instead of deleting a middle
+  migration record. Exercise the real identity/ambiguity guards, corrected
+  upgrade and original replay. Retained review fixtures use the canonical
+  receipt encoder and preserve full-subject refusal and exact model bindings.
+  Four affected native cases and strict lint pass; production guards are unchanged.
+
+- **Catalogue comparison-base originals — 2026-12-02**: Retain both complete
+  originals for supported content edits in explicit `/4` observations. Preserve
+  older scopes, detect changed bases/proposals and restore actual native workflow
+  evidence without repeating unchanged checker qualification. Four scoped cases,
+  Modal compilation/collection and strict lint pass; full Q1 remains open.
+
+- **Catalogue public originals — 2026-12-02**: Reuse Engine's exact ordinary
+  retrieval query inside the original transaction and retain genuine pending/
+  private exclusion observations. Preserve historical administration scopes and
+  disabled token budgets. Actual-feature strict lint, the Modal test build and
+  all four codec/native rollback/qualification/restoration cases pass. Based edits,
+  complete Q1 and authored approval remain separate open work.
+
+- **PR classification — 2026-12-01**: Create missing classification labels
+  through the existing taxonomy without changing operator metadata. Classify
+  complete file pagination, reject incomplete API inputs, preserve manual risk,
+  and expose failed label mutations. Pin the write-token workflow to its trusted
+  base SHA. Ten command-boundary regressions and actual missing-label provisioning
+  pass; protected-branch and runtime acceptance gates remain unchanged.
+
+- **Catalogue original consumers and presence — 2026-12-01**: Reuse the actual
+  Settings queries in the original transaction and retain complete administrative
+  observations with explicit historical scopes. Align Class-23 presence with its
+  supported empty description while retaining mandatory description type/length
+  checks. Eight consumer cases, three presence cases, the corrected Modal build,
+  actual-feature strict lint and native checking/restoration pass. Complete Q1,
+  phase dispatch and authored approval remain open.
+
+- **Independent subagent tests — 2026-12-01**: Initialize canonical direction
+  fixtures explicitly in each affected test setup. Production still loads its
+  integrity-checked database prompts. All six affected cases pass individually
+  in fresh processes, all 106 subagent cases pass together, and strict lint passes.
+
+- **Parallel E2E instance isolation — 2026-12-01**: Assign an available embedded
+  PostgreSQL port per dedicated fixture home and retain it across restarts;
+  use the existing MCP listener's OS-assigned port instead of sharing 9090.
+  Browser creation no longer starts an unrelated product. Nine helper cases and
+  actual concurrent macOS product startup, same-home restart and orderly cleanup
+  pass using existing binaries, without recompilation. Full v3 scenario migration
+  and hosted integration remain separate gates.
+
+- **Original-backed Catalogue checking — 2026-12-01**: Extend the contained
+  checker qualification with six real production-original cases. Force deferred
+  guards, retain complete original subject/queue/row facts only after acknowledged
+  rollback, and prove no ordinary fixture requests or Work remain. Preserve
+  historical literal proofs and restore each new record's original policy.
+  The Modal test build, actual-feature strict lint and native checking/negative/
+  cold-restore integration case pass. This does not open full candidate Q1,
+  authored approval, phase dispatch or installed requalification.
+
+- **Serve startup and E2E process custody — 2026-12-01**: Preserve the original
+  runtime authority, confirmed mounts and OAuth configuration when switching
+  `serve` to PostgreSQL; reject incomplete inputs before database startup.
+  Use the actual listener arguments and authenticated Monty status route in
+  shared E2E startup, retain complete output and require acknowledged shutdown.
+  Pytest selects an explicit prebuilt executable, records its digest and never
+  silently invokes Cargo. Affected strict lint, the preflight unit, six real
+  process cases and four Pytest selection/digest cases pass; actual macOS and
+  Linux product startup/shutdown pass. Historical v1 scenario migration, Windows
+  console qualification and the full hosted gates remain open.
+
+- **Standalone Monty locked resolution — 2026-12-01**: Synchronize the isolated
+  control harness lockfile with the existing embedded-PostgreSQL dependency
+  graph. Offline locked dependency resolution passes without changing dependency
+  versions; this is not a new native compilation or execution receipt.
+
+- **Fallible native package builds — 2026-12-01**: Propagate PostgreSQL/pgvector
+  build errors instead of panicking or hiding failed probes, traversal and cache
+  I/O. Preserve successful native-command diagnostics and require complete,
+  nonempty, safe extension members and the gzip trailer before publication.
+  Keep the existing filesystem-boundary checker aligned with three exact native
+  package owners. Local strict compilation, five real build-error cases, cache/
+  archive checks and two native boot/reuse cases pass; complementary Linux
+  compilation, strict lint and 41 actual cases pass. Full hosted gates remain open.
+
+- **Read-only archive verification — 2026-12-01**: Stream the public archive
+  verifier instead of allocating the complete archive. Preserve mismatched
+  caller files, report non-file/read failures and leave retirement to the cache
+  owner. Three actual file/archive cases, compilation and strict affected lint
+  pass; ordinary startup/upgrade evidence remains applicable.
+
+- **GNU PostgreSQL minor upgrade — 2026-12-01**: Select the reviewed 16.16.0
+  archive and its private library closure for GNU x86-64 through one build/runtime
+  version/digest pair. Preserve other targets' current deployment floors. Genuine
+  16.4 data, role password, operator settings and vector/crypto extension state
+  survive the existing Rust startup path. Linux native compilation, strict lint
+  and 37 distinct cases pass; the same executable passes ten upgrade/lifecycle
+  cases on each of Ubuntu 24.04 and 26.04 without recompilation. Apple target
+  identity/boot/reuse checks pass. Include original PG/pgvector notices. Other
+  target upgrades and full hosted product acceptance remain open.
+
+- **PostgreSQL live-instance identity — 2026-12-01**: Serialize data-directory
+  startup through readiness; authenticate reused servers against their native
+  executable, data, PID/start/port and actual SQL endpoint/version. Recheck the
+  retained identity before orderly stops. Preserve incompatible or incomplete
+  data and leave stale lock-file decisions to PostgreSQL. Use native executable
+  suffixes. Seventeen filesystem and nineteen real PostgreSQL cases plus strict
+  affected lint pass locally. The preceding immutable-cache stand also builds
+  as a full CLI/Monty/pgvector package on Modal. Minor-version uptake remains open.
+
+- **Immutable PostgreSQL installation cache — 2026-12-01**: Select the default
+  binary installation by version, target and both archive digests. Verify all
+  cached bytes, permissions and links; serialize publishers and publish a synced
+  private stage without replacement. Preserve corrupt or foreign roots and the
+  existing data directory. Connect the shared lease-test cache and preserve test
+  directories until orderly shutdown is acknowledged. Thirteen filesystem and
+  seventeen distinct PostgreSQL cases plus affected strict lint pass locally;
+  live-server identity and the new minor-version handover remain open.
+
+- **Embedded PostgreSQL build custody — 2026-12-01**: Share build/runtime archive
+  pins; bind pgvector caches to their actual inputs and finished output; refuse
+  failed Linux/macOS extension builds and unverified runtime substitutions.
+  Check required extension files on owned restarts, preserve data on failure,
+  and replace immediate Drop shutdown with acknowledged orderly shutdown.
+  Native cache/PG/vector/lifecycle checks and strict lint pass. The 16.16 Linux
+  candidate passes archive acceptance on Ubuntu 24.04/26.04; version uptake,
+  immutable installation, Apple 14 compatibility and Windows support remain open.
+
+- **HTTP original-custody regression — 2026-12-01**: Check the public response
+  error token and the exact internal sanitizer failure separately, retaining
+  byte-accounting, original custody and one-dispatch assertions. All 47 actual
+  caller cases, affected strict lint and formatting pass. The native PostgreSQL
+  package upgrade remains a separate connected repair.
+
+- **Modal test preflight — 2026-12-01**: Refuse undeclared self-dev features
+  locally before paid execution, including renamed dependencies and defaults.
+  Isolate the activation regression from the operator's actual settings.
+  All 72 controller checks pass; the qualified worker/image stays active.
+
+- **Rollback-only Catalogue qualification support — 2026-12-01**: Reuse the
+  actual pending-author transaction without committing or scheduling fixture
+  requests. Three genuine PostgreSQL original/fault/rollback cases and affected
+  strict checks pass. The collected Apple Composition test package is qualified
+  and its independent Modal test mode is active; complete Q1 remains open.
+
+- **Exact regression-test detection — 2026-12-01**: CI and the commit hook now
+  share the existing Rust test-scope parser and read exact PR/index source.
+  Recognize edits in existing test-only files without accepting production code
+  after a test block. Eighteen detector/hook regressions and eleven reused scope
+  regressions pass; enforcement and required checks remain enabled.
+
+- **Validator admission cleanup — 2026-12-01**: Complete Step 6's caller-audited
+  removal of duplicate receipt/default-limit helpers and their dead-code
+  suppressions. The pinned Python encoder, original captured inputs and actual
+  fingerprint/evidence path remain connected. Six-package strict checks pass.
+
+- **Pinned build-archive retries — 2026-12-01**: Include nonstandard transfer
+  failures such as HTTP 618 in the existing five-retry archive policy. Request
+  cache revalidation and restrict redirects to HTTPS; retain pinned checksum
+  verification and exact file output. Real HTTPS recovery, partial-transfer,
+  permanent-error and downgrade cases plus the actual PostgreSQL archive passed.
+
+- **Retained selection MSRV compatibility — 2026-12-01**: Express the existing
+  version-specific field allowlist as one positive union before rejection.
+  Rust 1.96 strict Clippy and all 14 selection-contract regressions pass;
+  historical formats, original bytes and approval-pin requirements are unchanged.
+
+- **Catalogue validator-target declarations — 2026-12-01**: Reject Recipe-only
+  `validates_class_code` declarations in Catalogue metadata, including empty
+  malformed values and the actual canonical validator target. Independent
+  function and consuming-workflow qualification, retained execution and normal
+  installation pass. This does not grant complete class Q1 or authored approval.
+
+- **Explicit test-only source boundaries — 2026-12-01**: Add file-level
+  `cfg(test)` gates to ten already test-only Engine/Composition fixture modules.
+  Production panic and filesystem checks now recognize their actual scope
+  without filename exemptions or weaker scanners. All 33 architecture cases,
+  the panic-check regressions and formatting pass. The separate Chrono dependency
+  migration remains open; this repair does not claim green overall CI.
+
 - **Screen completion protocol**: Use the shared app-server daemon and one
   fenced final notification, with local heartbeat/status monitoring and no queue
   or uncertain-send replay. Read every active-turn item page before concluding

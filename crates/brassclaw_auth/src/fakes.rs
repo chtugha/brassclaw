@@ -5,9 +5,9 @@ mod oauth_setup;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::credential::CredentialAccountObservation;
 use async_trait::async_trait;
 use brassclaw_host_api::SecretHandle;
-use chrono::Utc;
 use secrecy::{ExposeSecret, SecretString};
 use subtle::ConstantTimeEq;
 
@@ -32,7 +32,7 @@ use crate::{
     cleanup::SecretCleanupAction::Deactivate,
     domain::{
         account_is_authorized_for_requester, prepare_callback_flow,
-        recovery_projection_for_single_account, recovery_projection_for_unconfigured_accounts,
+        recovery_projection_from_choice, recovery_projection_from_unconfigured_choices,
         update_account_from_request, validate_account_update_target,
         validate_credential_status_transition, validate_flow_update_binding,
         validate_manual_token_flow, validate_manual_token_update_binding,
@@ -192,7 +192,7 @@ fn retained_manual_setup_original(
         }
         if requested.is_some()
             && flow.status == AuthFlowStatus::AwaitingUser
-            && flow.expires_at <= Utc::now()
+            && flow.expires_at <= crate::clock::now()?
         {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
@@ -281,7 +281,7 @@ impl InMemoryAuthProductServices {
         {
             return Ok(original);
         }
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let flow = crate::domain::build_original_manual_setup_flow(identity, &request, now)?;
         let snapshot = if let Some(binding) = &request.update_binding {
             let account = state
@@ -389,7 +389,7 @@ impl InMemoryAuthProductServices {
             request,
             true,
             expected_flow,
-            Utc::now(),
+            crate::clock::now()?,
         )?;
         let selected = state
             .manual_originals
@@ -622,7 +622,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
         if state.flows.contains_key(&id) {
             return Err(AuthProductError::BackendUnavailable);
         }
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let record = AuthFlowRecord {
             id,
             scope: request.scope,
@@ -721,10 +721,11 @@ impl AuthFlowManager for InMemoryAuthProductServices {
             .map(|binding| binding.account_id)
             .unwrap_or_else(|| CredentialAccountId::from_uuid(flow.id.as_uuid()));
         let current = accounts.get(&target);
+        let now = crate::clock::now()?;
         flow_custody
             .entry(flow.id)
             .or_default()
-            .admit(flow, current, request, Utc::now())
+            .admit(flow, current, request, now)
     }
     async fn reconcile_oauth_callback(
         &self,
@@ -755,7 +756,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
             .oauth_callback
             .as_mut()
             .ok_or(AuthProductError::BackendUnavailable)?;
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let account = action.publish(
             &mut flow,
             state.accounts.get(&action.target_account_id()),
@@ -820,7 +821,8 @@ impl AuthFlowManager for InMemoryAuthProductServices {
                     if input.dispatched.is_some() {
                         return Err(AuthProductError::MalformedCallback);
                     }
-                    prepare_callback_flow(flow, scope, &input.opaque_state_hash, Utc::now())?;
+                    let now = crate::clock::now()?;
+                    prepare_callback_flow(flow, scope, &input.opaque_state_hash, now)?;
                     if flow_custody
                         .get(&flow.id)
                         .is_some_and(|custody| custody.oauth_callback.is_some())
@@ -832,7 +834,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
                     }
                     flow.status = AuthFlowStatus::Failed;
                     flow.error = Some(crate::AuthErrorCode::ProviderDenied);
-                    flow.updated_at = Utc::now();
+                    flow.updated_at = now;
                     return Err(AuthProductError::ProviderDenied);
                 }
                 ProviderCallbackOutcome::Authorized { exchange } => {
@@ -858,16 +860,17 @@ impl AuthFlowManager for InMemoryAuthProductServices {
                         .oauth_callback
                         .as_mut()
                         .ok_or(AuthProductError::BackendUnavailable)?;
+                    let now = crate::clock::now()?;
                     action.record_result(
                         crate::OAuthCallbackCompletion {
                             dispatched,
-                            outcome: crate::OAuthCallbackOutcome::Returned(exchange),
+                            outcome: crate::OAuthCallbackOutcome::Returned(*exchange),
                         },
-                        Utc::now(),
+                        now,
                     )?;
                     if flow.status == AuthFlowStatus::CallbackReceived {
                         flow.status = AuthFlowStatus::Completing;
-                        flow.updated_at = Utc::now();
+                        flow.updated_at = now;
                     }
                     action.original.reference()
                 }
@@ -883,7 +886,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
         scope: &crate::AuthProductScope,
         input: CredentialSelectionInput,
     ) -> Result<AuthFlowRecord, AuthProductError> {
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let mut state = self.lock_state();
         let mut record = state
             .flows
@@ -954,7 +957,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
         scope: &crate::AuthProductScope,
         input: ManualTokenCompletionInput,
     ) -> Result<AuthFlowRecord, AuthProductError> {
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let mut state = self.lock_state();
         let flow_id = state
             .flows
@@ -1022,7 +1025,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
         scope: &crate::AuthProductScope,
         interaction_id: AuthInteractionId,
     ) -> Result<Option<AuthFlowRecord>, AuthProductError> {
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let mut state = self.lock_state();
         let Some(flow_id) = state.flows.iter().find_map(|(flow_id, record)| {
             let matches_interaction = matches!(
@@ -1084,16 +1087,17 @@ impl AuthFlowManager for InMemoryAuthProductServices {
                     .oauth_callback
                     .as_mut()
                     .ok_or(AuthProductError::BackendUnavailable)?;
+                let now = crate::clock::now()?;
                 action.record_result(
                     crate::OAuthCallbackCompletion {
                         dispatched,
                         outcome: crate::OAuthCallbackOutcome::Unknown(input.error),
                     },
-                    Utc::now(),
+                    now,
                 )?;
                 if flow.status == AuthFlowStatus::CallbackReceived {
                     flow.status = AuthFlowStatus::Completing;
-                    flow.updated_at = Utc::now();
+                    flow.updated_at = now;
                 }
             }
             return Ok(self.reconcile_oauth_callback(scope, &reference).await?.flow);
@@ -1107,7 +1111,8 @@ impl AuthFlowManager for InMemoryAuthProductServices {
         let flow = flows
             .get_mut(&input.flow_id)
             .ok_or(AuthProductError::UnknownOrExpiredFlow)?;
-        prepare_callback_flow(flow, scope, &input.opaque_state_hash, Utc::now())?;
+        let now = crate::clock::now()?;
+        prepare_callback_flow(flow, scope, &input.opaque_state_hash, now)?;
         if flow_custody
             .get(&flow.id)
             .is_some_and(|custody| custody.oauth_callback.is_some())
@@ -1119,7 +1124,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
         }
         flow.status = AuthFlowStatus::Failed;
         flow.error = Some(input.error);
-        flow.updated_at = Utc::now();
+        flow.updated_at = now;
         Ok(flow.clone())
     }
 
@@ -1128,7 +1133,7 @@ impl AuthFlowManager for InMemoryAuthProductServices {
         scope: &crate::AuthProductScope,
         flow_id: AuthFlowId,
     ) -> Result<AuthFlowRecord, AuthProductError> {
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let mut state = self.lock_state();
         let mut record = state
             .flows
@@ -1214,6 +1219,7 @@ impl CredentialAccountService for InMemoryAuthProductServices {
         request: CredentialAccountListRequest,
     ) -> Result<CredentialAccountListPage, AuthProductError> {
         request.validate()?;
+        let mut observation = CredentialAccountObservation::default();
         let mut accounts = self
             .lock_state()
             .accounts
@@ -1227,8 +1233,8 @@ impl CredentialAccountService for InMemoryAuthProductServices {
                         request.requester_extension.as_ref(),
                     )
             })
-            .map(CredentialAccount::projection)
-            .collect::<Vec<_>>();
+            .map(|account| observation.projection(account))
+            .collect::<Result<Vec<_>, _>>()?;
         accounts.sort_by_key(|account| account.id);
         let next_cursor = if accounts.len() > request.limit {
             accounts.truncate(request.limit);
@@ -1248,7 +1254,7 @@ impl CredentialAccountService for InMemoryAuthProductServices {
         account_id: CredentialAccountId,
         status: CredentialAccountStatus,
     ) -> Result<CredentialAccount, AuthProductError> {
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let mut state = self.lock_state();
         let account = state
             .accounts
@@ -1268,15 +1274,16 @@ impl CredentialAccountService for InMemoryAuthProductServices {
         request: CredentialAccountSelectionRequest,
     ) -> Result<CredentialAccountProjection, AuthProductError> {
         let state = self.lock_state();
-        let configured = state
-            .accounts
-            .values()
-            .filter(|account| {
-                scope_matches(&request.scope, &account.scope)
-                    && account.provider == request.provider
-                    && account.effective_status() == CredentialAccountStatus::Configured
-            })
-            .collect::<Vec<_>>();
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in state.accounts.values() {
+            if scope_matches(&request.scope, &account.scope)
+                && account.provider == request.provider
+                && observation.status(account)? == CredentialAccountStatus::Configured
+            {
+                configured.push(account);
+            }
+        }
         if configured.is_empty() {
             return Err(AuthProductError::CredentialMissing);
         }
@@ -1289,7 +1296,7 @@ impl CredentialAccountService for InMemoryAuthProductServices {
             .collect::<Vec<_>>();
         match selectable.as_slice() {
             [] => Err(AuthProductError::CrossScopeDenied),
-            [account] => Ok(account.projection()),
+            [account] => observation.projection(account),
             _ => Err(AuthProductError::AccountSelectionRequired),
         }
     }
@@ -1332,16 +1339,18 @@ impl CredentialAccountService for InMemoryAuthProductServices {
             ));
         }
 
-        let configured = authorized
-            .iter()
-            .copied()
-            .filter(|account| account.effective_status() == CredentialAccountStatus::Configured)
-            .collect::<Vec<_>>();
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in &authorized {
+            if observation.status(account)? == CredentialAccountStatus::Configured {
+                configured.push(*account);
+            }
+        }
         match configured.as_slice() {
             [account] => {
                 return Ok(CredentialRecoveryProjection::configured(
                     request.provider,
-                    account.projection(),
+                    observation.projection(account)?,
                 ));
             }
             [_, ..] => {
@@ -1349,23 +1358,25 @@ impl CredentialAccountService for InMemoryAuthProductServices {
                     request.provider,
                     configured
                         .iter()
-                        .map(|account| account.projection())
-                        .collect(),
+                        .map(|account| observation.projection(account))
+                        .collect::<Result<Vec<_>, _>>()?,
                 ));
             }
             [] => {}
         }
-
         if let [account] = authorized.as_slice() {
-            return Ok(recovery_projection_for_single_account(
+            return Ok(recovery_projection_from_choice(
                 request.provider,
-                account,
+                observation.projection(account)?,
             ));
         }
-
-        Ok(recovery_projection_for_unconfigured_accounts(
+        let choices = authorized
+            .iter()
+            .map(|account| observation.projection(account))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(recovery_projection_from_unconfigured_choices(
             request.provider,
-            &authorized,
+            choices,
         ))
     }
 
@@ -1384,13 +1395,14 @@ impl CredentialAccountService for InMemoryAuthProductServices {
         if account.provider != request.provider {
             return Err(AuthProductError::CredentialMissing);
         }
-        if account.effective_status() != CredentialAccountStatus::Configured {
+        let mut observation = CredentialAccountObservation::default();
+        if observation.status(account)? != CredentialAccountStatus::Configured {
             return Err(AuthProductError::CredentialMissing);
         }
         if !account_is_authorized_for_requester(account, request.requester_extension.as_ref()) {
             return Err(AuthProductError::CrossScopeDenied);
         }
-        Ok(account.projection())
+        observation.projection(account)
     }
 
     async fn refresh_account(
@@ -1526,8 +1538,12 @@ impl CredentialSetupService for InMemoryAuthProductServices {
             .accounts
             .get_mut(&prepared.original.account_id)
             .ok_or(AuthProductError::CredentialMissing)?;
-        let admission =
-            crate::CredentialRefreshAction::begin(account, &existing, prepared, Utc::now())?;
+        let admission = crate::CredentialRefreshAction::begin(
+            account,
+            &existing,
+            prepared,
+            crate::clock::now()?,
+        )?;
         let action = match &admission {
             crate::CredentialRefreshAdmission::Original(action)
             | crate::CredentialRefreshAdmission::Dispatch(action) => action,
@@ -1554,7 +1570,7 @@ impl CredentialSetupService for InMemoryAuthProductServices {
         let account = accounts
             .get_mut(&request.account_id)
             .ok_or(AuthProductError::CredentialMissing)?;
-        action.publish(account, Utc::now())?;
+        action.publish(account, crate::clock::now()?)?;
         Ok(Some(action.clone()))
     }
 
@@ -1576,7 +1592,7 @@ impl CredentialSetupService for InMemoryAuthProductServices {
         let action = refresh_actions
             .get_mut(&key)
             .ok_or(AuthProductError::BackendConflict)?;
-        action.complete(account, completion, Utc::now())?;
+        action.complete(account, completion, crate::clock::now()?)?;
         Ok(action.clone())
     }
 
@@ -1593,7 +1609,7 @@ impl CredentialSetupService for InMemoryAuthProductServices {
         if &*current != expected {
             return Err(AuthProductError::BackendConflict);
         }
-        update_account_from_request(current, request, Utc::now())
+        update_account_from_request(current, request, crate::clock::now()?)
     }
 
     async fn create_or_update_account(
@@ -1606,7 +1622,7 @@ impl CredentialSetupService for InMemoryAuthProductServices {
                 create_account_in_state(&mut state, account)
             }
             CredentialAccountMutation::Update(update) => {
-                let now = Utc::now();
+                let now = crate::clock::now()?;
                 let account = state
                     .accounts
                     .get_mut(&update.account_id)
@@ -1670,7 +1686,14 @@ impl AuthInteractionService for InMemoryAuthProductServices {
     ) -> Result<SecretSubmitResult, AuthProductError> {
         request.validate_secret()?;
         let mut state = self.lock_state();
-        submit_manual_token_in_state(&mut state, scope, request, false, None, Utc::now())
+        submit_manual_token_in_state(
+            &mut state,
+            scope,
+            request,
+            false,
+            None,
+            crate::clock::now()?,
+        )
     }
 
     async fn abandon_manual_token(
@@ -1704,7 +1727,7 @@ impl AuthInteractionService for InMemoryAuthProductServices {
             if flow.status != AuthFlowStatus::Canceled {
                 flow.status = AuthFlowStatus::Canceled;
                 flow.error = Some(crate::AuthErrorCode::Canceled);
-                flow.updated_at = Utc::now();
+                flow.updated_at = crate::clock::now()?;
             }
             pending.canceled_at = Some(flow.updated_at);
             state.flows.insert(identity.flow_id, flow);
@@ -1760,6 +1783,7 @@ impl AuthProviderClient for InMemoryAuthProductServices {
     ) -> Result<OAuthProviderRefresh, AuthProductError> {
         preparation.source.verify(&request)?;
         let destinations = preparation.destinations;
+        let now = crate::clock::now()?;
         let should_fail = {
             let mut state = self.lock_state();
             let should_fail = state.refresh_fails.remove(&request.account_id);
@@ -1771,7 +1795,7 @@ impl AuthProviderClient for InMemoryAuthProductServices {
                 account.access_expires_at = None;
                 account.refresh_secret = Some(refresh_secret);
                 account.status = CredentialAccountStatus::Configured;
-                account.updated_at = Utc::now();
+                account.updated_at = now;
             }
             should_fail
         };
@@ -1794,6 +1818,7 @@ impl SecretCleanupService for InMemoryAuthProductServices {
         &self,
         request: SecretCleanupRequest,
     ) -> Result<SecretCleanupReport, AuthProductError> {
+        let now = crate::clock::now()?;
         let mut state = self.lock_state();
         let quarantines = state.quarantines.clone();
         let mut report = SecretCleanupReport::default();
@@ -1849,7 +1874,7 @@ impl SecretCleanupService for InMemoryAuthProductServices {
                 report.retained_accounts.push(account.id);
             }
             if had_grant || account.status != prior_status {
-                account.updated_at = Utc::now();
+                account.updated_at = now;
             }
         }
         Ok(report)
@@ -1861,7 +1886,7 @@ fn create_account_in_state(
     request: NewCredentialAccount,
 ) -> Result<CredentialAccount, AuthProductError> {
     validate_new_credential_account(&request)?;
-    let account = account_from_request(request, Utc::now());
+    let account = account_from_request(request, crate::clock::now()?);
     state.accounts.insert(account.id, account.clone());
     Ok(account)
 }

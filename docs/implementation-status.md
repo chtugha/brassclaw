@@ -4,6 +4,316 @@
 
 > **Current scope / source correction — 2026-11-26 (F136):** Retention schema correction: the four older conceptual retention table names in the K6 description are not actual SQL tables. Real owners include V101 reborn_component_revisions, V103 brassclaw_monty_tool_invocations and V142 reborn_prefix_generations. V103 initializes attempt_count=1 and does not establish arbitrary replay/recovery support. Durable database identity alone is not a VM-resume or effect-reconciliation guarantee. See [implementation-status.md](implementation-status.md) for current scope.
 
+## 2026-12-16 — native public manual setup and PR validation
+
+The existing WebUI Extension adapter now selects the installed generation and
+canonical manifest for a new explicit Native manual setup. The original-flow
+owner rechecks that selection in the same transaction before initial Auth/private
+writes. Existing originals are recovered before current installation lookup;
+missing, uninstalled or undeclared selections refuse without unpinned fallback.
+The [public manual setup receipt](validation/2026-12-16-pr3-native-public-manual-selection.md)
+records three newly executed Linux cases, ten qualified unchanged individual
+results, strict Composition lint and scoped macOS architecture evidence. The
+[initial manifest receipt](validation/2026-12-16-pr3-initial-manifest-coherence.md)
+separately covers same-generation manifest replacement and original readback.
+These are bounded acceptance results, not full v3 activation. OAuth/DCR/refresh
+fencing, late issuer-result settlement, filesystem managed publication, guided
+Auth retry and irreversible tenant-wide public uninstall remain open. The manual
+selection scope starts at the first accepted server admission.
+
+The [published PR test matrix](validation/2026-12-16-pr3-published-test-matrix.md)
+records the complete original `7f0c4a6` CI attempt: all eight Composition parts
+and native Monty gates passed. Style still failed on the Chrono advisory and E2E
+retained 57 failed scenarios; that receipt does not establish green CI for later
+commits or completion of those migrations.
+
+## 2026-12-13 — exact Pure own-reference batch resolution
+
+The existing B1 owner resolves repeated exact references through a shared batch
+reader, reused by the single-original GET delegate. It deduplicates identical
+IDs/references, refuses conflicting or missing references and authenticates each
+distinct original through the same native-Q1/human/own verifier. Genuine approved
+old/new revisions, restart and the existing single-decision/ACK regression pass;
+see the [scoped batch receipt](validation/2026-12-13-pure-own-reference-batches.md).
+This is an internal reader prerequisite. Actual B2 occurrence/export/compatibility,
+general carriage/publication, other B1 profiles and B3 remain open.
+
+## 2026-12-12 — bounded borrowed selection encoding
+
+The existing passive `/3` builder checks complete shared data bounds and encoded
+bytes before allocating output, retaining borrowed base values and exact canonical
+bytes. Its metadata `to_value` uses the same private wire rules. Seventeen real
+contract cases, Skills/Engine strict lint and 33 architecture cases pass; see the
+[serializer receipt](validation/2026-12-12-borrowed-selection-encoding.md).
+No ordinary `/3` producer, approval authority or publication is enabled. Complete
+B1/B2/B3 gates remain open.
+
+## 2026-12-12 — original-bound authored Pure successors
+
+The existing queued-authoring owner now accepts explicitly based standalone
+class-22 successors of validated authored projections without a system checksum
+marker. It preserves live bytes until the same complete native Q1 and exact
+human decision owner approves the proposal; rejection keeps the old projection.
+Full candidate/base agreement, original retry, scope and allocation checks reuse
+the existing queue/revision owners. Actual authoring and Q2 COMMIT-ACK cuts,
+SQL apply rollback, old/new originals and restart pass, as does the first-revision
+regression; see the [scoped upgrade receipt](validation/2026-12-12-pure-authored-upgrade.md).
+Shipped override handling, broader profiles/dependency compatibility, B2
+publication/ordinary task consumption, B3 and whole Bob gates remain open.
+
+## 2026-12-12 — exact Pure own-approval reference resolution
+
+B1 now resolves a passive own-approval selection entry by exact ID through its
+same strict native-Q1/human/own-original verifier. Complete root and both digests
+must match before transaction-bound facts are returned. Approved GET uses this
+path; rejection preserves the shared original reader. Fifteen real retained
+contract cases, affected strict lint, 33 architecture cases and the native
+decision/ACK/seven-reference-refusal/history/restart fixture pass; see the
+[resolver receipt](validation/2026-12-12-pure-own-reference-resolution.md).
+Newer allocation preserves the exact old approval; this is not installed-upgrade
+acceptance. B2 occurrence/export/compatibility, batch consumption, retained
+carriage/publication, other B1 profiles, B3 and whole Bob gates remain open.
+
+## 2026-12-12 — transaction-bound Pure own-review facts
+
+The same strict original reader now supplies an opaque verified decision and,
+for approval only, a transaction-bound own-review reference with exact root,
+public interface/exports, original context and human/native-Q1 provenance.
+Historical GET/retry project their DTO from that checked result. Strict lint,
+three units and the real native decision/ACK/freshness/restart fixture pass; see
+the [scoped reference receipt](validation/2026-12-12-pure-own-verified-reference.md),
+including the separately failed R711 final-notification delivery. Exact-ID
+resolution is accepted above; compatibility/carriage/publication, full Pure
+upgrades, other review classes, B3 and all whole hosted/Bob gates remain open.
+
+## 2026-12-11 — exact standalone Pure human-decision API
+
+The existing owner accepts authenticated exact-view approve/reject decisions for
+standalone Pure originals only after genuine complete positive Q1 and exact
+queue/component/allocation-head checks. Immutable human and own-root records,
+legacy disposition and configured prefix effects share one transaction. Actual
+PostgreSQL COMMIT-ACK cuts, rollback, distinct reviewer, stale allocated head,
+historical readback and restart pass on native macOS; affected strict lint,
+HTTP/descriptor contracts and 33 architecture tests also pass. See the
+[scoped decision receipt](validation/2026-12-11-pure-original-human-decisions.md).
+The controlled test notes do not claim real human semantic judgment. No catalogue
+activation or Tool permission is issued. Opaque B1-APP/B2 authority carriage,
+full Pure successor/installed upgrade acceptance, other classes/joint approval,
+B2 publication, B3 presentation/client and all whole hosted/Bob gates remain open.
+
+## 2026-12-10 — standalone Pure Q1 and original human-review view
+
+The existing owner connects actual Pure Source/plan/Case/Factory inputs to the
+complete qualified checking profile and retained Q1 phase Work, native verdict
+and exact queue CAS. See the [original-workflow](validation/2026-12-10-pure-original-workflow.md),
+[complete-profile](validation/2026-12-10-pure-complete-checking-profile.md) and
+[phase-Work receipts](validation/2026-12-10-pure-qualified-phase-work.md).
+The existing operator original-submission GET now prepares bounded exact facts,
+a domain-separated view checksum and distinct Q1/Q2 queue status. Strict lint,
+33 architecture tests, the envelope bounds test and actual five-outcome native
+getter/restart/stale-readback test pass; see the
+[read-only view receipt](validation/2026-12-10-pure-original-human-review-view.md),
+including its observed temporary disk-reserve breach and subsequent cleanup.
+Semantic human Q2, authored own approvals/current-base CAS, class-21/joint review,
+B2 publication, B3 presentation and all whole hosted/Bob gates remain open.
+The view grants no approval or installed uptake.
+
+## 2026-12-07 — qualified Catalogue metadata Q1 phase accepted
+
+The existing review/catalogue owner connects the complete checking-profile
+original, immutable positive preparation, distinct retained phase Work, native
+Monty/Factory delivery and exact whole-original verdict/queue CAS. Both outcomes,
+cancellation, Source retention, lost confirmation ACK and existing Pure/Source
+consumers pass on native Linux/macOS, with default/full-feature strict lint.
+See [the scoped receipt](validation/2026-12-07-qualified-catalogue-q1-phase.md).
+Human Q2, authored own approvals, other classes, B2 publication/old-worker recovery,
+B3 and full hosted/Bob gates remain open. No installed uptake follows from ledger edits.
+
+## 2026-12-07 — pool prerequisite and actual model acceptance
+
+The reviewed Deadpool capacity successor preserves one-connection bounds across
+resize, cancellation and close. Its 42 selected generic tests, strict lint and
+five actual PostgreSQL capacity/ACK cases pass on macOS and Linux; see
+[the pool receipt](validation/2026-12-07-pool-capacity-and-native-custody.md).
+Six previously skipped live-model/MCP cases now also execute and pass without
+new compilation: [the separate receipt](validation/2026-12-07-live-model-and-mcp-acceptance.md).
+These scoped results do not close full CI, approval, publication or any Bob plan.
+
+## 2026-12-03 — Provider/Secret custody fixtures accepted
+
+Four actual native CI fixtures now enforce the existing contracts: failed reloads
+retain the newly captured target and original mutation, invalid external selections
+remain visible/unresolved, history TRUNCATE reaches the immutable trigger, and an
+unversioned historical lease cannot consume latest credentials. Exact revocation
+and a separately selected new lease are required. Modal/local builds and affected
+strict lint pass; see [the scoped receipt](validation/2026-12-03-ci-provider-custody-fixtures.md).
+Production enforcement is unchanged. The separate captured-policy L01 HTTP 503 is
+still reproduced; full hosted gates, complete Q1/approval and all Bob plans remain
+open. Ledger edits alone establish no installed uptake.
+
+## 2026-12-03 — original queue capture accepted
+
+The existing authoring/capture owner removes redundant large-body exchanges and
+duplicate digest work while retaining full independent SQL integrity, original
+bytes, request membership, historical readers and unchanged deadlines. Invalid
+legacy JSONB is a typed refusal. Actual-feature strict lint, Modal build/verified
+collection and eight native queue cases pass, including the >64-MiB HTTP original,
+same-ID retry and genuine checksum/metadata attacks. The separate real ownership-
+loss fixture also passes with the current public shutdown error. See
+[the scoped receipt](validation/2026-12-03-ci-original-queue-capture.md) and
+[subplan 30](plans/subplan_step30_of_bob1.md). Full hosted gates, class Q1/approval
+and all Bob plans remain open; ledger edits alone establish no installed uptake.
+
+## 2026-12-03 — explicit original-readback fixtures accepted
+
+Both private Structure/Pure callers now prepare actual native originals before
+their read-only audit and settings reduction. Complete unchanged-audit, pool-one
+restoration and no-extra-execution checks pass with the collected Modal build;
+strict lint passes. See [the scoped receipt](validation/2026-12-03-ci-structure-original-fixture.md).
+Ordinary installation still transfers shipped validation. The large queue
+authoring timeout and remaining CI/Bob gates stay open; no installed uptake is
+claimed by ledger edits.
+
+## 2026-12-03 — installation-observer fault scope accepted
+
+The intended original is selected by profile, canonical subject and operation
+domain. Cancellation hooks retain that operation; reservation ACK loss requires
+acknowledged, exactly bound cancellation cleanup. All ten actual native cases,
+compilation and affected strict lint pass; see [the scoped receipt](validation/2026-12-03-installation-observer-faults.md)
+and [subplan 29](plans/subplan_step29_of_bob1.md). This closes the supporting fault
+matrix, not full CI, complete Q1 or any Bob plan. Explicit original-readback
+fixtures and the remaining CI clusters continue under subplan 27. Ledger edits
+alone establish no installed uptake.
+
+## 2026-12-03 — durable memory CI fixture accepted
+
+The native persistence/search/patch regression now uses the full runtime's real
+embedding attachment and acknowledged shutdown between three starts. Actual
+unconfigured-role resolution, durable data and unavailable-pool refusal pass,
+along with affected strict lint; see [the scoped receipt](validation/2026-12-03-ci-memory-runtime.md).
+The existing production attachment refusal is preserved. Installation-observer
+fault acceptance, other CI clusters and all Bob/full-hosted gates remain open.
+Ledger prose changes alone establish no installed uptake.
+
+## 2026-12-03 — admission transaction custody accepted
+
+The shared PostgreSQL snapshot mutation and admission start detach uncertain
+connections and preserve exact original/CAS recovery. Five actual native PG
+cases and strict affected lint pass. Native Linux compilation/lint and 390
+applicable libtest/integration cases pass, including the corrected versioned/
+actual-local checkpoint contracts; see [the exact receipt](validation/2026-12-03-admission-transaction-custody.md).
+Full hosted gates and all Bob plans remain open. Next supporting correction:
+[installation-observer fault scope](plans/subplan_step29_of_bob1.md). Ledger
+prose changes alone do not claim installed uptake.
+
+## 2026-12-02 — based originals and four CI fixture corrections accepted
+
+The supported content-edit comparison-base slice now retains both immutable
+originals through an explicit `/4` carrier and preserves old smaller scopes.
+Strict lint, Modal build/collection and all four scoped codec/native restoration
+cases pass; see [the exact receipt](validation/2026-12-02-catalogue-based-originals.md).
+Two genuine historical inbound upgrade cases and two retained review-preparation
+cases also pass after repairing their fixtures, without weakening product guards:
+[inbound receipt](validation/2026-12-02-ci-historical-inbound.md),
+[review receipt](validation/2026-12-02-ci-review-preparation.md).
+The next supporting CI correction is the original admission/cancellation
+connection custody in [subplan 28](plans/subplan_step28_of_bob1.md).
+Complete profile/phase/verdict, broader publication and all Bob/full-hosted gates
+remain open; these ledger edits alone claim no installed uptake.
+
+## 2026-12-02 — public-delivery original exclusion accepted
+
+Engine's actual ordinary query now supports the same owning original transaction.
+Explicit `/3` observations retain pending/private exclusion with disabled token
+truncation, preserving historical `/1` and `/2` scopes. Actual-feature strict lint,
+Modal compilation/collection and four codec/native PG/qualification/restoration
+cases pass; see [the exact receipt](validation/2026-12-02-catalogue-public-originals.md).
+The comparison-base `/4` successor is accepted separately by the entry above;
+this earlier `/3` receipt retains its original narrower scope.
+Complete profile/phase/verdict, behavior/human Q2, authored approval, dependency
+migration and all Bob plans remain open. Later embedded-ledger edits establish
+no installed uptake.
+
+## 2026-12-01 — administrative originals and Class-23 correction accepted
+
+The real Settings consumer now reads its exact pending original in the owning
+transaction. Explicit `/2` observations retain full administrative detail/list
+and tenant refusal, preserving historical `/1` scope. The Class-23 presence
+successor permits the description value supported by V053, while the separate
+mandatory structure function retains its type/length checks. Actual consumer,
+presence, independent native checking/restoration, Modal build and strict lint
+acceptance are recorded in [the scoped receipt](validation/2026-12-01-catalogue-consumer-and-presence.md).
+
+The observed CI subagent test-ordering defect is separately repaired by explicit
+test-only direction initialization. Six fresh-process cases, all 106 subagent
+cases and strict lint pass; see [the exact scope](validation/2026-12-01-isolated-subagent-direction-tests.md).
+The public-delivery `/3` follow-up is accepted by the December 2 entry above.
+Complete class profile/phase/verdict,
+behavior/human Q2, authored approval, dependency migration and full hosted gates
+remain open. These ledger updates do not claim installed uptake of changed
+embedded prose or completion of any Bob plan.
+
+## 2026-12-01 — GNU PG minor upgrade accepted, other targets/product CI open
+
+GNU x86-64 now selects the audited PostgreSQL 16.16.0 archive through the same
+version/digest owner in build and runtime. Other targets keep their prior pins;
+the available Apple successor does not meet the macOS 14 contract. Native Linux
+compilation, strict affected lint and 37 distinct cases pass, including genuine
+16.4-created data/auth/operator configuration and vector/crypto extension state
+preserved through the actual Rust start/restart path. The identical integration
+binary additionally passes all ten cases on Ubuntu 24.04 and 26.04 without a
+second compilation. Apple version/identity/boot/reuse checks pass with unchanged
+evidence reuse. See [the exact receipt](validation/2026-12-01-postgresql-gnu-minor-upgrade.md).
+The explicit historical fixture is test-only; ordinary startup neither downloads
+nor requalifies components. Other-target successor packaging, Windows extension
+support and full hosted product CI remain open in subplan 22. Complete Q1/Bob
+remains open; these native cases grant no component approval.
+
+## 2026-12-01 — native PG identity accepted locally, minor upgrade open
+
+The existing lifecycle owner serializes startup through readiness and cleanup,
+verifies native executable/data/PID/start/port plus the actual SQL endpoint and
+numeric version before reuse, and rechecks the retained identity before stops.
+Nonowners cannot stop a reused server. Unknown/incompatible data is preserved;
+PostgreSQL handles stale lock files. Seventeen filesystem and nineteen actual
+PostgreSQL cases and affected strict lint pass locally, including concurrent
+first starts and two real SQL endpoints. See
+[the scoped receipt](validation/2026-12-01-postgresql-live-instance.md).
+The preceding immutable-cache source additionally builds as a complete Modal
+Apple CLI/Monty/pgvector package; that build does not contain these later lifecycle
+changes or prove product startup. The archive minor upgrade and applicable other
+platform checks remain open under subplan 22; complete Q1/Bob remains open.
+
+## 2026-12-01 — immutable PG cache accepted locally, upgrade open
+
+Default native installations now select exact version/target/archive-digest
+roots. The existing extractor checks all bytes, permissions, links and provenance
+on reuse, stages privately under permanent per-root locks and publishes without
+replacement. Data directories and foreign/corrupt caches are preserved. The
+shared lease-test consumer uses the same identity and orderly cleanup custody.
+Thirteen filesystem and seventeen distinct native PostgreSQL cases plus affected
+strict integration-feature checks pass locally; see
+[the scoped receipt](validation/2026-12-01-postgresql-immutable-installation.md).
+Live-server identity and new-version handover remain open in
+[subplan 22](plans/subplan_step22_of_bob1.md); pins remain 16.4.0. No other-platform
+execution or complete Q1/Bob completion is claimed.
+
+## 2026-12-01 — supporting native package custody accepted, upgrade open
+
+The existing embedded PG owner shares build/runtime pins, binds mandatory
+Linux/macOS pgvector builds and cached outputs to their original inputs, and
+rejects runtime executable substitution. Owned restarts check required files;
+Drop uses acknowledged orderly shutdown. Eight filesystem/config/checksum and
+nine actual PG/migration/vector/lifecycle cases plus strict affected lint pass.
+Independent 16.16 Linux archive acceptance passes on Ubuntu 24.04 and 26.04.
+The shipped version remains 16.4.0: actual minor uptake,
+Apple 14 compatibility, Windows extension loading and full product CI remain
+open under [subplan 22](plans/subplan_step22_of_bob1.md). Historical fallback
+reports retain their original scope; runtime fallback has been deliberately
+replaced by the mandatory pinned build, not silently deleted as dead code.
+See [the exact receipt](validation/2026-12-01-postgresql-package-custody.md).
+Complete Catalogue Q1, phase Work/verdict, behavior/Q2 and Bob completion remain open.
+
 ## 2026-11-30 — workflow original capacity accepted, component-Q1 still open
 
 The actual structural producer retains its acknowledged Preparation. V219 admits
@@ -3730,7 +4040,7 @@ separate from this isolated runtime-source batch.
 | Global Monty | `global_monty_startup.rs`, `GlobalMontyOwner`, `GlobalMontyDriver`, `global_task_factory.rs` start one supervised Monty 1.0 worker before ordinary workers/producers. Opaque input IDs, isolated tasks, typed retained Recipe execution and reply/history use that service. The per-chat lazy driver is removed; there is no Rust-loop fallback. | Supervised durable recovery/replacement, unresolved effects, broader wait/child/restart and platform acceptance. A completed task does not stop the instance VM. |
 | Components and preload | `component_revision`, `revision_store`, retained instruction/inputs/tools/reviews and `retained_preload`/`retained_source` implement immutable revisions, recursive contracts, typed bindings, dependency-first function loading and pinned exports for selected graphs. Runtime values are data. Pure-review source prerequisites now expose exact complete closure observations, all-export checks, strict declarations and original sealed subject/selection identities; [their contract](reborn/pure-component-review.md) distinguishes these from approval. | Migrate remaining legacy seeds/callers; general standalone pure approval and qualified dynamic flow/occurrences remain separate gaps. Pure evidence writers/readers, Human Q2, seed qualification and activation are unfinished. Legacy composer bodies are not the ordinary retained execution contract. |
 | Approval and deployment | Trusted structural/behavioral evidence, human association review, coherent authored catalogue activation and component deployment exist. Exact packaged bootstrap qualification exists for named first-party closures. | Eight class-specific validator Recipes and their ordinary durable scheduling are incomplete. Existing narrow package qualification is not a general pure-component exemption. Authored changes require human Q2; shipped seeds require controlled integrity/Q1/behavior, without extra installed-instance Q2. |
-| Routing and MCP | Ordinary matching uses a coherent approved generation. Qualified command discovery, always-running MCP server and ordinary new-chat ingress/response correlation exist. Packaged public reply has scoped ordinary/MCP acceptance. | Populate and qualify the rest of the public library and its commands; migrate remaining compatibility surfaces. Draft/status labels are not advertised contracts. Only actual No-Match enters Tier 2. |
+| Routing and MCP | Ordinary matching uses a coherent approved generation. Qualified command discovery, always-running MCP server and ordinary new-chat ingress/response correlation exist. Packaged public reply has scoped ordinary/MCP acceptance. | Populate and qualify the rest of the public library and its commands; migrate remaining compatibility surfaces. Draft/status labels are not advertised contracts. Only actual No-Match enters Tier 2 initially. Active-selection, ambiguity, matching/DB/assembly and begun Recipe failures require a successful original-bound repair-queue handoff before the associated user query is declared No-Match and handed to Tier 2; unknown acknowledgements are not success. |
 | Complete file source | The existing registered `builtin.read_file` has a strict `raw_utf8_preserved` profile returning the complete captured UTF-8 text, host invocation/content identity and explicit representation/completeness. Existing live read limits, current Tool policy and mount/structured-entry protection apply. [Scoped native acceptance](validation/2026-10-23-raw-file-snapshot.md) covers actual local and PostgreSQL callers and backend races. | Canonical raw Skill/export/ToolSkill/Recipe qualification, independently approved R10 pure checking, retained source/derived lineage and doc-sync/doc-convert consumer migration remain open. A numbered preview or caller flag is not raw provenance. |
 | History and native custody | Exact submitted input and eligible history helpers exist; native Tool/model answers are retained before later validation or failed acknowledgement and redundant host payloads are freed after the original durable acknowledgement. | Finish remaining compatibility consumers and generic recovery/operator reconciliation. A journal acknowledgement cannot replay an effect or turn its original failure into success. |
 | Child tasks | Explicit `workflow:{recipe_id,variant}` plus typed `inputs` reaches native admission with the original parent claim, invocation and captured catalogue. The actual child runs on the same global VM, uses dependent admission, returns its full correlated reply or classified terminal outcome and retains old selection. Readable ensure/input/run acknowledgement loss is reconciled by observation, without resubmission. | R09 installation-owned parent qualification/activation, all five historical subagent Recipe migrations, saturation, unreadable/delayed outcomes and restart. Legacy flavor/task authorization receipts are not child completion. Closed development review does not activate its parent Recipe. |

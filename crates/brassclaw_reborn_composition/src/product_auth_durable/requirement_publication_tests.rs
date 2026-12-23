@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Real CAS-only Auth owners, including committed-write acknowledgement loss.
 use super::*;
 use brassclaw_auth::{
@@ -158,7 +159,10 @@ fn setup(
         label: CredentialAccountLabel::new("manual requirement").unwrap(),
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap(),
     }
 }
 
@@ -289,7 +293,7 @@ async fn verify<F: RootFilesystem + 'static>(inner: Arc<F>) {
         let mut next_request = setup(&scope, Some(selected.clone()));
         next_request.update_binding = Some(
             brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
-                &selected.account().projection(),
+                &selected.account().projection().unwrap(),
             ),
         );
         reopened
@@ -678,7 +682,7 @@ async fn archived_v1_fs_original_keeps_its_result_without_inventing_a_binding() 
         true,
         None,
         Some((document, snapshot)),
-        Utc::now(),
+        crate::clock::observe().unwrap(),
     )
     .unwrap();
     // Actual encrypted archive-shaped context, not execution of an old image.

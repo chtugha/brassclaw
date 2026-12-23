@@ -57,7 +57,7 @@ async fn assert_failed_run_status_summary(
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::Failed,
@@ -125,7 +125,7 @@ async fn webui_event_stream_projects_model_credit_exhaustion_failure_summary() {
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::Failed,
@@ -194,7 +194,7 @@ async fn webui_event_stream_uses_model_failure_explanation_when_available() {
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::Failed,
@@ -269,7 +269,7 @@ async fn webui_event_stream_caches_model_failure_explanation_across_replay() {
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::Failed,
@@ -344,7 +344,7 @@ async fn webui_event_stream_projects_recovery_required_failure_summary() {
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::RecoveryRequired,
@@ -416,7 +416,7 @@ async fn failure_details_returns_fallback_when_model_gateway_times_out() {
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::Failed,

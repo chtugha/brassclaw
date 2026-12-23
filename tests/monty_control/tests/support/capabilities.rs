@@ -138,7 +138,10 @@ pub(super) fn port(
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .unwrap(),
             },
         )]));
     HostRuntimeLoopCapabilityPortFactory::new(

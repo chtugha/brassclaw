@@ -1,5 +1,6 @@
 #![allow(unreachable_pub)] // Integration test support — items pub for use across test modules.
 use async_trait::async_trait;
+use brassclaw_host_api::checked_timestamp_from_system_time;
 use brassclaw_product_adapters::{
     AdapterInstallationId, AuthRequirement, DeliveryStatus, ExternalActorRef,
     ExternalConversationRef, ExternalEventId, OutboundDeliverySink, ParsedProductInbound,
@@ -9,7 +10,6 @@ use brassclaw_product_adapters::{
     ProjectionSubscriptionPayload, ProtocolAuthEvidence, ProtocolAuthFailure, ProtocolHttpEgress,
     TrustedInboundContext, UserMessagePayload,
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
@@ -275,7 +275,8 @@ impl RebornTestIngress {
         let context = TrustedInboundContext::from_verified_evidence(
             self.adapter.adapter_id().clone(),
             self.adapter.installation_id().clone(),
-            Utc::now(),
+            checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test wall clock must be supported"),
             &evidence,
         )?;
         ProductInboundEnvelope::from_trusted_parse(context, parsed)
@@ -301,7 +302,8 @@ impl RebornTestIngress {
         let context = TrustedInboundContext::from_verified_evidence(
             self.adapter.adapter_id().clone(),
             self.adapter.installation_id().clone(),
-            Utc::now(),
+            checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test wall clock must be supported"),
             &evidence,
         )?;
         ProductInboundEnvelope::from_trusted_parse(context, parsed)

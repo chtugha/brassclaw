@@ -70,7 +70,7 @@ pub(crate) fn resolve_builtin_input_schema_ref(reference: &str) -> Option<Value>
                 "timezone": { "type": "string", "description": "IANA timezone name" },
                 "from_timezone": { "type": "string", "description": "IANA timezone for interpreting the input" },
                 "to_timezone": { "type": "string", "description": "IANA timezone for conversion output" },
-                "format": { "type": "string", "description": "chrono format string for format operation" },
+                "format": { "type": "string", "description": "strftime format string for format operation" },
                 "format_string": { "type": "string", "description": "Alias for format" }
             },
             "additionalProperties": false

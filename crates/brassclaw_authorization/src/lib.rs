@@ -27,7 +27,6 @@ use brassclaw_filesystem::{
     CasExpectation, ContentType, Entry, FileType, FilesystemError, IndexKey, IndexKind, IndexName,
     IndexSpec, IndexValue, RecordVersion, RootFilesystem, ScopedFilesystem,
 };
-use chrono::Utc;
 
 /// Bounded retry budget for compare-and-swap loops on lease writes.
 ///
@@ -40,7 +39,7 @@ use brassclaw_host_api::{
     DispatchAuthorityModel, EffectKind, ExecutionContext, HostApiError, InvocationFingerprint,
     InvocationId, NetworkPolicy, Obligation, Obligations, Principal, ProjectId, ResourceCeiling,
     ResourceEstimate, ResourceScope, RuntimeCredentialRequirementSource, RuntimeKind, SandboxQuota,
-    ScopedPath, TenantId, ThreadId, UserId,
+    ScopedPath, TenantId, ThreadId, Timestamp, UserId,
 };
 use brassclaw_trust::{AuthorityCeiling, TrustDecision};
 use serde::{Deserialize, Serialize};
@@ -181,6 +180,8 @@ pub enum CapabilityLeaseStatus {
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CapabilityLeaseError {
+    #[error("capability lease expiry clock is unavailable")]
+    ClockUnavailable,
     #[error("unknown capability lease {lease_id}")]
     UnknownLease { lease_id: CapabilityGrantId },
     #[error("capability lease {lease_id} is expired")]
@@ -253,6 +254,24 @@ pub trait CapabilityLeaseStore: Send + Sync {
     /// Returns active, unexpired, unexhausted leases for the exact invocation context.
     async fn active_leases_for_context(&self, context: &ExecutionContext) -> Vec<CapabilityLease>;
 
+    /// Checked lookup for authorizers. Existing implementations retain their
+    /// fail-closed Vec lookup until they supply a more precise error channel.
+    async fn try_active_leases_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<CapabilityLease>, CapabilityLeaseError> {
+        Ok(self.active_leases_for_context(context).await)
+    }
+
+    /// Preserve technical lookup failures before selecting ambient grants.
+    async fn try_active_grants_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<CapabilityGrant>, CapabilityLeaseError> {
+        // Preserve custom legacy overrides (including stricter grant selection).
+        Ok(self.active_grants_for_context(context).await)
+    }
+
     /// Converts only non-fingerprinted active leases into ambient grants for authorization.
     async fn active_grants_for_context(&self, context: &ExecutionContext) -> Vec<CapabilityGrant> {
         self.active_leases_for_context(context)
@@ -265,9 +284,19 @@ pub trait CapabilityLeaseStore: Send + Sync {
 }
 
 /// In-memory lease store for early Reborn flows and tests.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct InMemoryCapabilityLeaseStore {
     leases: Mutex<HashMap<CapabilityLeaseKey, CapabilityLease>>,
+    clock: ExpiryClock,
+}
+
+impl Default for InMemoryCapabilityLeaseStore {
+    fn default() -> Self {
+        Self {
+            leases: Mutex::new(HashMap::new()),
+            clock: checked_expiry_time,
+        }
+    }
 }
 
 impl InMemoryCapabilityLeaseStore {
@@ -326,7 +355,7 @@ impl CapabilityLeaseStore for InMemoryCapabilityLeaseStore {
             .get_mut(&CapabilityLeaseKey::new(scope, lease_id))
             .ok_or(CapabilityLeaseError::UnknownLease { lease_id })?;
 
-        ensure_claimable(lease, invocation_fingerprint)?;
+        ensure_claimable(lease, invocation_fingerprint, self.clock)?;
         lease.status = CapabilityLeaseStatus::Claimed;
         Ok(lease.clone())
     }
@@ -342,7 +371,7 @@ impl CapabilityLeaseStore for InMemoryCapabilityLeaseStore {
             .ok_or(CapabilityLeaseError::UnknownLease { lease_id })?;
 
         let was_claimed = lease.status == CapabilityLeaseStatus::Claimed;
-        ensure_consumable(lease)?;
+        ensure_consumable(lease, self.clock)?;
         if lease.invocation_fingerprint.is_some() {
             if let Some(remaining) = lease.grant.constraints.max_invocations.as_mut() {
                 *remaining = 0;
@@ -373,11 +402,29 @@ impl CapabilityLeaseStore for InMemoryCapabilityLeaseStore {
     }
 
     async fn active_leases_for_context(&self, context: &ExecutionContext) -> Vec<CapabilityLease> {
-        self.leases_for_scope(&context.resource_scope)
+        self.try_active_leases_for_context(context)
             .await
-            .into_iter()
-            .filter(|lease| lease_is_authorizing(lease, context))
-            .collect()
+            .unwrap_or_default()
+    }
+
+    async fn try_active_leases_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<CapabilityLease>, CapabilityLeaseError> {
+        select_authorizing_leases(
+            self.leases_for_scope(&context.resource_scope).await,
+            context,
+            self.clock,
+        )
+    }
+
+    async fn try_active_grants_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<CapabilityGrant>, CapabilityLeaseError> {
+        Ok(ambient_grants(
+            self.try_active_leases_for_context(context).await?,
+        ))
     }
 }
 
@@ -406,6 +453,7 @@ where
     F: RootFilesystem,
 {
     filesystem: Arc<ScopedFilesystem<F>>,
+    clock: ExpiryClock,
     /// Per-owner weak lock registry. Stores `Weak` references instead of
     /// permanent `Arc` values so that idle entries are automatically pruned
     /// when no concurrent operation holds a strong reference to the lock.
@@ -426,6 +474,7 @@ where
     pub fn new(filesystem: Arc<ScopedFilesystem<F>>) -> Self {
         Self {
             filesystem,
+            clock: checked_expiry_time,
             mutation_locks: Mutex::new(HashMap::new()),
         }
     }
@@ -859,7 +908,7 @@ where
         // race that flips status (e.g. another claimant got there first)
         // surfaces as the proper typed error rather than a clobber.
         self.update_lease_cas(scope, lease_id, |lease| {
-            ensure_claimable(lease, invocation_fingerprint)?;
+            ensure_claimable(lease, invocation_fingerprint, self.clock)?;
             lease.status = CapabilityLeaseStatus::Claimed;
             Ok(())
         })
@@ -880,7 +929,7 @@ where
         // the latest version so the loser sees `InactiveLease`.
         self.update_lease_cas(scope, lease_id, |lease| {
             let was_claimed = lease.status == CapabilityLeaseStatus::Claimed;
-            ensure_consumable(lease)?;
+            ensure_consumable(lease, self.clock)?;
             if lease.invocation_fingerprint.is_some() {
                 if let Some(remaining) = lease.grant.constraints.max_invocations.as_mut() {
                     *remaining = 0;
@@ -920,11 +969,29 @@ where
     }
 
     async fn active_leases_for_context(&self, context: &ExecutionContext) -> Vec<CapabilityLease> {
-        self.leases_for_scope(&context.resource_scope)
+        self.try_active_leases_for_context(context)
             .await
-            .into_iter()
-            .filter(|lease| lease_is_authorizing(lease, context))
-            .collect()
+            .unwrap_or_default()
+    }
+
+    async fn try_active_leases_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<CapabilityLease>, CapabilityLeaseError> {
+        select_authorizing_leases(
+            self.leases_for_scope(&context.resource_scope).await,
+            context,
+            self.clock,
+        )
+    }
+
+    async fn try_active_grants_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<CapabilityGrant>, CapabilityLeaseError> {
+        Ok(ambient_grants(
+            self.try_active_leases_for_context(context).await?,
+        ))
     }
 }
 
@@ -1014,7 +1081,14 @@ where
             };
         }
 
-        let lease_grants = self.leases.active_grants_for_context(context).await;
+        let lease_grants = match self.leases.try_active_grants_for_context(context).await {
+            Ok(grants) => grants,
+            Err(_) => {
+                return Decision::Deny {
+                    reason: DenyReason::InternalInvariantViolation,
+                };
+            }
+        };
         authorize_from_grants_with_trust(
             context,
             descriptor,
@@ -1037,7 +1111,14 @@ where
             };
         }
 
-        let lease_grants = self.leases.active_grants_for_context(context).await;
+        let lease_grants = match self.leases.try_active_grants_for_context(context).await {
+            Ok(grants) => grants,
+            Err(_) => {
+                return Decision::Deny {
+                    reason: DenyReason::InternalInvariantViolation,
+                };
+            }
+        };
         authorize_from_grants_with_trust(
             context,
             &spawn_descriptor(descriptor),
@@ -1089,6 +1170,24 @@ fn authorize_from_grants_with_authority_ceiling<'a>(
     grants: impl Iterator<Item = &'a CapabilityGrant>,
     authority_ceiling: Option<&AuthorityCeiling>,
 ) -> Decision {
+    authorize_from_grants_with_authority_ceiling_and_clock(
+        context,
+        descriptor,
+        estimate,
+        grants,
+        authority_ceiling,
+        checked_expiry_time,
+    )
+}
+
+fn authorize_from_grants_with_authority_ceiling_and_clock<'a>(
+    context: &ExecutionContext,
+    descriptor: &CapabilityDescriptor,
+    estimate: &ResourceEstimate,
+    grants: impl Iterator<Item = &'a CapabilityGrant>,
+    authority_ceiling: Option<&AuthorityCeiling>,
+    clock: ExpiryClock,
+) -> Decision {
     if context.validate().is_err() {
         return Decision::Deny {
             reason: DenyReason::InternalInvariantViolation,
@@ -1096,11 +1195,20 @@ fn authorize_from_grants_with_authority_ceiling<'a>(
     }
 
     let mut saw_active_matching_grant = false;
+    let mut observation = None;
     for grant in grants
         .filter(|grant| grant.capability == descriptor.id)
         .filter(|grant| principal_matches_context(&grant.grantee, context))
-        .filter(|grant| grant_is_active(grant))
     {
+        match grant_is_active(grant, || *observation.get_or_insert_with(clock)) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(_) => {
+                return Decision::Deny {
+                    reason: DenyReason::InternalInvariantViolation,
+                };
+            }
+        }
         saw_active_matching_grant = true;
         let effective_resource_ceiling = intersect_resource_ceilings(
             grant.constraints.resource_ceiling.as_ref(),
@@ -1268,12 +1376,15 @@ fn effects_are_covered(required: &[EffectKind], allowed: &[EffectKind]) -> bool 
     required.iter().all(|effect| allowed.contains(effect))
 }
 
-fn grant_is_active(grant: &CapabilityGrant) -> bool {
+fn grant_is_active(
+    grant: &CapabilityGrant,
+    clock: impl FnOnce() -> Option<Timestamp>,
+) -> Result<bool, CapabilityLeaseError> {
     let grant_not_expired = match grant.constraints.expires_at.as_ref() {
-        Some(expires_at) => expires_at > &Utc::now(),
+        Some(expires_at) => expires_at > &clock().ok_or(CapabilityLeaseError::ClockUnavailable)?,
         None => true,
     };
-    grant_not_expired && grant.constraints.max_invocations != Some(0)
+    Ok(grant_not_expired && grant.constraints.max_invocations != Some(0))
 }
 
 /// Returns true when an existing grant exceeds the current policy-derived
@@ -1453,16 +1564,42 @@ where
     }
 }
 
-pub(crate) fn lease_is_authorizing(lease: &CapabilityLease, context: &ExecutionContext) -> bool {
-    lease.status == CapabilityLeaseStatus::Active
-        && lease.scope.invocation_id == context.invocation_id
-        && !lease_is_expired(lease)
-        && lease.grant.constraints.max_invocations != Some(0)
+type ExpiryClock = fn() -> Option<Timestamp>;
+
+fn checked_expiry_time() -> Option<Timestamp> {
+    brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+}
+
+fn ambient_grants(leases: Vec<CapabilityLease>) -> Vec<CapabilityGrant> {
+    leases
+        .into_iter()
+        .filter(|lease| lease.invocation_fingerprint.is_none())
+        .map(|lease| lease.grant)
+        .collect()
+}
+
+fn select_authorizing_leases(
+    leases: Vec<CapabilityLease>,
+    context: &ExecutionContext,
+    clock: ExpiryClock,
+) -> Result<Vec<CapabilityLease>, CapabilityLeaseError> {
+    let mut selected = Vec::new();
+    let mut observation = None;
+    for lease in leases {
+        if lease.status == CapabilityLeaseStatus::Active
+            && lease.scope.invocation_id == context.invocation_id
+            && grant_is_active(&lease.grant, || *observation.get_or_insert_with(clock))?
+        {
+            selected.push(lease);
+        }
+    }
+    Ok(selected)
 }
 
 pub(crate) fn ensure_claimable(
     lease: &CapabilityLease,
     invocation_fingerprint: &InvocationFingerprint,
+    clock: ExpiryClock,
 ) -> Result<(), CapabilityLeaseError> {
     let lease_id = lease.grant.id;
     if lease.status != CapabilityLeaseStatus::Active {
@@ -1474,10 +1611,13 @@ pub(crate) fn ensure_claimable(
     if lease.invocation_fingerprint.as_ref() != Some(invocation_fingerprint) {
         return Err(CapabilityLeaseError::FingerprintMismatch { lease_id });
     }
-    ensure_not_expired_or_exhausted(lease)
+    ensure_not_expired_or_exhausted(lease, clock)
 }
 
-pub(crate) fn ensure_consumable(lease: &CapabilityLease) -> Result<(), CapabilityLeaseError> {
+pub(crate) fn ensure_consumable(
+    lease: &CapabilityLease,
+    clock: ExpiryClock,
+) -> Result<(), CapabilityLeaseError> {
     let lease_id = lease.grant.id;
     match lease.status {
         CapabilityLeaseStatus::Active | CapabilityLeaseStatus::Claimed => {}
@@ -1496,12 +1636,15 @@ pub(crate) fn ensure_consumable(lease: &CapabilityLease) -> Result<(), Capabilit
         return Err(CapabilityLeaseError::UnclaimedFingerprintLease { lease_id });
     }
 
-    ensure_not_expired_or_exhausted(lease)
+    ensure_not_expired_or_exhausted(lease, clock)
 }
 
-fn ensure_not_expired_or_exhausted(lease: &CapabilityLease) -> Result<(), CapabilityLeaseError> {
+fn ensure_not_expired_or_exhausted(
+    lease: &CapabilityLease,
+    clock: ExpiryClock,
+) -> Result<(), CapabilityLeaseError> {
     let lease_id = lease.grant.id;
-    if lease_is_expired(lease) {
+    if lease_is_expired(lease, clock)? {
         return Err(CapabilityLeaseError::ExpiredLease { lease_id });
     }
 
@@ -1512,12 +1655,16 @@ fn ensure_not_expired_or_exhausted(lease: &CapabilityLease) -> Result<(), Capabi
     Ok(())
 }
 
-fn lease_is_expired(lease: &CapabilityLease) -> bool {
-    lease
-        .grant
-        .constraints
-        .expires_at
-        .is_some_and(|expires_at| expires_at <= Utc::now())
+fn lease_is_expired(
+    lease: &CapabilityLease,
+    clock: ExpiryClock,
+) -> Result<bool, CapabilityLeaseError> {
+    match lease.grant.constraints.expires_at {
+        Some(expires_at) => {
+            Ok(expires_at <= clock().ok_or(CapabilityLeaseError::ClockUnavailable)?)
+        }
+        None => Ok(false),
+    }
 }
 
 pub(crate) fn same_scope_owner(left: &ResourceScope, right: &ResourceScope) -> bool {
@@ -1678,6 +1825,9 @@ where
         Err(error) => Err(lease_persistence_error(error)),
     }
 }
+
+#[cfg(test)]
+mod checked_clock_tests;
 
 #[cfg(test)]
 mod tests {

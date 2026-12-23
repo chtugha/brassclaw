@@ -74,8 +74,12 @@ impl RebornLlmConfigService {
         let mut context = self.capture_nearai_login(caller, "", "near-wallet").await?;
         context.kind = WALLET_LOGIN.into();
         self.wallet_exchange_policy(&context).await?;
-        let timestamp = u64::try_from(chrono::Utc::now().timestamp_millis())
-            .map_err(|_| LlmConfigServiceError::Unavailable)?;
+        let timestamp = u64::try_from(
+            crate::clock::observe()
+                .ok_or(LlmConfigServiceError::Unavailable)?
+                .timestamp_millis(),
+        )
+        .map_err(|_| LlmConfigServiceError::Unavailable)?;
         let mut nonce = Vec::with_capacity(32);
         nonce.extend_from_slice(&timestamp.to_be_bytes());
         nonce.extend_from_slice(context.id.as_bytes());

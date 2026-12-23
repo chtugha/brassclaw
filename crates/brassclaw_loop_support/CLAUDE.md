@@ -34,6 +34,20 @@ Owns reusable host-side adapters for neutral loop ports.
   `capability_allow_set.rs`.
 - Add traits here only when they are host-owned inputs to an existing loop port.
 
+## Temporal metadata
+
+Checkpoint creation, child submission and budget approval gates obtain checked
+canonical host timestamps before their writes. Gate expiry uses checked duration
+arithmetic and fails without persisting an invented deadline. The PostgreSQL
+checkpoint adapter retains its existing database/default and host-observation
+bases; opaque checkpoint payload bytes are never re-encoded by this migration.
+An optional transition-event time may be absent after a confirmed transition.
+
+Cancellation is different host metadata: its run-local signal is not serialized
+and retains the original SystemTime observation directly. Even an observation
+outside the civil-calendar range must still publish and wake the same stable
+first cancellation signal.
+
 ## Common mistakes
 
 - Do not bypass `CapabilityHost` or dispatcher authority paths.

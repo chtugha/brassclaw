@@ -15,6 +15,7 @@ pub mod auth;
 #[cfg(feature = "bedrock")]
 mod bedrock;
 pub mod circuit_breaker;
+mod clock;
 pub(crate) mod codex_auth;
 mod codex_chatgpt;
 mod codex_host_session;
@@ -78,6 +79,8 @@ pub use config::{
     OAUTH_PLACEHOLDER, OpenAiCodexConfig, ProviderRequestPolicy, RegistryProviderConfig,
 };
 pub use embedding_models::{EmbeddingModelContract, EmbeddingModelContracts};
+mod model_context_windows;
+pub use model_context_windows::ModelContextWindows;
 mod model_token_limits;
 pub use dispatch_guard::{ProviderDispatchGuard, ProviderDispatchState, ProviderRequestFacts};
 pub use error::{LlmConfigError, LlmError};

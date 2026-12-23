@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use brassclaw_host_api::ExtensionId;
+use brassclaw_host_api::{ExtensionId, TenantId};
 use serde::{Deserialize, Serialize};
 
 use crate::{AuthProductError, CredentialAccountId, scope::AuthProductScope};
@@ -20,6 +20,25 @@ pub struct SecretCleanupRequest {
     pub scope: AuthProductScope,
     pub extension_id: ExtensionId,
     pub action: SecretCleanupAction,
+}
+
+/// Privileged extension-uninstall selection, distinct from owner-scoped auth
+/// cleanup. The lifecycle owner supplies the authenticated tenant and retains
+/// its removal operation before using this port. This is not a credential API
+/// request and grants no caller authority by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantSecretCleanupPageRequest {
+    pub tenant_id: TenantId,
+    pub extension_id: ExtensionId,
+    pub after_account: Option<CredentialAccountId>,
+}
+
+/// One existing account-list page of redacted cleanup results. A quarantine
+/// must be reconciled before the lifecycle owner advances its durable cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TenantSecretCleanupPage {
+    pub report: SecretCleanupReport,
+    pub next_account: Option<CredentialAccountId>,
 }
 
 /// Redacted cleanup report. It carries account ids only, never secret handles or
@@ -60,4 +79,15 @@ pub trait SecretCleanupService: Send + Sync {
         &self,
         request: SecretCleanupRequest,
     ) -> Result<SecretCleanupReport, AuthProductError>;
+
+    /// Revoke extension-owned accounts across all users/agents/projects in one
+    /// tenant, removing this extension's grants from reusable/shared accounts
+    /// without destroying those accounts or their material. Backends lacking a
+    /// tenant enumeration boundary fail closed; an owner scan is not a fallback.
+    async fn cleanup_tenant_uninstall_page(
+        &self,
+        _request: TenantSecretCleanupPageRequest,
+    ) -> Result<TenantSecretCleanupPage, AuthProductError> {
+        Err(AuthProductError::BackendUnavailable)
+    }
 }

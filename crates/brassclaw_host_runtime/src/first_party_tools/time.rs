@@ -1,12 +1,16 @@
+use brassclaw_common::ValidTimezone;
 use brassclaw_extensions::{CapabilityManifest, ExtensionError};
-use brassclaw_host_api::{EffectKind, PermissionMode};
-use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use brassclaw_host_api::{EffectKind, PermissionMode, Timestamp};
 use serde_json::{Value, json};
 
 use crate::FirstPartyCapabilityError;
 
-use super::{first_party_capability_manifest, input_error, resource_profile};
+use super::{first_party_capability_manifest, input_error, operation_error, resource_profile};
+
+mod format;
+mod parse;
+#[cfg(test)]
+mod tests;
 
 pub const TIME_CAPABILITY_ID: &str = "builtin.time";
 
@@ -36,7 +40,7 @@ pub(super) fn dispatch(input: &Value) -> Result<Value, FirstPartyCapabilityError
 }
 
 fn time_now(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
-    let now = Utc::now();
+    let now = crate::clock::now().ok_or_else(operation_error)?;
     let mut output = json!({
         "iso": now.to_rfc3339(),
         "utc_iso": now.to_rfc3339(),
@@ -44,7 +48,7 @@ fn time_now(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
         "unix_millis": now.timestamp_millis()
     });
     if let Some((tz, name)) = optional_timezone(input, &["timezone"])? {
-        output["local_iso"] = Value::String(now.with_timezone(&tz).to_rfc3339());
+        output["local_iso"] = Value::String(format::local_iso(now, tz)?);
         output["timezone"] = Value::String(name);
     }
     Ok(output)
@@ -73,7 +77,7 @@ fn time_convert(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
     Ok(json!({
         "input": source,
         "utc_iso": dt.to_rfc3339(),
-        "output": dt.with_timezone(&target_tz).to_rfc3339(),
+        "output": format::local_iso(dt, target_tz)?,
         "timezone": target_name
     }))
 }
@@ -90,22 +94,13 @@ fn time_format(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
         .and_then(Value::as_str)
         .or_else(|| input.get("format").and_then(Value::as_str))
         .unwrap_or("%Y-%m-%d %H:%M:%S %Z");
-    // Caller-supplied directives can fail; ToString would panic on fmt::Error.
-    let mut formatted = String::new();
     let mut output = if let Some((tz, name)) = output_tz {
-        dt.with_timezone(&tz)
-            .format(fmt)
-            .write_to(&mut formatted)
-            .map_err(|_| input_error())?;
         json!({
-            "formatted": formatted,
+            "formatted": format::render(dt, Some(tz), fmt)?,
             "timezone": name
         })
     } else {
-        dt.format(fmt)
-            .write_to(&mut formatted)
-            .map_err(|_| input_error())?;
-        json!({ "formatted": formatted })
+        json!({ "formatted": format::render(dt, None, fmt)? })
     };
     output["utc_iso"] = Value::String(dt.to_rfc3339());
     Ok(output)
@@ -122,10 +117,10 @@ fn time_diff(input: &Value) -> Result<Value, FirstPartyCapabilityError> {
     let dt2 = parse_timestamp(second, tz.as_ref())?;
     let diff = dt2.signed_duration_since(dt1);
     Ok(json!({
-        "seconds": diff.num_seconds(),
-        "minutes": diff.num_minutes(),
-        "hours": diff.num_hours(),
-        "days": diff.num_days()
+        "seconds": diff.whole_seconds(),
+        "minutes": diff.whole_minutes(),
+        "hours": diff.whole_hours(),
+        "days": diff.whole_days()
     }))
 }
 
@@ -140,22 +135,22 @@ fn required_input(input: &Value) -> Result<&str, FirstPartyCapabilityError> {
 fn required_timezone(
     input: &Value,
     field: &str,
-) -> Result<(Tz, String), FirstPartyCapabilityError> {
+) -> Result<(ValidTimezone, String), FirstPartyCapabilityError> {
     let name = input
         .get(field)
         .and_then(Value::as_str)
         .ok_or_else(input_error)?;
-    let tz = name.parse::<Tz>().map_err(|_| input_error())?;
+    let tz = parse_timezone(name)?;
     Ok((tz, name.to_string()))
 }
 
 fn optional_timezone(
     input: &Value,
     fields: &[&str],
-) -> Result<Option<(Tz, String)>, FirstPartyCapabilityError> {
+) -> Result<Option<(ValidTimezone, String)>, FirstPartyCapabilityError> {
     for field in fields {
         if let Some(name) = input.get(*field).and_then(Value::as_str) {
-            let tz = name.parse::<Tz>().map_err(|_| input_error())?;
+            let tz = parse_timezone(name)?;
             return Ok(Some((tz, name.to_string())));
         }
     }
@@ -164,42 +159,25 @@ fn optional_timezone(
 
 fn parse_timestamp(
     input: &str,
-    timezone: Option<&Tz>,
-) -> Result<DateTime<Utc>, FirstPartyCapabilityError> {
-    if let Ok(dt) = DateTime::parse_from_rfc3339(input) {
-        return Ok(dt.with_timezone(&Utc));
+    timezone: Option<&ValidTimezone>,
+) -> Result<Timestamp, FirstPartyCapabilityError> {
+    if let Ok(dt) = Timestamp::parse_rfc3339(input) {
+        return Ok(dt);
     }
-    if let Some(naive) = parse_naive_datetime(input) {
-        let Some(timezone) = timezone else {
-            return Err(input_error());
-        };
-        return local_to_utc(naive, *timezone);
-    }
-    Err(input_error())
+    let naive = parse::naive(input).ok_or_else(input_error)?;
+    parse::local_to_utc(naive, *timezone.ok_or_else(input_error)?)
 }
 
-fn parse_naive_datetime(input: &str) -> Option<NaiveDateTime> {
-    const DATETIME_FORMATS: &[&str] = &[
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%dT%H:%M",
-    ];
-
-    for format in DATETIME_FORMATS {
-        if let Ok(value) = NaiveDateTime::parse_from_str(input, format) {
-            return Some(value);
-        }
+pub(super) fn parse_timezone(name: &str) -> Result<ValidTimezone, FirstPartyCapabilityError> {
+    // The primitive's existing input contract does not trim caller strings.
+    if name.trim() != name {
+        return Err(input_error());
     }
-
-    NaiveDate::parse_from_str(input, "%Y-%m-%d")
-        .ok()
-        .and_then(|date| date.and_hms_opt(0, 0, 0))
+    ValidTimezone::parse(name).ok_or_else(input_error)
 }
 
-fn local_to_utc(naive: NaiveDateTime, tz: Tz) -> Result<DateTime<Utc>, FirstPartyCapabilityError> {
-    match tz.from_local_datetime(&naive) {
-        LocalResult::Single(dt) => Ok(dt.with_timezone(&Utc)),
-        LocalResult::Ambiguous(_, _) | LocalResult::None => Err(input_error()),
-    }
+/// Existing daily-log caller shares the Tool's checked civil conversion.
+pub(super) fn local_date_now(timezone: ValidTimezone) -> Result<String, FirstPartyCapabilityError> {
+    let now = crate::clock::now().ok_or_else(operation_error)?;
+    format::render(now, Some(timezone), "%Y-%m-%d")
 }

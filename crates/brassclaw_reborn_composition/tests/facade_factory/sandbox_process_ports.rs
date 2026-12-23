@@ -170,6 +170,9 @@ fn trust_decision() -> brassclaw_trust::TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: brassclaw_trust::TrustProvenance::Default,
-        evaluated_at: chrono::Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     }
 }

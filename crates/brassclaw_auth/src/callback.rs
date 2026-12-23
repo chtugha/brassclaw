@@ -243,10 +243,13 @@ impl OAuthCallbackAction {
     }
     /// Persist this result before any final account/flow publication attempt.
     /// Repeated same metadata is read-only; contradictory replies are conflicts.
+    /// The issuer result already exists. A missing new clock observation
+    /// leaves the last genuine metadata date intact; it cannot erase the reply,
+    /// create another dispatch or certify account/challenge publication.
     pub fn record_result(
         &mut self,
         completion: OAuthCallbackCompletion,
-        now: Timestamp,
+        observed_at: impl Into<Option<Timestamp>>,
     ) -> Result<(), AuthProductError> {
         if !self.same_intent(&completion.dispatched)
             || !matches!(
@@ -304,7 +307,9 @@ impl OAuthCallbackAction {
             };
         }
         self.outcome = outcome;
-        self.updated_at = now;
+        if let Some(observed_at) = observed_at.into() {
+            self.updated_at = observed_at;
+        }
         Ok(())
     }
 }

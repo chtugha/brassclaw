@@ -1,7 +1,7 @@
 //! Inbound envelope, payload, and acknowledgement types.
 
+use brassclaw_host_api::Timestamp;
 use brassclaw_turns::{AcceptedMessageRef, TurnRunId};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -586,7 +586,7 @@ impl ParsedProductInbound {
 pub struct TrustedInboundContext {
     adapter_id: ProductAdapterId,
     installation_id: AdapterInstallationId,
-    received_at: DateTime<Utc>,
+    received_at: Timestamp,
     auth_claim: VerifiedAuthClaim,
 }
 
@@ -594,7 +594,7 @@ impl TrustedInboundContext {
     pub fn from_verified_evidence(
         adapter_id: ProductAdapterId,
         installation_id: AdapterInstallationId,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
         auth_evidence: &ProtocolAuthEvidence,
     ) -> Result<Self, ProductAdapterError> {
         let auth_claim =
@@ -622,7 +622,7 @@ pub struct ProductInboundEnvelope {
     external_actor_ref: ExternalActorRef,
     external_conversation_ref: ExternalConversationRef,
     auth_claim: VerifiedAuthClaim,
-    received_at: DateTime<Utc>,
+    received_at: Timestamp,
     payload: ProductInboundPayload,
 }
 
@@ -667,7 +667,7 @@ impl ProductInboundEnvelope {
         &self.auth_claim
     }
 
-    pub fn received_at(&self) -> DateTime<Utc> {
+    pub fn received_at(&self) -> Timestamp {
         self.received_at
     }
 
@@ -830,7 +830,8 @@ mod tests {
         TrustedInboundContext::from_verified_evidence(
             ProductAdapterId::new("telegram_v2").expect("valid"),
             AdapterInstallationId::new("install_alpha").expect("valid"),
-            Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test timestamp"),
             &evidence,
         )
         .expect("verified")
@@ -963,7 +964,7 @@ mod tests {
             TrustedInboundContext::from_verified_evidence(
                 ProductAdapterId::new("telegram_v2").expect("valid"),
                 AdapterInstallationId::new("install_alpha").expect("valid"),
-                Utc::now(),
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
                 &evidence,
             )
             .is_err()

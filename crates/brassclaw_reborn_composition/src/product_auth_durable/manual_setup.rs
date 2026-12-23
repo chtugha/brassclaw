@@ -102,7 +102,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             return Ok(document.flow);
         }
         let Some(canceled_at) = pending.canceled_at else {
-            if !allow_expired_metadata && pending.expires_at <= Utc::now() {
+            if !allow_expired_metadata && pending.expires_at <= crate::clock::auth_now()? {
                 return Err(AuthProductError::UnknownOrExpiredFlow);
             }
             return Ok(document.flow);
@@ -168,7 +168,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             flow.status = brassclaw_auth::AuthFlowStatus::Canceled;
             flow.error = Some(brassclaw_auth::AuthErrorCode::Canceled);
             flow.updated_at = canceled_at;
-        } else if !allow_expired_metadata && pending.expires_at <= Utc::now() {
+        } else if !allow_expired_metadata && pending.expires_at <= crate::clock::auth_now()? {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
         let document = StoredAuthFlow::new(flow, pending.update_account_snapshot.clone())?
@@ -203,7 +203,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             {
                 return Err(AuthProductError::BackendConflict);
             }
-            let now = Utc::now();
+            let now = crate::clock::auth_now()?;
             build_original_manual_setup_flow(id, &request, now)?;
             let account = if let Some(binding) = &request.update_binding {
                 let account = self

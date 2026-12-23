@@ -34,7 +34,7 @@ use brassclaw_hooks::predicate_state::{
 };
 use brassclaw_hooks_pg::PostgresPredicateStateBackend;
 use brassclaw_host_api::TenantId;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use rust_decimal::Decimal;
 
 // ---------------------------------------------------------------------------
@@ -58,16 +58,20 @@ fn ev(s: &str) -> PredicateEventId {
     PredicateEventId::new(s).expect("event id")
 }
 
-fn base() -> DateTime<Utc> {
-    DateTime::from_timestamp(1_700_000_000, 0).expect("fixed timestamp")
+fn base() -> Timestamp {
+    Timestamp::from_timestamp(1_700_000_000, 0).expect("fixed timestamp")
 }
 
-fn at_secs(secs: i64) -> DateTime<Utc> {
-    base() + chrono::Duration::seconds(secs)
+fn at_secs(secs: i64) -> Timestamp {
+    base()
+        .checked_add(time::SignedDuration::seconds(secs))
+        .expect("fixture time in range")
 }
 
-fn at_millis(ms: i64) -> DateTime<Utc> {
-    base() + chrono::Duration::milliseconds(ms)
+fn at_millis(ms: i64) -> Timestamp {
+    base()
+        .checked_add(time::SignedDuration::milliseconds(ms))
+        .expect("fixture time in range")
 }
 
 fn inv_key(tenant_name: &str, capability: &str) -> InvocationKey {

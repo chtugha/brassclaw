@@ -200,7 +200,7 @@ pub struct NewAuthFlow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderCallbackOutcome {
     Authorized {
-        exchange: crate::OAuthProviderExchange,
+        exchange: Box<crate::OAuthProviderExchange>,
     },
     Denied,
 }
@@ -292,6 +292,18 @@ pub trait AuthFlowManager: Send + Sync {
         original: &crate::DcrRegistrationOriginal,
         update: crate::DcrRetirementUpdate,
     ) -> Result<crate::DcrRegistrationState, AuthProductError>;
+
+    /// Trusted lifecycle only: authenticate a retained removal and confirmed
+    /// revocation of this original's extension-owned account before releasing
+    /// completed-registration retention. No issuer call or dispatch claim.
+    /// Backends without this connected proof refuse; ids are not authority.
+    async fn require_dcr_uninstall_cleanup(
+        &self,
+        _original: &crate::DcrRegistrationOriginal,
+        _removal_id: uuid::Uuid,
+    ) -> Result<crate::DcrRegistrationState, AuthProductError> {
+        Err(AuthProductError::BackendUnavailable)
+    }
 
     /// First acknowledged durable management intent only; readback never grants
     /// another DELETE. Concrete owners authenticate encrypted management inputs.

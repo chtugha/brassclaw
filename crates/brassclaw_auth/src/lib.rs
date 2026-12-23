@@ -17,11 +17,13 @@ pub use device::{
     NativeDeviceTransportOriginal,
 };
 mod cleanup;
+mod clock;
 mod credential;
 mod dcr;
 mod dcr_cleanup;
 mod dcr_legacy;
 mod dcr_retirement;
+mod dcr_uninstall;
 pub mod domain;
 mod error;
 mod fakes;
@@ -54,22 +56,24 @@ pub use callback::{
 };
 pub use cleanup::{
     SecretCleanupAction, SecretCleanupQuarantine, SecretCleanupQuarantineReason,
-    SecretCleanupReport, SecretCleanupRequest, SecretCleanupService,
+    SecretCleanupReport, SecretCleanupRequest, SecretCleanupService, TenantSecretCleanupPage,
+    TenantSecretCleanupPageRequest,
 };
 pub use credential::{
     CredentialAccount, CredentialAccountChoiceRequest, CredentialAccountListPage,
     CredentialAccountListRequest, CredentialAccountLookupRequest, CredentialAccountMutation,
-    CredentialAccountOwnerScope, CredentialAccountProjection, CredentialAccountRecordSource,
-    CredentialAccountSelectionRequest, CredentialAccountService, CredentialAccountStatus,
-    CredentialAccountUpdate, CredentialOwnership, CredentialRecoveryKind,
+    CredentialAccountObservation, CredentialAccountOwnerScope, CredentialAccountProjection,
+    CredentialAccountRecordSource, CredentialAccountSelectionRequest, CredentialAccountService,
+    CredentialAccountStatus, CredentialAccountUpdate, CredentialOwnership, CredentialRecoveryKind,
     CredentialRecoveryProjection, CredentialRecoveryReason, CredentialRecoveryRequest,
-    CredentialRecoveryState, CredentialRefreshReport, CredentialRefreshRequest,
-    CredentialSetupService, NewCredentialAccount, ProviderBackedCredentialAccountService,
+    CredentialRecoveryState, CredentialRefreshOriginalOwner, CredentialRefreshReport,
+    CredentialRefreshRequest, CredentialSetupService, NewCredentialAccount,
+    ProviderBackedCredentialAccountService,
 };
 pub use dcr::{
     DcrChallengePublication, DcrMaterialReference, DcrRegistrationAction, DcrRegistrationAdmission,
-    DcrRegistrationChallenge, DcrRegistrationCompletion, DcrRegistrationOriginal,
-    DcrRegistrationOutcome, DcrRegistrationState,
+    DcrRegistrationChallenge, DcrRegistrationCompletion, DcrRegistrationDefinition,
+    DcrRegistrationOriginal, DcrRegistrationOutcome, DcrRegistrationState,
 };
 pub use dcr_cleanup::{
     DcrCleanupAdmission, DcrCleanupClaim, DcrCleanupCompletion, DcrCleanupOutcome,
@@ -81,6 +85,7 @@ pub use dcr_retirement::{
     DcrArtifactExpectation, DcrArtifactSlot, DcrRetirement, DcrRetirementEntry,
     DcrRetirementOutcome, DcrRetirementProblem, DcrRetirementSelection, DcrRetirementUpdate,
 };
+pub use dcr_uninstall::DcrUninstallCleanup;
 pub use error::{AuthErrorCode, AuthProductError};
 pub use fakes::InMemoryAuthProductServices;
 pub use flow::{
@@ -114,8 +119,8 @@ pub use oauth::{
     pkce_s256_challenge, pkce_verifier_hash, scope_text,
 };
 pub use oauth_setup::{
-    OAuthSetupDefinition, OAuthSetupMaterialReference, OAuthSetupOriginal, OAuthSetupRetirement,
-    OAuthSetupState,
+    OAuthSetupDefinition, OAuthSetupInstallation, OAuthSetupMaterialReference, OAuthSetupOriginal,
+    OAuthSetupRetirement, OAuthSetupState,
 };
 pub use provider::{
     AuthProviderClient, OAuthAuthorizationCode, OAuthProviderCallbackRequest,
@@ -126,7 +131,7 @@ pub use provider::{
 pub use scope::{AuthProductScope, AuthSurface};
 
 /// Canonical timestamp type for auth product contracts.
-pub type Timestamp = chrono::DateTime<chrono::Utc>;
+pub type Timestamp = brassclaw_host_api::Timestamp;
 
 fn validate_public_text(
     value: impl Into<String>,

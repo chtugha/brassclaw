@@ -182,7 +182,8 @@ async fn f3_approval_with_increased_limit_unblocks_retry() {
                 increased_limit: increased.clone(),
                 by: approver,
             },
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
         )
         .expect("resolve approve");
     assert!(matches!(resolved.status, BudgetGateStatus::Approved { .. }));
@@ -232,7 +233,8 @@ async fn f4_cancel_keeps_budget_blocked_on_retry() {
             &brassclaw_host_api::ResourceScope::system(),
             gate_id,
             BudgetGateOutcome::Cancel { by: canceller },
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
         )
         .expect("resolve cancel");
     assert!(matches!(
@@ -278,7 +280,11 @@ async fn f5_expiry_marks_gate_terminal_and_keeps_budget_blocked() {
     // Expire every pending gate whose `expires_at` is at or before
     // 365 days in the future — covers the default 24h expiry window
     // without us having to sleep or inject a clock.
-    let cutoff = chrono::Utc::now() + chrono::Duration::days(365);
+    let cutoff =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(time::SignedDuration::days(365))
+            .unwrap();
     let expired = store
         .expire_pending_older_than(&brassclaw_host_api::ResourceScope::system(), cutoff)
         .expect("expire pending");
@@ -418,7 +424,8 @@ async fn native_budget_gates_preserve_terminal_payloads_and_reject_corruption() 
     let rig = pg_rig().await;
     let store = PgBudgetGateStore::new(rig.pool.clone(), "gate-store-tenant");
     let scope = brassclaw_host_api::ResourceScope::system();
-    let now = chrono::Utc::now();
+    let now = brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .unwrap();
     let gate = brassclaw_resources::BudgetApprovalGate {
         id: brassclaw_resources::BudgetGateId::new(),
         needed: ResourceApprovalNeeded {
@@ -432,7 +439,7 @@ async fn native_budget_gates_preserve_terminal_payloads_and_reject_corruption() 
             period_end: None,
         },
         opened_at: now,
-        expires_at: now + chrono::Duration::seconds(60),
+        expires_at: now.checked_add(time::SignedDuration::seconds(60)).unwrap(),
         status: BudgetGateStatus::Pending,
     };
     store.open(&scope, gate.clone()).unwrap();

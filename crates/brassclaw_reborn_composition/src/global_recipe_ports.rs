@@ -284,14 +284,43 @@ impl GlobalRecipePorts {
         self
     }
 
-    async fn check_ownership(&self) -> Result<(), PortFailure> {
+    async fn check_owner(&self) -> Result<(), PortFailure> {
         if let Some(ownership) = &self.ownership {
             ownership
                 .check()
                 .await
                 .map_err(|_| failure("monty_instance_ownership_failed"))?;
         }
+        Ok(())
+    }
+
+    async fn check_ownership(&self) -> Result<(), PortFailure> {
+        self.check_owner().await?;
         self.check_fence()
+    }
+
+    async fn check_completion_ownership(&self) -> Result<(), PortFailure> {
+        self.check_completion_fence()?;
+        if let Err(error) = self.check_owner().await {
+            // An orderly stop may close the ownership-check inbox during the
+            // actual await. Decline completion without accepting its receipt;
+            // a real ownership failure with no shutdown signal stays fatal.
+            self.check_completion_fence()?;
+            return Err(error);
+        }
+        self.check_completion_fence()
+    }
+
+    fn check_completion_fence(&self) -> Result<(), PortFailure> {
+        if self.fenced.load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .ownership
+                .as_ref()
+                .is_some_and(|owner| owner.shutdown_requested())
+        {
+            return Err(PortFailure::cancelled_completion());
+        }
+        Ok(())
     }
 
     fn check_fence(&self) -> Result<(), PortFailure> {
@@ -885,16 +914,19 @@ impl GlobalRecipePorts {
                     .as_mut()
                     .ok_or_else(|| failure("recipe_execution_failed"))?;
                 self.check_fence()?;
-                let value = execution
+                let result = execution
                     .run_step(
                         transport,
                         step,
                         &object["inputs"],
                         selection.selected.tools.as_deref(),
                     )
-                    .await
-                    .map_err(|_| failure("recipe_execution_failed"))?;
+                    .await;
+                // Preserve the real cancellation even on a failed child. The
+                // root owns this same fence and must not replace a generic
+                // exception and retain it as an additional unresolved answer.
                 self.check_fence()?;
+                let value = result.map_err(|error| recipe_failure(&error, task))?;
                 Ok(json!({"ok":true,"return_value":value}))
             }
             // Root publication must use its retained reply Recipe. A changed
@@ -920,6 +952,66 @@ impl GlobalRecipePorts {
             }
         }
     }
+}
+fn recipe_failure(
+    error: &brassclaw_engine::executor::retained_recipe::RetainedExecutionError,
+    task: TaskHandle,
+) -> PortFailure {
+    use brassclaw_engine::executor::retained_recipe::RetainedExecutionError;
+    use brassclaw_monty_host::{VmFailure, global::Lifecycle, process::ProcessFailure};
+    use brassclaw_resources::MontyTaskBudgetError;
+    if let RetainedExecutionError::Process(error) = error
+        && error.kind == ProcessFailure::Vm(VmFailure::ResourceLimit)
+        && let Some(snapshot) = error.snapshot.as_deref()
+        && snapshot.lifecycle == Lifecycle::Ready
+        && snapshot.root.is_some()
+    {
+        let mut accounts = snapshot.task_accounting.iter().filter(|a| a.task == task);
+        if let Some(account) = accounts.next()
+            && accounts.next().is_none()
+            && account.compute_time.is_none()
+            && let Some(original) = &account.failure
+        {
+            // The current worker wire retains the actual budget error's Display
+            // value. Compare its owning enum, never a candidate exception/message.
+            // The root checks this same shared account before resolving the port.
+            let known = [
+                (
+                    MontyTaskBudgetError::ComputeExceeded,
+                    "task_compute_exceeded",
+                ),
+                (
+                    MontyTaskBudgetError::AccountingOverflow,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::AccountingUnavailable,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::ClockRegressed,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::InvalidSettings,
+                    "task_accounting_failed",
+                ),
+                (
+                    MontyTaskBudgetError::RevisionConflict,
+                    "task_accounting_failed",
+                ),
+            ];
+            if let Some((_, reason)) = known
+                .into_iter()
+                .find(|(kind, _)| kind.to_string() == *original)
+            {
+                return failure(reason);
+            }
+        }
+    }
+    // Unknown native/accounting states retain the existing failure/reconciliation
+    // path. Classification neither clears a withheld result nor grants success.
+    failure("recipe_execution_failed")
 }
 fn retain(
     state: &mut State,
@@ -1002,7 +1094,7 @@ impl TaskPorts for GlobalRecipePorts {
     ) -> BoxFuture<'static, Result<TaskOutcome, PortFailure>> {
         async move {
             if let TaskOutcome::InternalCompleted { receipt_ref } = &outcome {
-                self.check_ownership().await?;
+                self.check_completion_ownership().await?;
                 let source = self
                     .internal
                     .as_ref()
@@ -1030,15 +1122,17 @@ impl TaskPorts for GlobalRecipePorts {
                 source
                     .verify_receipt(receipt_ref, &selection.selected.inspected, execution)
                     .await?;
-                self.check_ownership().await?;
-                self.state.lock().await.completed_receipt = Some(receipt_ref.clone());
+                self.check_completion_ownership().await?;
+                let mut state = self.state.lock().await;
+                self.check_completion_fence()?;
+                state.completed_receipt = Some(receipt_ref.clone());
                 return Ok(outcome);
             }
             if self.internal.is_some() && matches!(outcome, TaskOutcome::Completed { .. }) {
                 return Err(failure("internal_recipe_completion_invalid"));
             }
             if let TaskOutcome::Completed { reply_ref } = &outcome {
-                self.check_fence()?;
+                self.check_completion_fence()?;
                 self.check_recipe_completion().await?;
                 let reference = serde_json::from_value(Value::String(reply_ref.clone()))
                     .map_err(|_| failure("recipe_reply_invalid"))?;
@@ -1047,7 +1141,9 @@ impl TaskPorts for GlobalRecipePorts {
                     .published_reply_content(&reference)
                     .map_err(|_| failure("recipe_reply_invalid"))?;
                 use sha2::Digest;
-                self.state.lock().await.completed_reply = Some((
+                let mut state = self.state.lock().await;
+                self.check_completion_fence()?;
+                state.completed_reply = Some((
                     reply_ref.clone(),
                     hex::encode(sha2::Sha256::digest(content.as_bytes())),
                 ));

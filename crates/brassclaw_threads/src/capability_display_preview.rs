@@ -1,5 +1,4 @@
-use brassclaw_host_api::{CapabilityId, InvocationId};
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::{CapabilityId, InvocationId, Timestamp};
 use serde::{Deserialize, Serialize};
 
 const CAPABILITY_DISPLAY_SUMMARY_MAX_BYTES: usize = 2 * 1024;
@@ -37,7 +36,7 @@ pub struct CapabilityDisplayPreviewEnvelope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl CapabilityDisplayPreviewEnvelope {
@@ -153,7 +152,7 @@ pub struct CapabilityDisplayPreviewEnvelopeInput {
     pub output_bytes: Option<u64>,
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 fn validate_optional_display_text(
@@ -217,7 +216,6 @@ fn validate_output_kind(value: Option<&str>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use brassclaw_host_api::{CapabilityId, InvocationId};
-    use chrono::Utc;
 
     use crate::{
         CapabilityDisplayPreviewEnvelope, CapabilityDisplayPreviewEnvelopeInput,
@@ -305,7 +303,10 @@ mod tests {
             output_bytes: Some(5),
             result_ref: Some("result:demo".to_string()),
             truncated: false,
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("controlled test observation is representable"),
         }
     }
 }

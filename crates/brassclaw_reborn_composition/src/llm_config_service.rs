@@ -722,7 +722,7 @@ impl RebornLlmConfigService {
             }
         }
         let mut native_statuses = std::collections::BTreeMap::new();
-        let observed_at = chrono::Utc::now();
+        let observed_at = crate::clock::observe().ok_or(LlmConfigServiceError::Unavailable)?;
         for (index, row) in all_defs.iter().enumerate() {
             if row.definition.protocol != ProviderProtocol::OpenAiCodex {
                 continue;
@@ -864,6 +864,7 @@ impl RebornLlmConfigService {
                 native_auth: native_statuses.remove(&def.id),
                 embedding_models: def.embedding_models.clone(),
                 model_token_limits: def.model_token_limits.clone(),
+                model_context_windows: def.model_context_windows.clone(),
                 model_discovery: def.model_discovery,
                 request_policy: def.request_policy,
                 response_cache: def.response_cache,
@@ -1442,6 +1443,7 @@ fn custom_definition(
     ProviderDefinition {
         embedding_models: Default::default(),
         model_token_limits: Default::default(),
+        model_context_windows: Default::default(),
         model_discovery: Default::default(),
         request_policy: Default::default(),
         id: id.to_string(),
@@ -1658,6 +1660,11 @@ impl RebornLlmConfigService {
             definition.embedding_models = models;
         } else if let Some(previous) = previous_definition.as_ref() {
             definition.embedding_models = previous.embedding_models.clone();
+        }
+        if let Some(windows) = request.model_context_windows {
+            definition.model_context_windows = windows;
+        } else if let Some(previous) = previous_definition.as_ref() {
+            definition.model_context_windows = previous.model_context_windows.clone();
         }
         if let Some(limits) = request.model_token_limits {
             definition.model_token_limits = limits;

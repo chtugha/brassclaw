@@ -25,7 +25,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use thiserror::Error;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
@@ -170,6 +169,8 @@ pub(crate) enum CorrelatedChatReferenceError {
 /// Errors returned by `RebornRuntime` methods.
 #[derive(Debug, Error)]
 pub enum RebornRuntimeError {
+    #[error("runtime clock observation unavailable")]
+    ClockUnavailable,
     #[error("reborn runtime build failed: {0}")]
     Build(#[from] RebornBuildError),
     #[error("turn coordinator unavailable for assembled runtime")]
@@ -984,6 +985,14 @@ impl RebornRuntime {
         self.thread_scope.tenant_id.as_str()
     }
 
+    /// Internal event triggers need an explicit runtime creator. Ownerless
+    /// infrastructure scopes cannot grant user authority to Doc-sync.
+    #[cfg(feature = "postgres")]
+    pub(crate) fn webui_doc_sync_scope(&self) -> Option<ThreadScope> {
+        self.thread_scope.owner_user_id.as_ref()?;
+        Some(self.thread_scope.clone())
+    }
+
     /// Agent-id string for the runtime's thread scope.  Used when wiring
     /// per-scope Postgres stores (e.g. `PgMontyVmSettingsStore`).
     #[cfg(feature = "postgres")]
@@ -1034,6 +1043,36 @@ impl RebornRuntime {
 
     pub(crate) fn webui_auth_interaction_service(&self) -> Arc<dyn AuthInteractionService> {
         self.auth_interaction_service.clone()
+    }
+
+    /// Test-only view of the existing instance owner used by runtime task
+    /// submission. Allows a closed retained Auth-wait regression to observe
+    /// that same service without creating a VM or exposing production handles.
+    #[cfg(all(
+        test,
+        feature = "postgres",
+        feature = "skills-db",
+        feature = "root-llm-provider"
+    ))]
+    pub(crate) fn global_monty_owner_for_test(
+        &self,
+    ) -> &crate::global_monty_owner::GlobalMontyOwner {
+        &self.global_monty_owner
+    }
+
+    /// Test-only view of the actual capacity port passed by runtime task
+    /// factories. Keeps acknowledged instance accounting without constructing
+    /// a replacement settings source for the closed retained Recipe observer.
+    #[cfg(all(
+        test,
+        feature = "postgres",
+        feature = "skills-db",
+        feature = "root-llm-provider"
+    ))]
+    pub(crate) fn global_recipe_capacity_source_for_test(
+        &self,
+    ) -> Arc<dyn crate::global_recipe_ports::RecipeCapacitySource> {
+        self.monty_settings_owner.store().recipe_capacity_source()
     }
 
     #[cfg(test)]
@@ -1484,9 +1523,35 @@ impl RebornRuntime {
         source_binding_override: Option<SourceBindingRef>,
         correlation_id: Option<Uuid>,
     ) -> Result<AdmittedUserMessage, RebornRuntimeError> {
+        self.admit_user_message_observing(
+            conversation,
+            text,
+            cancellation,
+            source_binding_override,
+            correlation_id,
+            crate::clock::observe,
+        )
+        .await
+    }
+
+    async fn admit_user_message_observing(
+        &self,
+        conversation: &ConversationId,
+        text: &str,
+        cancellation: &CancellationToken,
+        source_binding_override: Option<SourceBindingRef>,
+        correlation_id: Option<Uuid>,
+        observe: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+    ) -> Result<AdmittedUserMessage, RebornRuntimeError> {
         if self.worker_handle.is_finished() {
             return Err(RebornRuntimeError::WorkerStopped);
         }
+        // Before consuming a reserved internal scope, accepting/persisting a
+        // message, touching Skill activation or submitting a durable turn.
+        if cancellation.is_cancelled() {
+            return Err(RebornRuntimeError::OperationCancelled);
+        }
+        let received_at = observe().ok_or(RebornRuntimeError::ClockUnavailable)?;
         let is_internal_turn = source_binding_override.is_some();
         let internal_scope = if is_internal_turn {
             Some(
@@ -1566,7 +1631,7 @@ impl RebornRuntime {
                 reply_target_binding_ref: self.reply_target_binding_ref.clone(),
                 requested_run_profile: None,
                 idempotency_key,
-                received_at: Utc::now(),
+                received_at,
                 requested_run_id: correlation_id.map(TurnRunId::from_uuid),
                 parent_run_id: None,
                 subagent_depth: 0,
@@ -1640,6 +1705,11 @@ impl RebornRuntime {
     /// Awaits both tasks before returning so background state is fully
     /// drained when the runtime drops.
     pub async fn shutdown(self) -> Result<(), RebornRuntimeError> {
+        let mut failures = Vec::new();
+        #[cfg(feature = "postgres")]
+        if self.services.doc_sync.shutdown().await.is_err() {
+            failures.push("doc_sync_shutdown_failed");
+        }
         if let Some(trigger_poller) = self.trigger_poller_handle {
             trigger_poller
                 .shutdown(TRIGGER_POLLER_SHUTDOWN_TIMEOUT)
@@ -1655,7 +1725,6 @@ impl RebornRuntime {
         if let Some(projection) = self.budget_event_projection {
             projection.shutdown().await;
         }
-        let mut failures = Vec::new();
         if let Err(error) = self.worker_handle.await {
             failures.push(if error.is_panic() {
                 "worker_shutdown_panicked"
@@ -1854,18 +1923,24 @@ impl RebornRuntime {
                 reason: format!("loop-run capability id: {reason}"),
             }
         })?;
+        let event = RuntimeEvent::loop_cancelled(
+            ResourceScope {
+                tenant_id: scope.tenant_id.clone(),
+                user_id: self.actor_user_id.clone(),
+                agent_id: scope.agent_id.clone(),
+                project_id: scope.project_id.clone(),
+                thread_id: Some(scope.thread_id.clone()),
+                invocation_id: InvocationId::from_uuid(run_id.as_uuid()),
+            },
+            capability_id,
+        )
+        .map_err(|_| {
+            RebornRuntimeError::TurnCoordinator(
+                "loop cancellation event construction is unavailable".to_owned(),
+            )
+        })?;
         self.webui_event_log
-            .append(RuntimeEvent::loop_cancelled(
-                ResourceScope {
-                    tenant_id: scope.tenant_id.clone(),
-                    user_id: self.actor_user_id.clone(),
-                    agent_id: scope.agent_id.clone(),
-                    project_id: scope.project_id.clone(),
-                    thread_id: Some(scope.thread_id.clone()),
-                    invocation_id: InvocationId::from_uuid(run_id.as_uuid()),
-                },
-                capability_id,
-            ))
+            .append(event)
             .await
             .map(|_| ())
             .map_err(|error| RebornRuntimeError::TurnCoordinator(error.to_string()))
@@ -2148,6 +2223,9 @@ pub async fn build_reborn_runtime(
                 })?;
                 match boot.selection {
                     Some(selected) => {
+                        let context = selected
+                            .definition
+                            .configured_context_window(&selected.config.active_model_name());
                         let mut llm = ResolvedRebornLlm::from_llm_config(selected.config)
                             .with_publication(selected.revision)
                             .with_dispatch_guard(selected.guard);
@@ -2156,7 +2234,7 @@ pub async fn build_reborn_runtime(
                         }
                         (
                             Some(llm),
-                            selected.definition.context_window_tokens,
+                            context,
                             selected.definition.cache_retention,
                             boot.failure,
                         )
@@ -3087,7 +3165,10 @@ pub async fn build_reborn_runtime(
                         reason: "global Monty requires its captured kernel".into(),
                     }
                 })?,
-                &scope,
+                crate::global_monty_startup::InstallationContext {
+                    scope: &scope,
+                    storage_root: &storage_root,
+                },
                 substrate_memory_mounts.clone(),
                 primitive_settings,
                 services.source_inspection.as_ref().ok_or_else(|| {
@@ -3675,6 +3756,32 @@ pub async fn build_reborn_runtime(
         )))
     });
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    if let Some(auth) = services
+        .product_auth
+        .as_ref()
+        .filter(|auth| auth.custody_status().state == crate::auth::RebornAuthCustodyState::Native)
+    {
+        let sources = services.tool_credential_sources.as_deref().ok_or_else(|| {
+            RebornRuntimeError::InvalidArgument {
+                reason: "native Tool Auth requires its original credential source owner".into(),
+            }
+        })?;
+        let auth_owner = crate::native_tool_auth::NativeToolAuthOwner::new(
+            auth,
+            sources,
+            turn_state_store.clone(),
+            runner.poll_interval,
+        )
+        .map_err(|error| RebornRuntimeError::InvalidArgument {
+            reason: error.to_string(),
+        })?;
+        installed_catalogue
+            .bind_native_tool_auth(auth_owner)
+            .map_err(|error| RebornRuntimeError::InvalidArgument {
+                reason: error.to_string(),
+            })?;
+    }
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
     installed_catalogue
         .bind_child_runtime(
             composition.coordinator.clone(),
@@ -4045,13 +4152,14 @@ async fn append_trusted_laptop_access_audit(
     thread_scope: &ThreadScope,
     actor_user_id: &UserId,
 ) -> Result<(), RebornRuntimeError> {
+    let observed_at = crate::clock::observe().ok_or(RebornRuntimeError::ClockUnavailable)?;
     let invocation_id = InvocationId::new();
     audit_log
         .append(AuditEnvelope {
             event_id: AuditEventId::new(),
             correlation_id: CorrelationId::new(),
             stage: AuditStage::After,
-            timestamp: Utc::now(),
+            timestamp: observed_at,
             tenant_id: thread_scope.tenant_id.clone(),
             user_id: actor_user_id.clone(),
             agent_id: Some(thread_scope.agent_id.clone()),
@@ -4552,6 +4660,9 @@ mod tests {
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
     #[path = "extension_manual_browser.rs"]
     mod extension_manual_browser;
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    #[path = "identity_clock_tests.rs"]
+    mod identity_clock_tests;
     #[cfg(all(
         feature = "postgres",
         feature = "skills-db",
@@ -4622,6 +4733,9 @@ mod tests {
     mod snapshot_policy_tests;
     // Retained validator Q1 tests use private Work through the existing Worker
     // and the common global driver lifecycle.
+    #[cfg(all(feature = "postgres", feature = "skills-db"))]
+    #[path = "catalogue_phase_work_tests.rs"]
+    mod catalogue_phase_work_tests;
     #[cfg(all(feature = "postgres", feature = "skills-db"))]
     #[path = "original_pure_case_tests.rs"]
     mod original_pure_case_tests;
@@ -4698,8 +4812,9 @@ mod tests {
     };
     use brassclaw_run_state::ApprovalRequestStore;
     use brassclaw_threads::{
-        AppendToolResultReferenceRequest, EnsureThreadRequest, LoadContextMessagesRequest,
-        MessageKind, ThreadHistoryRequest, ThreadScope, ToolResultSafeSummary,
+        AcceptInboundMessageRequest, AppendToolResultReferenceRequest, EnsureThreadRequest,
+        LoadContextMessagesRequest, MessageContent, MessageKind, ThreadHistoryRequest,
+        ToolResultSafeSummary,
     };
     use brassclaw_turns::{
         AcceptedMessageRef, AllowAllTurnAdmissionPolicy, BlockedReason, GetRunStateRequest,
@@ -4712,7 +4827,7 @@ mod tests {
         },
         runner::{BlockRunRequest, ClaimRunRequest, TurnRunTransitionPort},
     };
-    use chrono::Utc;
+
     use rust_decimal_macros::dec;
 
     use crate::RebornReadinessState;
@@ -5958,7 +6073,9 @@ mod tests {
         assert!(record.get::<_, Option<String>>(3).is_none());
         assert!(
             record
-                .get::<_, Option<chrono::DateTime<chrono::Utc>>>(4)
+                .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(4)
+                .unwrap()
+                .map(|at| at.0)
                 .is_none()
         );
         assert_eq!(
@@ -6151,9 +6268,54 @@ mod tests {
             .unwrap();
         let snapshot_key: String = snapshot.get(0);
         let original_payload: Value = snapshot.get(1);
-        // Claims are deliberately deferred until the real listener startup.
-        // A malformed snapshot must fail recovery, not become a missing run or
-        // seal startup as prepared. Restore the exact original before retry.
+        // Keep the SQL collection/address guard: a scalar runs value cannot be
+        // persisted, and that rejection must leave the complete original intact.
+        let invalid_collection = inspection
+            .execute(
+                "UPDATE brassclaw_turns SET payload=$3
+            WHERE tenant_id=$1 AND turn_id=$2 AND status='snapshot'",
+                &[
+                    &restart.thread_scope.tenant_id.as_str(),
+                    &snapshot_key,
+                    &json!({"runs":"deliberately malformed stored collection"}),
+                ],
+            )
+            .await
+            .expect_err("the existing SQL guard rejects a scalar run collection");
+        assert_eq!(
+            invalid_collection.as_db_error().unwrap().code(),
+            &tokio_postgres::error::SqlState::INVALID_PARAMETER_VALUE
+        );
+        let unchanged: Value = inspection
+            .query_one(
+                "SELECT payload FROM brassclaw_turns
+            WHERE tenant_id=$1 AND turn_id=$2 AND status='snapshot'",
+                &[&restart.thread_scope.tenant_id.as_str(), &snapshot_key],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(unchanged, original_payload);
+        // Exercise the real typed startup reader with the full original shape
+        // and every address preserved. Only this actual run's mandatory status
+        // is corrupt; no trigger is bypassed and no replacement run is invented.
+        let mut malformed_snapshot = original_payload.clone();
+        let runs = malformed_snapshot["runs"].as_array_mut().unwrap();
+        let matching: Vec<_> = runs
+            .iter()
+            .enumerate()
+            .filter(|(_, run)| run["run_id"] == json!(failed_before_restart))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(matching.len(), 1);
+        let run = &mut runs[matching[0]];
+        let original_run: brassclaw_turns::TurnRunRecord =
+            serde_json::from_value(run.clone()).unwrap();
+        assert_eq!(original_run.run_id.as_uuid(), failed_before_restart);
+        run["status"] = json!("deliberately unsupported stored run status");
+        // Claims remain deferred until the real listener startup. A corrupt
+        // typed record must fail recovery, not become a missing run or seal
+        // startup as prepared. Restore the exact original before retry.
         assert_eq!(
             inspection
                 .execute(
@@ -6162,7 +6324,7 @@ mod tests {
                     &[
                         &restart.thread_scope.tenant_id.as_str(),
                         &snapshot_key,
-                        &json!({"runs":"deliberately malformed stored collection"})
+                        &malformed_snapshot
                     ]
                 )
                 .await
@@ -6336,7 +6498,9 @@ mod tests {
         assert!(restored.get::<_, Option<String>>(2).is_none());
         assert!(
             restored
-                .get::<_, Option<chrono::DateTime<chrono::Utc>>>(3)
+                .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(3)
+                .unwrap()
+                .map(|at| at.0)
                 .is_none()
         );
         assert_eq!(
@@ -6462,7 +6626,9 @@ mod tests {
             &[&correlation]).await.unwrap();
         assert_eq!(row.get::<_, String>(0), "settled");
         assert!(
-            row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+            row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+                .unwrap()
+                .map(|at| at.0)
                 .is_none()
         );
         assert_eq!(
@@ -6972,11 +7138,12 @@ mod tests {
         .await
         .expect("real heartbeat fences the lost owner");
         assert!(matches!(owner.check().await, Err(OwnershipError::Lost)));
+        let shutdown = runtime.shutdown().await;
         assert!(
-            matches!(runtime.shutdown().await,
+            matches!(&shutdown,
                 Err(super::RebornRuntimeError::InvalidArgument { reason })
-                if reason == "global Monty shutdown requires reconciliation"),
-            "ownership loss must remain a reported shutdown failure"
+                if reason == "global_monty_shutdown_failed"),
+            "ownership loss must remain a reported shutdown failure: {shutdown:?}"
         );
         let replacement = PgMontyOwner::acquire(&rig.pool).await.unwrap();
         replacement.check().await.unwrap();
@@ -6991,7 +7158,17 @@ mod tests {
             Ok(runtime) => runtime,
             Err(_) => panic!("runtime still has outstanding owners during test shutdown"),
         };
-        runtime.shutdown().await
+        // Preserve the actual shutdown error while making native failures
+        // diagnosable through the existing payload-free owner observation.
+        let owner = runtime.global_monty_owner.ownership_check();
+        let result = runtime.shutdown().await;
+        if result.is_err() {
+            eprintln!(
+                "runtime shutdown owner facts: {}",
+                serde_json::json!({"owner": owner.test_terminal_facts()})
+            );
+        }
+        result
     }
 
     fn local_dev_runtime_policy() -> EffectiveRuntimePolicy {
@@ -7780,6 +7957,111 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unavailable_admission_clock_keeps_message_and_internal_scope_unconsumed() {
+        let root = tempfile::tempdir().unwrap();
+        let requests = Arc::new(StdMutex::new(Vec::new()));
+        let gateway = Arc::new(RecordingGateway {
+            reply: "must not dispatch".into(),
+            requests: Arc::clone(&requests),
+        });
+        let rig = super::test_pg::pg_rig().await;
+        let _guard = rig.lock_db().await;
+        let input = RebornRuntimeInput::from_services(
+            rig.build_input("admission-clock-owner", root.path())
+                .with_runtime_policy(local_dev_runtime_policy()),
+        )
+        .with_identity(RebornRuntimeIdentity {
+            tenant_id: "admission-clock-tenant".into(),
+            agent_id: "admission-clock-agent".into(),
+            source_binding_id: "admission-clock-source".into(),
+            reply_target_binding_id: "admission-clock-reply".into(),
+        })
+        .with_model_gateway_override(gateway);
+        let runtime = Arc::new(build_reborn_runtime(input).await.unwrap());
+        let ordinary = runtime.new_conversation().await.unwrap();
+        let internal = runtime
+            .new_internal_conversation(
+                runtime.thread_scope.tenant_id.as_str(),
+                runtime.actor_user_id.as_str(),
+                "clock-project",
+            )
+            .await
+            .unwrap();
+        let internal_scope = runtime
+            .internal_conversation_scopes
+            .lock()
+            .await
+            .get(&internal)
+            .unwrap()
+            .0
+            .clone();
+        for (conversation, scope, source) in [
+            (&ordinary, runtime.thread_scope.clone(), None),
+            (
+                &internal,
+                internal_scope,
+                Some(runtime.source_binding_ref.clone()),
+            ),
+        ] {
+            let before = runtime
+                .thread_service
+                .list_thread_history(ThreadHistoryRequest {
+                    scope: scope.clone(),
+                    thread_id: conversation.0.clone(),
+                })
+                .await
+                .unwrap();
+            let refused = runtime
+                .admit_user_message_observing(
+                    conversation,
+                    "must stay unaccepted",
+                    &tokio_util::sync::CancellationToken::new(),
+                    source,
+                    Some(uuid::Uuid::new_v4()),
+                    || None,
+                )
+                .await;
+            assert!(matches!(
+                refused,
+                Err(super::RebornRuntimeError::ClockUnavailable)
+            ));
+            let after = runtime
+                .thread_service
+                .list_thread_history(ThreadHistoryRequest {
+                    scope,
+                    thread_id: conversation.0.clone(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(before.messages, after.messages);
+        }
+        assert!(
+            runtime
+                .internal_conversation_scopes
+                .lock()
+                .await
+                .contains_key(&internal)
+        );
+        assert_eq!(recorded_request_count(&requests), 0);
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        cancelled.cancel();
+        assert!(matches!(
+            runtime
+                .admit_user_message_observing(
+                    &ordinary,
+                    "cancelled",
+                    &cancelled,
+                    None,
+                    None,
+                    || panic!("cancelled admission observed a clock"),
+                )
+                .await,
+            Err(super::RebornRuntimeError::OperationCancelled)
+        ));
+        shutdown_shared_runtime(runtime).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn send_user_message_returns_completed_assistant_text_with_recording_gateway() {
         let root = tempfile::tempdir().expect("tempdir");
         let requests = Arc::new(StdMutex::new(Vec::new()));
@@ -7937,18 +8219,39 @@ mod tests {
         let conversation = runtime.new_conversation().await.expect("conversation");
         let parent_scope = runtime.turn_scope_for(&conversation.0);
         let actor = TurnActor::new(runtime.actor_user_id.clone());
+        // Real coordinator admission atomically binds an existing transcript
+        // message. The stopped worker leaves subsequent state changes explicit.
+        let admitted_message = runtime
+            .thread_service
+            .accept_inbound_message(AcceptInboundMessageRequest {
+                scope: crate::pg_transcript_admission::thread_scope_from_turn_scope(&parent_scope),
+                thread_id: parent_scope.thread_id.clone(),
+                actor_id: actor.user_id.as_str().to_owned(),
+                source_binding_id: None,
+                reply_target_binding_id: None,
+                external_event_id: None,
+                content: MessageContent::text(
+                    "Cancel the explicitly constructed child-tree fixture.",
+                ),
+            })
+            .await
+            .expect("accept actual fixture message");
         let parent = runtime
             .turn_coordinator
             .submit_turn(SubmitTurnRequest {
                 scope: parent_scope.clone(),
                 actor: actor.clone(),
-                accepted_message_ref: AcceptedMessageRef::new("msg:cancel-parent").unwrap(),
+                accepted_message_ref: AcceptedMessageRef::new(format!(
+                    "msg:{}",
+                    admitted_message.message_id
+                ))
+                .unwrap(),
                 source_binding_ref: SourceBindingRef::new("source:cancel-parent").unwrap(),
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply:cancel-parent")
                     .unwrap(),
                 requested_run_profile: None,
                 idempotency_key: IdempotencyKey::new("cancel-parent").unwrap(),
-                received_at: Utc::now(),
+                received_at: crate::clock::observe().unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,
@@ -7960,12 +8263,78 @@ mod tests {
             run_id: parent_run_id,
             ..
         } = parent;
-        let child_scope = TurnScope::new(
+        assert_eq!(parent_scope.explicit_owner_user_id(), Some(&actor.user_id));
+        async fn descendant_input(
+            runtime: &super::RebornRuntime,
+            scope: &TurnScope,
+            text: &str,
+        ) -> AcceptedMessageRef {
+            let thread_scope = crate::pg_transcript_admission::thread_scope_from_turn_scope(scope);
+            runtime
+                .thread_service
+                .ensure_thread(EnsureThreadRequest {
+                    scope: thread_scope.clone(),
+                    thread_id: Some(scope.thread_id.clone()),
+                    created_by_actor_id: runtime.actor_user_id.as_str().to_owned(),
+                    title: Some("Cancellation state fixture".into()),
+                    metadata_json: None,
+                })
+                .await
+                .unwrap();
+            let message = runtime
+                .thread_service
+                .accept_inbound_message(AcceptInboundMessageRequest {
+                    scope: thread_scope,
+                    thread_id: scope.thread_id.clone(),
+                    actor_id: runtime.actor_user_id.as_str().to_owned(),
+                    source_binding_id: None,
+                    reply_target_binding_id: None,
+                    external_event_id: None,
+                    content: MessageContent::text(text),
+                })
+                .await
+                .unwrap();
+            AcceptedMessageRef::new(format!("msg:{}", message.message_id)).unwrap()
+        }
+        let child_scope = TurnScope::new_with_owner(
             parent_scope.tenant_id.clone(),
             parent_scope.agent_id.clone(),
             parent_scope.project_id.clone(),
             ThreadId::new("runtime-cancel-child-thread").unwrap(),
+            parent_scope.explicit_owner_user_id().cloned(),
         );
+        let child_run_id = TurnRunId::new();
+        let result_ref = LoopResultRef::new("result:runtime-cancel-child").unwrap();
+        // Metadata must exist before admission too: ensure_thread preserves an
+        // existing thread, so a later ensure cannot install missing lineage.
+        let child_thread_scope =
+            crate::pg_transcript_admission::thread_scope_from_turn_scope(&child_scope);
+        runtime
+            .thread_service
+            .ensure_thread(EnsureThreadRequest {
+                scope: child_thread_scope,
+                thread_id: Some(child_scope.thread_id.clone()),
+                created_by_actor_id: runtime.actor_user_id.as_str().to_owned(),
+                title: Some("Subagent".to_string()),
+                metadata_json: Some(
+                    serde_json::to_string(&SubagentThreadMetadata {
+                        kind: SubagentThreadKind::Subagent,
+                        parent_run_id,
+                        parent_thread_id: parent_scope.thread_id.clone(),
+                        tree_root_run_id: parent_run_id,
+                        child_run_id,
+                        subagent_kind: SubagentKindId::new("general").unwrap(),
+                        mode: SpawnSubagentMode::Blocking,
+                        result_ref: result_ref.clone(),
+                        handoff: None,
+                    })
+                    .unwrap(),
+                ),
+            })
+            .await
+            .expect("child thread metadata seeded");
+
+        let child_message = descendant_input(&runtime, &child_scope, "Cancel child fixture").await;
         let child = runtime
             .turn_tree_store
             .submit_child_turn(
@@ -7974,14 +8343,14 @@ mod tests {
                     parent_run_id,
                     child_scope: child_scope.clone(),
                     actor: actor.clone(),
-                    accepted_message_ref: AcceptedMessageRef::new("msg:cancel-child").unwrap(),
+                    accepted_message_ref: child_message,
                     source_binding_ref: SourceBindingRef::new("source:cancel-child").unwrap(),
                     reply_target_binding_ref: ReplyTargetBindingRef::new("reply:cancel-child")
                         .unwrap(),
                     requested_run_profile: None,
                     idempotency_key: IdempotencyKey::new("cancel-child").unwrap(),
-                    received_at: Utc::now(),
-                    requested_run_id: None,
+                    received_at: crate::clock::observe().unwrap(),
+                    requested_run_id: Some(child_run_id),
                     spawn_tree_descendant_cap: 4,
                 },
                 &AllowAllTurnAdmissionPolicy,
@@ -7990,34 +8359,23 @@ mod tests {
             .await
             .expect("child submitted");
         let SubmitTurnResponse::Accepted {
-            run_id: child_run_id,
+            run_id: admitted_child_run_id,
             ..
         } = child;
-        async fn ensure_descendant_thread(runtime: &super::RebornRuntime, scope: &TurnScope) {
-            runtime
-                .thread_service
-                .ensure_thread(EnsureThreadRequest {
-                    scope: ThreadScope {
-                        tenant_id: scope.tenant_id.clone(),
-                        agent_id: scope.agent_id.clone().unwrap(),
-                        project_id: scope.project_id.clone(),
-                        owner_user_id: Some(runtime.actor_user_id.clone()),
-                    },
-                    thread_id: Some(scope.thread_id.clone()),
-                    created_by_actor_id: "test".into(),
-                    title: Some("Cancellation state fixture".into()),
-                    metadata_json: None,
-                })
-                .await
-                .unwrap();
-        }
-        let grandchild_scope = TurnScope::new(
+        assert_eq!(admitted_child_run_id, child_run_id);
+        let grandchild_scope = TurnScope::new_with_owner(
             parent_scope.tenant_id.clone(),
             parent_scope.agent_id.clone(),
             parent_scope.project_id.clone(),
             ThreadId::new("runtime-cancel-grandchild").unwrap(),
+            parent_scope.explicit_owner_user_id().cloned(),
         );
-        ensure_descendant_thread(&runtime, &grandchild_scope).await;
+        let grandchild_message = descendant_input(
+            &runtime,
+            &grandchild_scope,
+            "Cancel queued grandchild fixture",
+        )
+        .await;
         let SubmitTurnResponse::Accepted {
             run_id: grandchild_run_id,
             ..
@@ -8029,13 +8387,13 @@ mod tests {
                     parent_run_id: child_run_id,
                     child_scope: grandchild_scope.clone(),
                     actor: actor.clone(),
-                    accepted_message_ref: AcceptedMessageRef::new("msg:cancel-grandchild").unwrap(),
+                    accepted_message_ref: grandchild_message,
                     source_binding_ref: SourceBindingRef::new("source:cancel-grandchild").unwrap(),
                     reply_target_binding_ref: ReplyTargetBindingRef::new("reply:cancel-grandchild")
                         .unwrap(),
                     requested_run_profile: None,
                     idempotency_key: IdempotencyKey::new("cancel-grandchild").unwrap(),
-                    received_at: Utc::now(),
+                    received_at: crate::clock::observe().unwrap(),
                     requested_run_id: None,
                     spawn_tree_descendant_cap: 1100,
                 },
@@ -8089,28 +8447,23 @@ mod tests {
         // The complete tree exceeds the former silent traversal cutoff.
         for index in 0..1000 {
             let name = format!("cancel-sibling-{index}");
-            let sibling_scope = TurnScope::new(
+            let sibling_scope = TurnScope::new_with_owner(
                 parent_scope.tenant_id.clone(),
                 parent_scope.agent_id.clone(),
                 parent_scope.project_id.clone(),
                 ThreadId::new(name.clone()).unwrap(),
+                parent_scope.explicit_owner_user_id().cloned(),
             );
-            ensure_descendant_thread(&runtime, &sibling_scope).await;
+            let sibling_message = descendant_input(&runtime, &sibling_scope, &name).await;
             runtime
                 .turn_tree_store
                 .submit_child_turn(
                     SubmitChildRunRequest {
                         parent_scope: parent_scope.clone(),
                         parent_run_id,
-                        child_scope: TurnScope::new(
-                            parent_scope.tenant_id.clone(),
-                            parent_scope.agent_id.clone(),
-                            parent_scope.project_id.clone(),
-                            ThreadId::new(name.clone()).unwrap(),
-                        ),
+                        child_scope: sibling_scope.clone(),
                         actor: actor.clone(),
-                        accepted_message_ref: AcceptedMessageRef::new(format!("msg:{name}"))
-                            .unwrap(),
+                        accepted_message_ref: sibling_message,
                         source_binding_ref: SourceBindingRef::new("source:cancel-sibling").unwrap(),
                         reply_target_binding_ref: ReplyTargetBindingRef::new(
                             "reply:cancel-sibling",
@@ -8118,7 +8471,7 @@ mod tests {
                         .unwrap(),
                         requested_run_profile: None,
                         idempotency_key: IdempotencyKey::new(name).unwrap(),
-                        received_at: Utc::now(),
+                        received_at: crate::clock::observe().unwrap(),
                         requested_run_id: None,
                         spawn_tree_descendant_cap: 1100,
                     },
@@ -8128,7 +8481,6 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let result_ref = LoopResultRef::new("result:runtime-cancel-child").unwrap();
         runtime
             .thread_service
             .append_tool_result_reference(AppendToolResultReferenceRequest {
@@ -8142,37 +8494,6 @@ mod tests {
             })
             .await
             .expect("parent result reference seeded");
-        let child_thread_scope = ThreadScope {
-            tenant_id: child_scope.tenant_id.clone(),
-            agent_id: child_scope.agent_id.clone().unwrap(),
-            project_id: child_scope.project_id.clone(),
-            owner_user_id: Some(runtime.actor_user_id.clone()),
-        };
-        runtime
-            .thread_service
-            .ensure_thread(EnsureThreadRequest {
-                scope: child_thread_scope,
-                thread_id: Some(child_scope.thread_id.clone()),
-                created_by_actor_id: "test".to_string(),
-                title: Some("Subagent".to_string()),
-                metadata_json: Some(
-                    serde_json::to_string(&SubagentThreadMetadata {
-                        kind: SubagentThreadKind::Subagent,
-                        parent_run_id,
-                        parent_thread_id: parent_scope.thread_id.clone(),
-                        tree_root_run_id: parent_run_id,
-                        child_run_id,
-                        subagent_kind: SubagentKindId::new("general").unwrap(),
-                        mode: SpawnSubagentMode::Blocking,
-                        result_ref,
-                        handoff: None,
-                    })
-                    .unwrap(),
-                ),
-            })
-            .await
-            .expect("child thread metadata seeded");
-
         let before_version: i64 = rig.pool.get().await.unwrap().query_one(
             "SELECT version FROM brassclaw_turns WHERE tenant_id = $1 AND turn_id = $2 AND status = 'snapshot'",
             &[&parent_scope.tenant_id.as_str(), &parent_scope.thread_id.as_str()],
@@ -8432,7 +8753,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let original_created_at: chrono::DateTime<chrono::Utc> = rig
+        let original_created_at: brassclaw_host_api::Timestamp = rig
             .pool
             .get()
             .await
@@ -8443,7 +8764,9 @@ mod tests {
             )
             .await
             .unwrap()
-            .get(0);
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+            .unwrap()
+            .0;
         let literal = "quoted ' Unicode ü and {{not_source}}";
         let mut outcomes = Vec::new();
         let captured_catalogue = runtime.installed_catalogue.active.read().await.clone();
@@ -8497,12 +8820,17 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(
-                original_row.get::<_, chrono::DateTime<chrono::Utc>>(0),
+                original_row
+                    .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+                    .unwrap()
+                    .0,
                 original_created_at
             );
             assert!(
                 original_row
-                    .get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+                    .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+                    .unwrap()
+                    .map(|at| at.0)
                     .is_none()
             );
             let row=client.query_one("SELECT outcome,catalogue_reference_version,catalogue_id,catalogue_checksum FROM brassclaw_monty_task_admissions WHERE run_id=$1 AND phase='settled'",&[&reply.run_id.as_uuid()]).await.unwrap();
@@ -10405,6 +10733,14 @@ mod tests {
                             ))
                     )
                 }) {
+                    let state = runtime_turn_coordinator
+                        .get_run_state(GetRunStateRequest {
+                            scope: caller.turn_scope(created.thread.thread_id.clone()),
+                            run_id,
+                        })
+                        .await
+                        .expect("coordinated completed run state");
+                    assert_eq!(state.status, TurnStatus::Completed);
                     break stream;
                 }
                 let state = runtime_turn_coordinator
@@ -10438,6 +10774,8 @@ mod tests {
                     | ProductOutboundPayload::CapabilityDisplayPreview(_)
                     | ProductOutboundPayload::ProjectionSnapshot { .. }
                     | ProductOutboundPayload::ProjectionUpdate { .. }
+                    // A filtered runtime-only status still advances its cursor.
+                    | ProductOutboundPayload::KeepAlive
             )),
             "webui bundle should expose only projection stream events"
         );
@@ -10462,6 +10800,19 @@ mod tests {
         let _db_guard = rig.lock_db().await;
         let input = RebornRuntimeInput::from_services(
             rig.build_input("runtime-webui-lifecycle-owner", root.path())
+                // Match the actual CLI/serve composition: installation and
+                // runtime callers must use the same explicitly selected tenant.
+                .with_tenant_id("runtime-webui-lifecycle-tenant")
+                .with_google_oauth_backend(
+                    crate::OAuthClientConfig::new(
+                        "installed-google-client",
+                        "https://app.example/api/reborn/product-auth/oauth/google/callback",
+                        Some("installed-google-private-client".into()),
+                    )
+                    .unwrap(),
+                )
+                .with_notion_dcr_oauth_backend("https://app.example", "Brassclaw")
+                .unwrap()
                 .with_runtime_policy(local_dev_runtime_policy()),
         )
         .with_identity(RebornRuntimeIdentity {
@@ -10596,14 +10947,65 @@ mod tests {
             else {
                 panic!("NEAR AI credential must use the manual-token ingress");
             };
+            #[derive(Debug, Default)]
+            struct ControlledDcrRegistration(std::sync::atomic::AtomicUsize);
+            #[async_trait]
+            impl brassclaw_host_api::RuntimeHttpEgress for ControlledDcrRegistration {
+                async fn execute(
+                    &self,
+                    request: brassclaw_host_api::RuntimeHttpEgressRequest,
+                ) -> Result<
+                    brassclaw_host_api::RuntimeHttpEgressResponse,
+                    brassclaw_host_api::RuntimeHttpEgressError,
+                > {
+                    use brassclaw_host_api::NetworkMethod;
+                    let (status, body) = match (request.method, request.url.as_str()) {
+                        (NetworkMethod::Get, "https://mcp.notion.com/mcp/.well-known/oauth-protected-resource") =>
+                            (200, br#"{"authorization_servers":["https://mcp.notion.com"]}"#.to_vec()),
+                        (NetworkMethod::Get, "https://mcp.notion.com/.well-known/oauth-authorization-server") =>
+                            (200, br#"{"authorization_endpoint":"https://mcp.notion.com/authorize","token_endpoint":"https://mcp.notion.com/token","registration_endpoint":"https://mcp.notion.com/register"}"#.to_vec()),
+                        (NetworkMethod::Post, "https://mcp.notion.com/register") => {
+                            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            (201, br#"{"client_id":"controlled-native-installed-notion"}"#.to_vec())
+                        }
+                        _ => panic!("unexpected controlled DCR issuer request"),
+                    };
+                    Ok(brassclaw_host_api::RuntimeHttpEgressResponse {
+                        status,
+                        headers: vec![],
+                        request_bytes: request.body.len() as u64,
+                        response_bytes: body.len() as u64,
+                        body,
+                        saved_body: None,
+                        redaction_applied: false,
+                    })
+                }
+            }
+            let dcr_issuer = Arc::new(ControlledDcrRegistration::default());
+            let mut auth_bundle = bundle.clone();
+            auth_bundle.product_auth = Some(
+                bundle
+                    .product_auth
+                    .as_ref()
+                    .unwrap()
+                    .with_dcr_egress_for_test(dcr_issuer.clone())
+                    .unwrap(),
+            );
             let app = crate::webui_v2_app(
-                bundle.clone(),
+                auth_bundle,
                 crate::WebuiServeConfig::new(
                     caller.tenant_id.clone(),
                     Arc::new(Operator(caller.user_id.clone())),
                     Vec::new(),
                 )
-                .with_default_agent_id(caller.agent_id.clone().unwrap()),
+                .with_default_agent_id(caller.agent_id.clone().unwrap())
+                .with_google_oauth(
+                    brassclaw_auth::GoogleOAuthRouteConfig::new(
+                        "installed-google-client",
+                        "https://app.example/api/reborn/product-auth/oauth/google/callback",
+                    )
+                    .unwrap(),
+                ),
             )
             .unwrap();
             async fn request(
@@ -10629,6 +11031,255 @@ mod tests {
                 let value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
                 (status, value)
             }
+            // Same actual factory, canonical package projection, protected HTTP
+            // ingress and native Auth owner as manual setup. No issuer call is
+            // needed to prove atomic private client/PKCE preparation.
+            let notion = bundle
+                .api
+                .setup_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "notion").unwrap(),
+                    WebUiSetupExtensionRequest::default(),
+                )
+                .await
+                .unwrap();
+            let notion_secret = &notion.secrets[0];
+            let RebornExtensionCredentialSetup::OAuth {
+                account_label,
+                scopes,
+                invocation_id: notion_invocation,
+            } = &notion_secret.setup
+            else {
+                panic!("canonical DCR usage");
+            };
+            let missing_dcr = brassclaw_auth::AuthFlowId::new();
+            let dcr_request = serde_json::json!({"action":"start", "flow_id":missing_dcr,"requirement":notion_secret.name,
+                "target":{"kind":"new"},"provider":"notion","account_label":account_label,"scopes":scopes,
+                "invocation_id":notion_invocation,"expires_at":(crate::clock::observe().unwrap().checked_add(time::SignedDuration::minutes(5)).unwrap()).to_rfc3339()});
+            assert_eq!(
+                request(
+                    &app,
+                    "/api/webchat/v2/extensions/notion/setup/oauth/start",
+                    true,
+                    dcr_request.clone()
+                )
+                .await
+                .0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            assert!(rig.pool.get().await.unwrap().query_one(
+                "SELECT NOT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(),&missing_dcr.to_string()],
+            ).await.unwrap().get::<_,bool>(0));
+            assert_eq!(dcr_issuer.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+            bundle
+                .api
+                .install_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "notion").unwrap(),
+                )
+                .await
+                .unwrap();
+            let dcr_path = "/api/webchat/v2/extensions/notion/setup/oauth/start";
+            let (dcr_status, dcr_first) = request(&app, dcr_path, true, dcr_request.clone()).await;
+            assert_eq!(dcr_status, StatusCode::OK);
+            assert!(dcr_first["authorization_url"].as_str().is_some());
+            assert_eq!(dcr_issuer.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+            let dcr_data: serde_json::Value = rig
+                .pool
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    "SELECT data FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2",
+                    &[&caller.tenant_id.as_str(), &missing_dcr.to_string()],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(
+                dcr_data["auth_custody"]["dcr_registration"]["publication"]["kind"],
+                "ready"
+            );
+            let dcr_pin =
+                &dcr_data["auth_custody"]["dcr_registration"]["original"]["selected_installation"];
+            assert_eq!(dcr_pin["tenant_id"], caller.tenant_id.as_str());
+            assert_eq!(dcr_pin["extension_id"], "notion");
+            assert_eq!(dcr_pin["installation_id"], "notion");
+            let dcr_installations = brassclaw_extensions::PgExtensionInstallationStore::new(
+                rig.pool.clone(),
+                caller.tenant_id.as_str(),
+            );
+            let dcr_installed = dcr_installations
+                .get_installation(
+                    &brassclaw_extensions::ExtensionInstallationId::new("notion").unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                dcr_pin["generation"],
+                serde_json::to_value(dcr_installed.generation().unwrap()).unwrap()
+            );
+            assert_eq!(
+                dcr_pin["manifest_hash"],
+                dcr_installed
+                    .manifest_ref()
+                    .manifest_hash()
+                    .unwrap()
+                    .as_str()
+            );
+            dcr_installations
+                .claim_removal(brassclaw_extensions::ExtensionRemovalRequest {
+                    scope: ResourceScope {
+                        tenant_id: caller.tenant_id.clone(),
+                        user_id: caller.user_id.clone(),
+                        agent_id: caller.agent_id.clone(),
+                        project_id: caller.project_id.clone(),
+                        thread_id: None,
+                        invocation_id: InvocationId::from_uuid(
+                            uuid::Uuid::parse_str(notion_invocation).unwrap(),
+                        ),
+                    },
+                    installation_id: dcr_installed.installation_id().clone(),
+                    generation: dcr_installed.generation().unwrap(),
+                })
+                .await
+                .unwrap();
+            let replay = request(&app, dcr_path, true, dcr_request.clone()).await;
+            assert_eq!(replay.0, StatusCode::OK);
+            assert!(
+                replay.1 == dcr_first,
+                "retained DCR setup changed after removal"
+            );
+            let mut new_dcr = dcr_request.clone();
+            let new_dcr_id = brassclaw_auth::AuthFlowId::new();
+            new_dcr["flow_id"] = new_dcr_id.to_string().into();
+            assert_eq!(
+                request(&app, dcr_path, true, new_dcr).await.0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            assert_eq!(dcr_issuer.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(rig.pool.get().await.unwrap().query_one(
+                "SELECT NOT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &new_dcr_id.to_string()],
+            ).await.unwrap().get::<_,bool>(0));
+            let google = &google_setup.secrets[0];
+            let RebornExtensionCredentialSetup::OAuth {
+                account_label,
+                scopes,
+                invocation_id: google_invocation,
+            } = &google.setup
+            else {
+                panic!("canonical Google usage must expose OAuth setup");
+            };
+            let google_flow = brassclaw_auth::AuthFlowId::new();
+            let google_path = "/api/webchat/v2/extensions/google-calendar/setup/oauth/start";
+            let google_request = serde_json::json!({
+                "action":"start", "flow_id":google_flow, "requirement":google.name,
+                "target":{"kind":"new"}, "provider":"google", "account_label":account_label,
+                "scopes":scopes, "invocation_id":google_invocation,
+                "expires_at":(crate::clock::observe().unwrap().checked_add(time::SignedDuration::minutes(5)).unwrap()).to_rfc3339(),
+            });
+            assert_eq!(
+                request(&app, google_path, true, google_request.clone())
+                    .await
+                    .0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            let absent: bool = rig.pool.get().await.unwrap().query_one(
+                "SELECT NOT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &google_flow.to_string()],
+            ).await.unwrap().get(0);
+            assert!(absent);
+            bundle
+                .api
+                .install_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "google-calendar")
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let (google_status, google_first) =
+                request(&app, google_path, true, google_request.clone()).await;
+            assert_eq!(
+                google_status,
+                StatusCode::OK,
+                "Google setup: {google_first:?}"
+            );
+            assert!(google_first["authorization_url"].as_str().is_some());
+            let google_data: serde_json::Value = rig
+                .pool
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    "SELECT data FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2",
+                    &[&caller.tenant_id.as_str(), &google_flow.to_string()],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            let selected =
+                &google_data["auth_custody"]["oauth_setup"]["definition"]["selected_installation"];
+            assert_eq!(selected["tenant_id"], caller.tenant_id.as_str());
+            assert_eq!(selected["extension_id"], "google-calendar");
+            assert_eq!(selected["installation_id"], "google-calendar");
+            assert!(
+                uuid::Uuid::parse_str(selected["generation"].as_str().unwrap()).unwrap()
+                    != uuid::Uuid::nil()
+            );
+            let google_installations = brassclaw_extensions::PgExtensionInstallationStore::new(
+                rig.pool.clone(),
+                caller.tenant_id.as_str(),
+            );
+            let google_installed = google_installations
+                .get_installation(
+                    &brassclaw_extensions::ExtensionInstallationId::new("google-calendar").unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                selected["generation"],
+                serde_json::to_value(google_installed.generation().unwrap()).unwrap()
+            );
+            assert_eq!(
+                selected["manifest_hash"],
+                google_installed
+                    .manifest_ref()
+                    .manifest_hash()
+                    .unwrap()
+                    .as_str()
+            );
+            google_installations
+                .claim_removal(brassclaw_extensions::ExtensionRemovalRequest {
+                    scope: ResourceScope {
+                        tenant_id: caller.tenant_id.clone(),
+                        user_id: caller.user_id.clone(),
+                        agent_id: caller.agent_id.clone(),
+                        project_id: caller.project_id.clone(),
+                        thread_id: None,
+                        invocation_id: InvocationId::from_uuid(
+                            uuid::Uuid::parse_str(google_invocation).unwrap(),
+                        ),
+                    },
+                    installation_id: google_installed.installation_id().clone(),
+                    generation: google_installed.generation().unwrap(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                request(&app, google_path, true, google_request.clone()).await,
+                (StatusCode::OK, google_first)
+            );
+            let mut google_new = google_request.clone();
+            google_new["flow_id"] = brassclaw_auth::AuthFlowId::new().to_string().into();
+            assert_eq!(
+                request(&app, google_path, true, google_new).await.0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
             let base = "/api/webchat/v2/extensions/nearai/setup/manual-token";
             let identity = brassclaw_auth::ManualTokenSetupIdentity::default();
             let reference = serde_json::json!({"requirement":requirement.name,"identity":identity,"invocation_id":invocation_id});
@@ -10653,9 +11304,126 @@ mod tests {
                     .0,
                 StatusCode::NOT_FOUND
             );
+            assert_eq!(
+                runtime
+                    .services
+                    .product_auth
+                    .as_ref()
+                    .unwrap()
+                    .custody_status()
+                    .state,
+                crate::RebornAuthCustodyState::Native
+            );
+            // Metadata discovery is not installation. No native flow/private
+            // metadata may be published before the actual installation exists.
+            assert_eq!(
+                request(&app, &format!("{base}/setup"), true, prepare.clone())
+                    .await
+                    .0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+            let before: bool = rig.pool.get().await.unwrap().query_one(
+                "SELECT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &identity.flow_id.to_string()],
+            ).await.unwrap().get(0);
+            assert!(!before);
+            bundle
+                .api
+                .install_extension(
+                    caller.clone(),
+                    LifecyclePackageRef::new(LifecyclePackageKind::Extension, "nearai").unwrap(),
+                )
+                .await
+                .unwrap();
+            use brassclaw_extensions::ExtensionInstallationStore;
+            let installations = brassclaw_extensions::PgExtensionInstallationStore::new(
+                rig.pool.clone(),
+                caller.tenant_id.as_str(),
+            );
+            let installed = installations
+                .get_installation(
+                    &brassclaw_extensions::ExtensionInstallationId::new("nearai").unwrap(),
+                )
+                .await
+                .unwrap()
+                .expect("public install persists in the authenticated runtime tenant");
             let (code, first) =
                 request(&app, &format!("{base}/setup"), true, prepare.clone()).await;
-            assert_eq!(code, StatusCode::OK);
+            assert_eq!(code, StatusCode::OK, "setup response: {first:?}");
+            let interaction: serde_json::Value = rig.pool.get().await.unwrap().query_one(
+                "SELECT data FROM brassclaw_product_auth_interactions WHERE tenant_id=$1 AND id=$2",
+                &[&caller.tenant_id.as_str(), &identity.interaction_id.to_string()],
+            ).await.unwrap().get(0);
+            assert_eq!(
+                interaction["selected_installation"]["generation"],
+                serde_json::to_value(installed.generation().unwrap()).unwrap()
+            );
+            // Even a well-typed internal request with its own valid digest
+            // cannot turn an undeclared credential usage into canonical setup.
+            let forged_usage = crate::webui_extension_credentials::test_requirement(
+                "unlisted-provider",
+                "nearai",
+                "api_token",
+                &[],
+            );
+            let forged_identity = brassclaw_auth::ManualTokenSetupIdentity::default();
+            let forged_scope = brassclaw_auth::AuthProductScope::new(
+                ResourceScope {
+                    tenant_id: caller.tenant_id.clone(),
+                    user_id: caller.user_id.clone(),
+                    agent_id: caller.agent_id.clone(),
+                    project_id: caller.project_id.clone(),
+                    thread_id: None,
+                    invocation_id: InvocationId::from_uuid(
+                        uuid::Uuid::parse_str(invocation_id).unwrap(),
+                    ),
+                },
+                brassclaw_auth::AuthSurface::Web,
+            );
+            let management = runtime
+                .services
+                .local_runtime
+                .as_ref()
+                .unwrap()
+                .extension_management
+                .as_ref()
+                .unwrap()
+                .clone();
+            let selected_adapter =
+                crate::webui_extension_credentials::ProductAuthExtensionCredentialSetup::new(
+                    runtime.services.product_auth.as_ref().unwrap().clone(),
+                )
+                .with_extension_management(management);
+            let refused =
+                brassclaw_product_workflow::ExtensionCredentialSetupService::prepare_manual_token(
+                    &selected_adapter,
+                    brassclaw_product_workflow::ExtensionCredentialPrepareRequest {
+                        scope: forged_scope,
+                        requester_extension: brassclaw_host_api::ExtensionId::new("nearai")
+                            .unwrap(),
+                        requirement_name: forged_usage.reference().unwrap(),
+                        candidate_requirement: Some(forged_usage),
+                        identity: forged_identity,
+                        target: brassclaw_product_workflow::ExtensionCredentialTarget::New {},
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(refused.status_code, 503);
+            let created: bool = rig.pool.get().await.unwrap().query_one(
+                "SELECT EXISTS(SELECT 1 FROM brassclaw_product_auth_flows WHERE tenant_id=$1 AND id=$2)",
+                &[&caller.tenant_id.as_str(), &forged_identity.flow_id.to_string()],
+            ).await.unwrap().get(0);
+            assert!(!created);
+            // The browser cannot provide its own incarnation/manifest authority.
+            let mut forged = prepare.clone();
+            forged["generation"] = uuid::Uuid::new_v4().to_string().into();
+            assert_eq!(
+                request(&app, &format!("{base}/setup"), true, forged)
+                    .await
+                    .0,
+                StatusCode::BAD_REQUEST
+            );
             assert_eq!(first["identity"], reference["identity"]);
             assert_eq!(first["invocation_id"], reference["invocation_id"]);
             assert_eq!(
@@ -10729,6 +11497,125 @@ mod tests {
 
         #[cfg(feature = "skills-db")]
         extension_manual_browser::run_if_requested(runtime.clone(), bundle.clone()).await;
+        {
+            use brassclaw_extensions::{
+                ExtensionInstallationId, ExtensionInstallationStore, ExtensionRemovalRequest,
+                PgExtensionInstallationStore,
+            };
+            use brassclaw_product_workflow::{
+                ExtensionCredentialTarget, WebUiExtensionManualTokenReferenceRequest,
+                WebUiExtensionManualTokenSetupRequest,
+            };
+            let package =
+                LifecyclePackageRef::new(LifecyclePackageKind::Extension, "nearai").unwrap();
+            let projected = bundle
+                .api
+                .setup_extension(
+                    caller.clone(),
+                    package.clone(),
+                    WebUiSetupExtensionRequest::default(),
+                )
+                .await
+                .unwrap();
+            let requirement = projected.secrets.first().unwrap();
+            let RebornExtensionCredentialSetup::ManualToken { invocation_id, .. } =
+                &requirement.setup
+            else {
+                panic!("canonical manual requirement expected")
+            };
+            let invocation = InvocationId::from_uuid(uuid::Uuid::parse_str(invocation_id).unwrap());
+            let setup = WebUiExtensionManualTokenSetupRequest {
+                requirement: requirement.name.clone(),
+                identity: brassclaw_auth::ManualTokenSetupIdentity::default(),
+                invocation_id: invocation,
+                target: ExtensionCredentialTarget::New {},
+            };
+            let pending = bundle
+                .api
+                .prepare_extension_manual_token(caller.clone(), package.clone(), setup.clone())
+                .await
+                .unwrap();
+            let store =
+                PgExtensionInstallationStore::new(rig.pool.clone(), caller.tenant_id.as_str());
+            let installation = store
+                .get_installation(&ExtensionInstallationId::new("nearai").unwrap())
+                .await
+                .unwrap()
+                .unwrap();
+            let scope = ResourceScope {
+                tenant_id: caller.tenant_id.clone(),
+                user_id: caller.user_id.clone(),
+                agent_id: caller.agent_id.clone(),
+                project_id: caller.project_id.clone(),
+                thread_id: None,
+                invocation_id: invocation,
+            };
+            store
+                .claim_removal(ExtensionRemovalRequest {
+                    scope,
+                    installation_id: installation.installation_id().clone(),
+                    generation: installation.generation().unwrap(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                bundle
+                    .api
+                    .prepare_extension_manual_token(caller.clone(), package.clone(), setup.clone())
+                    .await
+                    .unwrap(),
+                pending
+            );
+            let mut next = setup.clone();
+            next.identity = brassclaw_auth::ManualTokenSetupIdentity::default();
+            assert_eq!(
+                bundle
+                    .api
+                    .prepare_extension_manual_token(caller.clone(), package.clone(), next)
+                    .await
+                    .unwrap_err()
+                    .status_code,
+                503
+            );
+            let rejected = bundle
+                .api
+                .submit_extension_manual_token(
+                    caller.clone(),
+                    package.clone(),
+                    brassclaw_product_workflow::WebUiExtensionManualTokenSubmitRequest {
+                        requirement: setup.requirement.clone(),
+                        identity: setup.identity,
+                        invocation_id: invocation,
+                        secret: "must-not-be-published-after-removal".into(),
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(rejected.status_code, 503);
+            assert_eq!(
+                bundle
+                    .api
+                    .prepare_extension_manual_token(caller.clone(), package.clone(), setup.clone())
+                    .await
+                    .unwrap(),
+                pending
+            );
+            assert!(
+                bundle
+                    .api
+                    .continue_extension_manual_token(
+                        caller.clone(),
+                        package,
+                        WebUiExtensionManualTokenReferenceRequest {
+                            requirement: setup.requirement,
+                            identity: setup.identity,
+                            invocation_id: invocation
+                        }
+                    )
+                    .await
+                    .is_err()
+            );
+        }
         assert!(
             gateway.requests.lock().unwrap().is_empty(),
             "credential management performs no model dispatch"
@@ -11056,17 +11943,38 @@ mod tests {
             .expect("create thread");
         let scope = caller.turn_scope(created.thread.thread_id.clone());
         let actor = caller.actor();
+        // Real coordinator admission atomically binds an existing transcript
+        // message. The stopped worker leaves subsequent state changes explicit.
+        let admitted_message = runtime
+            .thread_service
+            .accept_inbound_message(AcceptInboundMessageRequest {
+                scope: crate::pg_transcript_admission::thread_scope_from_turn_scope(&scope),
+                thread_id: scope.thread_id.clone(),
+                actor_id: actor.user_id.as_str().to_owned(),
+                source_binding_id: None,
+                reply_target_binding_id: None,
+                external_event_id: None,
+                content: MessageContent::text(
+                    "Review the explicitly constructed process approval fixture.",
+                ),
+            })
+            .await
+            .expect("accept actual fixture message");
         let submitted = runtime
             .turn_coordinator
             .submit_turn(SubmitTurnRequest {
                 scope: scope.clone(),
                 actor: actor.clone(),
-                accepted_message_ref: AcceptedMessageRef::new("msg:audit").unwrap(),
+                accepted_message_ref: AcceptedMessageRef::new(format!(
+                    "msg:{}",
+                    admitted_message.message_id
+                ))
+                .unwrap(),
                 source_binding_ref: SourceBindingRef::new("src:audit").unwrap(),
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply:audit").unwrap(),
                 requested_run_profile: None,
                 idempotency_key: IdempotencyKey::new("submit-audit").unwrap(),
-                received_at: chrono::Utc::now(),
+                received_at: crate::clock::observe().unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,

@@ -6,6 +6,16 @@
 //! `ConversationMessage` type that the legacy monolith's `history` module now
 //! re-exports for backward compatibility.
 
+//! Temporal fields use the canonical host Timestamp wire contract. Producers
+//! refuse unavailable clocks before authoring mandatory metadata or scheduling
+//! retries. Confirmed upload, revocation and delivery state is persisted even
+//! when its optional observation date is unavailable; no date is fabricated and
+//! a missing annotation never grants replay. Retry deadlines are checked before
+//! persisted mutation. Relative issuer validity uses its actual request's
+//! observation, without extending it by network latency.
+
+mod clock;
+
 pub mod client;
 pub mod contribution;
 pub mod conversation_message;

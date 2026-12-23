@@ -113,7 +113,7 @@ pub(super) async fn assert_registered_encoding(
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };

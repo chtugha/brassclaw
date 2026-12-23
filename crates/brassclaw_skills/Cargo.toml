@@ -36,11 +36,10 @@ v2-compat = ["v1-types"]
 [dependencies]
 brassclaw_common = { path = "../brassclaw_common", version = "0.4.2" }
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
 brassclaw_host_api = { path = "../brassclaw_host_api", version = "0.1.0" }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", features = ["sync", "process", "fs"] }
@@ -53,6 +52,7 @@ brassclaw_pg = { path = "../brassclaw_pg", version = "0.1.0", optional = true }
 tokio-postgres = { version = "0.7", features = ["with-uuid-1"], optional = true }
 
 [dev-dependencies]
+brassclaw_embedded_postgres = { path = "../brassclaw_embedded_postgres" }
 serde_norway = "0.9.42"
 tempfile = "3"
 tokio = { version = "1", features = ["full"] }

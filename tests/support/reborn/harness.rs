@@ -2075,7 +2075,8 @@ impl LoopCapabilityPortFactory for HostRuntimeHarnessCapabilityPortFactory {
             self.harness.provider_id.clone(),
             EffectiveTrustClass::user_trusted(),
             self.harness.effect_kinds.clone(),
-        );
+        )
+        .map_err(host_runtime_harness_error)?;
         let execution_mounts = self.harness.mounts.clone();
         let visible_request = visible_capability_request_for_run(run_context, authority)
             .map_err(host_runtime_harness_error)?;

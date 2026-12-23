@@ -231,6 +231,8 @@ pub struct RebornServices {
     /// `None` in local-dev until embedded PG is wired (Phase 6).
     #[cfg(feature = "postgres")]
     pub(crate) pg_pool: Option<Arc<deadpool_postgres::Pool>>,
+    #[cfg(feature = "postgres")]
+    pub(crate) doc_sync: crate::doc_sync_watcher::DocSyncOwner,
     /// Shared scoped secret store. Exposed so runtime-level features (e.g.
     /// operator LLM-key storage) can reuse the same instance product-auth uses
     /// rather than standing up a second authority.
@@ -535,6 +537,8 @@ impl RebornServices {
             local_runtime: None,
             #[cfg(feature = "postgres")]
             pg_pool: None,
+            #[cfg(feature = "postgres")]
+            doc_sync: crate::doc_sync_watcher::DocSyncOwner::unconfigured(),
             #[cfg(feature = "root-llm-provider")]
             secret_store: Arc::new(brassclaw_secrets::InMemorySecretStore::new()),
             #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
@@ -565,7 +569,10 @@ pub async fn build_reborn_services(
     // PG-backed stores for all durable state.
     #[cfg(feature = "postgres")]
     if let RebornStorageInput::Postgres {
-        pool, reborn_home, ..
+        pool,
+        url,
+        reborn_home,
+        ..
     } = &input.storage
     {
         // When a production trust policy is present alongside a runtime policy,
@@ -605,6 +612,15 @@ pub async fn build_reborn_services(
             })?;
         let mut services = build_local_dev(local_input, Some(Arc::clone(&pg_pool_arc))).await?;
         services.pg_pool = Some(Arc::clone(&pg_pool_arc));
+        services.doc_sync = crate::doc_sync_watcher::DocSyncOwner::configured(
+            url.clone(),
+            Arc::clone(&pg_pool_arc),
+            local_dev_trigger_create_hook(services.local_runtime.as_ref().ok_or_else(|| {
+                RebornBuildError::InvalidConfig {
+                    reason: "doc-sync trigger composition unavailable".into(),
+                }
+            })?),
+        );
         services.pg_token_settings_store = Some(Arc::new(
             crate::pg_token_settings_store::PgTokenSettingsStore::new(
                 Arc::clone(&pg_pool_arc),
@@ -650,6 +666,10 @@ fn transfer_build_input_extras(
     dst.production_trust_policy = src.production_trust_policy.clone();
     dst.turn_run_wake_notifier = src.turn_run_wake_notifier.clone();
     dst.tenant_id = src.tenant_id.clone();
+    #[cfg(test)]
+    {
+        dst.http_network_fixture = src.http_network_fixture.clone();
+    }
     // Hybrid-path parity (Phase A.5 upgrade): thread configured workspace /
     // host-home overrides from a `Postgres` storage input into the inner
     // `LocalDev` filesystem substrate so the `/workspace` and `/host` workdir
@@ -752,6 +772,8 @@ async fn build_local_dev(
     input: RebornBuildInput,
     pg_pool: Option<Arc<deadpool_postgres::Pool>>,
 ) -> Result<RebornServices, RebornBuildError> {
+    #[cfg(test)]
+    let http_network_fixture = input.http_network_fixture.clone();
     let RebornBuildInput {
         storage,
         runtime_policy,
@@ -895,7 +917,7 @@ async fn build_local_dev(
     };
     let local_dev_trust_policy = Arc::new(local_dev_first_party_trust_policy()?);
     let local_dev_trust_invalidation_bus = Arc::new(brassclaw_trust::InvalidationBus::new());
-    let mut services = HostRuntimeServices::new(
+    let services = HostRuntimeServices::new(
         Arc::clone(&extension_registry),
         Arc::clone(&filesystem),
         Arc::clone(&store_graph.resource_governor),
@@ -904,15 +926,28 @@ async fn build_local_dev(
         CapabilitySurfaceVersion::new("reborn-app-v1")?,
     )
     .with_trust_policy(Arc::clone(&local_dev_trust_policy))
-    .with_secret_store_dyn(Arc::clone(&secret_store))
-    .try_with_hardened_http_transport_with_body_store(
+    .with_secret_store_dyn(Arc::clone(&secret_store));
+    #[cfg(test)]
+    let services = match http_network_fixture {
+        Some(wrap) => services.try_with_hardened_http_fixture_with_body_store(
+            move |request| wrap(request),
+            http_body_filesystem,
+        )?,
+        None => services.try_with_hardened_http_transport_with_body_store(
+            brassclaw_network::ReqwestNetworkTransport::default(),
+            http_body_filesystem,
+        )?,
+    };
+    #[cfg(not(test))]
+    let services = services.try_with_hardened_http_transport_with_body_store(
         brassclaw_network::ReqwestNetworkTransport::default(),
         http_body_filesystem,
-    )?
-    .with_run_state(Arc::clone(&store_graph.run_state))
-    .with_approval_requests(Arc::clone(&store_graph.approval_requests))
-    .with_capability_leases(Arc::clone(&store_graph.capability_leases))
-    .with_turn_state_and_transition_port(Arc::clone(&store_graph.turn_state));
+    )?;
+    let mut services = services
+        .with_run_state(Arc::clone(&store_graph.run_state))
+        .with_approval_requests(Arc::clone(&store_graph.approval_requests))
+        .with_capability_leases(Arc::clone(&store_graph.capability_leases))
+        .with_turn_state_and_transition_port(Arc::clone(&store_graph.turn_state));
     let local_dev_process_port = local_dev_process_port_for_policy(
         &runtime_policy,
         &workspace_root,
@@ -1007,12 +1042,26 @@ async fn build_local_dev(
                         Arc::unwrap_or_clone(auth).with_custody_state(custody_state),
                     ))
                 } else {
+                    let native_auth_owner = Arc::clone(&pg_auth);
                     #[cfg(feature = "root-llm-provider")]
                     let native_codex_auth = Arc::clone(&pg_auth);
                     let auth_services = compose_durable_product_auth_services(
                         pg_auth,
                         turn_coordinator.clone(),
                         &provider_composition,
+                    );
+                    let auth_services = Arc::new(
+                        Arc::unwrap_or_clone(auth_services)
+                            .with_native_auth_owner(native_auth_owner)
+                            .and_then(|auth| {
+                                auth.with_native_oauth_client(
+                                    provider_composition.native_client.clone(),
+                                )
+                            })
+                            .map_err(|_| RebornBuildError::InvalidConfig {
+                                reason: "native Auth owner differs from composed flow services"
+                                    .into(),
+                            })?,
                     );
                     #[cfg(feature = "root-llm-provider")]
                     let auth_services = Arc::new(
@@ -1075,13 +1124,22 @@ async fn build_local_dev(
     .map_err(|error| RebornBuildError::InvalidConfig {
         reason: format!("available extension catalog could not be loaded: {error}"),
     })?;
-    available_extensions.extend(
+    let first_party_extensions =
         AvailableExtensionCatalog::from_first_party_assets().map_err(|error| {
             RebornBuildError::InvalidConfig {
                 reason: format!("first-party extension catalog could not be loaded: {error}"),
             }
-        })?,
-    );
+        })?;
+    #[cfg(feature = "postgres")]
+    let canonical_manifests = first_party_extensions
+        .search("")
+        .map(crate::extension_lifecycle::prepare_manifest)
+        .map(|result| result.map(|(record, _)| record))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| RebornBuildError::InvalidConfig {
+            reason: format!("canonical extension manifests could not be prepared: {error}"),
+        })?;
+    available_extensions.extend(first_party_extensions);
     let extension_filesystem: Arc<dyn RootFilesystem> = filesystem.clone();
     // On the hybrid serve path (LocalDev + PG pool), use PgExtensionInstallationStore
     // so extension install records survive process restart.
@@ -1091,10 +1149,13 @@ async fn build_local_dev(
         pg_pool.as_ref()
     {
         let effective_tenant_id = tenant_id.as_deref().unwrap_or("reborn-cli");
-        Arc::new(brassclaw_extensions::PgExtensionInstallationStore::new(
-            Arc::clone(pool),
-            effective_tenant_id,
-        ))
+        Arc::new(
+            brassclaw_extensions::PgExtensionInstallationStore::new(
+                Arc::clone(pool),
+                effective_tenant_id,
+            )
+            .with_canonical_manifests(canonical_manifests),
+        )
     } else {
         Arc::new(
             FilesystemExtensionInstallationStore::load(extension_filesystem.clone())
@@ -1139,6 +1200,10 @@ async fn build_local_dev(
         extension_lifecycle_service,
         active_extensions,
     ));
+    let product_auth = Arc::new(
+        Arc::unwrap_or_clone(product_auth)
+            .with_extension_management(Arc::clone(&extension_management)),
+    );
     if let Some(local_runtime) = Arc::get_mut(&mut store_graph.local_runtime) {
         local_runtime.extension_management = Some(Arc::clone(&extension_management));
         local_runtime.runtime_http_egress = Some(product_auth_runtime_ports.runtime_http_egress());
@@ -1307,6 +1372,30 @@ async fn build_local_dev(
     .map_err(|error| RebornBuildError::InvalidConfig {
         reason: format!("GSuite first-party handlers are invalid: {error}"),
     })?;
+    if cfg!(feature = "skills-db") {
+        let preparation = brassclaw_monty_host::utility::UtilityLimits::from_execution(
+            native_registration_limits,
+        )
+        .map_err(|_| RebornBuildError::InvalidConfig {
+            reason: "native Gmail registration preparation limits are invalid".into(),
+        })?;
+        let verification = brassclaw_host_runtime::NativeVerificationLimits::new(
+            preparation.bounds.max_stdout_bytes,
+            preparation.process.response_timeout,
+        )
+        .map_err(|error| RebornBuildError::InvalidConfig {
+            reason: format!("native Gmail verification limits are invalid: {error}"),
+        })?;
+        brassclaw_host_runtime::register_native_gmail_first_party_handlers(
+            &mut first_party_registry,
+            preparation.max_native_artifact_bytes,
+            verification,
+        )
+        .await
+        .map_err(|error| RebornBuildError::InvalidConfig {
+            reason: format!("native Gmail registration failed: {error}"),
+        })?;
+    }
     register_bundled_web_access_first_party_handlers(&mut first_party_registry).map_err(
         |error| RebornBuildError::InvalidConfig {
             reason: format!("web access first-party handlers are invalid: {error}"),
@@ -1365,6 +1454,8 @@ async fn build_local_dev(
         // No PG pool in local-dev until embedded PG is wired (Phase 6).
         #[cfg(feature = "postgres")]
         pg_pool: None,
+        #[cfg(feature = "postgres")]
+        doc_sync: crate::doc_sync_watcher::DocSyncOwner::unconfigured(),
         #[cfg(feature = "root-llm-provider")]
         secret_store,
         #[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
@@ -1496,7 +1587,7 @@ impl TriggerCreateHook for LocalRuntimeTriggerCreatorPairingHook {
     }
 }
 
-async fn pair_trigger_creator(
+pub(crate) async fn pair_trigger_creator(
     pairing: &dyn ConversationActorPairingService,
     record: &TriggerRecord,
 ) -> Result<(), TriggerError> {
@@ -2762,13 +2853,13 @@ mod tests {
             completion_policy: brassclaw_triggers::TriggerCompletionPolicy::Recurring,
             prompt: "pairing test prompt".to_string(),
             state: brassclaw_triggers::TriggerState::Scheduled,
-            next_run_at: chrono::Utc::now(),
+            next_run_at: crate::clock::observe().unwrap(),
             last_run_at: None,
             last_fired_slot: None,
             last_status: None,
             active_fire_slot: None,
             active_run_ref: None,
-            created_at: chrono::Utc::now(),
+            created_at: crate::clock::observe().unwrap(),
         }
     }
 
@@ -2966,21 +3057,45 @@ mod tests {
     }
 
     #[cfg(feature = "postgres")]
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_hybrid_memory_tools_preserve_documents_and_search_after_rebuild() {
         use brassclaw_conversations::{
             ConversationBindingService, ConversationRouteKind, ExternalConversationRef,
             ExternalEventId, ResolveConversationRequest,
         };
         use brassclaw_host_runtime::MEMORY_READ_CAPABILITY_ID;
+        use brassclaw_memory::EmbeddingProviderSource as _;
 
         let rig = crate::runtime::test_pg::pg_rig().await;
+        rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+            .await;
         let home = tempfile::tempdir().expect("runtime home");
         let input = || {
-            rig.build_input("durable-memory-owner", home.path())
-                .with_runtime_policy(crate::local_dev_runtime_policy().expect("local-dev policy"))
+            crate::RebornRuntimeInput::from_services(
+                rig.build_input("durable-memory-owner", home.path())
+                    .with_runtime_policy(
+                        crate::local_dev_runtime_policy().expect("local-dev policy"),
+                    ),
+            )
+            .with_identity(crate::RebornRuntimeIdentity {
+                tenant_id: "default".into(),
+                ..crate::RebornRuntimeIdentity::reborn_cli()
+            })
         };
-        let first = build_reborn_services(input()).await.expect("first build");
+        let first_runtime = Box::pin(crate::build_reborn_runtime(input()))
+            .await
+            .expect("first runtime build");
+        let first = first_runtime.services();
+        if let Some(source) = &first.memory_embedding_source {
+            assert!(
+                source
+                    .snapshot()
+                    .await
+                    .expect("attached DB embedding source")
+                    .is_none(),
+                "the unconfigured role must resolve through its real source"
+            );
+        }
         let binding_request = || ResolveConversationRequest {
             tenant_id: TenantId::new("durable-memory-tenant").expect("tenant"),
             adapter_kind: AdapterKind::new("telegram").expect("adapter"),
@@ -3035,10 +3150,19 @@ mod tests {
         )
         .await
         .expect("write through the ordinary registered Tool");
-        drop(first);
+        first_runtime
+            .shutdown()
+            .await
+            .expect("first runtime shutdown");
 
+        // The full runtime attaches the real DB embedding source before Tool
+        // dispatch; an unconfigured role yields no provider, not an unattached
+        // source slot. Shutdown must release every runtime before rebuilding.
         // No surviving runtime or repository may supply an in-memory cache.
-        let second = build_reborn_services(input()).await.expect("second build");
+        let second_runtime = Box::pin(crate::build_reborn_runtime(input()))
+            .await
+            .expect("second runtime build");
+        let second = second_runtime.services();
         let conversations = second
             .local_runtime
             .as_ref()
@@ -3087,8 +3211,14 @@ mod tests {
         )
         .await
         .expect("CAS patch against the persistent repository");
-        drop(second);
-        let third = build_reborn_services(input()).await.expect("third build");
+        second_runtime
+            .shutdown()
+            .await
+            .expect("second runtime shutdown");
+        let third_runtime = Box::pin(crate::build_reborn_runtime(input()))
+            .await
+            .expect("third runtime build");
+        let third = third_runtime.services();
         let read = invoke_json(
             third.host_runtime.as_ref().expect("third runtime").as_ref(),
             MEMORY_READ_CAPABILITY_ID,
@@ -3098,7 +3228,10 @@ mod tests {
         .await
         .expect("patched document survives another rebuild");
         assert_eq!(read["content"], "durable memory updated marker");
-        drop(third);
+        third_runtime
+            .shutdown()
+            .await
+            .expect("third runtime shutdown");
 
         rig.pool.close();
         let error =
@@ -3813,7 +3946,7 @@ mod tests {
                 max_resource_ceiling: None,
             },
             provenance: TrustProvenance::Default,
-            evaluated_at: chrono::Utc::now(),
+            evaluated_at: crate::clock::observe().unwrap(),
         }
     }
 }

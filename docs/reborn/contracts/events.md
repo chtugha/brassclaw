@@ -66,6 +66,8 @@ Model/reply milestone events are metadata-only loop milestones. `ModelFailed` is
 
 Approval-specific runtime event kinds are deliberately absent. Approval resolution belongs to the audit envelope contract.
 
+Runtime event constructors use the existing checked Host API conversion of their producer-owned wall-clock observation. An unrepresentable timestamp returns a typed construction error; no epoch, clamped value or replacement instant is fabricated. Best-effort producers route construction errors through their existing diagnostic policy and preserve the original runtime outcome. Durable log producers retain an explicit construction error before append; construction failure is not an acknowledged append or an empty history.
+
 ---
 
 ## 3. Audit sink shape

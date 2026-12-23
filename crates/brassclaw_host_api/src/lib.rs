@@ -60,6 +60,7 @@ pub mod runtime;
 pub mod runtime_policy;
 pub mod scope;
 pub mod task_preparation;
+mod timestamp;
 pub mod trust;
 
 // Flat re-exports are intentional: downstream Reborn service crates consume
@@ -87,7 +88,5 @@ pub use resource::*;
 pub use runtime::*;
 pub use runtime_policy::*;
 pub use scope::*;
+pub use timestamp::{Timestamp, TimestampParseError, checked_timestamp_from_system_time};
 pub use trust::*;
-
-/// Canonical timestamp type for host API wire contracts.
-pub type Timestamp = chrono::DateTime<chrono::Utc>;

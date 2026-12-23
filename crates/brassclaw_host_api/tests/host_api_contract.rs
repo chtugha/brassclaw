@@ -709,11 +709,13 @@ fn agent_id_is_first_class_optional_execution_scope() {
 #[test]
 fn audit_envelope_carries_agent_scope_without_leaking_payloads() {
     let ctx = sample_context_with_agent(Some("agent1"));
+    let timestamp: Timestamp = "2020-06-07T08:09:10.123Z".parse().unwrap();
     let action = Action::WriteFile {
         path: ScopedPath::new("/workspace/secret.txt").unwrap(),
         bytes: Some(12),
     };
     let envelope = AuditEnvelope::denied(
+        timestamp,
         &ctx,
         AuditStage::Denied,
         ActionSummary::from_action(&action),
@@ -726,6 +728,7 @@ fn audit_envelope_carries_agent_scope_without_leaking_payloads() {
         Some("/workspace/secret.txt")
     );
     let json = serde_json::to_value(&envelope).unwrap();
+    assert_eq!(json["timestamp"], "2020-06-07T08:09:10.123Z");
     assert_eq!(json["agent_id"], "agent1");
     let serialized = serde_json::to_string(&json).unwrap();
     assert!(serialized.contains("/workspace/secret.txt"));
@@ -1227,6 +1230,7 @@ fn system_principals_distinguish_host_runtime_from_named_services() {
 fn audit_envelope_serializes_redacted_summary_shape() {
     let ctx = sample_context();
     let envelope = AuditEnvelope::denied(
+        "2020-06-07T08:09:10.123Z".parse().unwrap(),
         &ctx,
         AuditStage::Denied,
         ActionSummary {

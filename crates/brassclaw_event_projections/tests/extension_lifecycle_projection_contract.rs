@@ -17,7 +17,6 @@ use brassclaw_host_api::{
     DecisionSummary, EffectKind, ExtensionId, ExtensionLifecycleOperation, HostPortCatalog,
     InvocationId, ProjectId, ResourceScope, TenantId, UserId, VirtualPath,
 };
-use chrono::Utc;
 
 #[tokio::test]
 async fn extension_lifecycle_projects_metadata_only_from_durable_audit_log() {
@@ -137,7 +136,10 @@ fn extension_lifecycle_audit(event: ExtensionLifecycleEvent) -> AuditEnvelope {
         event_id: AuditEventId::new(),
         correlation_id: CorrelationId::new(),
         stage: AuditStage::After,
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         tenant_id: TenantId::new("tenant-a").unwrap(),
         user_id: UserId::new("alice").unwrap(),
         agent_id: Some(AgentId::new("agent-a").unwrap()),

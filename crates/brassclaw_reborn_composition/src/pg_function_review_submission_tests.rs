@@ -633,6 +633,7 @@ async fn native_function_subject_rejects_partial_single_class_preparation_at_bot
         structural_presence_draft(rule).unwrap(),
         collect_draft(collection, &["structural_presence".into()]).unwrap(),
         aggregate_draft(aggregation).unwrap(),
+        super::model_selection_tests::receipt(),
     ] {
         refs.push(store.stage(&helper, 0).await.unwrap());
     }

@@ -32,7 +32,6 @@ use brassclaw_trust::{
     AdminConfig, AdminEntry, AuthorityCeiling, EffectiveTrustClass, HostTrustAssignment,
     HostTrustPolicy, TrustDecision, TrustProvenance,
 };
-use chrono::Utc;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 
@@ -943,7 +942,10 @@ fn trust_decision() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

@@ -279,7 +279,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             complete_flow,
             candidate,
             flow,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         let chosen = self
             .retain_manual_original(scope, request, proposed)
@@ -309,7 +309,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
         if pending.consumed_at.is_some() || !same_pending(&pending, original) {
             return Err(AuthProductError::BackendConflict);
         }
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         if now > pending.expires_at {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
@@ -418,7 +418,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             }
         });
         if published {
-            pending.consumed_at = Some(Utc::now());
+            pending.consumed_at = Some(crate::clock::auth_now()?);
         }
         if let Err(error) = self
             .write_record(
@@ -569,7 +569,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
                     interaction_id: original.interaction.id,
                     credential_account_id: original.account.id,
                 },
-                Utc::now(),
+                crate::clock::auth_now()?,
             )
         {
             if error == AuthProductError::UnknownOrExpiredFlow {
@@ -659,7 +659,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             }
             return Ok(false);
         }
-        pending.canceled_at = Some(Utc::now());
+        pending.canceled_at = Some(crate::clock::auth_now()?);
         if let Err(error) = self
             .write_record(
                 &scope.resource,
@@ -749,7 +749,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
         }
         document.flow.status = AuthFlowStatus::Canceled;
         document.flow.error = Some(brassclaw_auth::AuthErrorCode::Canceled);
-        document.flow.updated_at = Utc::now();
+        document.flow.updated_at = crate::clock::auth_now()?;
         if let Err(error) = self.write_flow_document(&document, snapshot.cas()).await {
             let actual = self
                 .read_flow(scope, document.flow.id)
@@ -794,7 +794,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         };
         let Some(decision) = pending.publication else {
-            if Utc::now() > document.flow.expires_at {
+            if crate::clock::auth_now()? > document.flow.expires_at {
                 if let Some(completed) = self
                     .cancel_manual_barrier(scope, input.interaction_id)
                     .await?
@@ -813,7 +813,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
                     &mut actual.flow,
                     scope,
                     &input,
-                    Utc::now(),
+                    crate::clock::auth_now()?,
                 ) {
                     Err(error) => error,
                     Ok(()) => {
@@ -838,7 +838,8 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
                 .ok_or(AuthProductError::CredentialMissing)?
                 .0;
             if account.provider != document.flow.provider
-                || account.effective_status() != brassclaw_auth::CredentialAccountStatus::Configured
+                || account.effective_status()?
+                    != brassclaw_auth::CredentialAccountStatus::Configured
             {
                 return Err(AuthProductError::CrossScopeDenied);
             }

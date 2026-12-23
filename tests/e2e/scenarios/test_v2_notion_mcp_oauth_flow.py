@@ -37,8 +37,12 @@ from helpers import (
     _start_engine_v2_server,
     api_get,
     api_post,
+    create_v2_thread,
+    send_v2_message,
     stop_process,
     wait_for_ready,
+    wait_v2_final_reply,
+    wait_v2_run_completed,
 )
 from fixtures.mock_notion_mcp import start_mock_notion_mcp
 from fixtures.mock_oauth_idp import (
@@ -192,35 +196,54 @@ class TestMockNotionMcpFixture:
 class TestNotionMcpOAuthRoutes:
     """Verify Reborn product-auth OAuth routes are reachable for MCP auth flows."""
 
-    async def test_oauth_start_route_accepts_notion_provider(self, v2_notion_server):
-        """OAuth start route is mounted and accepts a Notion-provider request."""
-        import secrets, hashlib, base64
+    async def test_oauth_start_route_accepts_notion_provider(self, brassclaw_server):
+        """Current protected standalone setup must create a real scoped flow.
+
+        This route does not establish DCR discovery, provider token exchange,
+        MCP dispatch or chat continuation; those cases remain separate.
+        """
+        import secrets
+        from datetime import datetime, timedelta, timezone
+        from urllib.parse import parse_qs
+        from uuid import UUID, uuid4
 
         verifier = secrets.token_urlsafe(32)
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode()).digest()
-        ).rstrip(b"=").decode()
-        state = secrets.token_urlsafe(16)
-
-        r = await api_post(
-            v2_notion_server,
+        opaque_state = secrets.token_urlsafe(24)
+        session_id = str(uuid4())
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=120)
+        endpoint = "https://api.notion.com/v1/oauth/authorize"
+        response = await api_post(
+            brassclaw_server,
             "/api/reborn/product-auth/oauth/start",
             json={
                 "provider": "notion",
-                "authorization_url": "https://api.notion.com/v1/oauth/authorize?client_id=test",
-                "opaque_state": state,
+                "authorization_url": endpoint,
+                "opaque_state": opaque_state,
                 "pkce_verifier": verifier,
-                "expires_at": "2030-01-01T00:00:00Z",
+                "expires_at": expiry.isoformat(),
+                "session_id": session_id,
             },
             timeout=15,
         )
-        if r.status_code == 404:
-            pytest.skip(
-                "Reborn product-auth routes not mounted; "
-                "need webui-v2-beta feature or Reborn binary"
-            )
-        assert r.status_code != 405, "405 means route is not mounted"
-        assert r.status_code in (200, 400, 422)
+        assert response.status_code == 200, response.text
+        flow = response.json()
+        assert UUID(flow["flow_id"]).int != 0
+        assert flow["provider"] == "notion"
+        assert flow["status"] == "awaiting_user"
+        assert flow["continuation"] == {"type": "setup_only"}
+        assert datetime.fromisoformat(flow["expires_at"].replace("Z", "+00:00")) == expiry
+        scope = flow["callback_scope"]
+        assert scope["session_id"] == session_id
+        assert UUID(scope["invocation_id"]).int != 0
+        url = urlparse(flow["authorization_url"])
+        assert url._replace(query="").geturl() == endpoint
+        query = parse_qs(url.query)
+        assert query["reborn_flow_id"] == [flow["flow_id"]]
+        assert query["reborn_user_id"] == [scope["user_id"]]
+        assert query["reborn_invocation_id"] == [scope["invocation_id"]]
+        assert query["reborn_session_id"] == [session_id]
+        assert verifier not in response.text
+        assert opaque_state not in response.text
 
     async def test_mock_idp_authorize_endpoint_for_notion(self, mock_notion_idp):
         """The Notion OAuth IDP authorization URL issues a state-bound code."""
@@ -368,28 +391,71 @@ class TestNotionMcpOAuthRoutes:
             "Expected either a pending auth gate or completed turns for Notion MCP request"
         )
 
-    async def test_notion_oauth_secrets_not_in_history(self, v2_notion_server):
-        """No raw OAuth code/access/refresh token appears in Notion chat history."""
-        r = await api_post(v2_notion_server, "/api/chat/thread/new", timeout=15)
-        assert r.status_code == 200
-        thread_id = r.json()["id"]
+    async def test_notion_oauth_secrets_not_in_history(
+        self, brassclaw_server, mock_llm_server,
+    ):
+        """Protected setup state and PKCE stay out of real chat projections.
 
-        await api_post(
-            v2_notion_server,
-            "/api/chat/send",
-            json={"content": "search notion for roadmap", "thread_id": thread_id},
-            timeout=15,
-        )
-        await asyncio.sleep(5.0)
-        history_r = await api_get(
-            v2_notion_server, f"/api/chat/history?thread_id={thread_id}", timeout=15
-        )
-        history_text = json.dumps(history_r.json())
-        match = _OAUTH_SECRET_RE.search(history_text)
-        assert match is None, (
-            f"OAuth secret found in Notion history: {match.group()!r}\n"
-            f"(first 500): {history_text[:500]}"
-        )
+        The standalone SetupOnly flow does not contact Notion or mint access /
+        refresh tokens. MCP dispatch, OAuth callback and browser/SSE acceptance
+        remain separate requirements.
+        """
+        import secrets
+        from datetime import datetime, timedelta, timezone
+        from uuid import UUID, uuid4
+
+        base = brassclaw_server
+        thread_id = await create_v2_thread(base)
+        before = "History before protected OAuth setup"
+        before_run = await send_v2_message(base, thread_id, before)
+        await wait_v2_final_reply(base, thread_id, before, run_id=before_run)
+        await wait_v2_run_completed(base, thread_id, before_run)
+
+        opaque_state = secrets.token_urlsafe(24)
+        verifier = secrets.token_urlsafe(32)
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=120)
+        session_id = str(uuid4())
+        response = await api_post(base, "/api/reborn/product-auth/oauth/start", json={
+            "provider": "notion",
+            "authorization_url": "https://api.notion.com/v1/oauth/authorize",
+            "opaque_state": opaque_state,
+            "pkce_verifier": verifier,
+            "expires_at": expiry.isoformat(),
+            "session_id": session_id,
+            "thread_id": thread_id,
+        })
+        assert response.status_code == 200, response.text
+        flow = response.json()
+        assert UUID(flow["flow_id"]).int != 0
+        assert flow["provider"] == "notion"
+        assert flow["status"] == "awaiting_user"
+        assert flow["continuation"] == {"type": "setup_only"}
+        assert flow["callback_scope"]["thread_id"] == thread_id
+        assert flow["callback_scope"]["session_id"] == session_id
+        assert datetime.fromisoformat(flow["expires_at"].replace("Z", "+00:00")) == expiry
+        assert all(secret not in response.text for secret in (opaque_state, verifier))
+
+        after = "History after protected OAuth setup"
+        after_run = await send_v2_message(base, thread_id, after)
+        await wait_v2_final_reply(base, thread_id, after, run_id=after_run)
+        await wait_v2_run_completed(base, thread_id, after_run)
+        history_r = await api_get(base, f"/api/webchat/v2/threads/{thread_id}/timeline")
+        assert history_r.status_code == 200, history_r.text
+        timeline = history_r.json()
+        assert timeline["thread"]["thread_id"] == thread_id
+        assert not timeline.get("next_cursor")
+        assert [m["content"] for m in timeline["messages"] if m["kind"] == "user"] == [before, after]
+        for run in (before_run, after_run):
+            assert any(m["kind"] == "assistant" and m["status"] == "finalized"
+                       and m["turn_run_id"] == run for m in timeline["messages"])
+        assert all(secret not in history_r.text for secret in (opaque_state, verifier))
+        assert _OAUTH_SECRET_RE.search(history_r.text) is None
+
+        request = await api_get(mock_llm_server, "/__mock/last_chat_request")
+        assert request.status_code == 200, request.text
+        assert any(m.get("role") == "user" and after in str(m.get("content"))
+                   for m in request.json()["messages"])
+        assert all(secret not in request.text for secret in (opaque_state, verifier))
 
 
 # ---------------------------------------------------------------------------

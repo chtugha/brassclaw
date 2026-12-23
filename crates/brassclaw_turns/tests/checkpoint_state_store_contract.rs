@@ -737,7 +737,5 @@ fn turn_scope(thread_id: &str) -> TurnScope {
 }
 
 fn fixed_time() -> TurnTimestamp {
-    chrono::DateTime::parse_from_rfc3339("2026-05-08T12:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc)
+    "2026-05-08T12:00:00Z".parse().unwrap()
 }

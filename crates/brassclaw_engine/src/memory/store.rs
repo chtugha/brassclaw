@@ -27,7 +27,7 @@ impl MemoryStore {
         title: &str,
         content: &str,
     ) -> Result<MemoryDoc, EngineError> {
-        let doc = MemoryDoc::new(project_id, user_id, doc_type, title, content);
+        let doc = MemoryDoc::new(project_id, user_id, doc_type, title, content)?;
         self.store.save_memory_doc(&doc).await?;
         Ok(doc)
     }
@@ -42,7 +42,7 @@ impl MemoryStore {
         content: &str,
         source_thread_id: ThreadId,
     ) -> Result<MemoryDoc, EngineError> {
-        let doc = MemoryDoc::new(project_id, user_id, doc_type, title, content)
+        let doc = MemoryDoc::new(project_id, user_id, doc_type, title, content)?
             .with_source_thread(source_thread_id);
         self.store.save_memory_doc(&doc).await?;
         Ok(doc)

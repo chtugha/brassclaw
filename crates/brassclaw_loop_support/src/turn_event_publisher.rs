@@ -11,7 +11,6 @@ use brassclaw_turns::{
         RecoverExpiredLeasesResponse, RelinquishRunRequest, TurnRunTransitionPort,
     },
 };
-use chrono::Utc;
 
 pub struct EventPublishingTurnRunTransitionPort {
     inner: Arc<dyn TurnRunTransitionPort>,
@@ -45,7 +44,9 @@ impl EventPublishingTurnRunTransitionPort {
         let event = TurnLifecycleEvent {
             cursor: state.event_cursor,
             scope: state.scope.clone(),
-            occurred_at: Some(Utc::now()),
+            // The transition already happened; an optional failed observation
+            // must not request replay of that confirmed state change.
+            occurred_at: crate::clock::now().ok(),
             owner_user_id: state.actor.as_ref().map(|actor| actor.user_id.clone()),
             run_id: state.run_id,
             status: state.status,

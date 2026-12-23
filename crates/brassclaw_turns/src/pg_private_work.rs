@@ -57,6 +57,22 @@ fn read_request(row: &tokio_postgres::Row) -> Result<(PrivateWorkRequest, [u8; 3
         PrivateOriginalRef::ValidatorStructural { submission_id, .. } => {
             (Some(*submission_id), None, None)
         }
+        PrivateOriginalRef::ValidatorPhaseV1 {
+            submission_id,
+            phase,
+            qualification_checksum,
+            ..
+        } => {
+            let expected = crate::private_work::validator_phase_work_id(
+                *submission_id,
+                *phase,
+                *qualification_checksum,
+            );
+            if request.work_id() != expected || request.run_id().as_uuid() != expected {
+                return Err(invalid());
+            }
+            (Some(*submission_id), None, None)
+        }
         PrivateOriginalRef::PrefixSourceOnly { job_id, .. } => (None, Some(*job_id), None),
         PrivateOriginalRef::OriginalPureCaseV1 { case_id, .. } => {
             if request.work_id() != *case_id || request.run_id().as_uuid() != *case_id {
@@ -188,6 +204,22 @@ impl PgTurnStateStore {
             PrivateOriginalRef::ValidatorStructural { submission_id, .. } => {
                 (Some(*submission_id), None, None)
             }
+            PrivateOriginalRef::ValidatorPhaseV1 {
+                submission_id,
+                phase,
+                qualification_checksum,
+                ..
+            } => {
+                let expected = crate::private_work::validator_phase_work_id(
+                    *submission_id,
+                    *phase,
+                    *qualification_checksum,
+                );
+                if request.work_id() != expected || request.run_id().as_uuid() != expected {
+                    return Err(invalid());
+                }
+                (Some(*submission_id), None, None)
+            }
             PrivateOriginalRef::PrefixSourceOnly { job_id, .. } => (None, Some(*job_id), None),
             PrivateOriginalRef::OriginalPureCaseV1 { case_id, .. } => (None, None, Some(*case_id)),
         };
@@ -273,10 +305,8 @@ impl PgTurnStateStore {
         if request.scope_filter.is_some() {
             return Ok(None);
         }
-        let ttl = self
-            .limits
-            .runner_lease_ttl
-            .num_microseconds()
+        let ttl = i64::try_from(self.limits.runner_lease_ttl.whole_microseconds())
+            .ok()
             .filter(|v| *v > 0)
             .ok_or_else(invalid)?;
         let mut client = self.pool.get().await.map_err(map_pg_pool)?;
@@ -339,10 +369,8 @@ impl PgTurnStateStore {
         &self,
         claimed: &ClaimedPrivateWork,
     ) -> Result<crate::private_work::WorkHeartbeat, TurnError> {
-        let ttl = self
-            .limits
-            .runner_lease_ttl
-            .num_microseconds()
+        let ttl = i64::try_from(self.limits.runner_lease_ttl.whole_microseconds())
+            .ok()
             .filter(|v| *v > 0)
             .ok_or_else(invalid)?;
         let lease = serde_json::to_vec(&claimed.lease_token).map_err(|_| invalid())?;

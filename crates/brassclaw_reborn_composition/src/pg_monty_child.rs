@@ -10,7 +10,7 @@ impl PgMontyAdmission {
         variant: &str,
         inputs: &serde_json::Value,
         catalogue: CatalogueReference,
-    ) -> Result<DateTime<Utc>, AgentLoopDriverError> {
+    ) -> Result<Timestamp, AgentLoopDriverError> {
         let mut client = self
             .pool
             .get()
@@ -57,7 +57,10 @@ impl PgMontyAdmission {
         {
             return Err(failed("child_provenance_invalid"));
         }
-        let received_at = row.get(4);
+        let received_at = row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(4)
+            .map_err(|_| failed("child_provenance_unavailable"))?
+            .0;
         tx.commit()
             .await
             .map_err(|_| failed("child_provenance_unavailable"))?;

@@ -27,9 +27,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::UserId;
 use brassclaw_reborn_composition::WebuiAuthenticator;
-use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, DecodingKey, TokenData, Validation, decode, decode_header};
 use parking_lot::RwLock;
 use serde::Deserialize;
@@ -658,6 +658,11 @@ fn build_decoding_key(jwk: &Jwk, algorithm: Algorithm) -> Option<DecodingKey> {
 #[async_trait]
 impl WebuiAuthenticator for OidcAuthenticator {
     async fn authenticate(&self, token: &str) -> Option<UserId> {
+        // Check before issuer work; the verification below still applies every
+        // existing signature/algorithm/issuer/audience/time constraint.
+        if observe_oidc_clock()?.timestamp() < 0 {
+            return None;
+        }
         let token_data = match self.decode_token(token).await {
             Ok(Some(data)) => data,
             Ok(None) => return None,
@@ -680,7 +685,7 @@ impl WebuiAuthenticator for OidcAuthenticator {
         if !claims.aud.contains(&self.audience) {
             return None;
         }
-        let now = Utc::now();
+        let now = observe_oidc_clock()?;
         if expired(now, claims.exp) {
             return None;
         }
@@ -693,11 +698,21 @@ impl WebuiAuthenticator for OidcAuthenticator {
     }
 }
 
-fn expired(now: DateTime<Utc>, exp: i64) -> bool {
+fn observe_oidc_clock() -> Option<Timestamp> {
+    match crate::session::observe_session_clock() {
+        Ok(now) => Some(now),
+        Err(error) => {
+            tracing::warn!(error = %error, "OIDC clock unavailable; failing closed");
+            None
+        }
+    }
+}
+
+fn expired(now: Timestamp, exp: i64) -> bool {
     now.timestamp() >= exp
 }
 
-fn in_future(now: DateTime<Utc>, nbf: i64) -> bool {
+fn in_future(now: Timestamp, nbf: i64) -> bool {
     now.timestamp() < nbf
 }
 
@@ -718,14 +733,14 @@ mod tests {
 
     #[test]
     fn expired_rejects_when_exp_is_in_past() {
-        let now = DateTime::<Utc>::from_timestamp(1_000_000, 0).expect("ts");
+        let now = Timestamp::from_timestamp(1_000_000, 0).expect("ts");
         assert!(expired(now, 999_000));
         assert!(!expired(now, 1_000_001));
     }
 
     #[test]
     fn in_future_rejects_when_nbf_is_after_now() {
-        let now = DateTime::<Utc>::from_timestamp(1_000_000, 0).expect("ts");
+        let now = Timestamp::from_timestamp(1_000_000, 0).expect("ts");
         assert!(in_future(now, 1_000_001));
         assert!(!in_future(now, 999_999));
     }

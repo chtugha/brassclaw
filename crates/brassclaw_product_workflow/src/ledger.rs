@@ -43,7 +43,7 @@ pub trait IdempotencyLedger: Send + Sync {
     async fn begin_or_replay(
         &self,
         fingerprint: ActionFingerprintKey,
-        received_at: chrono::DateTime<chrono::Utc>,
+        received_at: brassclaw_host_api::Timestamp,
     ) -> Result<IdempotencyDecision, ProductWorkflowError>;
 
     /// Settle an in-progress action with a terminal outcome.

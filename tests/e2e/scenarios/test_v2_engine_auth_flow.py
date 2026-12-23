@@ -17,9 +17,7 @@ import base64
 import json
 import os
 import re
-import signal
 import socket
-import tempfile
 from pathlib import Path
 
 import httpx
@@ -28,7 +26,12 @@ import pytest
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from helpers import SEL, api_get, api_post, AUTH_TOKEN, wait_for_ready
+from helpers import SEL, api_get, api_post, AUTH_TOKEN
+from gateway_model_fixture import configure_mock_model
+from gateway_process import (
+    GatewayTestDirectory, gateway_diagnostics, start_gateway, stop_gateway,
+    wait_gateway_ready,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -41,8 +44,9 @@ ONE_BY_ONE_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z0QAAAABJRU5ErkJggg=="
 )
 VOICE_SAMPLE_OGG = b"OggS\x00\x02mock-voice-sample"
-_V2_DB_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-v2-e2e-")
-_V2_HOME_TMPDIR = tempfile.TemporaryDirectory(prefix="brassclaw-v2-e2e-home-")
+_V2_DB_TMPDIR = GatewayTestDirectory(prefix="brassclaw-v2-e2e-")
+_V2_HOME_TMPDIR = GatewayTestDirectory(prefix="brassclaw-v2-e2e-home-")
+_V2_MODEL_CONFIGURATION = None
 _V2_PENDING_GATES_PATH = Path(_V2_HOME_TMPDIR.name) / ".brassclaw" / "pending-gates.json"
 
 
@@ -52,27 +56,6 @@ def _forward_coverage_env(env: dict):
         if key.startswith(("CARGO_LLVM_COV", "LLVM_", "CARGO_ENCODED_RUSTFLAGS",
                            "CARGO_INCREMENTAL")):
             env[key] = os.environ[key]
-
-
-async def _stop_process(proc, sig=signal.SIGINT, timeout=5):
-    """Send signal and wait for process to exit."""
-    async def _drain_pipes():
-        try:
-            await asyncio.wait_for(proc.communicate(), timeout=1)
-        except (asyncio.TimeoutError, ValueError):
-            pass
-
-    try:
-        proc.send_signal(sig)
-    except ProcessLookupError:
-        await _drain_pipes()
-        return
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=timeout)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-    await _drain_pipes()
 
 
 def _load_pending_gates() -> list[dict]:
@@ -218,7 +201,8 @@ async def mock_api():
 
 @pytest.fixture(scope="module")
 async def v2_server(brassclaw_binary, mock_llm_server, mock_api):
-    """Start brassclaw with ENGINE_V2=true, HTTP_ALLOW_LOCALHOST, and a mock API."""
+    """Start the current owned gateway; legacy Skill/auth assertions remain separate."""
+    global _V2_MODEL_CONFIGURATION
     mock_api_url = mock_api["url"]
     mock_api_host = mock_api_url.replace("http://", "")
 
@@ -284,36 +268,19 @@ async def v2_server(brassclaw_binary, mock_llm_server, mock_api):
     }
     _forward_coverage_env(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
+    proc = await start_gateway(brassclaw_binary, env, gateway_port)
 
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        await wait_gateway_ready(proc, base_url, timeout=60)
+        _V2_MODEL_CONFIGURATION = await configure_mock_model(
+            base_url, mock_llm_server, original=_V2_MODEL_CONFIGURATION,
+        )
         yield base_url
     except TimeoutError:
-        if proc.returncode is None:
-            await _stop_process(proc, timeout=2)
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-        pytest.fail(
-            f"v2 brassclaw server failed to start on port {gateway_port}.\n"
-            f"stderr: {stderr_bytes.decode('utf-8', errors='replace')}"
-        )
+        pytest.fail(f"Gateway startup failed on port {gateway_port}.\n{gateway_diagnostics(proc)}")
     finally:
-        if proc.returncode is None:
-            await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await _stop_process(proc, sig=signal.SIGTERM, timeout=5)
+        await stop_gateway(proc)
 
 
 @pytest.fixture(autouse=True)
@@ -330,9 +297,9 @@ async def _pin_mock_github_api_url(mock_llm_server, mock_api):
 
 @pytest.fixture(scope="module")
 async def v2_skill_install_server(brassclaw_binary, mock_llm_server):
-    """Start an isolated ENGINE_V2 gateway for real GitHub skill-install E2E."""
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-v2-skill-install-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-v2-skill-install-home-")
+    """Start an isolated current gateway for the Skill-install scenarios."""
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-v2-skill-install-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-v2-skill-install-home-")
     home_dir = home_tmpdir.name
     os.makedirs(os.path.join(home_dir, ".brassclaw"), exist_ok=True)
 
@@ -383,48 +350,29 @@ async def v2_skill_install_server(brassclaw_binary, mock_llm_server):
     }
     _forward_coverage_env(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
+    proc = await start_gateway(brassclaw_binary, env, gateway_port)
 
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        await wait_gateway_ready(proc, base_url, timeout=60)
+        await configure_mock_model(base_url, mock_llm_server)
         yield {
             "base_url": base_url,
             "home_dir": home_dir,
         }
     except TimeoutError:
-        if proc.returncode is None:
-            await _stop_process(proc, timeout=2)
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-        pytest.fail(
-            f"v2 skill-install server failed to start on port {gateway_port}.\n"
-            f"stderr: {stderr_bytes.decode('utf-8', errors='replace')}"
-        )
+        pytest.fail(f"Gateway startup failed on port {gateway_port}.\n{gateway_diagnostics(proc)}")
     finally:
-        if proc.returncode is None:
-            await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await _stop_process(proc, sig=signal.SIGTERM, timeout=5)
+        await stop_gateway(proc)
         db_tmpdir.cleanup()
         home_tmpdir.cleanup()
 
 
 @pytest.fixture
 async def v2_skill_install_server_isolated(brassclaw_binary, mock_llm_server):
-    """Start a dedicated ENGINE_V2 gateway for tests that need isolated project state."""
-    db_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-v2-skill-install-db-")
-    home_tmpdir = tempfile.TemporaryDirectory(prefix="brassclaw-v2-skill-install-home-")
+    """Start a dedicated current gateway for isolated project state."""
+    db_tmpdir = GatewayTestDirectory(prefix="brassclaw-v2-skill-install-db-")
+    home_tmpdir = GatewayTestDirectory(prefix="brassclaw-v2-skill-install-home-")
     home_dir = home_tmpdir.name
     os.makedirs(os.path.join(home_dir, ".brassclaw"), exist_ok=True)
 
@@ -475,39 +423,20 @@ async def v2_skill_install_server_isolated(brassclaw_binary, mock_llm_server):
     }
     _forward_coverage_env(env)
 
-    proc = await asyncio.create_subprocess_exec(
-        brassclaw_binary, "--no-onboard",
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
+    proc = await start_gateway(brassclaw_binary, env, gateway_port)
 
     base_url = f"http://127.0.0.1:{gateway_port}"
     try:
-        await wait_for_ready(f"{base_url}/api/health", timeout=60)
+        await wait_gateway_ready(proc, base_url, timeout=60)
+        await configure_mock_model(base_url, mock_llm_server)
         yield {
             "base_url": base_url,
             "home_dir": home_dir,
         }
     except TimeoutError:
-        if proc.returncode is None:
-            await _stop_process(proc, timeout=2)
-        stderr_bytes = b""
-        if proc.stderr:
-            try:
-                stderr_bytes = await asyncio.wait_for(proc.stderr.read(8192), timeout=2)
-            except asyncio.TimeoutError:
-                pass
-        pytest.fail(
-            f"isolated v2 skill-install server failed to start on port {gateway_port}.\n"
-            f"stderr: {stderr_bytes.decode('utf-8', errors='replace')}"
-        )
+        pytest.fail(f"Gateway startup failed on port {gateway_port}.\n{gateway_diagnostics(proc)}")
     finally:
-        if proc.returncode is None:
-            await _stop_process(proc, sig=signal.SIGINT, timeout=10)
-            if proc.returncode is None:
-                await _stop_process(proc, sig=signal.SIGTERM, timeout=5)
+        await stop_gateway(proc)
         db_tmpdir.cleanup()
         home_tmpdir.cleanup()
 
@@ -516,17 +445,13 @@ async def v2_skill_install_server_isolated(brassclaw_binary, mock_llm_server):
 async def v2_skill_page(browser, v2_skill_install_server):
     context = await browser.new_context(viewport={"width": 1280, "height": 720})
     page = await context.new_page()
-    await page.goto(
-        f"{v2_skill_install_server['base_url']}/?token={AUTH_TOKEN}",
-        wait_until="domcontentloaded",
-        timeout=20000,
-    )
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=15000)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=15000,
-    )
     try:
+        await page.goto(
+            f"{v2_skill_install_server['base_url']}/?token={AUTH_TOKEN}",
+            wait_until="domcontentloaded",
+            timeout=20000,
+        )
+        await _wait_for_gateway_ready(page)
         yield page
     finally:
         await context.close()
@@ -536,17 +461,13 @@ async def v2_skill_page(browser, v2_skill_install_server):
 async def v2_skill_page_isolated(browser, v2_skill_install_server_isolated):
     context = await browser.new_context(viewport={"width": 1280, "height": 720})
     page = await context.new_page()
-    await page.goto(
-        f"{v2_skill_install_server_isolated['base_url']}/?token={AUTH_TOKEN}",
-        wait_until="domcontentloaded",
-        timeout=20000,
-    )
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=15000)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=15000,
-    )
     try:
+        await page.goto(
+            f"{v2_skill_install_server_isolated['base_url']}/?token={AUTH_TOKEN}",
+            wait_until="domcontentloaded",
+            timeout=20000,
+        )
+        await _wait_for_gateway_ready(page)
         yield page
     finally:
         await context.close()
@@ -882,12 +803,10 @@ async def _wait_for_approval_card(page, tool_name: str, *, timeout: int = 30000)
 
 
 async def _wait_for_gateway_ready(page, *, timeout: int = 15000):
-    await page.wait_for_selector(SEL["auth_screen"], state="hidden", timeout=timeout)
-    await page.wait_for_function(
-        "() => typeof sseHasConnectedBefore !== 'undefined' && sseHasConnectedBefore === true",
-        timeout=timeout,
-    )
-    await page.locator(SEL["chat_input"]).wait_for(state="visible", timeout=timeout)
+    # Current React chats open SSE only for a submitted run. Readiness is the
+    # authenticated shell and usable composer, as in the shared page fixture.
+    await page.locator('a[href="/chat"]').wait_for(state="visible", timeout=timeout)
+    await page.locator("textarea").wait_for(state="visible", timeout=timeout)
 
 
 async def _reload_gateway(page, *, timeout: int = 20000):

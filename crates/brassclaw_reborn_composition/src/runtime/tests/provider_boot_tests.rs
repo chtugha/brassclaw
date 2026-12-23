@@ -524,7 +524,7 @@ async fn native_pg_provider_secret_leases_preserve_scope_and_one_shot_consumptio
 async fn native_pg_secret_owner_keys_and_authenticated_legacy_upgrade() {
     use base64::Engine as _;
     use brassclaw_host_api::{InvocationId, ResourceScope, SecretHandle, TenantId, UserId};
-    use brassclaw_secrets::{SecretStore, SecretsCrypto, filesystem_secret_aad};
+    use brassclaw_secrets::{SecretStore, SecretStoreError, SecretsCrypto, filesystem_secret_aad};
     use secrecy::ExposeSecret;
     let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
     let master = "native-owner-isolation-master-key";
@@ -819,9 +819,26 @@ async fn native_pg_secret_owner_keys_and_authenticated_legacy_upgrade() {
         .encode([salt.as_slice(), ciphertext.as_slice()].concat());
     client.execute("INSERT INTO brassclaw_secrets (tenant_id, scope, name, ciphertext, key_version) VALUES ('physical-owner-a', $1, 'payload', $2, 1)", &[&format!("lease:{legacy_lease}"), &encoded]).await.unwrap();
     assert_eq!(store.leases_for_scope(&owner).await.unwrap().len(), 1);
+    // This historical envelope authenticates its owner but selected no exact
+    // credential generation. Preserve it for explicit revocation; consuming it
+    // must not read today's record or synthesize a selection reference.
+    assert!(matches!(store.consume(&owner, legacy_lease).await,
+        Err(SecretStoreError::LeaseRevoked { lease_id }) if lease_id == legacy_lease));
+    assert_eq!(client.query_one("SELECT ciphertext FROM brassclaw_secrets WHERE tenant_id='physical-owner-a' AND scope=$1 AND name='payload'", &[&format!("lease:{legacy_lease}")]).await.unwrap().get::<_, String>(0), encoded);
+    assert_eq!(store.leases_for_scope(&owner).await.unwrap().len(), 1);
+    let revoked = store.revoke(&owner, legacy_lease).await.unwrap();
+    assert_eq!(revoked.id, legacy_lease);
+    assert_eq!(
+        revoked.status,
+        brassclaw_secrets::SecretLeaseStatus::Revoked
+    );
+    assert!(store.leases_for_scope(&owner).await.unwrap().is_empty());
+    // Only an explicit fresh lease captures the already migrated record's real
+    // original reference and may consume that credential once.
+    let retained_lease = store.lease_once(&owner, &legacy_handle).await.unwrap();
     assert_eq!(
         store
-            .consume(&owner, legacy_lease)
+            .consume(&owner, retained_lease.id)
             .await
             .unwrap()
             .expose_secret(),
@@ -994,14 +1011,42 @@ async fn native_provider_revision_history_fences_stale_reactivation() {
     let mut client = rig.pool.get().await.unwrap();
     let original:serde_json::Value=client.query_one("SELECT definition FROM brassclaw_llm_provider_revisions WHERE tenant_id='native-provider-revisions' AND provider_id='retained-provider' AND revision=1",&[]).await.unwrap().get(0);
     assert_eq!(original, serde_json::to_value(&definition).unwrap());
+    let history: serde_json::Value = client.query_one(
+        "SELECT jsonb_agg(to_jsonb(r) ORDER BY revision) FROM brassclaw_llm_provider_revisions r WHERE tenant_id='native-provider-revisions' AND provider_id='retained-provider'", &[]
+    ).await.unwrap().get(0);
     for sql in [
         "UPDATE brassclaw_llm_provider_revisions SET definition='{}' WHERE tenant_id='native-provider-revisions'",
         "DELETE FROM brassclaw_llm_provider_revisions WHERE tenant_id='native-provider-revisions'",
-        "TRUNCATE brassclaw_llm_provider_revisions",
     ] {
         let error = client.batch_execute(sql).await.unwrap_err();
         assert_eq!(error.code().map(|code| code.code()), Some("42501"));
+        assert_eq!(
+            error.as_db_error().unwrap().message(),
+            "provider revision history is immutable"
+        );
     }
+    // Later real selections reference this history. Without CASCADE PostgreSQL
+    // refuses TRUNCATE at the FK prerequisite, before the immutability trigger.
+    // Exercise that actual trigger in a rollback-owned transaction, requiring
+    // its exact error rather than accepting either unrelated refusal code.
+    let truncate = client.transaction().await.unwrap();
+    let error = truncate
+        .batch_execute("TRUNCATE brassclaw_llm_provider_revisions CASCADE")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code().map(|code| code.code()), Some("42501"));
+    assert_eq!(
+        error.as_db_error().unwrap().message(),
+        "provider revision history is immutable"
+    );
+    truncate.rollback().await.unwrap();
+    let preserved: serde_json::Value = client.query_one(
+        "SELECT jsonb_agg(to_jsonb(r) ORDER BY revision) FROM brassclaw_llm_provider_revisions r WHERE tenant_id='native-provider-revisions' AND provider_id='retained-provider'", &[]
+    ).await.unwrap().get(0);
+    assert_eq!(
+        preserved, history,
+        "all original revision bytes/metadata survive refused mutations"
+    );
     let error=client.execute("UPDATE brassclaw_llm_providers SET revision=1 WHERE tenant_id='native-provider-revisions' AND id='retained-provider'",&[]).await.unwrap_err();
     assert_eq!(error.code().map(|code| code.code()), Some("23514"));
     let error=client.execute("UPDATE brassclaw_llm_providers SET id='renamed-provider' WHERE tenant_id='native-provider-revisions' AND id='retained-provider'",&[]).await.unwrap_err();
@@ -1153,10 +1198,35 @@ async fn native_provider_settings_view_is_coherent_and_resolves_aliases() {
     )
     .await
     .unwrap();
+    let unresolved = service.snapshot(caller.clone()).await.unwrap();
+    let selected = unresolved.kohai_active.as_ref().unwrap();
+    assert_eq!(selected.provider_id, "missing-selected-provider");
+    assert_eq!(selected.model.as_deref(), Some("generation64"));
     assert!(
-        service.snapshot(caller.clone()).await.is_err(),
-        "a named missing provider is not silently unconfigured"
+        matches!(
+            unresolved.desired_publications.get("kohai"),
+            Some(brassclaw_llm::ProviderPublication::Untracked)
+        ),
+        "an invalid external selection remains unresolved for operator repair, never unconfigured"
     );
+    assert_eq!(
+        unresolved.providers.len(),
+        1,
+        "the valid catalogue remains visible"
+    );
+    assert!(
+        unresolved
+            .providers
+            .iter()
+            .all(|provider| !provider.is_kohai)
+    );
+    for selected in [&unresolved.sempai_active, &unresolved.embedding_active] {
+        assert_eq!(selected.as_ref().unwrap().provider_id, "canonical-provider");
+        assert_eq!(
+            selected.as_ref().unwrap().model.as_deref(),
+            Some("generation64")
+        );
+    }
     crate::db_config::save_config_changes(
         &rig.pool,
         tenant,
@@ -1246,7 +1316,9 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         let definition = serde_json::from_value(serde_json::json!({"id":id,"aliases":[],"protocol":"open_ai_completions",
             "default_base_url":format!("http://{address}/{path}/v1"),"base_url_env":null,"base_url_required":true,"api_key_env":null,"api_key_required":false,
             "model_env":"UNUSED_NATIVE_LIVE_MODEL", "default_model":default_model,"description":"Native live selection fixture", "extra_headers_env":null,
-            "unsupported_params":[],"setup":null,"token_budget":null,"context_window_tokens":131072,"cache_retention":null})).unwrap();
+            "unsupported_params":[],"setup":null,"token_budget":null,"context_window_tokens":131072,"cache_retention":null,
+            "model_context_windows":{"selected-live-model":131072,"external-writer-model":131072},
+            "model_token_limits":{default_model:{"max_prefix_tokens":65536,"max_prompt_tokens":65536},"selected-live-model":{"max_prefix_tokens":65536,"max_prompt_tokens":65536},"external-writer-model":{"max_prefix_tokens":65536,"max_prompt_tokens":65536}}})).unwrap();
         repo.upsert(definition).await.unwrap();
     }
     crate::db_config::save_config_changes(
@@ -1422,6 +1494,22 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         "retained-native-setup-key"
     );
     drop(observer);
+    let mut qualifications = vec![
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "nearai",
+            "boot-model",
+        )
+        .await,
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "openai_codex",
+            "selected-live-model",
+        )
+        .await,
+    ];
     let conversation = runtime.new_conversation().await.unwrap();
     let first_runtime = runtime.clone();
     let first_conversation = conversation.clone();
@@ -1587,6 +1675,17 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         )
         .await
         .unwrap();
+    // Restoration creates a genuine new provider revision. Its old Prefix
+    // qualification is retained for old tasks, not reused for new captures.
+    qualifications.push(
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "openai_codex",
+            "selected-live-model",
+        )
+        .await,
+    );
     let third = runtime
         .send_user_message(
             &conversation,
@@ -1602,6 +1701,15 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
     )
     .await
     .unwrap();
+    qualifications.push(
+        crate::prefix_acceptances::tests::qualify_for_task_provider(
+            rig.pool.clone(),
+            &runtime.thread_scope,
+            "openai_codex",
+            "external-writer-model",
+        )
+        .await,
+    );
     let fourth = runtime
         .send_user_message(
             &conversation,
@@ -1620,6 +1728,7 @@ async fn native_global_monty_live_model_selection_retains_inflight_exchange() {
         .shutdown()
         .await
         .unwrap();
+    drop(qualifications);
     shutdown.cancel();
     server.await.unwrap();
     assert_eq!(first.status, TurnStatus::Completed);
@@ -1962,7 +2071,7 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
             methods: vec![NetworkMethod::Get],
         }],
         redacted_metadata: RedactedJson::new(serde_json::json!({})),
-        updated_at: chrono::Utc::now(),
+        updated_at: crate::clock::observe().unwrap(),
     };
     // Use the real issuer to construct a validated session, then exercise the
     // PostgreSQL persistence/consumption owner, not a substitute store.
@@ -1977,7 +2086,12 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
         account_id: account.id.clone(),
         method: NetworkMethod::Get,
         url: "https://api.example.com/v1/models".into(),
-        expires_at: Some(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        expires_at: Some(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::seconds(60))
+                .unwrap(),
+        ),
         max_uses: Some(1),
     };
     let session = issuer.create_session(request.clone()).unwrap();
@@ -1990,14 +2104,14 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
     let id = session.correlation_id();
     let first = tokio::spawn(async move {
         first_store
-            .consume_session_use(&first_owner, id, chrono::Utc::now())
+            .consume_session_use(&first_owner, id, crate::clock::observe().unwrap())
             .await
     });
     let second_store = store.clone();
     let second_owner = owner.clone();
     let second = tokio::spawn(async move {
         second_store
-            .consume_session_use(&second_owner, id, chrono::Utc::now())
+            .consume_session_use(&second_owner, id, crate::clock::observe().unwrap())
             .await
     });
     let observer = rig.pool.get().await.unwrap();
@@ -2021,13 +2135,15 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
         Some(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
     assert!(matches!(
-        store.validate_session(&owner, id, chrono::Utc::now()).await,
+        store
+            .validate_session(&owner, id, crate::clock::observe().unwrap())
+            .await,
         Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
     store.issue_session(session.clone()).await.unwrap();
     assert!(matches!(
         store
-            .consume_session_use(&owner, id, chrono::Utc::now())
+            .consume_session_use(&owner, id, crate::clock::observe().unwrap())
             .await,
         Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
@@ -2044,7 +2160,7 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
     assert!(copied.get_session(&owner, id).await.is_err());
     assert!(
         copied
-            .consume_session_use(&owner, id, chrono::Utc::now())
+            .consume_session_use(&owner, id, crate::clock::observe().unwrap())
             .await
             .is_err()
     );
@@ -2117,36 +2233,61 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
     observer.execute("UPDATE brassclaw_secrets SET ciphertext = $2 WHERE tenant_id = 'physical-broker-a' AND scope = $1 AND name = 'session'", &[&legacy_session_key, &encoded]).await.unwrap();
     observer.batch_execute("CREATE FUNCTION reject_native_credential_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.tenant_id = 'physical-broker-a' AND OLD.name = 'session' THEN RAISE EXCEPTION 'deliberate credential consumption rejection'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_native_credential_use BEFORE UPDATE ON brassclaw_secrets FOR EACH ROW EXECUTE FUNCTION reject_native_credential_use();").await.unwrap();
     let rejected = store
-        .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+        .consume_session_use(
+            &owner,
+            legacy_session.correlation_id(),
+            crate::clock::observe().unwrap(),
+        )
         .await;
     observer.batch_execute("DROP TRIGGER reject_native_credential_use ON brassclaw_secrets; DROP FUNCTION reject_native_credential_use();").await.unwrap();
     assert!(rejected.is_err());
     assert_eq!(observer.query_one("SELECT ciphertext FROM brassclaw_secrets WHERE tenant_id = 'physical-broker-a' AND scope = $1", &[&legacy_session_key]).await.unwrap().get::<_, String>(0), encoded);
     store
-        .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+        .consume_session_use(
+            &owner,
+            legacy_session.correlation_id(),
+            crate::clock::observe().unwrap(),
+        )
         .await
         .unwrap();
     assert!(observer.query_one("SELECT ciphertext FROM brassclaw_secrets WHERE tenant_id = 'physical-broker-a' AND scope = $1", &[&legacy_session_key]).await.unwrap().get::<_, String>(0).starts_with("v2:"));
     store
-        .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+        .consume_session_use(
+            &owner,
+            legacy_session.correlation_id(),
+            crate::clock::observe().unwrap(),
+        )
         .await
         .unwrap();
     assert!(matches!(
         store
-            .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+            .consume_session_use(
+                &owner,
+                legacy_session.correlation_id(),
+                crate::clock::observe().unwrap()
+            )
             .await,
         Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
     let expired = issuer
         .create_session(CredentialSessionRequest {
-            expires_at: Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+            expires_at: Some(
+                crate::clock::observe()
+                    .unwrap()
+                    .checked_sub(time::SignedDuration::seconds(1))
+                    .unwrap(),
+            ),
             ..request
         })
         .unwrap();
     store.issue_session(expired.clone()).await.unwrap();
     assert!(matches!(
         store
-            .consume_session_use(&owner, expired.correlation_id(), chrono::Utc::now())
+            .consume_session_use(
+                &owner,
+                expired.correlation_id(),
+                crate::clock::observe().unwrap()
+            )
             .await,
         Err(CredentialBrokerError::SessionExpired { .. })
     ));
@@ -2180,7 +2321,7 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
         .consume_session_use(
             &system_account.scope,
             system_session.correlation_id(),
-            chrono::Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .await
         .unwrap();
@@ -4615,7 +4756,7 @@ async fn native_live_memory_embedding_uses_registered_tools_and_current_db_selec
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };
@@ -5990,7 +6131,7 @@ async fn native_live_coding_limits_reach_retained_primitives_from_webui_settings
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };
@@ -6593,7 +6734,7 @@ async fn native_coding_primitives_protect_structured_entries_on_both_backends() 
                         max_resource_ceiling: None,
                     },
                     provenance: TrustProvenance::AdminConfig,
-                    evaluated_at: chrono::Utc::now(),
+                    evaluated_at: crate::clock::observe().unwrap(),
                 },
             )
         };

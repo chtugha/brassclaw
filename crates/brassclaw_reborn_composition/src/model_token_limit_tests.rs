@@ -43,7 +43,7 @@ async fn model_input_limits_use_one_provider_revision_and_preserve_unrelated_con
         None,
     );
     let limits = json!({model:{"max_prefix_tokens":100000,"max_prompt_tokens":14688}});
-    let request = |revision, map| json!({"mutation_id":uuid::Uuid::new_v4(),"id":"native-ornith-limits","expected_revision":revision,"adapter":"open_ai_completions","model_token_limits":map});
+    let request = |revision, map| json!({"mutation_id":uuid::Uuid::new_v4(),"id":"native-ornith-limits","expected_revision":revision,"adapter":"open_ai_completions","model_token_limits":map,"model_context_windows":{model:131072,"nondefault-model":65536}});
     let saved = service
         .upsert_provider(
             caller.clone(),
@@ -60,6 +60,12 @@ async fn model_input_limits_use_one_provider_revision_and_preserve_unrelated_con
         serde_json::to_value(&view.model_token_limits).unwrap(),
         limits
     );
+    assert_eq!(view.model_context_windows.0["nondefault-model"], 65536);
+    assert_eq!(
+        view.configured_context_window("nondefault-model"),
+        Some(65536)
+    );
+    assert_eq!(view.configured_context_window("unknown-model"), None);
     let revision = view.revision;
     let retained = repo
         .get_revision("native-ornith-limits", false)
@@ -91,7 +97,24 @@ async fn model_input_limits_use_one_provider_revision_and_preserve_unrelated_con
         limits,
         "omitted map preserves all model entries"
     );
+    assert_eq!(
+        view.model_context_windows.0["nondefault-model"], 65536,
+        "omission preserves exact-model capacities too"
+    );
     let revision = view.revision;
+    // Current caps must fit their own model, independent of provider default.
+    let mut invalid_context = request(revision, limits.clone());
+    invalid_context["model_token_limits"]["nondefault-model"] =
+        json!({"max_prefix_tokens":65536,"max_prompt_tokens":1});
+    assert!(matches!(
+        service
+            .upsert_provider(
+                caller.clone(),
+                serde_json::from_value(invalid_context).unwrap()
+            )
+            .await,
+        Err(LlmConfigServiceError::InvalidRequest { .. })
+    ));
     let bad = json!({model:{"max_prefix_tokens":131072,"max_prompt_tokens":1}});
     assert!(matches!(
         service
@@ -125,7 +148,7 @@ async fn model_input_limits_use_one_provider_revision_and_preserve_unrelated_con
     );
     let cleared = service
         .upsert_provider(
-            caller,
+            caller.clone(),
             serde_json::from_value(request(revision, json!({}))).unwrap(),
         )
         .await
@@ -147,6 +170,38 @@ async fn model_input_limits_use_one_provider_revision_and_preserve_unrelated_con
         ))
         .is_err()
     );
+    let current = repo
+        .get_revision("native-ornith-limits", false)
+        .await
+        .unwrap()
+        .unwrap();
+    let clear_context = json!({"mutation_id":uuid::Uuid::new_v4(),"id":"native-ornith-limits","expected_revision":current.revision,"adapter":"open_ai_completions","model_context_windows":{}});
+    let saved = service
+        .upsert_provider(
+            caller.clone(),
+            serde_json::from_value(clear_context.clone()).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        saved
+            .providers
+            .iter()
+            .find(|p| p.id == "native-ornith-limits")
+            .unwrap()
+            .model_context_windows
+            .is_empty()
+    );
+    // Original mutation custody includes the new field; it cannot be reused for another capacity.
+    let mut substituted = clear_context;
+    substituted["model_context_windows"] = json!({"nondefault-model":123});
+    assert!(matches!(
+        service
+            .upsert_provider(caller, serde_json::from_value(substituted).unwrap())
+            .await,
+        Err(LlmConfigServiceError::Conflict { .. })
+    ));
+    assert!(serde_json::from_value::<brassclaw_product_workflow::UpsertLlmProviderRequest>(json!({"mutation_id":uuid::Uuid::new_v4(),"id":"p","adapter":"ollama","model_context_windows":null})).is_err());
     for invalid in [
         r#"{"mutation_id":"579bf426-a7dc-44ca-9ae9-cdc51f381a4c","id":"p","adapter":"ollama","model_token_limits":{"m":{"max_prefix_tokens":true,"max_prompt_tokens":1}}}"#,
         r#"{"mutation_id":"579bf426-a7dc-44ca-9ae9-cdc51f381a4c","id":"p","adapter":"ollama","model_token_limits":{"m":{"max_prefix_tokens":1}}}"#,

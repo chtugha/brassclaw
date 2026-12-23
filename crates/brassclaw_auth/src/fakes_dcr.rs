@@ -41,7 +41,7 @@ fn retire_unsubmitted(
     // This model does not authenticate SecretStore provenance; the concrete
     // native and record-filesystem owners supply that separate acceptance.
     let (flow, custody) =
-        crate::AuthFlowCustody::retired_dcr_preparation(original, reason, Utc::now())?;
+        crate::AuthFlowCustody::retired_dcr_preparation(original, reason, crate::clock::now()?)?;
     let action = custody
         .dcr_registration
         .clone()
@@ -61,7 +61,7 @@ impl InMemoryAuthProductServices {
         original: DcrRegistrationOriginal,
     ) -> Result<DcrRegistrationState, AuthProductError> {
         let mut state = self.lock_state();
-        if original.expires_at <= Utc::now() {
+        if original.expires_at <= crate::clock::now()? {
             return retire_unsubmitted(&mut state, original, crate::DcrCleanupReason::Expired);
         }
         if let Some(existing) = selected(&state, &original.scope, original.flow_id)? {
@@ -86,7 +86,7 @@ impl InMemoryAuthProductServices {
                 Ok(account.clone())
             })
             .transpose()?;
-        let flow = match original.pending_flow(Utc::now()) {
+        let flow = match original.pending_flow(crate::clock::now()?) {
             Ok(flow) => flow,
             Err(AuthProductError::UnknownOrExpiredFlow) => {
                 return retire_unsubmitted(&mut state, original, crate::DcrCleanupReason::Expired);
@@ -139,7 +139,7 @@ impl InMemoryAuthProductServices {
             .get(&flow.id)
             .cloned()
             .ok_or(AuthProductError::BackendConflict)?;
-        let admitted = custody.admit_dcr_registration(&mut flow, original, Utc::now())?;
+        let admitted = custody.admit_dcr_registration(&mut flow, original, crate::clock::now()?)?;
         state.flow_custody.insert(flow.id, custody);
         state.flows.insert(flow.id, flow);
         Ok(admitted)
@@ -159,7 +159,7 @@ impl InMemoryAuthProductServices {
             .cloned()
             .ok_or(AuthProductError::BackendConflict)?;
         let mut flow = before.flow;
-        let after = custody.record_dcr_result(&mut flow, completion, Utc::now())?;
+        let after = custody.record_dcr_result(&mut flow, completion, crate::clock::now()?)?;
         state.flow_custody.insert(after.flow.id, custody);
         state.flows.insert(flow.id, flow);
         Ok(after)
@@ -181,7 +181,8 @@ impl InMemoryAuthProductServices {
             .ok_or(AuthProductError::BackendConflict)?;
         // The fake models transition contracts only; it is never production
         // evidence of SecretStore custody authentication.
-        let after = custody.publish_dcr_challenge(&mut flow, original, challenge, Utc::now())?;
+        let after =
+            custody.publish_dcr_challenge(&mut flow, original, challenge, crate::clock::now()?)?;
         state.flow_custody.insert(flow.id, custody);
         state.flows.insert(flow.id, flow);
         Ok(after)
@@ -200,7 +201,7 @@ impl InMemoryAuthProductServices {
             .get(&flow.id)
             .cloned()
             .ok_or(AuthProductError::BackendConflict)?;
-        let admitted = custody.admit_dcr_cleanup(&mut flow, prepared, Utc::now())?;
+        let admitted = custody.admit_dcr_cleanup(&mut flow, prepared, crate::clock::now()?)?;
         state.flow_custody.insert(flow.id, custody);
         state.flows.insert(flow.id, flow);
         Ok(admitted)
@@ -222,7 +223,7 @@ impl InMemoryAuthProductServices {
             .get(&before.flow.id)
             .cloned()
             .ok_or(AuthProductError::BackendConflict)?;
-        let after = custody.record_dcr_cleanup(&before.flow, completion, Utc::now())?;
+        let after = custody.record_dcr_cleanup(&before.flow, completion, crate::clock::now()?)?;
         state.flow_custody.insert(after.flow.id, custody);
         Ok(after)
     }
@@ -240,7 +241,12 @@ impl InMemoryAuthProductServices {
             .get(&flow.id)
             .cloned()
             .ok_or(AuthProductError::BackendConflict)?;
-        let after = custody.mark_dcr_cleanup_unavailable(&mut flow, original, issue, Utc::now())?;
+        let after = custody.mark_dcr_cleanup_unavailable(
+            &mut flow,
+            original,
+            issue,
+            crate::clock::now()?,
+        )?;
         state.flow_custody.insert(flow.id, custody);
         state.flows.insert(flow.id, flow);
         Ok(after)
@@ -258,7 +264,8 @@ impl InMemoryAuthProductServices {
             .get(&before.flow.id)
             .cloned()
             .ok_or(AuthProductError::BackendConflict)?;
-        let after = custody.update_dcr_retirement(&before.flow, original, update, Utc::now())?;
+        let after =
+            custody.update_dcr_retirement(&before.flow, original, update, crate::clock::now()?)?;
         state.flow_custody.insert(after.flow.id, custody);
         Ok(after)
     }

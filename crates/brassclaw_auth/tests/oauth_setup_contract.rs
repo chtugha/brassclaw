@@ -8,10 +8,13 @@ use brassclaw_auth::{
     OAuthSetupRetirement, OpaqueStateHash, PkceVerifierHash,
 };
 use brassclaw_host_api::{InvocationId, ResourceScope, SecretHandle, UserId};
-use chrono::{Duration, Utc};
+#[path = "support/clock.rs"]
+mod clock;
+use clock::observed_now;
+use time::SignedDuration as Duration;
 
 fn definition() -> OAuthSetupDefinition {
-    let now = Utc::now();
+    let now = observed_now();
     OAuthSetupDefinition {
         scope: AuthProductScope::new(
             ResourceScope::local_default(UserId::new("setup-owner").unwrap(), InvocationId::new())
@@ -26,12 +29,13 @@ fn definition() -> OAuthSetupDefinition {
         requirement_setup: None,
         update_binding: None,
         update_account_snapshot: None,
+        selected_installation: None,
         authorization_url: OAuthAuthorizationUrl::new("https://accounts.google.com/authorize")
             .unwrap(),
         opaque_state_hash: OpaqueStateHash::new("a".repeat(64)).unwrap(),
         pkce_verifier_hash: PkceVerifierHash::new("b".repeat(64)).unwrap(),
         created_at: now,
-        expires_at: now + Duration::minutes(5),
+        expires_at: now.checked_add(Duration::minutes(5)).unwrap(),
     }
 }
 
@@ -43,6 +47,123 @@ fn original() -> OAuthSetupOriginal {
             reference: "authenticated-first-generation".into(),
         },
     }
+}
+
+fn installed_original() -> OAuthSetupOriginal {
+    use brassclaw_auth::{CredentialRequirementSetup, OAuthSetupInstallation};
+    use brassclaw_host_api::{
+        ExtensionId, NetworkScheme, NetworkTargetPattern, RuntimeCredentialAccountProviderId,
+        RuntimeCredentialAccountRequirement, RuntimeCredentialAccountSetup,
+        RuntimeCredentialRequirement, RuntimeCredentialRequirementSource, RuntimeCredentialTarget,
+    };
+    let mut value = original();
+    let extension = ExtensionId::new("google-calendar").unwrap();
+    let requirement = RuntimeCredentialAccountRequirement::new(
+        extension.clone(),
+        RuntimeCredentialRequirement {
+            handle: SecretHandle::new("calendar-account").unwrap(),
+            source: RuntimeCredentialRequirementSource::ProductAuthAccount {
+                provider: RuntimeCredentialAccountProviderId::new("google").unwrap(),
+                setup: RuntimeCredentialAccountSetup::OAuth { scopes: vec![] },
+            },
+            provider_scopes: vec![],
+            audience: NetworkTargetPattern {
+                scheme: Some(NetworkScheme::Https),
+                host_pattern: "www.googleapis.com".into(),
+                port: None,
+            },
+            target: RuntimeCredentialTarget::Header {
+                name: "Authorization".into(),
+                prefix: Some("Bearer ".into()),
+            },
+            required: true,
+        },
+    )
+    .unwrap();
+    value.definition.requirement_setup = Some(Box::new(
+        CredentialRequirementSetup::new(&value.definition.scope, requirement, None).unwrap(),
+    ));
+    value.definition.selected_installation = Some(OAuthSetupInstallation {
+        tenant_id: value.definition.scope.resource.tenant_id.clone(),
+        installation_id: "google-calendar".into(),
+        generation: uuid::Uuid::new_v4(),
+        extension_id: extension,
+        manifest_hash: "exact-canonical-manifest-hash".into(),
+    });
+    value
+}
+
+#[test]
+fn installed_original_uses_distinct_context_and_preserves_exact_legacy_absence() {
+    let old = original();
+    let wire = serde_json::to_value(&old).unwrap();
+    assert!(wire["definition"].get("selected_installation").is_none());
+    let restored: OAuthSetupOriginal = serde_json::from_value(wire.clone()).unwrap();
+    assert!(restored.definition.selected_installation.is_none());
+    assert_eq!(serde_json::to_value(&restored).unwrap(), wire);
+    assert_eq!(
+        restored.definition.preparation_context()["format"],
+        "oauth-setup-original/1"
+    );
+    let installed = installed_original();
+    installed.validate().unwrap();
+    assert_eq!(
+        installed.definition.preparation_context()["format"],
+        "oauth-setup-original/2"
+    );
+    let restored: OAuthSetupOriginal =
+        serde_json::from_value(serde_json::to_value(&installed).unwrap()).unwrap();
+    installed.verify(&restored).unwrap();
+    let mut changed = installed.clone();
+    changed
+        .definition
+        .selected_installation
+        .as_mut()
+        .unwrap()
+        .generation = uuid::Uuid::new_v4();
+    changed.validate().unwrap();
+    assert_eq!(
+        installed.verify(&changed).unwrap_err(),
+        AuthProductError::BackendConflict
+    );
+    changed.definition.selected_installation = None;
+    assert_eq!(
+        installed.verify(&changed).unwrap_err(),
+        AuthProductError::BackendConflict
+    );
+}
+
+#[test]
+fn installed_original_refuses_wrong_scope_usage_and_invalid_selection_metadata() {
+    let first = installed_original();
+    for field in [
+        "tenant",
+        "extension",
+        "generation",
+        "installation",
+        "manifest",
+        "missing-usage",
+    ] {
+        let mut bad = first.clone();
+        let selected = bad.definition.selected_installation.as_mut().unwrap();
+        match field {
+            "tenant" => {
+                selected.tenant_id = brassclaw_host_api::TenantId::new("another-tenant").unwrap()
+            }
+            "extension" => {
+                selected.extension_id =
+                    brassclaw_host_api::ExtensionId::new("another-extension").unwrap()
+            }
+            "generation" => selected.generation = uuid::Uuid::nil(),
+            "installation" => selected.installation_id = "bad\nidentity".into(),
+            "manifest" => selected.manifest_hash.clear(),
+            _ => bad.definition.requirement_setup = None,
+        }
+        assert!(bad.validate().is_err(), "{field}");
+    }
+    let mut wire = serde_json::to_value(first).unwrap();
+    wire["definition"]["selected_installation"]["authority"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<OAuthSetupOriginal>(wire).is_err());
 }
 
 #[test]
@@ -58,7 +179,13 @@ fn original_generation_and_flow_identity_cannot_be_retargeted() {
         let mut changed = first.clone();
         match field {
             "provider" => changed.definition.provider = AuthProviderId::new("another").unwrap(),
-            "expiry" => changed.definition.expires_at += Duration::seconds(1),
+            "expiry" => {
+                changed.definition.expires_at = changed
+                    .definition
+                    .expires_at
+                    .checked_add(Duration::seconds(1))
+                    .unwrap();
+            }
             "generation" => changed.preparation.reference = "replacement-generation".into(),
             "target" => {
                 changed.definition.account_label =
@@ -81,7 +208,10 @@ fn original_generation_and_flow_identity_cannot_be_retargeted() {
         AuthProductError::CrossScopeDenied
     );
     let mut changed = flow;
-    changed.created_at += Duration::seconds(1);
+    changed.created_at = changed
+        .created_at
+        .checked_add(Duration::seconds(1))
+        .unwrap();
     assert_eq!(
         first.definition.verify_flow(&changed).unwrap_err(),
         AuthProductError::BackendConflict
@@ -318,8 +448,8 @@ async fn existing_original_cancellation_and_recovery_never_rearm_the_flow() {
         replay
     );
     let mut expired = original();
-    expired.definition.created_at = Utc::now() - Duration::minutes(2);
-    expired.definition.expires_at = Utc::now() - Duration::minutes(1);
+    expired.definition.created_at = observed_now().checked_sub(Duration::minutes(2)).unwrap();
+    expired.definition.expires_at = observed_now().checked_sub(Duration::minutes(1)).unwrap();
     let retired = auth
         .prepare_oauth_setup(expired.clone(), None)
         .await

@@ -15,11 +15,10 @@ use brassclaw_host_runtime::{
     RuntimeCapabilityRequest, RuntimeFailureKind,
 };
 use brassclaw_trust::{
-    AdminConfig, AdminEntry, AuthorityCeiling, EffectiveTrustClass, HostTrustAssignment,
-    HostTrustPolicy, InvalidationBus, TrustDecision, TrustPolicy, TrustPolicyInput,
+    AdminConfig, AdminEntry, AuthorityCeiling, Clock, EffectiveTrustClass, HostTrustAssignment,
+    HostTrustPolicy, InvalidationBus, TrustDecision, TrustError, TrustPolicy, TrustPolicyInput,
     TrustProvenance,
 };
-use chrono::Utc;
 use serde_json::json;
 
 fn local_test_runtime_policy() -> brassclaw_host_api::runtime_policy::EffectiveRuntimePolicy {
@@ -235,6 +234,43 @@ fn assert_authorization_failed(outcome: RuntimeCapabilityOutcome) {
     }
 }
 
+#[tokio::test]
+async fn unavailable_trust_clock_blocks_dispatch_despite_grants_and_privileged_claims() {
+    struct UnavailableClock;
+    impl Clock for UnavailableClock {
+        fn now(&self) -> Result<Timestamp, TrustError> {
+            Err(TrustError::ClockUnavailable)
+        }
+    }
+    let registry = Arc::new(registry_with_manifest(LOCAL_INSTALLED_MANIFEST));
+    let forged_decision = privileged_local_manifest_policy()
+        .evaluate(&trust_input_for_registry(&registry))
+        .unwrap();
+    let dispatcher = Arc::new(CountingDispatcher::default());
+    let policy = HostTrustPolicy::with_clock(
+        privileged_local_manifest_sources(),
+        Box::new(UnavailableClock),
+    )
+    .unwrap();
+    let runtime = DefaultHostRuntime::new(
+        registry,
+        dispatcher.clone(),
+        Arc::new(GrantAuthorizer),
+        CapabilitySurfaceVersion::new("surface-v1").unwrap(),
+        local_test_runtime_policy(),
+    )
+    .with_trust_policy(Arc::new(policy));
+    let request = RuntimeCapabilityRequest::new(
+        execution_context_with_dispatch_grant(TrustClass::FirstParty),
+        capability_id(),
+        ResourceEstimate::default(),
+        json!({"message": "must not dispatch"}),
+        forged_decision,
+    );
+    assert_authorization_failed(runtime.invoke_capability(request).await.unwrap());
+    assert_eq!(dispatcher.count(), 0);
+}
+
 #[derive(Default)]
 struct CountingDispatcher {
     count: Mutex<usize>,
@@ -314,7 +350,11 @@ fn trust_input_for_registry(registry: &ExtensionRegistry) -> TrustPolicyInput {
 }
 
 fn privileged_local_manifest_policy() -> HostTrustPolicy {
-    HostTrustPolicy::new(vec![Box::new(AdminConfig::with_entries(vec![
+    HostTrustPolicy::new(privileged_local_manifest_sources()).unwrap()
+}
+
+fn privileged_local_manifest_sources() -> Vec<Box<dyn brassclaw_trust::PolicySource>> {
+    vec![Box::new(AdminConfig::with_entries(vec![
         AdminEntry::for_local_manifest(
             PackageId::new("echo").unwrap(),
             local_manifest_path(),
@@ -323,8 +363,7 @@ fn privileged_local_manifest_policy() -> HostTrustPolicy {
             vec![EffectKind::DispatchCapability],
             None,
         ),
-    ]))])
-    .unwrap()
+    ]))]
 }
 
 fn execution_context_with_dispatch_grant(trust: TrustClass) -> ExecutionContext {
@@ -360,7 +399,10 @@ fn sandbox_caller_decision() -> TrustDecision {
         effective_trust: EffectiveTrustClass::sandbox(),
         authority_ceiling: AuthorityCeiling::empty(),
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

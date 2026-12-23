@@ -71,7 +71,6 @@ use brassclaw_engine::{
 use brassclaw_monty_host::service::PortFailure;
 use brassclaw_pg::PgPool;
 use brassclaw_skills::{
-    component_revision::REVISION_LIMITS,
     review_submission_store::{RetainedValidatorSubject, selection::RetainedValidatorSelection},
     value_contract::ContractLimits,
 };
@@ -86,7 +85,11 @@ use crate::pg_workflow_review::{WorkflowReview, persist_workflow_review};
 mod validator_input_capture;
 #[cfg(test)]
 pub(crate) use validator_input_capture::assert_original_capture;
-pub(crate) use validator_input_capture::{PreparedValidatorReview, ValidatorInputCapture};
+pub(crate) use validator_input_capture::limits as validator_input_limits;
+pub(crate) use validator_input_capture::{
+    PreparedValidatorReview, StructuralCaptureDocument, ValidatorInputCapture,
+    canonical_structural_document,
+};
 
 /// Retain and verify the original review worker bytes for both authored task
 /// preparation and contained native source observations.
@@ -94,7 +97,8 @@ pub(crate) async fn verified_worker(
     worker: &brassclaw_host_runtime::PackagedExecutableImage,
     max_bytes: u64,
 ) -> Result<Arc<brassclaw_host_runtime::PackagedExecutableImage>, crate::RebornBuildError> {
-    let copy = brassclaw_host_runtime::PackagedExecutableImage::capture(&worker.path(), max_bytes)
+    let copy = worker
+        .restore_original(worker.checksum(), max_bytes)
         .await
         .map_err(crate::bootstrap_reply_validation::invalid)?;
     if copy.checksum() != worker.checksum() {
@@ -112,7 +116,6 @@ pub(crate) const VALIDATOR_REVIEW_PREFIX: &str = "validator-review:";
 ///
 /// The admitted `TaskInput::user_input` must equal this value for the task to
 /// be routed through `ReviewAdmissionSource`.
-#[allow(dead_code)] // used by routing tests
 pub(crate) fn validator_review_reference(submission_id: Uuid) -> String {
     format!("{VALIDATOR_REVIEW_PREFIX}{submission_id}")
 }
@@ -134,6 +137,26 @@ impl ReviewAdmissionSource {
         pool: Arc<PgPool>,
         storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
     ) -> Result<Self, &'static str> {
+        if prepared.phase_original().is_some() {
+            return Err("qualified phase cannot use the original structural source");
+        }
+        Self::from_checked(prepared, pool, storage)
+    }
+    pub(crate) fn from_qualified_phase(
+        prepared: Arc<PreparedValidatorReview>,
+        pool: Arc<PgPool>,
+        storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
+    ) -> Result<Self, &'static str> {
+        if prepared.phase_original().is_none() {
+            return Err("positive Catalogue phase original required");
+        }
+        Self::from_checked(prepared, pool, storage)
+    }
+    fn from_checked(
+        prepared: Arc<PreparedValidatorReview>,
+        pool: Arc<PgPool>,
+        storage: Arc<dyn brassclaw_resources::PgResourceStoreSettingsSource>,
+    ) -> Result<Self, &'static str> {
         let inspected = prepared.inspected();
         let RetainedProgram::Tools(program) = inspected.program() else {
             return Err("validator programme must be a Tools programme");
@@ -142,7 +165,10 @@ impl ReviewAdmissionSource {
             return Err("structural validator must have zero Tool bindings");
         }
         Ok(Self {
-            reference: validator_review_reference(prepared.subject().submission_id()),
+            reference: match prepared.phase_original() {
+                Some(original) => format!("validator-phase-review:{}", original.work_id()),
+                None => validator_review_reference(prepared.subject().submission_id()),
+            },
             prepared,
             pool,
             storage,
@@ -156,7 +182,11 @@ impl ReviewAdmissionSource {
 #[async_trait]
 impl InternalRecipeSource for ReviewAdmissionSource {
     fn name(&self) -> &str {
-        "validator-structural-review"
+        if self.prepared.phase_original().is_some() {
+            "validator-phase-review"
+        } else {
+            "validator-structural-review"
+        }
     }
 
     fn reference(&self) -> &str {
@@ -220,19 +250,32 @@ impl InternalRecipeSource for ReviewAdmissionSource {
         selected: &InspectedRetainedProgram,
         execution: &RetainedRecipeExecution,
     ) -> Result<(), PortFailure> {
-        let (checks, _) = ValidatorReceiptSubject {
+        let receipt_subject = ValidatorReceiptSubject {
             subject: &self.prepared.subject,
             selection: &self.prepared.selection,
             inspected: &self.prepared.inspected,
             coverage: &self.prepared.coverage,
             limits: validator_input_capture::limits(self.input_capture().preparation()),
+        };
+        let (checks, _) = match self
+            .prepared
+            .phase_original()
+            .and_then(|p| p.inputs().pure())
+        {
+            Some(original) => {
+                receipt_subject.observe_original(original.inputs(), receipt, selected, execution)
+            }
+            None => receipt_subject.observe(
+                if self.prepared.phase_original().is_some() {
+                    ValidatorReceiptProfile::QualifiedCatalogue
+                } else {
+                    ValidatorReceiptProfile::Structural
+                },
+                receipt,
+                selected,
+                execution,
+            ),
         }
-        .observe(
-            ValidatorReceiptProfile::Structural,
-            receipt,
-            selected,
-            execution,
-        )
         .map_err(failure)?;
 
         // Step 5: persist structural workflow-review evidence. WorkflowReview::structural
@@ -277,16 +320,31 @@ impl InternalRecipeSource for ReviewAdmissionSource {
         // produced by Display always round-trips through Uuid::parse_str without error.
         let task_handle = Uuid::parse_str(&execution.task_handle().to_string())
             .map_err(|_| failure("validator_receipt_task_handle_invalid"))?;
-        crate::pg_validator_q1_evidence::persist_validator_q1_evidence(
-            &self.pool,
-            &self.prepared.subject,
-            &self.prepared.selection,
-            &checks,
-            task_handle,
-            self.input_capture().preparation(),
-            self.storage.as_ref(),
-        )
-        .await
+        let result = match self.prepared.phase_original() {
+            Some(original) => {
+                crate::pg_validator_q1_evidence::persist_catalogue_phase_evidence(
+                    &self.pool,
+                    original,
+                    &checks,
+                    task_handle,
+                    self.storage.as_ref(),
+                )
+                .await
+            }
+            None => {
+                crate::pg_validator_q1_evidence::persist_validator_q1_evidence(
+                    &self.pool,
+                    &self.prepared.subject,
+                    &self.prepared.selection,
+                    &checks,
+                    task_handle,
+                    self.input_capture().preparation(),
+                    self.storage.as_ref(),
+                )
+                .await
+            }
+        };
+        result
         .map(|_| ())
         .map_err(|error| match error {
             crate::pg_validator_q1_evidence::ValidatorQ1EvidenceError::Connection(_)
@@ -303,9 +361,12 @@ impl InternalRecipeSource for ReviewAdmissionSource {
 
 /// Shared original-subject/receipt authentication. The profile selects the
 /// existing wire grammar, never permissions, Q1 or terminal settlement.
+#[derive(Clone, Copy)]
 pub(crate) enum ValidatorReceiptProfile {
     Structural,
     Inventory,
+    QualifiedCatalogue,
+    QualifiedPure,
 }
 pub(crate) struct ValidatorReceiptSubject<'a> {
     pub(crate) subject: &'a RetainedValidatorSubject,
@@ -318,6 +379,43 @@ impl ValidatorReceiptSubject<'_> {
     pub(crate) fn observe(
         self,
         profile: ValidatorReceiptProfile,
+        receipt: &str,
+        selected: &InspectedRetainedProgram,
+        execution: &RetainedRecipeExecution,
+    ) -> Result<
+        (
+            brassclaw_engine::memory::retained_validator::ObservedSubjectValidatorChecks,
+            BTreeMap<String, Value>,
+        ),
+        &'static str,
+    > {
+        self.observe_checked(profile, None, receipt, selected, execution)
+    }
+    pub(crate) fn observe_original(
+        self,
+        inputs: &Value,
+        receipt: &str,
+        selected: &InspectedRetainedProgram,
+        execution: &RetainedRecipeExecution,
+    ) -> Result<
+        (
+            brassclaw_engine::memory::retained_validator::ObservedSubjectValidatorChecks,
+            BTreeMap<String, Value>,
+        ),
+        &'static str,
+    > {
+        self.observe_checked(
+            ValidatorReceiptProfile::QualifiedPure,
+            Some(inputs),
+            receipt,
+            selected,
+            execution,
+        )
+    }
+    fn observe_checked(
+        self,
+        profile: ValidatorReceiptProfile,
+        original_inputs: Option<&Value>,
         receipt: &str,
         selected: &InspectedRetainedProgram,
         execution: &RetainedRecipeExecution,
@@ -342,16 +440,31 @@ impl ValidatorReceiptSubject<'_> {
             self.coverage,
             self.limits,
         )?;
-        let checks = self
-            .coverage
-            .observe_subject(
+        let checks = match (profile, original_inputs) {
+            (ValidatorReceiptProfile::QualifiedPure, Some(inputs)) => {
+                self.coverage.observe_original_subject(
+                    brassclaw_engine::memory::retained_validator::OriginalValidatorInputView {
+                        subject: self.subject,
+                        inputs,
+                    },
+                    self.selection,
+                    execution,
+                    &results,
+                    self.limits,
+                )
+            }
+            (ValidatorReceiptProfile::QualifiedPure, None) | (_, Some(_)) => {
+                return Err("validator_original_input_scope_differs");
+            }
+            (_, None) => self.coverage.observe_subject(
                 self.subject,
                 self.selection,
                 execution,
                 &results,
                 self.limits,
-            )
-            .map_err(|_| "validator_receipt_observation_failed")?;
+            ),
+        }
+        .map_err(|_| "validator_receipt_observation_failed")?;
         Ok((checks, results))
     }
 }
@@ -459,13 +572,17 @@ pub(crate) fn recorded_receipt_results(
         ValidatorReceiptProfile::Structural => {
             serde_json::from_str(receipt).map_err(|_| "validator_receipt_parse_failed")?
         }
-        ValidatorReceiptProfile::Inventory => {
+        ValidatorReceiptProfile::Inventory
+        | ValidatorReceiptProfile::QualifiedCatalogue
+        | ValidatorReceiptProfile::QualifiedPure => {
             brassclaw_skills::value_contract::strict_json(receipt, limits)
                 .map_err(|_| "validator_receipt_parse_failed")?
         }
     };
     let expected_format = match profile {
-        ValidatorReceiptProfile::Structural => "validator-structural-receipt/1",
+        ValidatorReceiptProfile::Structural
+        | ValidatorReceiptProfile::QualifiedCatalogue
+        | ValidatorReceiptProfile::QualifiedPure => "validator-structural-receipt/1",
         ValidatorReceiptProfile::Inventory => "validator-step-results/1",
     };
     if value["format"] != expected_format {
@@ -475,10 +592,14 @@ pub(crate) fn recorded_receipt_results(
         .get("results")
         .and_then(Value::as_object)
         .ok_or("validator_receipt_results_missing")?;
-    if matches!(profile, ValidatorReceiptProfile::Inventory)
-        && (value.as_object().is_none_or(|object| object.len() != 2)
-            || values.len() != expected.len()
-            || expected.iter().any(|step| !values.contains_key(*step)))
+    if matches!(
+        profile,
+        ValidatorReceiptProfile::Inventory
+            | ValidatorReceiptProfile::QualifiedCatalogue
+            | ValidatorReceiptProfile::QualifiedPure
+    ) && (value.as_object().is_none_or(|object| object.len() != 2)
+        || values.len() != expected.len()
+        || expected.iter().any(|step| !values.contains_key(*step)))
     {
         return Err("validator_receipt_steps_invalid");
     }
@@ -511,67 +632,6 @@ pub(crate) fn subject_validator_task_inputs(
     coverage
         .subject_task_inputs(subject, inspected.program().inputs(), limits)
         .map(|v| v.into())
-}
-
-/// Check that the given `receipt` string can be decoded and that its step
-/// results can be matched against the `execution` observations. This is the
-/// same verification path as `verify_receipt` but returns the parsed results
-/// map for callers that need it (e.g. test helpers).
-///
-/// Does NOT write any evidence row; that is done by `verify_receipt`.
-#[allow(dead_code)] // used by routing tests
-pub(crate) fn parse_validator_receipt(
-    receipt: &str,
-    limits: ContractLimits,
-) -> Result<BTreeMap<String, Value>, &'static str> {
-    let receipt_value: Value =
-        serde_json::from_str(receipt).map_err(|_| "validator receipt parse failed")?;
-    if receipt_value["format"] != "validator-structural-receipt/1" {
-        return Err("validator receipt format invalid");
-    }
-    let results_value = receipt_value
-        .get("results")
-        .and_then(Value::as_object)
-        .ok_or("validator receipt results missing")?;
-    let results: BTreeMap<String, Value> = results_value
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    // Validate the total size of the parsed results against limits.
-    let as_value = Value::Object(
-        results
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-    );
-    brassclaw_skills::value_contract::validate_data_bounds(&as_value, limits)
-        .map_err(|_| "validator receipt results exceed data limits")?;
-    Ok(results)
-}
-
-/// Format a canonical validator receipt string for the Python orchestrator.
-///
-/// The structural validator orchestrator posts the receipt by calling
-/// `host.post_internal_receipt(make_validator_receipt(results))`.
-/// Each step_id maps to the Value that `host.run_program(step_id)` returned.
-#[allow(dead_code)] // used by routing tests
-pub(crate) fn make_validator_receipt(results: &BTreeMap<String, Value>) -> String {
-    serde_json::json!({
-        "format": "validator-structural-receipt/1",
-        "results": results,
-    })
-    .to_string()
-}
-
-/// Build the subject input that is passed into the validator's `subject_json`
-/// input field for pure structural checks. Uses REVISION_LIMITS by default.
-#[allow(dead_code)] // used by routing tests
-pub(crate) fn subject_inputs_with_default_limits(
-    coverage: &RetainedValidatorCoverage,
-    subject: &RetainedValidatorSubject,
-    inspected: &InspectedRetainedProgram,
-) -> Result<brassclaw_host_api::JsonValue, &'static str> {
-    subject_validator_task_inputs(coverage, subject, inspected, REVISION_LIMITS)
 }
 
 #[cfg(test)]
@@ -627,22 +687,5 @@ mod routing_tests {
                 input
             );
         }
-    }
-
-    /// The receipt format string matches what parse_validator_receipt expects.
-    #[test]
-    fn make_and_parse_receipt_round_trip() {
-        use super::{make_validator_receipt, parse_validator_receipt};
-        use brassclaw_skills::component_revision::REVISION_LIMITS;
-        use std::collections::BTreeMap;
-
-        let mut results = BTreeMap::new();
-        results.insert("step_1".to_string(), serde_json::json!({"ok": true}));
-        results.insert("step_2".to_string(), serde_json::json!(42));
-
-        let receipt_str = make_validator_receipt(&results);
-        let parsed = parse_validator_receipt(&receipt_str, REVISION_LIMITS)
-            .expect("valid receipt must parse cleanly");
-        assert_eq!(parsed, results, "round-trip must produce identical map");
     }
 }

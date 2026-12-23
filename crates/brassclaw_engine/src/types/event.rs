@@ -3,7 +3,7 @@
 //! Every significant action within a thread is recorded as an event.
 //! This enables replay, debugging, reflection, and trace-based testing.
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -228,18 +228,22 @@ impl Default for EventId {
 pub struct ThreadEvent {
     pub id: EventId,
     pub thread_id: ThreadId,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub kind: EventKind,
 }
 
 impl ThreadEvent {
-    pub fn new(thread_id: ThreadId, kind: EventKind) -> Self {
-        Self {
+    pub fn new(
+        thread_id: ThreadId,
+        kind: EventKind,
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: EventId::new(),
             thread_id,
-            timestamp: Utc::now(),
+            timestamp: now,
             kind,
-        }
+        })
     }
 }
 

@@ -121,7 +121,7 @@ mod tests {
     use brassclaw_resources::{
         BudgetEventSink, BudgetWarning, ResourceAccount, ResourceDimension, ResourceValue,
     };
-    use chrono::Utc;
+
     use rust_decimal::Decimal;
     use std::sync::Mutex;
     use std::time::Duration;
@@ -161,7 +161,7 @@ mod tests {
 
         sink.emit(BudgetEvent::Warned {
             warning: user_warning(),
-            at: Utc::now(),
+            at: crate::clock::observe().unwrap(),
         });
 
         // Allow the spawned task to drain the broadcast queue. The
@@ -214,7 +214,7 @@ mod tests {
 
         sink.emit(BudgetEvent::Warned {
             warning: user_warning(),
-            at: Utc::now(),
+            at: crate::clock::observe().unwrap(),
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
 

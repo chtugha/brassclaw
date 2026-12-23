@@ -44,8 +44,8 @@ use brassclaw_reborn::{
 use brassclaw_reborn_composition::{
     ProductLiveCapabilityAuthorityResolver, ProductLiveCapabilityIo, ProductLiveModelRouteSettings,
     ProductLivePlannedRuntimeAdapterConfig, ProductLivePlannedRuntimeAdapterError,
-    ProductLivePlannedRuntimeAdapters, ProductLiveVisibleCapabilityRequestConfig, RebornBuildInput,
-    RebornServices, build_reborn_services, capability_allowlist,
+    ProductLivePlannedRuntimeAdapters, ProductLiveVisibleCapabilityRequestConfig, RebornServices,
+    build_reborn_services, capability_allowlist, local_runtime_build_input,
 };
 use brassclaw_threads::{
     InMemorySessionThreadService, SessionThreadService, ThreadHistoryRequest, ThreadMessageRecord,
@@ -67,7 +67,7 @@ use brassclaw_turns::{
         ParentLoopOutput, PromptMode, VisibleCapabilityRequest, VisibleCapabilitySurface,
     },
 };
-use chrono::Utc;
+
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
@@ -190,10 +190,13 @@ impl ProductLiveAgentLoopHarness {
             .map(|_| tempfile::tempdir().expect("host runtime harness tempdir"));
         let host_runtime_services = if let Some(root) = &host_runtime_root {
             Some(Arc::new(
-                build_reborn_services(RebornBuildInput::local_dev(
-                    "planned-harness-host-runtime",
-                    root.path().join("local-dev"),
-                ))
+                build_reborn_services(
+                    local_runtime_build_input(
+                        "planned-harness-host-runtime",
+                        root.path().join("local-dev"),
+                    )
+                    .expect("resolved harness runtime policy"),
+                )
                 .await
                 .expect("host runtime harness services"),
             ))
@@ -654,7 +657,13 @@ impl LoopCapabilityPortFactory for ProductLiveHostRuntimeCapabilityFactory {
         .with_provider_trust(
             ExtensionId::new("builtin").expect("valid builtin provider id"),
             EffectiveTrustClass::user_trusted(),
-        );
+        )
+        .map_err(|error| {
+            AgentLoopHostError::new(
+                brassclaw_turns::run_profile::AgentLoopHostErrorKind::Internal,
+                error.to_string(),
+            )
+        })?;
         let adapters = ProductLivePlannedRuntimeAdapters::from_services(
             &self.services,
             ProductLivePlannedRuntimeAdapterConfig {
@@ -1096,7 +1105,8 @@ fn user_message_envelope(event_suffix: &str, text: &str) -> ProductInboundEnvelo
     let context = TrustedInboundContext::from_verified_evidence(
         ProductAdapterId::new("test_adapter").expect("valid adapter id"),
         AdapterInstallationId::new(installation_id).expect("valid installation id"),
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &evidence,
     )
     .expect("verified inbound context");

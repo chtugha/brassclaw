@@ -35,6 +35,8 @@ pub struct DcrRegistrationOriginal {
     /// Complete usage and previous selection captured before the challenge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requirement_setup: Option<Box<crate::CredentialRequirementSetup>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_installation: Option<crate::OAuthSetupInstallation>,
     pub scope: AuthProductScope,
     pub flow_id: AuthFlowId,
     pub provider: AuthProviderId,
@@ -48,7 +50,61 @@ pub struct DcrRegistrationOriginal {
     pub preparation: DcrMaterialReference,
 }
 
-impl DcrRegistrationOriginal {
+/// Safe candidate before the first encrypted write. This deliberately has no
+/// generation reference: only the concrete SecretStore can supply that proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DcrRegistrationDefinition {
+    pub requirement_setup: Option<Box<crate::CredentialRequirementSetup>>,
+    pub selected_installation: Option<crate::OAuthSetupInstallation>,
+    pub scope: AuthProductScope,
+    pub flow_id: AuthFlowId,
+    pub provider: AuthProviderId,
+    pub account_label: CredentialAccountLabel,
+    pub requested_scopes: Vec<ProviderScope>,
+    pub continuation: AuthContinuationRef,
+    pub update_binding: Option<CredentialAccountUpdateBinding>,
+    pub opaque_state_hash: OpaqueStateHash,
+    pub pkce_verifier_hash: PkceVerifierHash,
+    pub expires_at: Timestamp,
+}
+
+impl DcrRegistrationDefinition {
+    pub fn validate(&self) -> Result<(), AuthProductError> {
+        if self.flow_id.as_uuid().is_nil() {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if let Some(setup) = &self.requirement_setup {
+            setup.verify_oauth(&self.scope, &self.provider, &self.requested_scopes)?;
+        }
+        if let Some(selected) = &self.selected_installation {
+            selected.verify_usage(&self.scope, self.requirement_setup.as_deref())?;
+        }
+        Ok(())
+    }
+
+    pub fn with_preparation(
+        self,
+        preparation: DcrMaterialReference,
+    ) -> Result<DcrRegistrationOriginal, AuthProductError> {
+        self.validate()?;
+        preparation.validate()?;
+        Ok(DcrRegistrationOriginal {
+            requirement_setup: self.requirement_setup,
+            selected_installation: self.selected_installation,
+            scope: self.scope,
+            flow_id: self.flow_id,
+            provider: self.provider,
+            account_label: self.account_label,
+            requested_scopes: self.requested_scopes,
+            continuation: self.continuation,
+            update_binding: self.update_binding,
+            opaque_state_hash: self.opaque_state_hash,
+            pkce_verifier_hash: self.pkce_verifier_hash,
+            expires_at: self.expires_at,
+            preparation,
+        })
+    }
+
     /// Context shared with the existing encrypted original owner. The source's
     /// own reference is deliberately absent, avoiding a circular identity.
     pub fn preparation_context(&self) -> serde_json::Value {
@@ -65,44 +121,15 @@ impl DcrRegistrationOriginal {
             context["format"] = serde_json::json!("dcr-registration-preparation/2");
             context["requirement_setup"] = serde_json::json!(setup);
         }
+        if let Some(selected) = &self.selected_installation {
+            context["format"] = serde_json::json!("dcr-registration-preparation/3");
+            context["selected_installation"] = serde_json::json!(selected);
+        }
         context
     }
 
-    pub fn verify(&self, other: &Self) -> Result<(), AuthProductError> {
-        if self.scope != other.scope || self.flow_id != other.flow_id {
-            return Err(AuthProductError::CrossScopeDenied);
-        }
-        if self != other {
-            return Err(AuthProductError::BackendConflict);
-        }
-        self.preparation.validate()
-    }
-
-    pub(crate) fn verify_flow(&self, flow: &AuthFlowRecord) -> Result<(), AuthProductError> {
-        if flow.id != self.flow_id || flow.scope != self.scope {
-            return Err(AuthProductError::CrossScopeDenied);
-        }
-        if flow.kind != AuthFlowKind::IntegrationCredential
-            || flow.provider != self.provider
-            || flow.continuation != self.continuation
-            || flow.update_binding != self.update_binding
-            || flow.expires_at != self.expires_at
-            || flow.opaque_state_hash.as_ref() != Some(&self.opaque_state_hash)
-            || flow.pkce_verifier_hash.as_ref() != Some(&self.pkce_verifier_hash)
-        {
-            return Err(AuthProductError::BackendConflict);
-        }
-        if let Some(setup) = &self.requirement_setup {
-            setup.verify_flow(flow)?;
-            setup.verify_oauth(&self.scope, &self.provider, &self.requested_scopes)?;
-        }
-        self.preparation.validate()
-    }
-
-    /// Build the pending local record before ANY registration dispatch.
-    /// Account snapshot capture belongs to the same concrete flow owner.
     pub fn pending_flow(&self, now: Timestamp) -> Result<AuthFlowRecord, AuthProductError> {
-        self.preparation.validate()?;
+        self.validate()?;
         if self.expires_at <= now {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
@@ -134,6 +161,78 @@ impl DcrRegistrationOriginal {
             updated_at: now,
             expires_at: self.expires_at,
         }
+    }
+}
+
+impl DcrRegistrationOriginal {
+    pub fn definition(&self) -> DcrRegistrationDefinition {
+        DcrRegistrationDefinition {
+            requirement_setup: self.requirement_setup.clone(),
+            selected_installation: self.selected_installation.clone(),
+            scope: self.scope.clone(),
+            flow_id: self.flow_id,
+            provider: self.provider.clone(),
+            account_label: self.account_label.clone(),
+            requested_scopes: self.requested_scopes.clone(),
+            continuation: self.continuation.clone(),
+            update_binding: self.update_binding.clone(),
+            opaque_state_hash: self.opaque_state_hash.clone(),
+            pkce_verifier_hash: self.pkce_verifier_hash.clone(),
+            expires_at: self.expires_at,
+        }
+    }
+
+    pub fn preparation_context(&self) -> serde_json::Value {
+        self.definition().preparation_context()
+    }
+
+    pub fn verify(&self, other: &Self) -> Result<(), AuthProductError> {
+        if self.scope != other.scope || self.flow_id != other.flow_id {
+            return Err(AuthProductError::CrossScopeDenied);
+        }
+        if self != other {
+            return Err(AuthProductError::BackendConflict);
+        }
+        self.definition().validate()?;
+        self.preparation.validate()
+    }
+
+    pub(crate) fn verify_flow(&self, flow: &AuthFlowRecord) -> Result<(), AuthProductError> {
+        self.definition().validate()?;
+        if flow.id != self.flow_id || flow.scope != self.scope {
+            return Err(AuthProductError::CrossScopeDenied);
+        }
+        if flow.kind != AuthFlowKind::IntegrationCredential
+            || flow.provider != self.provider
+            || flow.continuation != self.continuation
+            || flow.update_binding != self.update_binding
+            || flow.expires_at != self.expires_at
+            || flow.opaque_state_hash.as_ref() != Some(&self.opaque_state_hash)
+            || flow.pkce_verifier_hash.as_ref() != Some(&self.pkce_verifier_hash)
+        {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if let Some(setup) = &self.requirement_setup {
+            setup.verify_flow(flow)?;
+            setup.verify_oauth(&self.scope, &self.provider, &self.requested_scopes)?;
+        }
+        self.preparation.validate()
+    }
+
+    /// Build the pending local record before ANY registration dispatch.
+    /// Account snapshot capture belongs to the same concrete flow owner.
+    pub fn pending_flow(&self, now: Timestamp) -> Result<AuthFlowRecord, AuthProductError> {
+        self.preparation.validate()?;
+        self.definition().pending_flow(now)
+    }
+
+    fn preparation_flow(
+        &self,
+        now: Timestamp,
+        status: AuthFlowStatus,
+        error: Option<AuthErrorCode>,
+    ) -> AuthFlowRecord {
+        self.definition().preparation_flow(now, status, error)
     }
 }
 
@@ -183,6 +282,10 @@ pub struct DcrRegistrationAction {
     pub cleanup: crate::DcrCleanupState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retirement: Option<crate::DcrRetirement>,
+    /// Native lifecycle owner authenticated the original account's revocation.
+    /// Historical absence keeps the completed-registration protection in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uninstall_cleanup: Option<crate::DcrUninstallCleanup>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -215,6 +318,7 @@ impl DcrRegistrationAction {
             publication: DcrChallengePublication::Pending,
             cleanup: crate::DcrCleanupState::Retained,
             retirement: None,
+            uninstall_cleanup: None,
             created_at: now,
             updated_at: now,
         }
@@ -262,10 +366,13 @@ impl DcrRegistrationAction {
 
     /// Record replies even after cancellation/expiry: the effect already began.
     /// No cancellation/error may erase the exact original response identity.
+    /// The issuer result already exists. A missing new clock observation
+    /// leaves the last genuine metadata date intact; it cannot erase the reply,
+    /// create another dispatch or certify account/challenge publication.
     pub fn record_result(
         &mut self,
         completion: DcrRegistrationCompletion,
-        now: Timestamp,
+        observed_at: impl Into<Option<Timestamp>>,
     ) -> Result<(), AuthProductError> {
         if self.original != completion.dispatched.original
             || self.created_at != completion.dispatched.created_at
@@ -308,7 +415,9 @@ impl DcrRegistrationAction {
             return Err(AuthProductError::BackendConflict);
         }
         self.outcome = completion.outcome;
-        self.updated_at = now;
+        if let Some(observed_at) = observed_at.into() {
+            self.updated_at = observed_at;
+        }
         Ok(())
     }
 }
@@ -339,7 +448,9 @@ impl AuthFlowCustody {
             crate::DcrCleanupReason::Canceled => {
                 (AuthFlowStatus::Canceled, AuthErrorCode::Canceled)
             }
-            crate::DcrCleanupReason::Failed => return Err(AuthProductError::BackendConflict),
+            crate::DcrCleanupReason::Failed | crate::DcrCleanupReason::Uninstalled => {
+                return Err(AuthProductError::BackendConflict);
+            }
         };
         let flow = original.preparation_flow(now, status, Some(error));
         original.verify_flow(&flow)?;
@@ -394,17 +505,35 @@ impl AuthFlowCustody {
         })
     }
 
+    /// Retain the exact already-returned issuer result independently of a
+    /// fresh expiry/publication observation. No flow transition, cleanup claim
+    /// or challenge publication is authorized by this metadata-only operation.
+    pub fn retain_dcr_result(
+        &mut self,
+        flow: &AuthFlowRecord,
+        completion: DcrRegistrationCompletion,
+        observed_at: Option<Timestamp>,
+    ) -> Result<DcrRegistrationState, AuthProductError> {
+        let state = self
+            .dcr_original_state(flow, &completion.dispatched.original)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        let mut action = state.action;
+        action.record_result(completion, observed_at)?;
+        self.dcr_registration = Some(action.clone());
+        Ok(DcrRegistrationState {
+            flow: flow.clone(),
+            action,
+        })
+    }
+
     pub fn record_dcr_result(
         &mut self,
         flow: &mut AuthFlowRecord,
         completion: DcrRegistrationCompletion,
         now: Timestamp,
     ) -> Result<DcrRegistrationState, AuthProductError> {
-        let state = self
-            .dcr_original_state(flow, &completion.dispatched.original)?
-            .ok_or(AuthProductError::BackendConflict)?;
+        let state = self.retain_dcr_result(flow, completion, Some(now))?;
         let mut action = state.action;
-        action.record_result(completion, now)?;
         if action.publication == DcrChallengePublication::Pending
             && (crate::is_terminal_status(flow.status) || flow.expires_at <= now)
         {
@@ -446,6 +575,7 @@ impl AuthFlowCustody {
             return Err(AuthProductError::BackendConflict);
         }
         action.original.verify(original)?;
+        self.verify_dcr_uninstall_cleanup(flow, action)?;
         if flow.update_binding.is_some() && self.update_account_snapshot.is_none() {
             let terminal_preparation =
                 matches!(

@@ -1,5 +1,19 @@
 > **Current scope / source correction — 2026-11-26 (F166):** The “uncommitted broken receipt code” description is historical. Current pg_review_admission_source.rs obtains ValidatorReceiptSubject.observe and receipt_results before both writes, including aggregate and per-step fingerprint checks. Rust permits &Arc<T> to &T deref coercion and self::module paths; those forms alone are not compilation bugs. Do not apply an obsolete patch or infer full Step-6 acceptance from these source facts. Current support: [implementation-status.md](../implementation-status.md).
 
+> **Source cleanup — 2026-12-01, scoped acceptance complete:** Item A's conditional
+> removal below now applies: `make_validator_receipt` and `parse_validator_receipt`
+> had only their own round-trip test as a caller; `subject_inputs_with_default_limits`
+> had no caller. Their replacements are the actual pinned PythonCode
+> `encode_structural_receipt`, shared `recorded_receipt_results` and
+> `subject_validator_task_inputs` with the original Preparation's captured limits.
+> Those connected replacements remain; the duplicate helpers, their self-test
+> and unnecessary dead-code annotations are removed. This does not change receipt
+> grammar, fingerprints, evidence writes or qualify complete class Q1. Earlier
+> instructions to keep the duplicate helpers describe the prior repair state.
+> Formatting and six-package actual-feature all-target strict Clippy passed;
+> [the receipt](../validation/2026-12-01-validator-admission-helper-cleanup.md)
+> records the exact unchanged production paths and validation scope.
+
 # Step 6 simplify_V3 — Corrected implementation instructions
 
 > **Scope:** This plan corrects the architecture misunderstandings identified in

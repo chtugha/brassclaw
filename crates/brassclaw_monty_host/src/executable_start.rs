@@ -185,7 +185,12 @@ mod tests {
             }
             drop(writer);
             assert_eq!(std::fs::metadata(&output_path).unwrap().len(), 0);
-            let status = command.spawn().unwrap().wait().await.unwrap();
+            let status = start(&mut command, Instant::now() + Duration::from_secs(2))
+                .await
+                .unwrap()
+                .wait()
+                .await
+                .unwrap();
             assert!(status.success());
             assert_eq!(
                 std::fs::read_to_string(output_path)

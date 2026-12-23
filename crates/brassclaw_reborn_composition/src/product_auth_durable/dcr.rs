@@ -44,7 +44,10 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             existing.action.original.verify(&original)?;
             return Ok(existing);
         }
-        if original.expires_at <= Utc::now() {
+        if original.selected_installation.is_some() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
+        if original.expires_at <= crate::clock::auth_now()? {
             return self
                 .retire_dcr_preparation_owned(original, brassclaw_auth::DcrCleanupReason::Expired)
                 .await;
@@ -61,7 +64,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         } else {
             None
         };
-        let flow = match original.pending_flow(Utc::now()) {
+        let flow = match original.pending_flow(crate::clock::auth_now()?) {
             Ok(flow) => flow,
             Err(AuthProductError::UnknownOrExpiredFlow) => {
                 return self
@@ -112,12 +115,14 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         let (flow, auth_custody) = brassclaw_auth::AuthFlowCustody::retired_dcr_preparation(
             original.clone(),
             reason,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         let document = StoredAuthFlow {
             flow,
             auth_custody,
+            manual_installation: None,
             fs_callback_publication: None,
+            native_callback: None,
         };
         if let Err(error) = self
             .write_flow_document(&document, CasExpectation::Absent)
@@ -148,10 +153,13 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         let admission = document.auth_custody.admit_dcr_registration(
             &mut document.flow,
             original,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if matches!(admission, DcrRegistrationAdmission::Original(_)) {
             return Ok(admission);
+        }
+        if original.selected_installation.is_some() {
+            return Err(AuthProductError::BackendUnavailable);
         }
         crate::auth_dcr_custody::preparation(self.secret_store.as_ref(), original).await?;
         if let Err(error) = self.write_flow_document(&document, version.cas()).await {
@@ -191,10 +199,16 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             &completion.outcome,
         )
         .await?;
-        let after =
-            document
+        let after = match crate::clock::observe() {
+            Some(now) => {
+                document
+                    .auth_custody
+                    .record_dcr_result(&mut document.flow, completion, now)?
+            }
+            None => document
                 .auth_custody
-                .record_dcr_result(&mut document.flow, completion, Utc::now())?;
+                .retain_dcr_result(&document.flow, completion, None)?,
+        };
         if before.action == after.action {
             return Ok(after);
         }
@@ -225,6 +239,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         // Reading an already committed original is independent of a later
         // input retirement. Only a new publication needs live output proofs.
         if before.action.publication == brassclaw_auth::DcrChallengePublication::Pending {
+            if original.selected_installation.is_some() {
+                return Err(AuthProductError::BackendUnavailable);
+            }
             crate::auth_dcr_custody::outputs(
                 self.secret_store.as_ref(),
                 &before.action,
@@ -236,7 +253,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             &mut document.flow,
             original,
             challenge,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if before == after {
             return Ok(after);
@@ -270,7 +287,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         let admitted = document.auth_custody.admit_dcr_cleanup(
             &mut document.flow,
             prepared.clone(),
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if matches!(admitted, brassclaw_auth::DcrCleanupAdmission::Original(_)) {
             return Ok(admitted);
@@ -316,10 +333,11 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             &completion,
         )
         .await?;
-        let after =
-            document
-                .auth_custody
-                .record_dcr_cleanup(&document.flow, completion, Utc::now())?;
+        let after = document.auth_custody.record_dcr_cleanup(
+            &document.flow,
+            completion,
+            crate::clock::observe(),
+        )?;
         if before == after {
             return Ok(after);
         }
@@ -354,7 +372,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             &mut document.flow,
             original,
             issue,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if before == after {
             return Ok(after);
@@ -395,7 +413,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             &document.flow,
             original,
             update.clone(),
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if before == after {
             return Ok(after);

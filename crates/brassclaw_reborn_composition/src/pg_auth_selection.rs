@@ -11,7 +11,8 @@ impl PgAuthProductServices {
         let mut client = self.pool.get().await.map_err(pool_err)?;
         let transaction = client.transaction().await.map_err(db_err)?;
         let (mut document, revision) = locked_flow(&transaction, scope, input.flow_id).await?;
-        match validate_selection_flow(&mut document.flow, scope, &input, Utc::now()) {
+        match validate_selection_flow(&mut document.flow, scope, &input, crate::clock::auth_now()?)
+        {
             Ok(()) => {}
             Err(AuthProductError::UnknownOrExpiredFlow) => {
                 save_flow(&transaction, &document, revision).await?;
@@ -44,7 +45,7 @@ impl PgAuthProductServices {
         let (account, _) = locked_account(&transaction, scope, input.credential_account_id)
             .await?
             .ok_or(AuthProductError::CredentialMissing)?;
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         if account.provider != document.flow.provider
             || account.effective_status_at(now) != CredentialAccountStatus::Configured
         {

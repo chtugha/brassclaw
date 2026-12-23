@@ -37,16 +37,20 @@
 //! * The class-default consumer tags are seeded at insert time; see
 //!   [`class_default_consumer_tags`].
 
+#[cfg(all(test, feature = "db-store"))]
+#[path = "../../brassclaw_reborn/tests/common/native_pg.rs"]
+mod native_pg;
+
 #[cfg(feature = "db-store")]
 mod inner {
     use std::sync::OnceLock;
 
-    use chrono::{DateTime, Utc};
+    use brassclaw_host_api::Timestamp;
     use serde_json::Value as JsonValue;
     use thiserror::Error;
     use uuid::Uuid;
 
-    use brassclaw_pg::{PgError, PgPool, PgRow};
+    use brassclaw_pg::{PgError, PgPool, PgRow, timestamp::PgTimestamp};
 
     use crate::validation::{
         escape_skill_content, normalize_skill_identifier, validate_skill_version,
@@ -227,10 +231,10 @@ mod inner {
         pub replaces_id: Option<Uuid>,
         pub parent_version: Option<String>,
         pub content_hash: String,
-        pub last_audit_at: Option<DateTime<Utc>>,
+        pub last_audit_at: Option<Timestamp>,
         pub audit_failure_count: i32,
-        pub created_at: DateTime<Utc>,
-        pub updated_at: DateTime<Utc>,
+        pub created_at: Timestamp,
+        pub updated_at: Timestamp,
     }
 
     /// Reward-only update (immediate-write, no re-validation).
@@ -1008,10 +1012,19 @@ mod inner {
             replaces_id: row.get("replaces_id"),
             parent_version: row.get("parent_version"),
             content_hash: row.get("content_hash"),
-            last_audit_at: row.get("last_audit_at"),
+            last_audit_at: row
+                .try_get::<_, Option<PgTimestamp>>("last_audit_at")
+                .map_err(PgError::from)?
+                .map(|value| value.0),
             audit_failure_count: row.get("audit_failure_count"),
-            created_at: row.get("created_at"),
-            updated_at: row.get("updated_at"),
+            created_at: row
+                .try_get::<_, PgTimestamp>("created_at")
+                .map_err(PgError::from)?
+                .0,
+            updated_at: row
+                .try_get::<_, PgTimestamp>("updated_at")
+                .map_err(PgError::from)?
+                .0,
         })
     }
 
@@ -1063,6 +1076,92 @@ mod inner {
                 similarity_parent_id: None,
                 source: "authored".into(),
             }
+        }
+
+        #[tokio::test]
+        async fn timestamp_rows_preserve_original_wire_and_reject_unrepresentable_sql_values() {
+            let pg = super::super::native_pg::NativePostgres::start().await;
+            let store = DbSkillStore::new(pg.pool.as_ref().clone());
+            let input = base_input();
+            let id = store.insert(&input).await.unwrap();
+            let loaded = store.get(&input.scope, id).await.unwrap().unwrap();
+            assert!(loaded.last_audit_at.is_none());
+            assert_eq!(
+                store
+                    .fetch_by_name(&input.scope, &input.name)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .id,
+                id
+            );
+            let client = pg.pool.get().await.unwrap();
+            let original: JsonValue = client
+                .query_one(
+                    "SELECT to_jsonb(t) FROM reborn_skills t WHERE id=$1",
+                    &[&id],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            // Project historical typed SQL rows without changing the table or
+            // bypassing its update/approval triggers. Every other column comes
+            // from the actual store insertion and actual migrated table type.
+            let select = "SELECT (jsonb_populate_record(NULL::reborn_skills, to_jsonb(t) || $2::jsonb)).* FROM reborn_skills t WHERE id=$1";
+            for audit in [JsonValue::Null, json!("2000-01-01 05:45:00.654321+05:45")] {
+                let patch = json!({
+                    "created_at":"1969-12-31 23:59:59.123456+00",
+                    "updated_at":"12000-01-02 03:04:05.123456+02:00",
+                    "last_audit_at":audit,
+                });
+                let row = client.query_one(select, &[&id, &patch]).await.unwrap();
+                let decoded = row_from_pg(&row).unwrap();
+                assert_eq!(decoded.id, loaded.id);
+                assert_eq!(decoded.content_hash, loaded.content_hash);
+                assert_eq!(
+                    serde_json::to_value(decoded.created_at).unwrap(),
+                    json!("1969-12-31T23:59:59.123456Z")
+                );
+                assert_eq!(
+                    serde_json::to_value(decoded.updated_at).unwrap(),
+                    json!("+12000-01-02T01:04:05.123456Z")
+                );
+                let expected = if audit.is_null() {
+                    JsonValue::Null
+                } else {
+                    json!("2000-01-01T00:00:00.654321Z")
+                };
+                assert_eq!(
+                    serde_json::to_value(decoded.last_audit_at).unwrap(),
+                    expected
+                );
+            }
+            for field in ["created_at", "updated_at", "last_audit_at"] {
+                for invalid in ["infinity", "-infinity", "294000-01-01 00:00:00+00"] {
+                    let mut patch = serde_json::Map::new();
+                    patch.insert(field.into(), json!(invalid));
+                    let row = client
+                        .query_one(select, &[&id, &JsonValue::Object(patch)])
+                        .await
+                        .unwrap();
+                    assert!(
+                        matches!(row_from_pg(&row), Err(DbSkillStoreError::Db(_))),
+                        "{field}: {invalid}"
+                    );
+                }
+            }
+            let after: JsonValue = client
+                .query_one(
+                    "SELECT to_jsonb(t) FROM reborn_skills t WHERE id=$1",
+                    &[&id],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(
+                after, original,
+                "reader/projection failures cannot rewrite stored originals"
+            );
         }
 
         #[test]

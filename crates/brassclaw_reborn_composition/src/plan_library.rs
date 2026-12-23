@@ -364,7 +364,11 @@ where
             }
         };
 
-        let timestamp = chrono::Utc::now().timestamp();
+        let Some(now) = crate::clock::observe() else {
+            tracing::debug!("plan library observation unavailable; candidate not submitted");
+            return;
+        };
+        let timestamp = now.timestamp();
         let branch = format!("skill-candidate/{}-{}", slug, timestamp);
         let skill_path = format!(
             "crates/brassclaw_reborn_composition/assets/skills/{}/SKILL.md",

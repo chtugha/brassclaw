@@ -56,19 +56,27 @@ impl ExecutionGate for LeaseGate {
         if self.permissive {
             return GateDecision::Allow;
         }
-
+        let denied = || GateDecision::Deny {
+            reason: format!(
+                "No valid lease for action '{}' on thread {}",
+                ctx.action_name, ctx.thread_id
+            ),
+        };
+        let unavailable = || GateDecision::Deny {
+            reason: "lease validity unavailable".into(),
+        };
         match self
             .lease_manager
             .find_lease_for_action(ctx.thread_id, ctx.action_name)
             .await
         {
-            Some(lease) if lease.is_valid() => GateDecision::Allow,
-            _ => GateDecision::Deny {
-                reason: format!(
-                    "No valid lease for action '{}' on thread {}",
-                    ctx.action_name, ctx.thread_id
-                ),
+            Ok(Some(lease)) => match lease.is_valid() {
+                Ok(true) => GateDecision::Allow,
+                Ok(false) => denied(),
+                Err(_) => unavailable(),
             },
+            Ok(None) => denied(),
+            Err(_) => unavailable(),
         }
     }
 }

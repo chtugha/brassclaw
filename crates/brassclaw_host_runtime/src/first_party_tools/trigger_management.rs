@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Instant};
 
 use async_trait::async_trait;
 use brassclaw_extensions::{CapabilityManifest, ExtensionError};
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{
     CapabilityId, EffectKind, HostApiError, PermissionMode, ResourceScope, ResourceUsage,
     RuntimeDispatchErrorKind,
@@ -10,7 +11,6 @@ use brassclaw_triggers::{
     TriggerCompletionPolicy, TriggerError, TriggerId, TriggerRecord, TriggerRepository,
     TriggerRunRecord, TriggerSchedule, TriggerSourceKind, TriggerState, TriggerUpdatePatch,
 };
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -164,12 +164,12 @@ fn insert_trigger_handlers(
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub trait TriggerManagementClock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Result<Timestamp, FirstPartyCapabilityError>;
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
 trait TriggerManagementClock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Result<Timestamp, FirstPartyCapabilityError>;
 }
 
 #[async_trait]
@@ -191,8 +191,9 @@ impl TriggerCreateHook for NoopTriggerCreateHook {
 struct SystemTriggerManagementClock;
 
 impl TriggerManagementClock for SystemTriggerManagementClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Result<Timestamp, FirstPartyCapabilityError> {
+        crate::clock::now()
+            .ok_or_else(|| FirstPartyCapabilityError::new(RuntimeDispatchErrorKind::Backend))
     }
 }
 
@@ -217,7 +218,7 @@ impl FirstPartyCapabilityHandler for TriggerManagementToolHandler {
                     &*self.create_hook,
                     &request.scope,
                     request.input,
-                    self.clock.now(),
+                    self.clock.now()?,
                 )
                 .await?
             }
@@ -231,13 +232,7 @@ impl FirstPartyCapabilityHandler for TriggerManagementToolHandler {
                 get_trigger(&*self.repository, &request.scope, request.input).await?
             }
             TRIGGER_UPDATE_CAPABILITY_ID => {
-                update_trigger(
-                    &*self.repository,
-                    &request.scope,
-                    request.input,
-                    self.clock.now(),
-                )
-                .await?
+                update_trigger(&*self.repository, &request.scope, request.input).await?
             }
             TRIGGER_SET_STATE_CAPABILITY_ID => {
                 set_trigger_state(&*self.repository, &request.scope, request.input).await?
@@ -314,7 +309,7 @@ async fn create_trigger(
     create_hook: &dyn TriggerCreateHook,
     scope: &ResourceScope,
     input: Value,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Value, FirstPartyCapabilityError> {
     let input: TriggerCreateInput = serde_json::from_value(input).map_err(|_| input_error())?;
     let schedule = TriggerSchedule::cron(input.cron).map_err(trigger_input_error)?;
@@ -455,7 +450,6 @@ async fn update_trigger(
     repository: &dyn TriggerRepository,
     scope: &ResourceScope,
     input: Value,
-    _now: DateTime<Utc>,
 ) -> Result<Value, FirstPartyCapabilityError> {
     let input: TriggerUpdateInput = serde_json::from_value(input).map_err(|_| input_error())?;
     let trigger_id = TriggerId::parse(&input.trigger_id).map_err(trigger_input_error)?;
@@ -550,8 +544,8 @@ fn trigger_remove_output(record: &TriggerRecord) -> Value {
 
 fn next_run_at_for_schedule(
     schedule: &TriggerSchedule,
-    now: DateTime<Utc>,
-) -> Result<DateTime<Utc>, FirstPartyCapabilityError> {
+    now: Timestamp,
+) -> Result<Timestamp, FirstPartyCapabilityError> {
     schedule
         .next_slot_after(now)
         .map_err(trigger_input_error)?
@@ -633,17 +627,16 @@ fn elapsed_usage_with_bytes(started: Instant, output_bytes: u64) -> ResourceUsag
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Datelike, TimeZone};
 
     use super::*;
 
     #[test]
     fn next_run_at_for_schedule_rejects_schedule_with_no_future_slot() {
-        let future_year = Utc::now().year() + 1;
+        let future_year = crate::clock::now().unwrap().as_utc().year() + 1;
         let schedule = TriggerSchedule::cron(format!("0 0 8 * * * {future_year}"))
             .expect("future finite schedule is valid");
-        let after_schedule_expires = Utc
-            .with_ymd_and_hms(future_year + 1, 1, 1, 0, 0, 0)
+        let after_schedule_expires = format!("{}-01-01T00:00:00Z", future_year + 1)
+            .parse()
             .unwrap();
 
         let error = next_run_at_for_schedule(&schedule, after_schedule_expires)

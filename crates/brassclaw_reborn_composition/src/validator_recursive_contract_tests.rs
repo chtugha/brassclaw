@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Actual pure Monty rule compared with the existing native contract readers.
 //! This is grammar acceptance, not complete class Q1 or an approval writer.
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -208,6 +210,18 @@ async fn catalogue_structure_package_retains_original_without_overwriting_operat
         catalogue_structure_draft(packaged_component_id("validator:catalogue-structure")).unwrap();
     assert_eq!(draft.document()["consumer_tags"], json!(["05:validator"]));
     assert_check_definition_retention(draft).await;
+}
+
+#[tokio::test]
+async fn pure_behavior_comparison_package_retains_original_without_overwriting_operator_or_approving()
+ {
+    assert_check_definition_retention(
+        brassclaw_skills::validator_components::pure_behavior_comparison_draft(
+            packaged_component_id("validator:pure-behavior-comparison"),
+        )
+        .unwrap(),
+    )
+    .await;
 }
 
 async fn assert_check_definition_retention(draft: ComponentRevisionDraft) {

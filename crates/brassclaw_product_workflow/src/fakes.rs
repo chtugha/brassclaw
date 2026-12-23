@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{AgentId, TenantId, ThreadId, UserId};
 use brassclaw_product_adapters::{
     ProductInboundEnvelope, ProductInboundPayload, ProductRejection, UserMessagePayload,
 };
 use brassclaw_turns::{AcceptedMessageRef, TurnRunId};
-use chrono::{DateTime, Utc};
 
 use crate::action::{ActionFingerprintKey, ProductInboundAction};
 use crate::binding::{
@@ -205,7 +205,7 @@ impl FakeIdempotencyLedger {
 
     /// Expire in-flight actions received before `cutoff`, simulating the
     /// durable-ledger recovery sweeper/TTL contract.
-    pub fn expire_in_flight_before(&self, cutoff: DateTime<Utc>) -> usize {
+    pub fn expire_in_flight_before(&self, cutoff: Timestamp) -> usize {
         let mut state = self.state.lock().expect("fake ledger state lock poisoned"); // safety: test-support fake
         let before = state.in_flight.len();
         state
@@ -250,7 +250,7 @@ impl IdempotencyLedger for FakeIdempotencyLedger {
     async fn begin_or_replay(
         &self,
         fingerprint: ActionFingerprintKey,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
     ) -> Result<IdempotencyDecision, ProductWorkflowError> {
         let mut state = self.state.lock().expect("fake ledger state lock poisoned"); // safety: test-support fake
         if let Some(error) = state.fail_with.clone() {

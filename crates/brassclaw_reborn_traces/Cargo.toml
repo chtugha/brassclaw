@@ -10,7 +10,8 @@ publish = false
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22.1"
-chrono = { version = "0.4", features = ["serde"] }
+brassclaw_host_api = { path = "../brassclaw_host_api" }
+time = { version = "=0.3.55", features = ["large-dates"] }
 dirs = "6"
 hex = "0.4.3"
 brassclaw_common = { path = "../brassclaw_common", version = "0.4.1" }

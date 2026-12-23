@@ -92,18 +92,25 @@ pub(super) async fn send(
     )
 }
 pub(super) fn app(pool: Arc<PgPool>) -> Router {
+    app_with_submission_io(pool, None)
+}
+pub(super) fn app_with_submission_io(
+    pool: Arc<PgPool>,
+    settings: Option<brassclaw_resources::PgResourceStoreSettings>,
+) -> Router {
     let tenant = "submission-test-instance";
+    let recipes = crate::pg_recipe_store::PgRecipeStoreFacade::new(pool.clone(), tenant, "default");
+    let recipes = match settings {
+        Some(settings) => recipes.with_submission_io_for_tests(settings),
+        None => recipes,
+    };
     let api = RebornServices::new(
         Arc::new(PgSessionThreadService::new(pool.clone(), tenant)),
         Arc::new(DefaultTurnCoordinator::new(Arc::new(
             PgTurnStateStore::new(pool.clone(), tenant),
         ))),
     )
-    .with_recipe_store(Arc::new(crate::pg_recipe_store::PgRecipeStoreFacade::new(
-        pool.clone(),
-        tenant,
-        "default",
-    )))
+    .with_recipe_store(Arc::new(recipes))
     .with_pure_approval_store(Arc::new(
         crate::pg_pure_approval_store::PgPureApprovalStore::new(pool),
     ));

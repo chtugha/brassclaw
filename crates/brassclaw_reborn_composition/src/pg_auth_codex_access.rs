@@ -7,11 +7,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use brassclaw_auth::{CredentialAccount, CredentialAccountSnapshotRef, CredentialAccountStatus};
 use brassclaw_host_api::SecretHandle;
+use brassclaw_host_api::Timestamp;
 use brassclaw_llm::{
     CodexHostSession, CodexHostSessionSource, LlmError, ProviderDispatchGuard,
     ProviderDispatchState, ProviderRequestFacts,
 };
-use chrono::{DateTime, Utc};
 
 use crate::provider_codex_credentials::{self, AccountRead};
 
@@ -21,8 +21,25 @@ fn changed() -> LlmError {
     }
 }
 
+/// A timeless captured source needs no clock. Each finite-deadline guard keeps
+/// one real observation and treats its absence as technical unavailability.
+fn require_access_deadlines(
+    deadlines: [Option<Timestamp>; 2],
+    observe: impl FnOnce() -> Option<Timestamp>,
+) -> Result<(), LlmError> {
+    let mut deadlines = deadlines.into_iter().flatten();
+    let Some(first) = deadlines.next() else {
+        return Ok(());
+    };
+    let now = observe().ok_or_else(changed)?;
+    if first <= now || deadlines.any(|expiry| expiry <= now) {
+        return Err(changed());
+    }
+    Ok(())
+}
+
 fn require_fresh_account(account: &CredentialAccount) -> Result<(), LlmError> {
-    match account.effective_status() {
+    match account.effective_status().map_err(|_| changed())? {
         CredentialAccountStatus::Configured => Ok(()),
         CredentialAccountStatus::Expired => Err(LlmError::SessionExpired {
             provider: "openai_codex".into(),
@@ -44,8 +61,8 @@ struct SelectedAccess {
     account_reference: CredentialAccountSnapshotRef,
     access_handle: SecretHandle,
     access_reference: String,
-    account_expires_at: Option<DateTime<Utc>>,
-    secret_expires_at: Option<DateTime<Utc>>,
+    account_expires_at: Option<Timestamp>,
+    secret_expires_at: Option<Timestamp>,
 }
 
 struct NativeCodexAccessGuard {
@@ -63,17 +80,13 @@ impl std::fmt::Debug for NativeCodexAccessGuard {
 
 impl NativeCodexAccessGuard {
     fn require_unexpired(&self) -> Result<(), LlmError> {
-        if [
-            self.selected.account_expires_at,
-            self.selected.secret_expires_at,
-        ]
-        .into_iter()
-        .flatten()
-        .any(|expiry| expiry <= Utc::now())
-        {
-            return Err(changed());
-        }
-        Ok(())
+        require_access_deadlines(
+            [
+                self.selected.account_expires_at,
+                self.selected.secret_expires_at,
+            ],
+            crate::clock::observe,
+        )
     }
 
     async fn verify_selected_access(&self) -> Result<(), LlmError> {
@@ -287,5 +300,37 @@ impl CodexHostSessionSource for NativeCodexSourceSupplier {
                 Arc::clone(&self.provider_guard),
             )
             .await
+    }
+}
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+
+    #[test]
+    fn captured_access_deadlines_are_lazy_single_observation_and_technical() {
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let future = now.checked_add(time::SignedDuration::seconds(1)).unwrap();
+        assert!(
+            require_access_deadlines([None, None], || panic!("timeless source queried clock"))
+                .is_ok()
+        );
+        let mut observations = 0;
+        assert!(
+            require_access_deadlines([Some(future), Some(future)], || {
+                observations += 1;
+                Some(now)
+            })
+            .is_ok()
+        );
+        assert_eq!(observations, 1);
+        assert!(matches!(
+            require_access_deadlines([Some(future), None], || None),
+            Err(LlmError::ConfigurationChanged { .. })
+        ));
+        assert!(matches!(
+            require_access_deadlines([Some(future), Some(now)], || Some(now)),
+            Err(LlmError::ConfigurationChanged { .. })
+        ));
     }
 }

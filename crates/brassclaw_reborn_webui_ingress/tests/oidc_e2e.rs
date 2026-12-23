@@ -133,7 +133,9 @@ fn sign_token(
     audience: &str,
     expires_in_secs: i64,
 ) -> String {
-    let now = chrono::Utc::now().timestamp();
+    let now = brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .unwrap()
+        .timestamp();
     let claims = json!({
         "iss": issuer,
         "sub": "alice",

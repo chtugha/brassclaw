@@ -71,9 +71,9 @@ fn db(error: tokio_postgres::Error) -> ValidatorQ1EvidenceError {
 
 #[path = "pg_validator_q1_verdict.rs"]
 mod verdict;
-pub(crate) use verdict::read_delivered_validator_q1;
 #[cfg(test)]
 pub(crate) use verdict::read_settled_validator_q1;
+pub(crate) use verdict::{read_delivered_catalogue_q1, read_delivered_validator_q1};
 
 /// Opaque reference to a persisted Q1 evidence record. The UUID identifies
 /// the immutable row; bytes are sealed inside and never exposed to callers.
@@ -121,11 +121,14 @@ pub(crate) async fn persist_validator_q1_evidence(
 ) -> Result<PersistedValidatorQ1Evidence, ValidatorQ1EvidenceError> {
     persist_observation(
         pool,
-        subject,
-        selection,
+        ObservationContext {
+            subject,
+            selection,
+            preparation,
+            phase: None,
+        },
         checks,
         task_handle,
-        preparation,
         storage,
     )
     .await
@@ -146,25 +149,77 @@ pub(crate) async fn persist_validator_source_evidence(
     }
     persist_observation(
         pool,
-        subject,
-        selection,
+        ObservationContext {
+            subject,
+            selection,
+            preparation,
+            phase: None,
+        },
         checks,
         task_handle,
-        preparation,
         storage,
     )
     .await
 }
 
-async fn persist_observation(
+/// Only an authenticated positive preparation can issue phase-scoped observed
+/// evidence. This record remains an observation until native delivery and the
+/// separate full-profile verdict owner authenticate completion.
+pub(crate) async fn persist_catalogue_phase_evidence(
     pool: &PgPool,
-    subject: &RetainedValidatorSubject,
-    selection: &RetainedValidatorSelection,
+    original: &crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal,
     checks: &ObservedSubjectValidatorChecks,
     task_handle: Uuid,
-    preparation: &PreparationCapture,
     storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
 ) -> Result<PersistedValidatorQ1Evidence, ValidatorQ1EvidenceError> {
+    let subject = original.subject();
+    let selection = original.selection();
+    let preparation = original.preparation();
+    persist_observation(
+        pool,
+        ObservationContext {
+            subject: &subject,
+            selection: &selection,
+            preparation: &preparation,
+            phase: Some(original),
+        },
+        checks,
+        task_handle,
+        storage,
+    )
+    .await
+}
+struct ObservationContext<'a> {
+    subject: &'a RetainedValidatorSubject,
+    selection: &'a RetainedValidatorSelection,
+    preparation: &'a PreparationCapture,
+    phase: Option<&'a crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal>,
+}
+async fn persist_observation(
+    pool: &PgPool,
+    context: ObservationContext<'_>,
+    checks: &ObservedSubjectValidatorChecks,
+    task_handle: Uuid,
+    storage: &dyn brassclaw_resources::PgResourceStoreSettingsSource,
+) -> Result<PersistedValidatorQ1Evidence, ValidatorQ1EvidenceError> {
+    use brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase;
+    let ObservationContext {
+        subject,
+        selection,
+        preparation,
+        phase,
+    } = context;
+    if selection.phase()
+        != if phase.is_some() {
+            ReviewSelectionPhase::Q1
+        } else {
+            ReviewSelectionPhase::Original
+        }
+    {
+        return Err(invalid(
+            "validator observation phase differs from authenticated original",
+        ));
+    }
     let deadline = storage
         .snapshot()
         .and_then(|policy| policy.validate())
@@ -194,7 +249,13 @@ async fn persist_observation(
     // and across different validators used for the same subject.
     let id_bytes = {
         let mut hasher = Sha256::new();
-        hasher.update(b"validator-q1-evidence/1:");
+        if let Some(original) = phase {
+            hasher.update(b"validator-phase-evidence/1:");
+            hasher.update(original.work_id().as_bytes());
+            hasher.update(original.binding_checksum());
+        } else {
+            hasher.update(b"validator-q1-evidence/1:");
+        }
         hasher.update(subject.submission_id().as_bytes());
         hasher.update(b":validator:");
         hasher.update(Sha256::digest(selection.validator_bytes().as_bytes()).as_slice());
@@ -332,6 +393,7 @@ async fn persist_observation(
         evidence_id,
         submission_id: subject.submission_id(),
         selection_checksum: validator_selection_checksum,
+        review_phase: if phase.is_some() { "q1" } else { "original" },
         class_code: class_i16,
         task_handle,
         succeeded,
@@ -351,6 +413,7 @@ struct ObservationOriginal {
     evidence_id: Uuid,
     submission_id: Uuid,
     selection_checksum: String,
+    review_phase: &'static str,
     class_code: i16,
     task_handle: Uuid,
     succeeded: bool,
@@ -397,7 +460,7 @@ impl ObservationOriginal {
             )
             .await
             .map_err(db)?;
-        let run = tx.query_opt("SELECT run_id,submission_id,validator_selection_checksum,candidate_class_code,task_handle,evidence_id,succeeded FROM reborn_validator_q1_runs WHERE submission_id=$1 AND validator_selection_checksum=$2", &[&self.submission_id,&self.selection_checksum]).await.map_err(db)?;
+        let run = tx.query_opt("SELECT run_id,submission_id,validator_selection_checksum,candidate_class_code,task_handle,evidence_id,succeeded FROM reborn_validator_q1_runs WHERE submission_id=$1 AND validator_selection_checksum=$2 AND review_phase=$3", &[&self.submission_id,&self.selection_checksum,&self.review_phase]).await.map_err(db)?;
         let (evidence, run) = match (evidence, run) {
             (None, None) => return Ok(false),
             (Some(evidence), Some(run)) => (evidence, run),
@@ -455,7 +518,7 @@ impl ObservationOriginal {
         )
         .await
         .map_err(db)?;
-        tx.execute("INSERT INTO reborn_validator_q1_runs(run_id,submission_id,validator_selection_checksum,candidate_class_code,task_handle,evidence_id,succeeded) VALUES($1,$2,$3,$4,$5,$1,$6) ON CONFLICT(submission_id,validator_selection_checksum) DO NOTHING", &[&self.evidence_id,&self.submission_id,&self.selection_checksum,&self.class_code,&self.task_handle,&self.succeeded]).await.map_err(db)?;
+        tx.execute("INSERT INTO reborn_validator_q1_runs(run_id,submission_id,validator_selection_checksum,candidate_class_code,task_handle,evidence_id,succeeded,review_phase) VALUES($1,$2,$3,$4,$5,$1,$6,$7) ON CONFLICT(submission_id,review_phase,validator_selection_checksum) DO NOTHING", &[&self.evidence_id,&self.submission_id,&self.selection_checksum,&self.class_code,&self.task_handle,&self.succeeded,&self.review_phase]).await.map_err(db)?;
         if !self.require_in_transaction(&tx).await? {
             return Err(ValidatorQ1EvidenceError::Integrity);
         }

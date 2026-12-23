@@ -451,7 +451,7 @@ mod tests {
         SubmitTurnRequest, SubmitTurnResponse, TurnActor, TurnCoordinator, TurnError, TurnId,
         TurnRunId, TurnRunState, TurnScope, TurnStatus,
     };
-    use chrono::Utc;
+
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -508,7 +508,7 @@ mod tests {
         let agent_id = AgentId::new("trigger-auth-failure-agent").expect("agent id");
         let project_id = ProjectId::new("trigger-auth-failure-project").expect("project id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         let thread_service = Arc::new(InMemorySessionThreadService::default());
         let authorizer = Arc::new(StaticTriggerFireAuthorizer::new(Err(error)));
         let fire = TriggerFire {
@@ -633,7 +633,7 @@ mod tests {
         agent_id: Option<AgentId>,
         project_id: Option<ProjectId>,
         prompt: String,
-        fire_slot: chrono::DateTime<Utc>,
+        fire_slot: brassclaw_host_api::Timestamp,
     }
 
     fn test_trigger_record(input: TestTriggerRecordInput) -> TriggerRecord {
@@ -666,7 +666,7 @@ mod tests {
         let agent_id = AgentId::new("trigger-authorized-agent").expect("agent id");
         let project_id = ProjectId::new("trigger-authorized-project").expect("project id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         let fire = TriggerFire {
             identity: TriggerFireIdentity::new(tenant_id.clone(), trigger_id, fire_slot),
             creator_user_id: creator_user_id.clone(),
@@ -690,7 +690,7 @@ mod tests {
         let tenant_id = TenantId::new("trigger-authorized-tenant").expect("tenant id");
         let creator_user_id = UserId::new("trigger-authorized-user").expect("user id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         let fire = TriggerFire {
             identity: TriggerFireIdentity::new(tenant_id, trigger_id, fire_slot),
             creator_user_id,
@@ -712,7 +712,11 @@ mod tests {
         let agent_id = AgentId::new("trigger-authorized-agent").expect("agent id");
         let project_id = ProjectId::new("trigger-authorized-project").expect("project id");
         let fire = TriggerFire {
-            identity: TriggerFireIdentity::new(tenant_id.clone(), TriggerId::new(), Utc::now()),
+            identity: TriggerFireIdentity::new(
+                tenant_id.clone(),
+                TriggerId::new(),
+                crate::clock::observe().unwrap(),
+            ),
             creator_user_id,
             agent_id: Some(agent_id),
             project_id: Some(project_id),
@@ -732,7 +736,11 @@ mod tests {
         let foreign_tenant = TenantId::new("trigger-foreign-tenant").expect("tenant id");
         let creator_user_id = UserId::new("trigger-foreign-user").expect("user id");
         let fire = TriggerFire {
-            identity: TriggerFireIdentity::new(foreign_tenant, TriggerId::new(), Utc::now()),
+            identity: TriggerFireIdentity::new(
+                foreign_tenant,
+                TriggerId::new(),
+                crate::clock::observe().unwrap(),
+            ),
             creator_user_id,
             agent_id: None,
             project_id: None,
@@ -789,7 +797,7 @@ mod tests {
         let agent_id = AgentId::new("trigger-access-agent").expect("agent id");
         let project_id = ProjectId::new("trigger-access-project").expect("project id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         let request = TriggerFireAuthRequest {
             tenant_id: tenant_id.clone(),
             creator_user_id: creator_user_id.clone(),
@@ -829,7 +837,7 @@ mod tests {
             agent_id: None,
             project_id: None,
             trigger_id: TriggerId::new(),
-            fire_slot: Utc::now(),
+            fire_slot: crate::clock::observe().unwrap(),
         };
         let checker = Arc::new(RecordingAccessChecker {
             decision: TriggerFireAccessDecision::Denied {
@@ -857,7 +865,7 @@ mod tests {
             agent_id: None,
             project_id: None,
             trigger_id: TriggerId::new(),
-            fire_slot: Utc::now(),
+            fire_slot: crate::clock::observe().unwrap(),
         };
 
         let error = AccessCheckerTriggerFireAuthorizer::new(Arc::new(FailingAccessChecker))
@@ -1274,7 +1282,7 @@ mod tests {
         let agent_id = AgentId::new("trigger-safety-agent").expect("agent id");
         let creator_user_id = UserId::new("trigger-safety-user").expect("user id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         conversations
             .pair_external_actor(
                 tenant_id.clone(),
@@ -1351,7 +1359,7 @@ mod tests {
         let agent_id = AgentId::new("trigger-binding-failure-agent").expect("agent id");
         let creator_user_id = UserId::new("trigger-binding-failure-user").expect("user id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         repo.upsert_trigger(test_trigger_record(TestTriggerRecordInput {
             trigger_id,
             tenant_id: tenant_id.clone(),
@@ -1411,7 +1419,7 @@ mod tests {
         let agent_id = AgentId::new("trigger-safety-medium-agent").expect("agent id");
         let creator_user_id = UserId::new("trigger-safety-medium-user").expect("user id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         conversations
             .pair_external_actor(
                 tenant_id.clone(),
@@ -1506,7 +1514,7 @@ mod tests {
             message_ref: AcceptedMessageRef::new("message:trigger-hook").expect("message ref"),
             source_binding_ref,
             reply_target_binding_ref,
-            received_at: Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             requested_run_profile: None,
             idempotency: MessageIdempotencyStatus::Inserted,
         };
@@ -1562,7 +1570,7 @@ mod tests {
         let project_id = ProjectId::new("trigger-worker-e2e-project").expect("project id");
         let creator_user_id = UserId::new("trigger-worker-e2e-user").expect("user id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         let prompt = "summarize unread mail from the worker path";
         conversations
             .pair_external_actor(
@@ -1678,7 +1686,7 @@ mod tests {
         let agent_id = AgentId::new("trigger-prompt-failure-agent").expect("agent id");
         let creator_user_id = UserId::new("trigger-prompt-failure-user").expect("user id");
         let trigger_id = TriggerId::new();
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
         conversations
             .pair_external_actor(
                 tenant_id.clone(),
@@ -1772,7 +1780,11 @@ mod tests {
 
         let error = materializer
             .materialize_prompt(TriggerFire {
-                identity: TriggerFireIdentity::new(foreign_tenant, TriggerId::new(), Utc::now()),
+                identity: TriggerFireIdentity::new(
+                    foreign_tenant,
+                    TriggerId::new(),
+                    crate::clock::observe().unwrap(),
+                ),
                 creator_user_id,
                 agent_id: Some(agent_id.clone()),
                 project_id: None,

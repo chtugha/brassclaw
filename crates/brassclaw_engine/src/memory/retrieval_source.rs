@@ -253,7 +253,7 @@ struct CachedSplitResult {
     routing: TurnRoutingSignals,
     instruction: Option<crate::memory::instruction_builder::BuildInstruction>,
     /// Wall-clock instant this entry was inserted.
-    cached_at: chrono::DateTime<chrono::Utc>,
+    cached_at: brassclaw_host_api::Timestamp,
 }
 
 /// Enforces `validation_status = 'validated'`.
@@ -283,25 +283,18 @@ impl PostgresSource {
             split_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
-}
 
-#[cfg(feature = "skills-db")]
-#[async_trait]
-impl RetrievalSource for PostgresSource {
-    async fn fetch_for_consumer(
-        &self,
+    /// Read public prompt components through the ordinary consumer query in
+    /// an owned snapshot. This does not grant approval or bypass tenant,
+    /// validation, private-tag or consumer-tag filters. An explicit `None`
+    /// budget keeps all eligible rows; the caller owns transaction custody.
+    pub async fn fetch_for_consumer_with_client(
+        client: &(impl tokio_postgres::GenericClient + Sync),
         scope: &ComponentScope,
-        _query: &str,
         token_budget: Option<usize>,
         consumer_tag: &str,
     ) -> Result<Vec<ComponentItem>, RetrievalSourceError> {
         use tokio_postgres::types::ToSql;
-
-        let client = self
-            .pool
-            .get()
-            .await
-            .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
 
         // PERF-05: single UNION ALL across all component tables.
         // Each sub-select projects to (id, class_code, prompt_uid, name,
@@ -573,6 +566,26 @@ impl RetrievalSource for PostgresSource {
 
         Ok(items)
     }
+}
+
+#[cfg(feature = "skills-db")]
+#[async_trait]
+impl RetrievalSource for PostgresSource {
+    async fn fetch_for_consumer(
+        &self,
+        scope: &ComponentScope,
+        _query: &str,
+        token_budget: Option<usize>,
+        consumer_tag: &str,
+    ) -> Result<Vec<ComponentItem>, RetrievalSourceError> {
+        let client = self
+            .pool
+            .get()
+            .await
+            .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
+
+        Self::fetch_for_consumer_with_client(&**client, scope, token_budget, consumer_tag).await
+    }
 
     /// Intent-driven retrieval (v3 Phase E / plan §0.8 + subplan §7).
     ///
@@ -834,7 +847,7 @@ impl PostgresSource {
 
         if let Some(entry) = cached {
             // One PK read to check last_graduation_at (sub-millisecond).
-            let graduation_cursor: Option<chrono::DateTime<chrono::Utc>> = client
+            let graduation_row = client
                 .query_opt(
                     "SELECT last_graduation_at FROM reborn_monty_vm_settings
                      WHERE tenant_id = $1 AND user_id = $2
@@ -847,8 +860,8 @@ impl PostgresSource {
                     ],
                 )
                 .await
-                .map_err(|e| RetrievalSourceError::Db(e.to_string()))?
-                .and_then(|r| r.get::<_, Option<chrono::DateTime<chrono::Utc>>>(0));
+                .map_err(|e| RetrievalSourceError::Db(e.to_string()))?;
+            let graduation_cursor = read_graduation_cursor(graduation_row)?;
 
             // Cache hit valid when no graduation has occurred since the entry
             // was stored (FIND-NEW-16: cursor is Option<DateTime>, not double-Option).
@@ -1088,21 +1101,23 @@ impl PostgresSource {
 
         // N.3 — store pre-substitution snapshot in cache so per-turn slot
         // values are freshly applied on each cache hit (§0.7 / Phase N.3).
-        self.split_cache
-            .lock()
-            .map_err(|_| {
-                RetrievalSourceError::Engine("recipe assembly cache is unavailable".into())
-            })?
-            .insert(
-                cache_map_key,
-                CachedSplitResult {
-                    rust_items: cache_rust_items,
-                    orchestrator_items: cache_orch_items,
-                    routing: routing.clone(),
-                    instruction: Some(cache_instruction),
-                    cached_at: chrono::Utc::now(),
-                },
-            );
+        if let Some(cached_at) = crate::clock::observe() {
+            self.split_cache
+                .lock()
+                .map_err(|_| {
+                    RetrievalSourceError::Engine("recipe assembly cache is unavailable".into())
+                })?
+                .insert(
+                    cache_map_key,
+                    CachedSplitResult {
+                        rust_items: cache_rust_items,
+                        orchestrator_items: cache_orch_items,
+                        routing: routing.clone(),
+                        instruction: Some(cache_instruction),
+                        cached_at,
+                    },
+                );
+        }
 
         Ok(FetchForTurnResult::SplitResult {
             rust_items,
@@ -1111,6 +1126,19 @@ impl PostgresSource {
             instruction: Some(Box::new(instruction)),
         })
     }
+}
+
+/// The actual cache-cursor query's binary row boundary. SQL NULL and a missing
+/// row retain their original meaning; bad types/ranges are errors, never a cache
+/// hit or a fabricated no-graduation observation.
+#[cfg(feature = "skills-db")]
+fn read_graduation_cursor(
+    row: Option<tokio_postgres::Row>,
+) -> Result<Option<brassclaw_host_api::Timestamp>, RetrievalSourceError> {
+    row.map(|row| row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(0))
+        .transpose()
+        .map(|value| value.flatten().map(Into::into))
+        .map_err(|error| RetrievalSourceError::Db(error.to_string()))
 }
 
 // ---------------------------------------------------------------------------
@@ -2052,5 +2080,52 @@ mod tests {
         let json = serde_json::json!([]);
         let entries: Vec<DependencyEntry> = serde_json::from_value(json).unwrap();
         assert!(entries.is_empty());
+    }
+}
+
+#[cfg(all(test, feature = "skills-db"))]
+mod temporal_pg_tests {
+    use super::*;
+    use brassclaw_host_api::Timestamp;
+
+    #[tokio::test]
+    async fn graduation_cursor_binary_rows_keep_null_and_refuse_invalid_dates() {
+        let rig = crate::native_pg::NativePostgres::start().await;
+        let client = rig.pool.get().await.unwrap();
+        assert_eq!(read_graduation_cursor(None).unwrap(), None);
+        let row = client
+            .query_one("SELECT NULL::TIMESTAMPTZ", &[])
+            .await
+            .unwrap();
+        assert_eq!(read_graduation_cursor(Some(row)).unwrap(), None);
+        for input in ["1969-12-31T23:59:59.123456Z", "+12000-01-01T00:00:00Z"] {
+            let value: Timestamp = input.parse().unwrap();
+            let row = client
+                .query_one(
+                    "SELECT $1::TIMESTAMPTZ",
+                    &[&brassclaw_pg::timestamp::PgTimestamp(value)],
+                )
+                .await
+                .unwrap();
+            assert_eq!(read_graduation_cursor(Some(row)).unwrap(), Some(value));
+        }
+        for query in [
+            "SELECT TIMESTAMPTZ 'infinity'",
+            "SELECT TIMESTAMPTZ '-infinity'",
+            "SELECT TIMESTAMPTZ '262143-01-01 00:00:00+00'",
+            "SELECT 1::BIGINT",
+            "SELECT TIMESTAMP '2026-01-01 00:00:00'",
+        ] {
+            let row = client.query_one(query, &[]).await.unwrap();
+            assert!(
+                matches!(
+                    read_graduation_cursor(Some(row)),
+                    Err(RetrievalSourceError::Db(_))
+                ),
+                "{query}"
+            );
+        }
+        drop(client);
+        drop(rig);
     }
 }

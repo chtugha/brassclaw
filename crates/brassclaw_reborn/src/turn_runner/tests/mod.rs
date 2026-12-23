@@ -120,7 +120,10 @@ fn test_run_state(scope: TurnScope, status: TurnStatus) -> TurnRunState {
         resolved_run_profile_id: brassclaw_turns::RunProfileId::default_profile(),
         resolved_run_profile_version: RunProfileVersion::new(1),
         resolved_model_route: None,
-        received_at: chrono::Utc::now(),
+        received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
         checkpoint_id: None,
         gate_ref: None,
         credential_requirements: Vec::new(),
@@ -829,7 +832,11 @@ async fn pending_input_relinquishes_only_before_execution_and_expires() {
         ));
         let mut claimed = make_claimed_run(&test_descriptor(), test_scope(), TurnStatus::Queued);
         if expired {
-            claimed.state.received_at -= chrono::Duration::seconds(31);
+            claimed.state.received_at = claimed
+                .state
+                .received_at
+                .checked_sub(time::SignedDuration::seconds(31))
+                .unwrap();
         }
         let port = Arc::new(MockTransitionPort::new().with_claim_result(Ok(Some(claimed))));
         let (_, receiver) = TurnRunnerWakeReceiver::new();

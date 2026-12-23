@@ -246,7 +246,11 @@ async fn verify_secret_lifetimes(
     scope: ResourceScope,
 ) {
     let handle = SecretHandle::new("issuer-expiry-probe").unwrap();
-    let expires_at = chrono::Utc::now() + chrono::Duration::seconds(3);
+    let expires_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add_nanos(3000000000)
+            .unwrap();
     first
         .put_with_expiry(
             scope.clone(),
@@ -272,8 +276,12 @@ async fn verify_secret_lifetimes(
     let waiting_lease = second.lease_once(&scope, &handle).await.unwrap();
     // Actual elapsed wall time, not a projected status flag or a forged lease.
     // This is a test fixture lifetime, not a runtime budget/default.
-    let wait = (expires_at - chrono::Utc::now())
-        .to_std()
+    let wait: std::time::Duration = expires_at
+        .signed_duration_since(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
+        )
+        .try_into()
         .unwrap_or_default();
     tokio::time::sleep(wait + std::time::Duration::from_millis(20)).await;
     assert!(
@@ -329,7 +337,7 @@ async fn verify_secret_lifetimes(
             scope.clone(),
             handle.clone(),
             "zero lifetime".into(),
-            Some(chrono::Utc::now()),
+            Some(brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap()),
         )
         .await
         .unwrap();
@@ -573,7 +581,11 @@ pub(super) async fn verify_selected_lease_contract(
             .is_none()
     );
 
-    let deadline = chrono::Utc::now() + chrono::Duration::minutes(1);
+    let deadline =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add_nanos(60000000000)
+            .unwrap();
     second
         .put_with_expiry(
             scope.clone(),
@@ -600,7 +612,7 @@ pub(super) async fn verify_selected_lease_contract(
             scope.clone(),
             handle.clone(),
             "expired selected value".into(),
-            Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+            Some(brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap().checked_sub_nanos(1000000000).unwrap()),
         )
         .await
         .unwrap();

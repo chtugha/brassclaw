@@ -247,7 +247,12 @@ async fn native_auth_wait_expiry_and_relinquish_never_queue_a_replacement_attemp
     );
     let recovered = store
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now() + ChronoDuration::days(1),
+            now: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(SignedDuration::days(1))
+            .unwrap(),
             scope_filter: Some(request.scope.clone()),
         })
         .await
@@ -489,7 +494,12 @@ async fn native_auth_cancel_ack_expiry_fails_and_fences_without_fabricating_ack(
             .unwrap();
         let recovered = store
             .recover_expired_leases(RecoverExpiredLeasesRequest {
-                now: Utc::now() + ChronoDuration::days(1),
+                now: brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .unwrap()
+                .checked_add(SignedDuration::days(1))
+                .unwrap(),
                 scope_filter: Some(request.scope.clone()),
             })
             .await

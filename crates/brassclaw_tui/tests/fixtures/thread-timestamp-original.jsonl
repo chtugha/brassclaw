@@ -1,0 +1,848 @@
+{"input":"","result":null}
+{"input":"\t+0000-4-6\t5:6","result":[-62158906440,0]}
+{"input":"\t+00000002026-4-6\t5:6","result":[1775451960,0]}
+{"input":"\t+262143-4-6\t5:6","result":null}
+{"input":"\t-0000-4-6\t5:6","result":[-62158906440,0]}
+{"input":"\t-0001-4-6\t5:6","result":[-62190528840,0]}
+{"input":"\t-262144-4-6\t5:6","result":null}
+{"input":"\t0-4-6\t5:6","result":[-62158906440,0]}
+{"input":"\t0000-4-6\t5:6","result":[-62158906440,0]}
+{"input":"\t0001-4-6\t5:6","result":[-62127370440,0]}
+{"input":"\t1-4-6\t5:6","result":[-62127370440,0]}
+{"input":"\t20260-4-6\t5:6","result":null}
+{"input":" ","result":null}
+{"input":" +0000-4-6 5:6","result":[-62158906440,0]}
+{"input":" +00000002026-4-6 5:6","result":[1775451960,0]}
+{"input":" +262143-4-6 5:6","result":null}
+{"input":" -0000-4-6 5:6","result":[-62158906440,0]}
+{"input":" -0001-4-6 5:6","result":[-62190528840,0]}
+{"input":" -262144-4-6 5:6","result":null}
+{"input":" 0-4-6 5:6","result":[-62158906440,0]}
+{"input":" 0000-4-6 5:6","result":[-62158906440,0]}
+{"input":" 0001-4-6 5:6","result":[-62127370440,0]}
+{"input":" 1-4-6 5:6","result":[-62127370440,0]}
+{"input":" 1969-12-31T23:59:59.999999Z","result":null}
+{"input":" 2026-04-06\n05:56","result":[1775454960,0]}
+{"input":" 2026-04-06 05:56","result":[1775454960,0]}
+{"input":" 2026-04-06 05:56:00","result":null}
+{"input":" 2026-04-06 05:56Z","result":null}
+{"input":" 2026-04-0605:56","result":[1775454960,0]}
+{"input":" 2026-04-06T05:56:16.123456789+00:09","result":null}
+{"input":" 2026-04-06T05:56:16Z","result":null}
+{"input":" 2026-04-06T05:56:60.125Z","result":null}
+{"input":" 20260-4-6 5:6","result":null}
+{"input":" invalid","result":null}
+{"input":"+0000- 4- 6\t 5: 6","result":[-62158906440,0]}
+{"input":"+0000- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"+0000- 4- 6 5: 6","result":[-62158906440,0]}
+{"input":"+0000- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"+0000-4-65:6","result":null}
+{"input":"+00000002026- 4- 6\t 5: 6","result":[1775451960,0]}
+{"input":"+00000002026- 4- 6  5: 6","result":[1775451960,0]}
+{"input":"+00000002026- 4- 6 5: 6","result":[1775451960,0]}
+{"input":"+00000002026- 4- 6  5: 6","result":[1775451960,0]}
+{"input":"+00000002026-4-65:6","result":null}
+{"input":"+10000--1--1 05:56","result":null}
+{"input":"+10000--1-00 05:56","result":null}
+{"input":"+10000--1-01 05:56","result":null}
+{"input":"+10000--1-28 05:56","result":null}
+{"input":"+10000--1-29 05:56","result":null}
+{"input":"+10000--1-30 05:56","result":null}
+{"input":"+10000--1-31 05:56","result":null}
+{"input":"+10000--1-32 05:56","result":null}
+{"input":"+10000-00--1 05:56","result":null}
+{"input":"+10000-00-00 05:56","result":null}
+{"input":"+10000-00-01 05:56","result":null}
+{"input":"+10000-00-28 05:56","result":null}
+{"input":"+10000-00-29 05:56","result":null}
+{"input":"+10000-00-30 05:56","result":null}
+{"input":"+10000-00-31 05:56","result":null}
+{"input":"+10000-00-32 05:56","result":null}
+{"input":"+10000-01--1 05:56","result":null}
+{"input":"+10000-01-00 05:56","result":null}
+{"input":"+10000-01-01 05:56","result":[253402322160,0]}
+{"input":"+10000-01-28 05:56","result":[253404654960,0]}
+{"input":"+10000-01-29 05:56","result":[253404741360,0]}
+{"input":"+10000-01-30 05:56","result":[253404827760,0]}
+{"input":"+10000-01-31 05:56","result":[253404914160,0]}
+{"input":"+10000-01-32 05:56","result":null}
+{"input":"+10000-02--1 05:56","result":null}
+{"input":"+10000-02-00 05:56","result":null}
+{"input":"+10000-02-01 05:56","result":[253405000560,0]}
+{"input":"+10000-02-28 05:56","result":[253407333360,0]}
+{"input":"+10000-02-29 05:56","result":[253407419760,0]}
+{"input":"+10000-02-30 05:56","result":null}
+{"input":"+10000-02-31 05:56","result":null}
+{"input":"+10000-02-32 05:56","result":null}
+{"input":"+10000-12--1 05:56","result":null}
+{"input":"+10000-12-00 05:56","result":null}
+{"input":"+10000-12-01 05:56","result":[253431266160,0]}
+{"input":"+10000-12-28 05:56","result":[253433598960,0]}
+{"input":"+10000-12-29 05:56","result":[253433685360,0]}
+{"input":"+10000-12-30 05:56","result":[253433771760,0]}
+{"input":"+10000-12-31 05:56","result":[253433858160,0]}
+{"input":"+10000-12-32 05:56","result":null}
+{"input":"+10000-13--1 05:56","result":null}
+{"input":"+10000-13-00 05:56","result":null}
+{"input":"+10000-13-01 05:56","result":null}
+{"input":"+10000-13-28 05:56","result":null}
+{"input":"+10000-13-29 05:56","result":null}
+{"input":"+10000-13-30 05:56","result":null}
+{"input":"+10000-13-31 05:56","result":null}
+{"input":"+10000-13-32 05:56","result":null}
+{"input":"+262142--1--1 05:56","result":null}
+{"input":"+262142--1-00 05:56","result":null}
+{"input":"+262142--1-01 05:56","result":null}
+{"input":"+262142--1-28 05:56","result":null}
+{"input":"+262142--1-29 05:56","result":null}
+{"input":"+262142--1-30 05:56","result":null}
+{"input":"+262142--1-31 05:56","result":null}
+{"input":"+262142--1-32 05:56","result":null}
+{"input":"+262142-00--1 05:56","result":null}
+{"input":"+262142-00-00 05:56","result":null}
+{"input":"+262142-00-01 05:56","result":null}
+{"input":"+262142-00-28 05:56","result":null}
+{"input":"+262142-00-29 05:56","result":null}
+{"input":"+262142-00-30 05:56","result":null}
+{"input":"+262142-00-31 05:56","result":null}
+{"input":"+262142-00-32 05:56","result":null}
+{"input":"+262142-01--1 05:56","result":null}
+{"input":"+262142-01-00 05:56","result":null}
+{"input":"+262142-01-01 05:56","result":[8210235362160,0]}
+{"input":"+262142-01-28 05:56","result":[8210237694960,0]}
+{"input":"+262142-01-29 05:56","result":[8210237781360,0]}
+{"input":"+262142-01-30 05:56","result":[8210237867760,0]}
+{"input":"+262142-01-31 05:56","result":[8210237954160,0]}
+{"input":"+262142-01-32 05:56","result":null}
+{"input":"+262142-02--1 05:56","result":null}
+{"input":"+262142-02-00 05:56","result":null}
+{"input":"+262142-02-01 05:56","result":[8210238040560,0]}
+{"input":"+262142-02-28 05:56","result":[8210240373360,0]}
+{"input":"+262142-02-29 05:56","result":null}
+{"input":"+262142-02-30 05:56","result":null}
+{"input":"+262142-02-31 05:56","result":null}
+{"input":"+262142-02-32 05:56","result":null}
+{"input":"+262142-12--1 05:56","result":null}
+{"input":"+262142-12-00 05:56","result":null}
+{"input":"+262142-12-01 05:56","result":[8210264219760,0]}
+{"input":"+262142-12-28 05:56","result":[8210266552560,0]}
+{"input":"+262142-12-29 05:56","result":[8210266638960,0]}
+{"input":"+262142-12-30 05:56","result":[8210266725360,0]}
+{"input":"+262142-12-31 05:56","result":[8210266811760,0]}
+{"input":"+262142-12-32 05:56","result":null}
+{"input":"+262142-13--1 05:56","result":null}
+{"input":"+262142-13-00 05:56","result":null}
+{"input":"+262142-13-01 05:56","result":null}
+{"input":"+262142-13-28 05:56","result":null}
+{"input":"+262142-13-29 05:56","result":null}
+{"input":"+262142-13-30 05:56","result":null}
+{"input":"+262142-13-31 05:56","result":null}
+{"input":"+262142-13-32 05:56","result":null}
+{"input":"+262143- 4- 6\t 5: 6","result":null}
+{"input":"+262143- 4- 6  5: 6","result":null}
+{"input":"+262143- 4- 6 5: 6","result":null}
+{"input":"+262143- 4- 6  5: 6","result":null}
+{"input":"+262143--1--1 05:56","result":null}
+{"input":"+262143--1-00 05:56","result":null}
+{"input":"+262143--1-01 05:56","result":null}
+{"input":"+262143--1-28 05:56","result":null}
+{"input":"+262143--1-29 05:56","result":null}
+{"input":"+262143--1-30 05:56","result":null}
+{"input":"+262143--1-31 05:56","result":null}
+{"input":"+262143--1-32 05:56","result":null}
+{"input":"+262143-00--1 05:56","result":null}
+{"input":"+262143-00-00 05:56","result":null}
+{"input":"+262143-00-01 05:56","result":null}
+{"input":"+262143-00-28 05:56","result":null}
+{"input":"+262143-00-29 05:56","result":null}
+{"input":"+262143-00-30 05:56","result":null}
+{"input":"+262143-00-31 05:56","result":null}
+{"input":"+262143-00-32 05:56","result":null}
+{"input":"+262143-01--1 05:56","result":null}
+{"input":"+262143-01-00 05:56","result":null}
+{"input":"+262143-01-01 05:56","result":null}
+{"input":"+262143-01-28 05:56","result":null}
+{"input":"+262143-01-29 05:56","result":null}
+{"input":"+262143-01-30 05:56","result":null}
+{"input":"+262143-01-31 05:56","result":null}
+{"input":"+262143-01-32 05:56","result":null}
+{"input":"+262143-02--1 05:56","result":null}
+{"input":"+262143-02-00 05:56","result":null}
+{"input":"+262143-02-01 05:56","result":null}
+{"input":"+262143-02-28 05:56","result":null}
+{"input":"+262143-02-29 05:56","result":null}
+{"input":"+262143-02-30 05:56","result":null}
+{"input":"+262143-02-31 05:56","result":null}
+{"input":"+262143-02-32 05:56","result":null}
+{"input":"+262143-12--1 05:56","result":null}
+{"input":"+262143-12-00 05:56","result":null}
+{"input":"+262143-12-01 05:56","result":null}
+{"input":"+262143-12-28 05:56","result":null}
+{"input":"+262143-12-29 05:56","result":null}
+{"input":"+262143-12-30 05:56","result":null}
+{"input":"+262143-12-31 05:56","result":null}
+{"input":"+262143-12-32 05:56","result":null}
+{"input":"+262143-13--1 05:56","result":null}
+{"input":"+262143-13-00 05:56","result":null}
+{"input":"+262143-13-01 05:56","result":null}
+{"input":"+262143-13-28 05:56","result":null}
+{"input":"+262143-13-29 05:56","result":null}
+{"input":"+262143-13-30 05:56","result":null}
+{"input":"+262143-13-31 05:56","result":null}
+{"input":"+262143-13-32 05:56","result":null}
+{"input":"+262143-4-65:6","result":null}
+{"input":"-0000- 4- 6\t 5: 6","result":[-62158906440,0]}
+{"input":"-0000- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"-0000- 4- 6 5: 6","result":[-62158906440,0]}
+{"input":"-0000- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"-0000-4-65:6","result":null}
+{"input":"-0001- 4- 6\t 5: 6","result":[-62190528840,0]}
+{"input":"-0001- 4- 6  5: 6","result":[-62190528840,0]}
+{"input":"-0001- 4- 6 5: 6","result":[-62190528840,0]}
+{"input":"-0001- 4- 6  5: 6","result":[-62190528840,0]}
+{"input":"-0001--1--1 05:56","result":null}
+{"input":"-0001--1-00 05:56","result":null}
+{"input":"-0001--1-01 05:56","result":null}
+{"input":"-0001--1-28 05:56","result":null}
+{"input":"-0001--1-29 05:56","result":null}
+{"input":"-0001--1-30 05:56","result":null}
+{"input":"-0001--1-31 05:56","result":null}
+{"input":"-0001--1-32 05:56","result":null}
+{"input":"-0001-00--1 05:56","result":null}
+{"input":"-0001-00-00 05:56","result":null}
+{"input":"-0001-00-01 05:56","result":null}
+{"input":"-0001-00-28 05:56","result":null}
+{"input":"-0001-00-29 05:56","result":null}
+{"input":"-0001-00-30 05:56","result":null}
+{"input":"-0001-00-31 05:56","result":null}
+{"input":"-0001-00-32 05:56","result":null}
+{"input":"-0001-01--1 05:56","result":null}
+{"input":"-0001-01-00 05:56","result":null}
+{"input":"-0001-01-01 05:56","result":[-62198733840,0]}
+{"input":"-0001-01-28 05:56","result":[-62196401040,0]}
+{"input":"-0001-01-29 05:56","result":[-62196314640,0]}
+{"input":"-0001-01-30 05:56","result":[-62196228240,0]}
+{"input":"-0001-01-31 05:56","result":[-62196141840,0]}
+{"input":"-0001-01-32 05:56","result":null}
+{"input":"-0001-02--1 05:56","result":null}
+{"input":"-0001-02-00 05:56","result":null}
+{"input":"-0001-02-01 05:56","result":[-62196055440,0]}
+{"input":"-0001-02-28 05:56","result":[-62193722640,0]}
+{"input":"-0001-02-29 05:56","result":null}
+{"input":"-0001-02-30 05:56","result":null}
+{"input":"-0001-02-31 05:56","result":null}
+{"input":"-0001-02-32 05:56","result":null}
+{"input":"-0001-12--1 05:56","result":null}
+{"input":"-0001-12-00 05:56","result":null}
+{"input":"-0001-12-01 05:56","result":[-62169876240,0]}
+{"input":"-0001-12-28 05:56","result":[-62167543440,0]}
+{"input":"-0001-12-29 05:56","result":[-62167457040,0]}
+{"input":"-0001-12-30 05:56","result":[-62167370640,0]}
+{"input":"-0001-12-31 05:56","result":[-62167284240,0]}
+{"input":"-0001-12-32 05:56","result":null}
+{"input":"-0001-13--1 05:56","result":null}
+{"input":"-0001-13-00 05:56","result":null}
+{"input":"-0001-13-01 05:56","result":null}
+{"input":"-0001-13-28 05:56","result":null}
+{"input":"-0001-13-29 05:56","result":null}
+{"input":"-0001-13-30 05:56","result":null}
+{"input":"-0001-13-31 05:56","result":null}
+{"input":"-0001-13-32 05:56","result":null}
+{"input":"-0001-4-65:6","result":null}
+{"input":"-10000--1--1 05:56","result":null}
+{"input":"-10000--1-00 05:56","result":null}
+{"input":"-10000--1-01 05:56","result":null}
+{"input":"-10000--1-28 05:56","result":null}
+{"input":"-10000--1-29 05:56","result":null}
+{"input":"-10000--1-30 05:56","result":null}
+{"input":"-10000--1-31 05:56","result":null}
+{"input":"-10000--1-32 05:56","result":null}
+{"input":"-10000-00--1 05:56","result":null}
+{"input":"-10000-00-00 05:56","result":null}
+{"input":"-10000-00-01 05:56","result":null}
+{"input":"-10000-00-28 05:56","result":null}
+{"input":"-10000-00-29 05:56","result":null}
+{"input":"-10000-00-30 05:56","result":null}
+{"input":"-10000-00-31 05:56","result":null}
+{"input":"-10000-00-32 05:56","result":null}
+{"input":"-10000-01--1 05:56","result":null}
+{"input":"-10000-01-00 05:56","result":null}
+{"input":"-10000-01-01 05:56","result":[-377736717840,0]}
+{"input":"-10000-01-28 05:56","result":[-377734385040,0]}
+{"input":"-10000-01-29 05:56","result":[-377734298640,0]}
+{"input":"-10000-01-30 05:56","result":[-377734212240,0]}
+{"input":"-10000-01-31 05:56","result":[-377734125840,0]}
+{"input":"-10000-01-32 05:56","result":null}
+{"input":"-10000-02--1 05:56","result":null}
+{"input":"-10000-02-00 05:56","result":null}
+{"input":"-10000-02-01 05:56","result":[-377734039440,0]}
+{"input":"-10000-02-28 05:56","result":[-377731706640,0]}
+{"input":"-10000-02-29 05:56","result":[-377731620240,0]}
+{"input":"-10000-02-30 05:56","result":null}
+{"input":"-10000-02-31 05:56","result":null}
+{"input":"-10000-02-32 05:56","result":null}
+{"input":"-10000-12--1 05:56","result":null}
+{"input":"-10000-12-00 05:56","result":null}
+{"input":"-10000-12-01 05:56","result":[-377707773840,0]}
+{"input":"-10000-12-28 05:56","result":[-377705441040,0]}
+{"input":"-10000-12-29 05:56","result":[-377705354640,0]}
+{"input":"-10000-12-30 05:56","result":[-377705268240,0]}
+{"input":"-10000-12-31 05:56","result":[-377705181840,0]}
+{"input":"-10000-12-32 05:56","result":null}
+{"input":"-10000-13--1 05:56","result":null}
+{"input":"-10000-13-00 05:56","result":null}
+{"input":"-10000-13-01 05:56","result":null}
+{"input":"-10000-13-28 05:56","result":null}
+{"input":"-10000-13-29 05:56","result":null}
+{"input":"-10000-13-30 05:56","result":null}
+{"input":"-10000-13-31 05:56","result":null}
+{"input":"-10000-13-32 05:56","result":null}
+{"input":"-262143--1--1 05:56","result":null}
+{"input":"-262143--1-00 05:56","result":null}
+{"input":"-262143--1-01 05:56","result":null}
+{"input":"-262143--1-28 05:56","result":null}
+{"input":"-262143--1-29 05:56","result":null}
+{"input":"-262143--1-30 05:56","result":null}
+{"input":"-262143--1-31 05:56","result":null}
+{"input":"-262143--1-32 05:56","result":null}
+{"input":"-262143-00--1 05:56","result":null}
+{"input":"-262143-00-00 05:56","result":null}
+{"input":"-262143-00-01 05:56","result":null}
+{"input":"-262143-00-28 05:56","result":null}
+{"input":"-262143-00-29 05:56","result":null}
+{"input":"-262143-00-30 05:56","result":null}
+{"input":"-262143-00-31 05:56","result":null}
+{"input":"-262143-00-32 05:56","result":null}
+{"input":"-262143-01--1 05:56","result":null}
+{"input":"-262143-01-00 05:56","result":null}
+{"input":"-262143-01-01 05:56","result":[-8334601207440,0]}
+{"input":"-262143-01-28 05:56","result":[-8334598874640,0]}
+{"input":"-262143-01-29 05:56","result":[-8334598788240,0]}
+{"input":"-262143-01-30 05:56","result":[-8334598701840,0]}
+{"input":"-262143-01-31 05:56","result":[-8334598615440,0]}
+{"input":"-262143-01-32 05:56","result":null}
+{"input":"-262143-02--1 05:56","result":null}
+{"input":"-262143-02-00 05:56","result":null}
+{"input":"-262143-02-01 05:56","result":[-8334598529040,0]}
+{"input":"-262143-02-28 05:56","result":[-8334596196240,0]}
+{"input":"-262143-02-29 05:56","result":null}
+{"input":"-262143-02-30 05:56","result":null}
+{"input":"-262143-02-31 05:56","result":null}
+{"input":"-262143-02-32 05:56","result":null}
+{"input":"-262143-12--1 05:56","result":null}
+{"input":"-262143-12-00 05:56","result":null}
+{"input":"-262143-12-01 05:56","result":[-8334572349840,0]}
+{"input":"-262143-12-28 05:56","result":[-8334570017040,0]}
+{"input":"-262143-12-29 05:56","result":[-8334569930640,0]}
+{"input":"-262143-12-30 05:56","result":[-8334569844240,0]}
+{"input":"-262143-12-31 05:56","result":[-8334569757840,0]}
+{"input":"-262143-12-32 05:56","result":null}
+{"input":"-262143-13--1 05:56","result":null}
+{"input":"-262143-13-00 05:56","result":null}
+{"input":"-262143-13-01 05:56","result":null}
+{"input":"-262143-13-28 05:56","result":null}
+{"input":"-262143-13-29 05:56","result":null}
+{"input":"-262143-13-30 05:56","result":null}
+{"input":"-262143-13-31 05:56","result":null}
+{"input":"-262143-13-32 05:56","result":null}
+{"input":"-262144- 4- 6\t 5: 6","result":null}
+{"input":"-262144- 4- 6  5: 6","result":null}
+{"input":"-262144- 4- 6 5: 6","result":null}
+{"input":"-262144- 4- 6  5: 6","result":null}
+{"input":"-262144--1--1 05:56","result":null}
+{"input":"-262144--1-00 05:56","result":null}
+{"input":"-262144--1-01 05:56","result":null}
+{"input":"-262144--1-28 05:56","result":null}
+{"input":"-262144--1-29 05:56","result":null}
+{"input":"-262144--1-30 05:56","result":null}
+{"input":"-262144--1-31 05:56","result":null}
+{"input":"-262144--1-32 05:56","result":null}
+{"input":"-262144-00--1 05:56","result":null}
+{"input":"-262144-00-00 05:56","result":null}
+{"input":"-262144-00-01 05:56","result":null}
+{"input":"-262144-00-28 05:56","result":null}
+{"input":"-262144-00-29 05:56","result":null}
+{"input":"-262144-00-30 05:56","result":null}
+{"input":"-262144-00-31 05:56","result":null}
+{"input":"-262144-00-32 05:56","result":null}
+{"input":"-262144-01--1 05:56","result":null}
+{"input":"-262144-01-00 05:56","result":null}
+{"input":"-262144-01-01 05:56","result":null}
+{"input":"-262144-01-28 05:56","result":null}
+{"input":"-262144-01-29 05:56","result":null}
+{"input":"-262144-01-30 05:56","result":null}
+{"input":"-262144-01-31 05:56","result":null}
+{"input":"-262144-01-32 05:56","result":null}
+{"input":"-262144-02--1 05:56","result":null}
+{"input":"-262144-02-00 05:56","result":null}
+{"input":"-262144-02-01 05:56","result":null}
+{"input":"-262144-02-28 05:56","result":null}
+{"input":"-262144-02-29 05:56","result":null}
+{"input":"-262144-02-30 05:56","result":null}
+{"input":"-262144-02-31 05:56","result":null}
+{"input":"-262144-02-32 05:56","result":null}
+{"input":"-262144-12--1 05:56","result":null}
+{"input":"-262144-12-00 05:56","result":null}
+{"input":"-262144-12-01 05:56","result":null}
+{"input":"-262144-12-28 05:56","result":null}
+{"input":"-262144-12-29 05:56","result":null}
+{"input":"-262144-12-30 05:56","result":null}
+{"input":"-262144-12-31 05:56","result":null}
+{"input":"-262144-12-32 05:56","result":null}
+{"input":"-262144-13--1 05:56","result":null}
+{"input":"-262144-13-00 05:56","result":null}
+{"input":"-262144-13-01 05:56","result":null}
+{"input":"-262144-13-28 05:56","result":null}
+{"input":"-262144-13-29 05:56","result":null}
+{"input":"-262144-13-30 05:56","result":null}
+{"input":"-262144-13-31 05:56","result":null}
+{"input":"-262144-13-32 05:56","result":null}
+{"input":"-262144-4-65:6","result":null}
+{"input":"0- 4- 6\t 5: 6","result":[-62158906440,0]}
+{"input":"0- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"0- 4- 6 5: 6","result":[-62158906440,0]}
+{"input":"0- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"0-4-65:6","result":null}
+{"input":"0000- 4- 6\t 5: 6","result":[-62158906440,0]}
+{"input":"0000- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"0000- 4- 6 5: 6","result":[-62158906440,0]}
+{"input":"0000- 4- 6  5: 6","result":[-62158906440,0]}
+{"input":"0000--1--1 05:56","result":null}
+{"input":"0000--1-00 05:56","result":null}
+{"input":"0000--1-01 05:56","result":null}
+{"input":"0000--1-28 05:56","result":null}
+{"input":"0000--1-29 05:56","result":null}
+{"input":"0000--1-30 05:56","result":null}
+{"input":"0000--1-31 05:56","result":null}
+{"input":"0000--1-32 05:56","result":null}
+{"input":"0000-00--1 05:56","result":null}
+{"input":"0000-00-00 05:56","result":null}
+{"input":"0000-00-01 05:56","result":null}
+{"input":"0000-00-28 05:56","result":null}
+{"input":"0000-00-29 05:56","result":null}
+{"input":"0000-00-30 05:56","result":null}
+{"input":"0000-00-31 05:56","result":null}
+{"input":"0000-00-32 05:56","result":null}
+{"input":"0000-01--1 05:56","result":null}
+{"input":"0000-01-00 05:56","result":null}
+{"input":"0000-01-01 05:56","result":[-62167197840,0]}
+{"input":"0000-01-28 05:56","result":[-62164865040,0]}
+{"input":"0000-01-29 05:56","result":[-62164778640,0]}
+{"input":"0000-01-30 05:56","result":[-62164692240,0]}
+{"input":"0000-01-31 05:56","result":[-62164605840,0]}
+{"input":"0000-01-32 05:56","result":null}
+{"input":"0000-02--1 05:56","result":null}
+{"input":"0000-02-00 05:56","result":null}
+{"input":"0000-02-01 05:56","result":[-62164519440,0]}
+{"input":"0000-02-28 05:56","result":[-62162186640,0]}
+{"input":"0000-02-29 05:56","result":[-62162100240,0]}
+{"input":"0000-02-30 05:56","result":null}
+{"input":"0000-02-31 05:56","result":null}
+{"input":"0000-02-32 05:56","result":null}
+{"input":"0000-12--1 05:56","result":null}
+{"input":"0000-12-00 05:56","result":null}
+{"input":"0000-12-01 05:56","result":[-62138253840,0]}
+{"input":"0000-12-28 05:56","result":[-62135921040,0]}
+{"input":"0000-12-29 05:56","result":[-62135834640,0]}
+{"input":"0000-12-30 05:56","result":[-62135748240,0]}
+{"input":"0000-12-31 05:56","result":[-62135661840,0]}
+{"input":"0000-12-32 05:56","result":null}
+{"input":"0000-13--1 05:56","result":null}
+{"input":"0000-13-00 05:56","result":null}
+{"input":"0000-13-01 05:56","result":null}
+{"input":"0000-13-28 05:56","result":null}
+{"input":"0000-13-29 05:56","result":null}
+{"input":"0000-13-30 05:56","result":null}
+{"input":"0000-13-31 05:56","result":null}
+{"input":"0000-13-32 05:56","result":null}
+{"input":"0000-4-65:6","result":null}
+{"input":"0001- 4- 6\t 5: 6","result":[-62127370440,0]}
+{"input":"0001- 4- 6  5: 6","result":[-62127370440,0]}
+{"input":"0001- 4- 6 5: 6","result":[-62127370440,0]}
+{"input":"0001- 4- 6  5: 6","result":[-62127370440,0]}
+{"input":"0001--1--1 05:56","result":null}
+{"input":"0001--1-00 05:56","result":null}
+{"input":"0001--1-01 05:56","result":null}
+{"input":"0001--1-28 05:56","result":null}
+{"input":"0001--1-29 05:56","result":null}
+{"input":"0001--1-30 05:56","result":null}
+{"input":"0001--1-31 05:56","result":null}
+{"input":"0001--1-32 05:56","result":null}
+{"input":"0001-00--1 05:56","result":null}
+{"input":"0001-00-00 05:56","result":null}
+{"input":"0001-00-01 05:56","result":null}
+{"input":"0001-00-28 05:56","result":null}
+{"input":"0001-00-29 05:56","result":null}
+{"input":"0001-00-30 05:56","result":null}
+{"input":"0001-00-31 05:56","result":null}
+{"input":"0001-00-32 05:56","result":null}
+{"input":"0001-01--1 05:56","result":null}
+{"input":"0001-01-00 05:56","result":null}
+{"input":"0001-01-01 05:56","result":[-62135575440,0]}
+{"input":"0001-01-28 05:56","result":[-62133242640,0]}
+{"input":"0001-01-29 05:56","result":[-62133156240,0]}
+{"input":"0001-01-30 05:56","result":[-62133069840,0]}
+{"input":"0001-01-31 05:56","result":[-62132983440,0]}
+{"input":"0001-01-32 05:56","result":null}
+{"input":"0001-02--1 05:56","result":null}
+{"input":"0001-02-00 05:56","result":null}
+{"input":"0001-02-01 05:56","result":[-62132897040,0]}
+{"input":"0001-02-28 05:56","result":[-62130564240,0]}
+{"input":"0001-02-29 05:56","result":null}
+{"input":"0001-02-30 05:56","result":null}
+{"input":"0001-02-31 05:56","result":null}
+{"input":"0001-02-32 05:56","result":null}
+{"input":"0001-12--1 05:56","result":null}
+{"input":"0001-12-00 05:56","result":null}
+{"input":"0001-12-01 05:56","result":[-62106717840,0]}
+{"input":"0001-12-28 05:56","result":[-62104385040,0]}
+{"input":"0001-12-29 05:56","result":[-62104298640,0]}
+{"input":"0001-12-30 05:56","result":[-62104212240,0]}
+{"input":"0001-12-31 05:56","result":[-62104125840,0]}
+{"input":"0001-12-32 05:56","result":null}
+{"input":"0001-13--1 05:56","result":null}
+{"input":"0001-13-00 05:56","result":null}
+{"input":"0001-13-01 05:56","result":null}
+{"input":"0001-13-28 05:56","result":null}
+{"input":"0001-13-29 05:56","result":null}
+{"input":"0001-13-30 05:56","result":null}
+{"input":"0001-13-31 05:56","result":null}
+{"input":"0001-13-32 05:56","result":null}
+{"input":"0001-4-65:6","result":null}
+{"input":"1- 4- 6\t 5: 6","result":[-62127370440,0]}
+{"input":"1- 4- 6  5: 6","result":[-62127370440,0]}
+{"input":"1- 4- 6 5: 6","result":[-62127370440,0]}
+{"input":"1- 4- 6  5: 6","result":[-62127370440,0]}
+{"input":"1-4-65:6","result":null}
+{"input":"1600--1--1 05:56","result":null}
+{"input":"1600--1-00 05:56","result":null}
+{"input":"1600--1-01 05:56","result":null}
+{"input":"1600--1-28 05:56","result":null}
+{"input":"1600--1-29 05:56","result":null}
+{"input":"1600--1-30 05:56","result":null}
+{"input":"1600--1-31 05:56","result":null}
+{"input":"1600--1-32 05:56","result":null}
+{"input":"1600-00--1 05:56","result":null}
+{"input":"1600-00-00 05:56","result":null}
+{"input":"1600-00-01 05:56","result":null}
+{"input":"1600-00-28 05:56","result":null}
+{"input":"1600-00-29 05:56","result":null}
+{"input":"1600-00-30 05:56","result":null}
+{"input":"1600-00-31 05:56","result":null}
+{"input":"1600-00-32 05:56","result":null}
+{"input":"1600-01--1 05:56","result":null}
+{"input":"1600-01-00 05:56","result":null}
+{"input":"1600-01-01 05:56","result":[-11676074640,0]}
+{"input":"1600-01-28 05:56","result":[-11673741840,0]}
+{"input":"1600-01-29 05:56","result":[-11673655440,0]}
+{"input":"1600-01-30 05:56","result":[-11673569040,0]}
+{"input":"1600-01-31 05:56","result":[-11673482640,0]}
+{"input":"1600-01-32 05:56","result":null}
+{"input":"1600-02--1 05:56","result":null}
+{"input":"1600-02-00 05:56","result":null}
+{"input":"1600-02-01 05:56","result":[-11673396240,0]}
+{"input":"1600-02-28 05:56","result":[-11671063440,0]}
+{"input":"1600-02-29 05:56","result":[-11670977040,0]}
+{"input":"1600-02-30 05:56","result":null}
+{"input":"1600-02-31 05:56","result":null}
+{"input":"1600-02-32 05:56","result":null}
+{"input":"1600-12--1 05:56","result":null}
+{"input":"1600-12-00 05:56","result":null}
+{"input":"1600-12-01 05:56","result":[-11647130640,0]}
+{"input":"1600-12-28 05:56","result":[-11644797840,0]}
+{"input":"1600-12-29 05:56","result":[-11644711440,0]}
+{"input":"1600-12-30 05:56","result":[-11644625040,0]}
+{"input":"1600-12-31 05:56","result":[-11644538640,0]}
+{"input":"1600-12-32 05:56","result":null}
+{"input":"1600-13--1 05:56","result":null}
+{"input":"1600-13-00 05:56","result":null}
+{"input":"1600-13-01 05:56","result":null}
+{"input":"1600-13-28 05:56","result":null}
+{"input":"1600-13-29 05:56","result":null}
+{"input":"1600-13-30 05:56","result":null}
+{"input":"1600-13-31 05:56","result":null}
+{"input":"1600-13-32 05:56","result":null}
+{"input":"1900--1--1 05:56","result":null}
+{"input":"1900--1-00 05:56","result":null}
+{"input":"1900--1-01 05:56","result":null}
+{"input":"1900--1-28 05:56","result":null}
+{"input":"1900--1-29 05:56","result":null}
+{"input":"1900--1-30 05:56","result":null}
+{"input":"1900--1-31 05:56","result":null}
+{"input":"1900--1-32 05:56","result":null}
+{"input":"1900-00--1 05:56","result":null}
+{"input":"1900-00-00 05:56","result":null}
+{"input":"1900-00-01 05:56","result":null}
+{"input":"1900-00-28 05:56","result":null}
+{"input":"1900-00-29 05:56","result":null}
+{"input":"1900-00-30 05:56","result":null}
+{"input":"1900-00-31 05:56","result":null}
+{"input":"1900-00-32 05:56","result":null}
+{"input":"1900-01--1 05:56","result":null}
+{"input":"1900-01-00 05:56","result":null}
+{"input":"1900-01-01 05:56","result":[-2208967440,0]}
+{"input":"1900-01-28 05:56","result":[-2206634640,0]}
+{"input":"1900-01-29 05:56","result":[-2206548240,0]}
+{"input":"1900-01-30 05:56","result":[-2206461840,0]}
+{"input":"1900-01-31 05:56","result":[-2206375440,0]}
+{"input":"1900-01-32 05:56","result":null}
+{"input":"1900-02--1 05:56","result":null}
+{"input":"1900-02-00 05:56","result":null}
+{"input":"1900-02-01 05:56","result":[-2206289040,0]}
+{"input":"1900-02-28 05:56","result":[-2203956240,0]}
+{"input":"1900-02-29 05:56","result":null}
+{"input":"1900-02-30 05:56","result":null}
+{"input":"1900-02-31 05:56","result":null}
+{"input":"1900-02-32 05:56","result":null}
+{"input":"1900-12--1 05:56","result":null}
+{"input":"1900-12-00 05:56","result":null}
+{"input":"1900-12-01 05:56","result":[-2180109840,0]}
+{"input":"1900-12-28 05:56","result":[-2177777040,0]}
+{"input":"1900-12-29 05:56","result":[-2177690640,0]}
+{"input":"1900-12-30 05:56","result":[-2177604240,0]}
+{"input":"1900-12-31 05:56","result":[-2177517840,0]}
+{"input":"1900-12-32 05:56","result":null}
+{"input":"1900-13--1 05:56","result":null}
+{"input":"1900-13-00 05:56","result":null}
+{"input":"1900-13-01 05:56","result":null}
+{"input":"1900-13-28 05:56","result":null}
+{"input":"1900-13-29 05:56","result":null}
+{"input":"1900-13-30 05:56","result":null}
+{"input":"1900-13-31 05:56","result":null}
+{"input":"1900-13-32 05:56","result":null}
+{"input":"1969-12-31T23:59:59.999999Z","result":[-1,999999000]}
+{"input":"1969-12-31T23:59:59.999999Z ","result":null}
+{"input":"2000--1--1 05:56","result":null}
+{"input":"2000--1-00 05:56","result":null}
+{"input":"2000--1-01 05:56","result":null}
+{"input":"2000--1-28 05:56","result":null}
+{"input":"2000--1-29 05:56","result":null}
+{"input":"2000--1-30 05:56","result":null}
+{"input":"2000--1-31 05:56","result":null}
+{"input":"2000--1-32 05:56","result":null}
+{"input":"2000-00--1 05:56","result":null}
+{"input":"2000-00-00 05:56","result":null}
+{"input":"2000-00-01 05:56","result":null}
+{"input":"2000-00-28 05:56","result":null}
+{"input":"2000-00-29 05:56","result":null}
+{"input":"2000-00-30 05:56","result":null}
+{"input":"2000-00-31 05:56","result":null}
+{"input":"2000-00-32 05:56","result":null}
+{"input":"2000-01--1 05:56","result":null}
+{"input":"2000-01-00 05:56","result":null}
+{"input":"2000-01-01 05:56","result":[946706160,0]}
+{"input":"2000-01-28 05:56","result":[949038960,0]}
+{"input":"2000-01-29 05:56","result":[949125360,0]}
+{"input":"2000-01-30 05:56","result":[949211760,0]}
+{"input":"2000-01-31 05:56","result":[949298160,0]}
+{"input":"2000-01-32 05:56","result":null}
+{"input":"2000-02--1 05:56","result":null}
+{"input":"2000-02-00 05:56","result":null}
+{"input":"2000-02-01 05:56","result":[949384560,0]}
+{"input":"2000-02-28 05:56","result":[951717360,0]}
+{"input":"2000-02-29 05:56","result":[951803760,0]}
+{"input":"2000-02-30 05:56","result":null}
+{"input":"2000-02-31 05:56","result":null}
+{"input":"2000-02-32 05:56","result":null}
+{"input":"2000-12--1 05:56","result":null}
+{"input":"2000-12-00 05:56","result":null}
+{"input":"2000-12-01 05:56","result":[975650160,0]}
+{"input":"2000-12-28 05:56","result":[977982960,0]}
+{"input":"2000-12-29 05:56","result":[978069360,0]}
+{"input":"2000-12-30 05:56","result":[978155760,0]}
+{"input":"2000-12-31 05:56","result":[978242160,0]}
+{"input":"2000-12-32 05:56","result":null}
+{"input":"2000-13--1 05:56","result":null}
+{"input":"2000-13-00 05:56","result":null}
+{"input":"2000-13-01 05:56","result":null}
+{"input":"2000-13-28 05:56","result":null}
+{"input":"2000-13-29 05:56","result":null}
+{"input":"2000-13-30 05:56","result":null}
+{"input":"2000-13-31 05:56","result":null}
+{"input":"2000-13-32 05:56","result":null}
+{"input":"2026--1--1 05:56","result":null}
+{"input":"2026--1-00 05:56","result":null}
+{"input":"2026--1-01 05:56","result":null}
+{"input":"2026--1-28 05:56","result":null}
+{"input":"2026--1-29 05:56","result":null}
+{"input":"2026--1-30 05:56","result":null}
+{"input":"2026--1-31 05:56","result":null}
+{"input":"2026--1-32 05:56","result":null}
+{"input":"2026-00--1 05:56","result":null}
+{"input":"2026-00-00 05:56","result":null}
+{"input":"2026-00-01 05:56","result":null}
+{"input":"2026-00-28 05:56","result":null}
+{"input":"2026-00-29 05:56","result":null}
+{"input":"2026-00-30 05:56","result":null}
+{"input":"2026-00-31 05:56","result":null}
+{"input":"2026-00-32 05:56","result":null}
+{"input":"2026-01--1 05:56","result":null}
+{"input":"2026-01-00 05:56","result":null}
+{"input":"2026-01-01 05:56","result":[1767246960,0]}
+{"input":"2026-01-28 05:56","result":[1769579760,0]}
+{"input":"2026-01-29 05:56","result":[1769666160,0]}
+{"input":"2026-01-30 05:56","result":[1769752560,0]}
+{"input":"2026-01-31 05:56","result":[1769838960,0]}
+{"input":"2026-01-32 05:56","result":null}
+{"input":"2026-02--1 05:56","result":null}
+{"input":"2026-02-00 05:56","result":null}
+{"input":"2026-02-01 05:56","result":[1769925360,0]}
+{"input":"2026-02-28 05:56","result":[1772258160,0]}
+{"input":"2026-02-29 05:56","result":null}
+{"input":"2026-02-30 05:56","result":null}
+{"input":"2026-02-31 05:56","result":null}
+{"input":"2026-02-32 05:56","result":null}
+{"input":"2026-04-06\n05:56","result":[1775454960,0]}
+{"input":"2026-04-06\n05:56 ","result":null}
+{"input":"2026-04-06 -1:-1","result":null}
+{"input":"2026-04-06 -1:00","result":null}
+{"input":"2026-04-06 -1:01","result":null}
+{"input":"2026-04-06 -1:09","result":null}
+{"input":"2026-04-06 -1:30","result":null}
+{"input":"2026-04-06 -1:59","result":null}
+{"input":"2026-04-06 -1:60","result":null}
+{"input":"2026-04-06 00:-1","result":null}
+{"input":"2026-04-06 00:00","result":[1775433600,0]}
+{"input":"2026-04-06 00:01","result":[1775433660,0]}
+{"input":"2026-04-06 00:09","result":[1775434140,0]}
+{"input":"2026-04-06 00:30","result":[1775435400,0]}
+{"input":"2026-04-06 00:59","result":[1775437140,0]}
+{"input":"2026-04-06 00:60","result":null}
+{"input":"2026-04-06 01:-1","result":null}
+{"input":"2026-04-06 01:00","result":[1775437200,0]}
+{"input":"2026-04-06 01:01","result":[1775437260,0]}
+{"input":"2026-04-06 01:09","result":[1775437740,0]}
+{"input":"2026-04-06 01:30","result":[1775439000,0]}
+{"input":"2026-04-06 01:59","result":[1775440740,0]}
+{"input":"2026-04-06 01:60","result":null}
+{"input":"2026-04-06 05:56","result":[1775454960,0]}
+{"input":"2026-04-06 05:56 ","result":null}
+{"input":"2026-04-06 05:56:00","result":null}
+{"input":"2026-04-06 05:56:00 ","result":null}
+{"input":"2026-04-06 05:56Z","result":null}
+{"input":"2026-04-06 05:56Z ","result":null}
+{"input":"2026-04-06 09:-1","result":null}
+{"input":"2026-04-06 09:00","result":[1775466000,0]}
+{"input":"2026-04-06 09:01","result":[1775466060,0]}
+{"input":"2026-04-06 09:09","result":[1775466540,0]}
+{"input":"2026-04-06 09:30","result":[1775467800,0]}
+{"input":"2026-04-06 09:59","result":[1775469540,0]}
+{"input":"2026-04-06 09:60","result":null}
+{"input":"2026-04-06 12:-1","result":null}
+{"input":"2026-04-06 12:00","result":[1775476800,0]}
+{"input":"2026-04-06 12:01","result":[1775476860,0]}
+{"input":"2026-04-06 12:09","result":[1775477340,0]}
+{"input":"2026-04-06 12:30","result":[1775478600,0]}
+{"input":"2026-04-06 12:59","result":[1775480340,0]}
+{"input":"2026-04-06 12:60","result":null}
+{"input":"2026-04-06 23:-1","result":null}
+{"input":"2026-04-06 23:00","result":[1775516400,0]}
+{"input":"2026-04-06 23:01","result":[1775516460,0]}
+{"input":"2026-04-06 23:09","result":[1775516940,0]}
+{"input":"2026-04-06 23:30","result":[1775518200,0]}
+{"input":"2026-04-06 23:59","result":[1775519940,0]}
+{"input":"2026-04-06 23:60","result":null}
+{"input":"2026-04-06 24:-1","result":null}
+{"input":"2026-04-06 24:00","result":null}
+{"input":"2026-04-06 24:01","result":null}
+{"input":"2026-04-06 24:09","result":null}
+{"input":"2026-04-06 24:30","result":null}
+{"input":"2026-04-06 24:59","result":null}
+{"input":"2026-04-06 24:60","result":null}
+{"input":"2026-04-06 59:-1","result":null}
+{"input":"2026-04-06 59:00","result":null}
+{"input":"2026-04-06 59:01","result":null}
+{"input":"2026-04-06 59:09","result":null}
+{"input":"2026-04-06 59:30","result":null}
+{"input":"2026-04-06 59:59","result":null}
+{"input":"2026-04-06 59:60","result":null}
+{"input":"2026-04-0605:56","result":[1775454960,0]}
+{"input":"2026-04-0605:56 ","result":null}
+{"input":"2026-04-06T05:56:16.123456789+00:09","result":[1775454436,123456789]}
+{"input":"2026-04-06T05:56:16.123456789+00:09 ","result":null}
+{"input":"2026-04-06T05:56:16Z","result":[1775454976,0]}
+{"input":"2026-04-06T05:56:16Z ","result":null}
+{"input":"2026-04-06T05:56:60.125Z","result":[1775455019,1125000000]}
+{"input":"2026-04-06T05:56:60.125Z ","result":null}
+{"input":"2026-12--1 05:56","result":null}
+{"input":"2026-12-00 05:56","result":null}
+{"input":"2026-12-01 05:56","result":[1796104560,0]}
+{"input":"2026-12-28 05:56","result":[1798437360,0]}
+{"input":"2026-12-29 05:56","result":[1798523760,0]}
+{"input":"2026-12-30 05:56","result":[1798610160,0]}
+{"input":"2026-12-31 05:56","result":[1798696560,0]}
+{"input":"2026-12-32 05:56","result":null}
+{"input":"2026-13--1 05:56","result":null}
+{"input":"2026-13-00 05:56","result":null}
+{"input":"2026-13-01 05:56","result":null}
+{"input":"2026-13-28 05:56","result":null}
+{"input":"2026-13-29 05:56","result":null}
+{"input":"2026-13-30 05:56","result":null}
+{"input":"2026-13-31 05:56","result":null}
+{"input":"2026-13-32 05:56","result":null}
+{"input":"20260- 4- 6\t 5: 6","result":null}
+{"input":"20260- 4- 6  5: 6","result":null}
+{"input":"20260- 4- 6 5: 6","result":null}
+{"input":"20260- 4- 6  5: 6","result":null}
+{"input":"20260-4-65:6","result":null}
+{"input":"9999--1--1 05:56","result":null}
+{"input":"9999--1-00 05:56","result":null}
+{"input":"9999--1-01 05:56","result":null}
+{"input":"9999--1-28 05:56","result":null}
+{"input":"9999--1-29 05:56","result":null}
+{"input":"9999--1-30 05:56","result":null}
+{"input":"9999--1-31 05:56","result":null}
+{"input":"9999--1-32 05:56","result":null}
+{"input":"9999-00--1 05:56","result":null}
+{"input":"9999-00-00 05:56","result":null}
+{"input":"9999-00-01 05:56","result":null}
+{"input":"9999-00-28 05:56","result":null}
+{"input":"9999-00-29 05:56","result":null}
+{"input":"9999-00-30 05:56","result":null}
+{"input":"9999-00-31 05:56","result":null}
+{"input":"9999-00-32 05:56","result":null}
+{"input":"9999-01--1 05:56","result":null}
+{"input":"9999-01-00 05:56","result":null}
+{"input":"9999-01-01 05:56","result":[253370786160,0]}
+{"input":"9999-01-28 05:56","result":[253373118960,0]}
+{"input":"9999-01-29 05:56","result":[253373205360,0]}
+{"input":"9999-01-30 05:56","result":[253373291760,0]}
+{"input":"9999-01-31 05:56","result":[253373378160,0]}
+{"input":"9999-01-32 05:56","result":null}
+{"input":"9999-02--1 05:56","result":null}
+{"input":"9999-02-00 05:56","result":null}
+{"input":"9999-02-01 05:56","result":[253373464560,0]}
+{"input":"9999-02-28 05:56","result":[253375797360,0]}
+{"input":"9999-02-29 05:56","result":null}
+{"input":"9999-02-30 05:56","result":null}
+{"input":"9999-02-31 05:56","result":null}
+{"input":"9999-02-32 05:56","result":null}
+{"input":"9999-12--1 05:56","result":null}
+{"input":"9999-12-00 05:56","result":null}
+{"input":"9999-12-01 05:56","result":[253399643760,0]}
+{"input":"9999-12-28 05:56","result":[253401976560,0]}
+{"input":"9999-12-29 05:56","result":[253402062960,0]}
+{"input":"9999-12-30 05:56","result":[253402149360,0]}
+{"input":"9999-12-31 05:56","result":[253402235760,0]}
+{"input":"9999-12-32 05:56","result":null}
+{"input":"9999-13--1 05:56","result":null}
+{"input":"9999-13-00 05:56","result":null}
+{"input":"9999-13-01 05:56","result":null}
+{"input":"9999-13-28 05:56","result":null}
+{"input":"9999-13-29 05:56","result":null}
+{"input":"9999-13-30 05:56","result":null}
+{"input":"9999-13-31 05:56","result":null}
+{"input":"9999-13-32 05:56","result":null}
+{"input":"invalid","result":null}
+{"input":"invalid ","result":null}
+{"input":" +0000-4-6 5:6","result":[-62158906440,0]}
+{"input":" +00000002026-4-6 5:6","result":[1775451960,0]}
+{"input":" +262143-4-6 5:6","result":null}
+{"input":" -0000-4-6 5:6","result":[-62158906440,0]}
+{"input":" -0001-4-6 5:6","result":[-62190528840,0]}
+{"input":" -262144-4-6 5:6","result":null}
+{"input":" 0-4-6 5:6","result":[-62158906440,0]}
+{"input":" 0000-4-6 5:6","result":[-62158906440,0]}
+{"input":" 0001-4-6 5:6","result":[-62127370440,0]}
+{"input":" 1-4-6 5:6","result":[-62127370440,0]}
+{"input":" 20260-4-6 5:6","result":null}

@@ -545,7 +545,7 @@ async fn intent_contention(hold_pool: bool) {
                     ).await.unwrap();
                     if rows.len() == 1 {
                         assert_eq!(rows[0].get::<_, i32>(0), old.1);
-                        break Some(rows[0].get::<_, chrono::DateTime<chrono::Utc>>(1));
+                        break Some(rows[0].try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(1).unwrap().0);
                     }
                 }
                 tokio::task::yield_now().await;
@@ -658,7 +658,10 @@ async fn native_retirement_missing_server_ack_remains_unresolved_after_pool_rele
         .await
         .unwrap();
     let pid = identity.get(0);
-    let started = identity.get(1);
+    let started = identity
+        .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(1)
+        .unwrap()
+        .0;
     client.batch_execute("BEGIN").await.unwrap();
     let (acquired_tx, acquired_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();

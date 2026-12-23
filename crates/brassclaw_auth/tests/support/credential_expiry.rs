@@ -1,9 +1,15 @@
 //! Shared expiry projection contract; callers supply actual account owners.
 use brassclaw_auth::*;
+fn observed_now() -> Timestamp {
+    brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .expect("controlled test observation is representable")
+}
 
 pub(super) async fn verify(accounts: &dyn CredentialAccountService, scope: AuthProductScope) {
     let provider = AuthProviderId::new("issuer-expiry-contract").unwrap();
-    let deadline = chrono::Utc::now() + chrono::Duration::seconds(3);
+    let deadline = observed_now()
+        .checked_add(time::SignedDuration::seconds(3))
+        .unwrap();
     let raw = accounts
         .create_account(NewCredentialAccount {
             scope: scope.clone(),
@@ -35,7 +41,8 @@ pub(super) async fn verify(accounts: &dyn CredentialAccountService, scope: AuthP
             .status,
         CredentialAccountStatus::Configured
     );
-    let wait = (deadline - chrono::Utc::now()).to_std().unwrap_or_default();
+    let wait = std::time::Duration::try_from(deadline.signed_duration_since(observed_now()))
+        .unwrap_or_default();
     tokio::time::sleep(wait + std::time::Duration::from_millis(20)).await;
     let stored = accounts
         .get_account(CredentialAccountLookupRequest::new(scope.clone(), raw.id))
@@ -48,8 +55,14 @@ pub(super) async fn verify(accounts: &dyn CredentialAccountService, scope: AuthP
     );
     assert_eq!(stored.snapshot_ref().unwrap(), snapshot);
     assert_eq!(stored.status, CredentialAccountStatus::Configured);
-    assert_eq!(stored.projection().status, CredentialAccountStatus::Expired);
-    assert_eq!(stored.projection().access_expires_at, Some(deadline));
+    assert_eq!(
+        stored.projection().unwrap().status,
+        CredentialAccountStatus::Expired
+    );
+    assert_eq!(
+        stored.projection().unwrap().access_expires_at,
+        Some(deadline)
+    );
     assert!(matches!(
         accounts
             .select_configured_account(CredentialAccountChoiceRequest::new(
@@ -97,7 +110,7 @@ pub(super) async fn verify(accounts: &dyn CredentialAccountService, scope: AuthP
         legacy.snapshot_ref().unwrap()
     );
     assert_eq!(
-        restored.effective_status(),
+        restored.effective_status().unwrap(),
         CredentialAccountStatus::Configured
     );
 }

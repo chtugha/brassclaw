@@ -30,7 +30,6 @@ use brassclaw_safety::LeakDetector;
 use brassclaw_secrets::{
     SecretLease, SecretLeaseId, SecretMaterial, SecretMetadata, SecretStore, SecretStoreError,
 };
-use chrono::Utc;
 
 use crate::{
     RuntimeRawSecretRequest, RuntimeRawSecretSource, ToolCallHttpEgress,
@@ -86,7 +85,9 @@ impl RuntimeCredentialAccessSecret {
         if scope.is_system() {
             return Err(CredentialStageError::Backend);
         }
-        if access_expires_at.is_some_and(|deadline| deadline <= Utc::now()) {
+        if !crate::clock::not_expired(access_expires_at, crate::clock::now)
+            .map_err(|_| CredentialStageError::Backend)?
+        {
             return Err(CredentialStageError::AuthRequired);
         }
         let record_reference = store
@@ -177,15 +178,20 @@ impl StagedSecretMaterial {
         }
     }
 
-    pub(crate) fn is_live(&self) -> bool {
-        self.is_live_at(Instant::now(), Utc::now())
+    pub(crate) fn is_live(&self) -> Result<bool, RuntimeSecretInjectionStoreError> {
+        self.is_live_observing(Instant::now(), crate::clock::now)
     }
 
-    fn is_live_at(&self, now: Instant, wall_now: brassclaw_host_api::Timestamp) -> bool {
-        self.expires_at.is_none_or(|expiry| expiry > now)
-            && self
-                .secret_expires_at
-                .is_none_or(|expiry| expiry > wall_now)
+    fn is_live_observing(
+        &self,
+        now: Instant,
+        observe: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+    ) -> Result<bool, RuntimeSecretInjectionStoreError> {
+        if self.expires_at.is_some_and(|expiry| expiry <= now) {
+            return Ok(false);
+        }
+        crate::clock::not_expired(self.secret_expires_at, observe)
+            .map_err(|_| RuntimeSecretInjectionStoreError::Unavailable)
     }
 }
 
@@ -258,10 +264,12 @@ impl RuntimeSecretInjectionStore {
     ) -> Result<(), RuntimeSecretInjectionStoreError> {
         let mut secrets = self.lock()?;
         let now = Instant::now();
-        if !selected.is_live_at(now, Utc::now()) {
+        let mut wall_now = None;
+        let mut observe = || *wall_now.get_or_insert_with(crate::clock::now);
+        if !selected.is_live_observing(now, &mut observe)? {
             return Err(RuntimeSecretInjectionStoreError::Expired);
         }
-        prune_expired_entries(&mut secrets, now);
+        prune_expired_entries(&mut secrets, now, &mut observe)?;
         let key = RuntimeSecretInjectionKey::new(scope, capability_id, handle);
         // A failed older injection cannot replace a newly staged selection.
         match secrets.entry(key) {
@@ -286,7 +294,7 @@ impl RuntimeSecretInjectionStore {
     ) -> Result<Option<StagedSecretMaterial>, RuntimeSecretInjectionStoreError> {
         let mut secrets = self.lock()?;
         let now = Instant::now();
-        prune_expired_entries(&mut secrets, now);
+        prune_expired_entries(&mut secrets, now, crate::clock::now)?;
         Ok(secrets.remove(&RuntimeSecretInjectionKey::new(
             scope,
             capability_id,
@@ -305,7 +313,7 @@ impl RuntimeSecretInjectionStore {
     ) -> Result<(), RuntimeSecretInjectionStoreError> {
         let scope_key = RuntimeSecretInjectionScopeKey::new(scope, capability_id);
         let mut secrets = self.lock()?;
-        prune_expired_entries(&mut secrets, Instant::now());
+        prune_expired_entries(&mut secrets, Instant::now(), crate::clock::now)?;
         secrets.retain(|key, _| !key.matches_scope(&scope_key));
         Ok(())
     }
@@ -317,14 +325,14 @@ impl RuntimeSecretInjectionStore {
     ) -> Result<bool, RuntimeSecretInjectionStoreError> {
         let scope_key = RuntimeSecretInjectionScopeKey::new(scope, capability_id);
         let mut secrets = self.lock()?;
-        prune_expired_entries(&mut secrets, Instant::now());
+        prune_expired_entries(&mut secrets, Instant::now(), crate::clock::now)?;
         Ok(secrets.keys().any(|key| key.matches_scope(&scope_key)))
     }
 
     #[cfg(test)]
     fn prune_expired(&self) -> Result<usize, RuntimeSecretInjectionStoreError> {
         let mut secrets = self.lock()?;
-        Ok(prune_expired_entries(&mut secrets, Instant::now()))
+        prune_expired_entries(&mut secrets, Instant::now(), crate::clock::now)
     }
 
     fn lock(
@@ -359,11 +367,27 @@ impl fmt::Debug for RuntimeSecretInjectionStore {
 fn prune_expired_entries(
     secrets: &mut HashMap<RuntimeSecretInjectionKey, StagedSecretMaterial>,
     now: Instant,
-) -> usize {
+    observe: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+) -> Result<usize, RuntimeSecretInjectionStoreError> {
+    // Observe before removing anything. An unavailable wall clock neither
+    // expires issuer material nor mutates retained custody. Monotonic-only
+    // entries need no wall clock, including already expired TTLs.
+    let needs_wall = secrets.values().any(|entry| {
+        entry.expires_at.is_none_or(|expiry| expiry > now) && entry.secret_expires_at.is_some()
+    });
+    let wall_now = if needs_wall {
+        Some(observe().ok_or(RuntimeSecretInjectionStoreError::Unavailable)?)
+    } else {
+        None
+    };
     let before = secrets.len();
-    let wall_now = Utc::now();
-    secrets.retain(|_, entry| entry.is_live_at(now, wall_now));
-    before.saturating_sub(secrets.len())
+    secrets.retain(|_, entry| {
+        entry.expires_at.is_none_or(|expiry| expiry > now)
+            && entry
+                .secret_expires_at
+                .is_none_or(|expiry| wall_now.is_some_and(|now| expiry > now))
+    });
+    Ok(before.saturating_sub(secrets.len()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -935,7 +959,7 @@ impl ProcessObligationLifecycleStore {
         }
     }
 
-    async fn emit_process_event(&self, event: RuntimeEvent) {
+    async fn emit_process_event(&self, event: Result<RuntimeEvent, brassclaw_events::EventError>) {
         let event_sink = match self.event_sink.lock() {
             Ok(slot) => slot.clone(),
             Err(error) => {
@@ -947,7 +971,7 @@ impl ProcessObligationLifecycleStore {
             }
         };
         if let Some(event_sink) = event_sink {
-            let _ = event_sink.emit(event).await;
+            let _ = event_sink.emit_constructed(event).await;
         }
     }
 
@@ -1433,7 +1457,7 @@ impl BuiltinObligationHandler {
         };
 
         audit_sink
-            .emit_audit(audit_before_record(request))
+            .emit_audit(audit_before_record(request)?)
             .await
             .map_err(|_| CapabilityObligationError::Failed {
                 kind: CapabilityObligationFailureKind::Audit,
@@ -1683,7 +1707,7 @@ impl BuiltinObligationHandler {
         };
 
         audit_sink
-            .emit_audit(audit_after_record(request, output_bytes))
+            .emit_audit(audit_after_record(request, output_bytes)?)
             .await
             .map_err(|_| CapabilityObligationError::Failed {
                 kind: CapabilityObligationFailureKind::Audit,
@@ -2140,9 +2164,8 @@ async fn stage_credential_material(
     if source.scope.is_system() || source.record_reference.is_empty() {
         return Err(CredentialStageError::Backend);
     }
-    if source
-        .access_expires_at
-        .is_some_and(|deadline| deadline <= Utc::now())
+    if !crate::clock::not_expired(source.access_expires_at, crate::clock::now)
+        .map_err(|_| CredentialStageError::Backend)?
     {
         return Err(CredentialStageError::AuthRequired);
     }
@@ -2436,12 +2459,16 @@ fn dispatch_output_bytes(output: &serde_json::Value) -> Result<u64, CapabilityOb
 /// matching across durable security-audit logs.
 pub const LEAK_REDACT_FAILED_CODE: &str = "leak_redact_failed";
 
-fn audit_before_record(request: &CapabilityObligationRequest<'_>) -> AuditEnvelope {
-    AuditEnvelope {
+fn audit_before_record(
+    request: &CapabilityObligationRequest<'_>,
+) -> Result<AuditEnvelope, CapabilityObligationError> {
+    Ok(AuditEnvelope {
         event_id: AuditEventId::new(),
         correlation_id: request.context.correlation_id,
         stage: AuditStage::Before,
-        timestamp: Utc::now(),
+        timestamp: crate::clock::now().ok_or(CapabilityObligationError::Failed {
+            kind: CapabilityObligationFailureKind::Audit,
+        })?,
         tenant_id: request.context.tenant_id.clone(),
         user_id: request.context.user_id.clone(),
         agent_id: request.context.agent_id.clone(),
@@ -2466,18 +2493,20 @@ fn audit_before_record(request: &CapabilityObligationRequest<'_>) -> AuditEnvelo
             status: Some(obligation_status(request.obligations)),
             output_bytes: None,
         }),
-    }
+    })
 }
 
 fn audit_after_record(
     request: &CapabilityObligationCompletionRequest<'_>,
     output_bytes: u64,
-) -> AuditEnvelope {
-    AuditEnvelope {
+) -> Result<AuditEnvelope, CapabilityObligationError> {
+    Ok(AuditEnvelope {
         event_id: AuditEventId::new(),
         correlation_id: request.context.correlation_id,
         stage: AuditStage::After,
-        timestamp: Utc::now(),
+        timestamp: crate::clock::now().ok_or(CapabilityObligationError::Failed {
+            kind: CapabilityObligationFailureKind::Audit,
+        })?,
         tenant_id: request.context.tenant_id.clone(),
         user_id: request.context.user_id.clone(),
         agent_id: request.context.agent_id.clone(),
@@ -2502,7 +2531,7 @@ fn audit_after_record(
             status: Some(obligation_status(request.obligations)),
             output_bytes: Some(output_bytes),
         }),
-    }
+    })
 }
 
 fn capability_action_kind(phase: CapabilityObligationPhase) -> &'static str {
@@ -2818,6 +2847,50 @@ mod tests {
         assert_eq!(governor.reserved_for(&account).concurrency_slots, 0);
     }
 
+    #[test]
+    fn unavailable_wall_clock_preserves_staged_material_and_original_deadlines() {
+        use secrecy::ExposeSecret;
+        let store = RuntimeSecretInjectionStore::new();
+        let scope = resource_scope_with_agent("agent-clock");
+        let capability = capability_id();
+        let handle = SecretHandle::new("clock-protected").unwrap();
+        let now = Instant::now();
+        let deadline = brassclaw_host_api::Timestamp::UNIX_EPOCH;
+        let entry = StagedSecretMaterial {
+            material: "original finite material".into(),
+            expires_at: now.checked_add(Duration::from_secs(60)),
+            secret_expires_at: Some(deadline),
+        };
+        let ttl = entry.expires_at;
+        assert_eq!(
+            entry.is_live_observing(now, || None),
+            Err(RuntimeSecretInjectionStoreError::Unavailable)
+        );
+        let key = RuntimeSecretInjectionKey::new(&scope, &capability, &handle);
+        let mut staged = store.lock().unwrap();
+        staged.insert(key.clone(), entry);
+        assert_eq!(
+            prune_expired_entries(&mut staged, now, || None),
+            Err(RuntimeSecretInjectionStoreError::Unavailable)
+        );
+        assert_eq!(staged.len(), 1);
+        let retained = staged.get(&key).unwrap();
+        assert_eq!(
+            retained.material.expose_secret(),
+            "original finite material"
+        );
+        assert_eq!(retained.expires_at, ttl);
+        assert_eq!(retained.secret_expires_at, Some(deadline));
+        // A nonexpiring credential's monotonic TTL does not require UTC.
+        staged.get_mut(&key).unwrap().secret_expires_at = None;
+        assert_eq!(
+            prune_expired_entries(&mut staged, now, || panic!(
+                "monotonic TTL needs no wall clock"
+            )),
+            Ok(0)
+        );
+    }
+
     #[tokio::test]
     async fn runtime_secret_injection_store_prunes_expired_handoffs() {
         let store = RuntimeSecretInjectionStore::with_ttl(Duration::from_millis(5));
@@ -2913,8 +2986,11 @@ mod tests {
     #[tokio::test]
     async fn selected_account_and_store_deadlines_survive_actual_material_staging() {
         use secrecy::ExposeSecret;
-        let early = Utc::now() + chrono::Duration::minutes(5);
-        let late = early + chrono::Duration::minutes(5);
+        let early = crate::clock::now()
+            .unwrap()
+            .checked_add_nanos(300_000_000_000)
+            .unwrap();
+        let late = early.checked_add_nanos(300_000_000_000).unwrap();
         for (stored_deadline, selected_deadline, expected) in [
             (None, None, None),
             (Some(early), None, Some(early)),
@@ -2986,7 +3062,10 @@ mod tests {
         let scope = resource_scope_with_agent("agent-a");
         let capability_id = capability_id();
         let handle = SecretHandle::new("finite-access").unwrap();
-        let deadline = Utc::now() + chrono::Duration::seconds(30);
+        let deadline = crate::clock::now()
+            .unwrap()
+            .checked_add_nanos(30_000_000_000)
+            .unwrap();
         store
             .insert_with_expiry(
                 &scope,
@@ -3018,7 +3097,7 @@ mod tests {
                 &capability_id,
                 &handle,
                 "already expired".into(),
-                Some(Utc::now())
+                Some(crate::clock::now().unwrap())
             ),
             Err(RuntimeSecretInjectionStoreError::Expired)
         ));

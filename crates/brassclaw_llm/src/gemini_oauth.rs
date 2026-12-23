@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
-use chrono::Utc;
+use brassclaw_host_api::Timestamp;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -257,6 +257,40 @@ pub(crate) struct CredentialManager {
     client: Client,
 }
 
+fn credential_time_error(error: &anyhow::Error) -> Option<LlmError> {
+    match error.downcast_ref::<LlmError>() {
+        Some(LlmError::ConfigurationChanged { provider }) => Some(LlmError::ConfigurationChanged {
+            provider: provider.clone(),
+        }),
+        _ => None,
+    }
+}
+
+fn expiry_millis(now: Timestamp, seconds: i64) -> std::result::Result<i64, LlmError> {
+    seconds
+        .checked_mul(1000)
+        .and_then(|millis| now.timestamp_millis().checked_add(millis))
+        .ok_or_else(|| LlmError::ConfigurationChanged {
+            provider: "gemini_oauth".into(),
+        })
+}
+
+fn token_valid_observing(
+    credential: &OAuthCredential,
+    observation: impl FnOnce() -> std::result::Result<Timestamp, LlmError>,
+) -> std::result::Result<bool, LlmError> {
+    let Some(expiry) = credential.expiry_date else {
+        return Ok(true);
+    };
+    let cutoff = observation()?
+        .timestamp_millis()
+        .checked_add(60_000)
+        .ok_or_else(|| LlmError::ConfigurationChanged {
+            provider: "gemini_oauth".into(),
+        })?;
+    Ok(expiry > cutoff)
+}
+
 impl CredentialManager {
     pub(crate) fn new(profiles_path: impl AsRef<Path>) -> Result<Self, LlmError> {
         let client = Client::builder()
@@ -298,13 +332,8 @@ impl CredentialManager {
     }
 
     /// Check if the access token is expired or expires within 60 seconds
-    fn is_token_valid(credential: &OAuthCredential) -> bool {
-        let Some(expiry_ms) = credential.expiry_date else {
-            return true; // If no expiry date is set, assume it's valid until it fails
-        };
-        let now = Utc::now().timestamp_millis();
-        // 60_000 ms = 1-minute buffer: reject tokens expiring in under a minute.
-        expiry_ms > (now + 60_000)
+    fn is_token_valid(credential: &OAuthCredential) -> std::result::Result<bool, LlmError> {
+        token_valid_observing(credential, || crate::clock::now("gemini_oauth"))
     }
 
     pub(crate) async fn get_valid_credential(&self) -> Result<OAuthCredential> {
@@ -320,7 +349,7 @@ impl CredentialManager {
             }
         };
 
-        if Self::is_token_valid(&credential) {
+        if Self::is_token_valid(&credential)? {
             // Discover project_id if missing (e.g. credentials created by original Gemini CLI)
             if credential.project_id.is_none() {
                 let mut updated = credential;
@@ -358,6 +387,9 @@ impl CredentialManager {
                 Ok(new_cred)
             }
             Err(e) => {
+                if credential_time_error(&e).is_some() {
+                    return Err(e);
+                }
                 debug!(
                     "Failed to refresh OAuth token: {}. Falling back to login flow.",
                     e
@@ -402,6 +434,9 @@ impl CredentialManager {
                 Ok(new_cred)
             }
             Err(e) => {
+                if credential_time_error(&e).is_some() {
+                    return Err(e);
+                }
                 debug!(
                     "Failed to force-refresh OAuth token: {}. Falling back to login flow.",
                     e
@@ -420,6 +455,7 @@ impl CredentialManager {
     ) -> Result<OAuthCredential> {
         let client_id = oauth_client_id();
         let client_secret = oauth_client_secret();
+        let request_started_at = crate::clock::now("gemini_oauth")?;
         let response = self
             .client
             .post("https://oauth2.googleapis.com/token")
@@ -443,9 +479,13 @@ impl CredentialManager {
 
         let token_response: GoogleTokenRefreshResponse = response.json().await?;
 
+        let expiry_date = token_response
+            .expires_in
+            .map(|seconds| expiry_millis(request_started_at, seconds))
+            .transpose()?;
         credential.access_token = token_response.access_token;
-        if let Some(expires_in) = token_response.expires_in {
-            credential.expiry_date = Some(Utc::now().timestamp_millis() + expires_in * 1000);
+        if let Some(expiry_date) = expiry_date {
+            credential.expiry_date = Some(expiry_date);
         }
         if let Some(new_refresh) = token_response.refresh_token {
             credential.refresh_token = Some(new_refresh);
@@ -602,6 +642,7 @@ impl CredentialManager {
         }
 
         // 5. Exchange code for tokens
+        let request_started_at = crate::clock::now("gemini_oauth")?;
         let response = self
             .client
             .post("https://oauth2.googleapis.com/token")
@@ -626,6 +667,10 @@ impl CredentialManager {
         }
 
         let token_resp: GoogleTokenRefreshResponse = response.json().await?;
+        let expiry_date = token_resp
+            .expires_in
+            .map(|seconds| expiry_millis(request_started_at, seconds))
+            .transpose()?;
 
         // 6. Discover project ID
         println!("Discovering Google Cloud Code Assist Project...");
@@ -766,9 +811,7 @@ impl CredentialManager {
         Ok(OAuthCredential {
             access_token: token_resp.access_token,
             refresh_token: token_resp.refresh_token,
-            expiry_date: token_resp
-                .expires_in
-                .map(|secs| Utc::now().timestamp_millis() + secs * 1000),
+            expiry_date,
             token_type: Some(token_resp.token_type),
             id_token: token_resp.id_token,
             project_id,
@@ -1057,8 +1100,10 @@ impl GeminiOauthProvider {
                 .cred_manager
                 .get_valid_credential()
                 .await
-                .map_err(|_e| LlmError::AuthFailed {
-                    provider: "gemini_oauth".to_string(),
+                .map_err(|error| {
+                    credential_time_error(&error).unwrap_or_else(|| LlmError::AuthFailed {
+                        provider: "gemini_oauth".into(),
+                    })
                 })?;
 
             // Format is equivalent to the Google Generative Language API
@@ -1368,6 +1413,9 @@ impl GeminiOauthProvider {
                         "Gemini OAuth request failed with 401. Force-refreshing token and retrying..."
                     );
                     if let Err(e) = self.cred_manager.force_refresh().await {
+                        if let Some(error) = credential_time_error(&e) {
+                            return Err(error);
+                        }
                         debug!("Failed to force-refresh token: {}", e);
                         return Err(LlmError::RequestFailed {
                             provider: "gemini_oauth".to_string(),
@@ -1898,6 +1946,47 @@ impl LlmProvider for GeminiOauthProvider {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn checked_expiry_keeps_original_milliseconds_and_clock_failures_technical() {
+        let mut credential = OAuthCredential {
+            access_token: "controlled-clock-access".into(),
+            refresh_token: None,
+            expiry_date: Some(60_001),
+            token_type: None,
+            id_token: None,
+            project_id: None,
+        };
+        let before = serde_json::to_value(&credential).unwrap();
+        let error = token_valid_observing(&credential, || {
+            Err(LlmError::ConfigurationChanged {
+                provider: "gemini_oauth".into(),
+            })
+        })
+        .unwrap_err();
+        assert!(matches!(error, LlmError::ConfigurationChanged { .. }));
+        assert!(!crate::retry::is_retryable(&error));
+        assert!(credential_time_error(&anyhow::Error::new(error)).is_some());
+        assert_eq!(serde_json::to_value(&credential).unwrap(), before);
+        assert!(token_valid_observing(&credential, || Ok(Timestamp::UNIX_EPOCH)).unwrap());
+        credential.expiry_date = Some(60_000);
+        assert!(!token_valid_observing(&credential, || Ok(Timestamp::UNIX_EPOCH)).unwrap());
+        credential.expiry_date = Some(i64::MAX);
+        assert!(token_valid_observing(&credential, || Ok(Timestamp::UNIX_EPOCH)).unwrap());
+        credential.expiry_date = None;
+        assert!(
+            token_valid_observing(&credential, || panic!(
+                "non-expiring credential needs no clock"
+            ))
+            .unwrap()
+        );
+        assert_eq!(expiry_millis(Timestamp::UNIX_EPOCH, -1).unwrap(), -1000);
+        assert_eq!(expiry_millis(Timestamp::UNIX_EPOCH, 1).unwrap(), 1000);
+        assert!(matches!(
+            expiry_millis(Timestamp::UNIX_EPOCH, i64::MAX),
+            Err(LlmError::ConfigurationChanged { .. })
+        ));
+    }
+
     use super::*;
 
     #[test]

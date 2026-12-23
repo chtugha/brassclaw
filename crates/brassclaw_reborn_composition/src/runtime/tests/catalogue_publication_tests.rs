@@ -218,7 +218,10 @@ pub(super) async fn reject_discovery_after_commit(
     let observed = blocked_backend(
         &observer,
         blocker,
-        "%FROM brassclaw_monty_tool_invocations i JOIN brassclaw_monty_task_admissions a%",
+        // Qualification first resolves the exact completed command/selection.
+        // The invocation walk is later and cannot run while this earlier read
+        // waits on our admissions lock. Observe the actual first blocked read.
+        "%SELECT a.run_id,a.outcome,s.selection_bytes FROM brassclaw_monty_task_admissions a JOIN brassclaw_monty_recipe_selections s%",
     )
     .await;
     let pid = match observed {
@@ -360,6 +363,11 @@ pub(super) async fn failed_build_keeps_invalidation(
         Some(runtime.thread_scope.agent_id.clone()),
         runtime.thread_scope.project_id.clone(),
     );
+    let waiter = runtime
+        .monty_test_controls
+        .0
+        .private_completion_waiter(TurnRunId::from_uuid(id))
+        .unwrap();
     assert_eq!(
         runtime
             .submit_current_core_prefix_snapshot(id, "base-prompt", revision, caller)
@@ -372,20 +380,67 @@ pub(super) async fn failed_build_keeps_invalidation(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        runtime
-            .wait_for_terminal(
-                definition
-                    .origin
-                    .chat_scope()
-                    .expect("legacy chat original"),
-                TurnRunId::from_uuid(id),
-                &tokio_util::sync::CancellationToken::new()
-            )
+    assert!(matches!(
+        &definition.origin,
+        crate::prefix_job_definitions::Origin::Private { .. }
+    ));
+    assert!(
+        // This is private native Work, not the public message-send poll. Give
+        // its original terminal the same watchdog as the other native private
+        // drivers; cancelling this waiter early cannot prove a failed build.
+        tokio::time::timeout(Duration::from_secs(60), waiter.wait())
             .await
-            .unwrap(),
-        TurnStatus::Failed
+            .unwrap()
+            .is_err()
     );
+    let state = brassclaw_turns::PgTurnStateStore::new(
+        pool.clone(),
+        runtime.thread_scope.tenant_id.as_str(),
+    )
+    .get_private_work_state(id)
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        state.status,
+        brassclaw_turns::private_work::PrivateWorkStatus::Settled
+    );
+    assert!(
+        state.request.original()
+            == &brassclaw_turns::private_work::PrivateOriginalRef::PrefixSourceOnly {
+                job_id: id,
+                definition_checksum: definition.original_checksum(),
+            },
+        "settled private Work must retain the exact Prefix definition original"
+    );
+    let job = runtime.inspect_prefix_job("base-prompt", id).await.unwrap();
+    let detail = serde_json::to_value(&job).unwrap();
+    assert_eq!(detail["format"], "prefix-job-detail/2");
+    assert_eq!(detail["work_id"], id.to_string());
+    assert_eq!(detail["work_status"], "settled");
+    assert!(detail.get("thread_id").is_none());
+    assert_eq!(job.admission_phase.as_deref(), Some("settled"));
+    assert!(job.internal_receipt.is_none());
+    assert!(job.result_ref.is_none());
+    assert_eq!(job.pending_tool_calls, 0);
+    let client = pool.get().await.unwrap();
+    let denied = client
+        .query(
+            "SELECT phase,attempt_count,answer_bytes FROM brassclaw_monty_tool_invocations
+         WHERE run_id=$1 AND selection_bytes::jsonb->>'capability_id'='builtin.json'",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.len(), 1);
+    assert_eq!(denied[0].get::<_, &str>(0), "answered");
+    assert_eq!(denied[0].get::<_, i16>(1), 1);
+    let answer: Value = serde_json::from_str(denied[0].get(2)).unwrap();
+    assert_eq!(
+        answer,
+        json!({"kind":"terminal_error","reason_kind":"retained_tool_authorization"})
+    );
+    drop(client);
     let row = pool
         .get()
         .await

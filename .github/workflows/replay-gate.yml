@@ -31,7 +31,13 @@ jobs:
           persist-credentials: false
 
       - name: Install the native PostgreSQL runtime ABI
-        run: sudo apt-get update && sudo apt-get install -y libxml2
+        run: |
+          # Reuse the installed runtime ABI, as in the other native PG gates.
+          # Refreshing unrelated feeds can fail before any replay test runs.
+          if ! dpkg-query -W -f='${Status}' libxml2 2>/dev/null | grep -qx 'install ok installed'; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2
+          fi
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable

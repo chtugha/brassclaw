@@ -603,7 +603,7 @@ async fn native_child_uses_claimed_parent_old_catalogue_and_same_global_vm() {
                                 max_resource_ceiling: None,
                             },
                             provenance: TrustProvenance::AdminConfig,
-                            evaluated_at: Utc::now(),
+                            evaluated_at: crate::clock::observe().unwrap(),
                         },
                     ),
                 )
@@ -935,7 +935,9 @@ async fn native_child_uses_claimed_parent_old_catalogue_and_same_global_vm() {
                 assert_eq!(evidence["reason_kind"], "task_cancelled");
                 assert!(
                     observation
-                        .get::<_, Option<chrono::DateTime<Utc>>>(1)
+                        .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+                        .unwrap()
+                        .map(|at| at.0)
                         .is_none()
                 );
                 assert_eq!(observation.get::<_, i64>(2), 0);
@@ -1117,7 +1119,7 @@ async fn native_child_uses_claimed_parent_old_catalogue_and_same_global_vm() {
                         max_resource_ceiling: None,
                     },
                     provenance: TrustProvenance::AdminConfig,
-                    evaluated_at: Utc::now()
+                    evaluated_at: crate::clock::observe().unwrap()
                 }
             ),
         )

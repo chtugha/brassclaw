@@ -50,6 +50,24 @@ struct State {
     resolved: bool,
 }
 impl ReviewPorts {
+    fn check_completion_fence(&self) -> Result<(), PortFailure> {
+        if self.backend.closed.load(Ordering::Acquire)
+            || self.backend.ownership.shutdown_requested()
+        {
+            return Err(PortFailure::cancelled_completion());
+        }
+        Ok(())
+    }
+
+    async fn check_completion_owner(&self) -> Result<(), PortFailure> {
+        self.check_completion_fence()?;
+        if self.backend.check_retained_owner().await.is_err() {
+            self.check_completion_fence()?;
+            return Err(failure());
+        }
+        self.check_completion_fence()
+    }
+
     pub(super) async fn new(
         backend: Arc<Backend>,
         package: Arc<Package>,
@@ -240,13 +258,14 @@ impl TaskPorts for ReviewPorts {
         async move {
             match &outcome {
                 TaskOutcome::InternalCompleted {receipt_ref}=> {
-                    self.backend.check().await.map_err(|_|failure())?;
+                    self.check_completion_owner().await?;
                     if receipt_ref!=&format!("review:{}",self.backend.attempt)
                         || !self.state.lock().await.execution.as_ref().is_some_and(RetainedRecipeExecution::is_complete) {return Err(failure());}
                     let row=self.backend.pool.get().await.map_err(|_|failure())?.query_one(
                         "SELECT phase,receipt_bytes FROM brassclaw_monty_review_work WHERE attempt_id=$1 AND owner_id=$2",
                         &[&self.backend.attempt,&self.backend.owner]).await.map_err(|_|failure())?;
                     if row.get::<_,String>(0)!="acknowledged" || row.get::<_,Option<String>>(1).is_none() {return Err(failure());}
+                    self.check_completion_fence()?;
                 }
                 TaskOutcome::Failed {..}=>self.retain_failure().await?,
                 TaskOutcome::Completed {..}=>return Err(failure()),
@@ -359,6 +378,7 @@ impl ReviewTools {
             .find(|op| binding.capability_id() == format!("host.review_{op}"))
             .ok_or_else(failure)?;
         let bytes = serde_json::to_string(&arguments).map_err(|_| failure())?;
+        let evaluated_at = crate::clock::observe().ok_or_else(failure)?;
         let client = self.backend.pool.get().await.map_err(|_| failure())?;
         let inserted=client.execute("INSERT INTO brassclaw_monty_review_operations(attempt_id,operation,input_bytes,input_checksum)
             VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",&[&self.backend.attempt,operation,&bytes,&checksum(&bytes)]).await.map_err(|_|failure())?;
@@ -391,7 +411,7 @@ impl ReviewTools {
                 max_resource_ceiling: None,
             },
             provenance: TrustProvenance::AdminConfig,
-            evaluated_at: chrono::Utc::now(),
+            evaluated_at,
         };
         self.backend.check().await.map_err(|_| failure())?;
         let answer = match runtime

@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { modelTokenLimitsPayload } from "../lib/model-token-limits.js";
 const source=readFileSync(new URL("./model-token-limits.js",import.meta.url),"utf8").split("\n").filter(line=>!line.startsWith("import ")).join("\n").replace("export function","function");
-const initial=()=>({providers:[{id:"local",revision:7,adapter:"open_ai_completions",default_model:"ornith",description:"Local",context_window_tokens:131072,
+const initial=()=>({providers:[{id:"local",revision:7,adapter:"open_ai_completions",default_model:"ornith",description:"Local",context_window_tokens:131072,model_context_windows:{ornith:131072},
   model_token_limits:{ornith:{max_prefix_tokens:10,max_prompt_tokens:20},other:{max_prefix_tokens:2,max_prompt_tokens:3}}}]});
 const receipt=revision=>({mutation_id:`00000000-0000-4000-8000-${String(revision).padStart(12,"0")}`,operation:"upsert",provider_id:"local",provider_revision:revision,role_selections:{}});
 function fixture(shared={data:initial()}) {
@@ -98,4 +98,16 @@ test("a confirmed publication returned with reload failure remains visible witho
   assert.ok(shown(f,failure.message));assert.equal(f.shared.data.providers[0].revision,8);
   assert.equal(f.shared.invalidations,1);assert.equal(f.requests.length,1);
   assert.equal(f.shared.publications||0,0);
+});
+
+test("context and input ceilings publish together and context readback is verified",async()=>{
+  const f=fixture();
+  change(f,"llm.modelContextWindow","65536");
+  const pending=save(f),payload=f.requests[0].payload;
+  assert.equal(payload.model_context_windows.ornith,65536);
+  assert.deepEqual(payload.model_token_limits.other,{max_prefix_tokens:2,max_prompt_tokens:3});
+  // Returning unchanged context is not uptake, even if input ceilings match.
+  f.requests[0].resolve({providers:[{...f.shared.data.providers[0],revision:8,model_token_limits:payload.model_token_limits}]});
+  await pending;assert.ok(shown(f,"llm.modelTokenLimitsUnsupported"));
+  assert.ok(shown(f,"65536"));
 });

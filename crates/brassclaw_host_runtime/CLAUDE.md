@@ -82,6 +82,24 @@ remain subject to the documented runtime implementation gaps.
 - Keep readiness checks near the runtime service they validate; driver/product
   readiness belongs in `brassclaw_reborn`.
 
+## Temporal host observations
+
+Credential staging, expiry pruning, scheduler lease recovery, trigger creation
+and mandatory audit envelopes use the canonical host Timestamp. A failed clock
+observation is a technical failure, not evidence that an issuer credential has
+expired. Never replace that observation with a fixed date or silently extend a
+retained issuer/monotonic deadline. Pruning observes before mutating the staged
+map; monotonic-only entries need no wall clock. Trigger creation refuses before
+repository mutation. Completion audit failure remains an audit failure after the
+original operation, and does not authorize replaying its effects.
+
+The time Tool and daily-log path share checked host observations and maintained
+`time` civil fields with the existing TZ-rs named-zone resolver. The private
+primitive wire adapters preserve its naive text layouts, strftime spellings and
+historical leap fractions across second-resolution offsets. Clock failure is a
+technical operation failure before any daily-log write. This does not establish
+old-worker compatibility or a complete dependency cutover.
+
 ## Common mistakes
 
 - Do not call `AgentLoopDriver` or compose loop families here.

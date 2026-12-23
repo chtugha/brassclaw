@@ -7,7 +7,6 @@
 use std::{collections::HashMap, fmt, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,7 +19,7 @@ use crate::custody::{
     TIMED_ORDINARY_FORMAT_V1, decrypt_stored_value, encrypt_body,
 };
 use crate::{SecretCustodyMetadata, SecretCustodySource, SecretsCrypto};
-use brassclaw_host_api::{ResourceScope, SecretHandle};
+use brassclaw_host_api::{ResourceScope, SecretHandle, Timestamp};
 
 #[derive(Clone)]
 pub struct Secret {
@@ -31,11 +30,11 @@ pub struct Secret {
     pub key_salt: Vec<u8>,
     pub(crate) custody_format: Option<u8>,
     pub provider: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
+    pub last_used_at: Option<Timestamp>,
     pub usage_count: i64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl fmt::Debug for Secret {
@@ -137,7 +136,7 @@ pub struct CreateSecretParams {
     pub name: String,
     pub value: SecretString,
     pub provider: Option<String>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 impl CreateSecretParams {
@@ -164,7 +163,7 @@ impl CreateSecretParams {
         self
     }
 
-    pub fn with_expiry(mut self, expires_at: DateTime<Utc>) -> Self {
+    pub fn with_expiry(mut self, expires_at: Timestamp) -> Self {
         self.expires_at = Some(expires_at);
         self
     }
@@ -322,7 +321,7 @@ impl InMemorySecretsStore {
         }
         let (encrypted_value, key_salt) =
             encrypt_body(&self.crypto, &secret_record_aad(user_id, name), body)?;
-        let now = Utc::now();
+        let now = legacy_now()?;
         Ok(Secret {
             id: Uuid::new_v4(),
             user_id: user_id.into(),
@@ -358,7 +357,7 @@ impl InMemorySecretsStore {
         let mut record = secret.clone();
         record.encrypted_value = encrypted_value;
         record.key_salt = key_salt;
-        record.updated_at = Utc::now();
+        record.updated_at = legacy_now()?;
         Ok(record)
     }
 }
@@ -459,7 +458,7 @@ impl SecretsStore for InMemorySecretsStore {
             expires_at: params.expires_at,
         };
         let encrypted = value.encrypt(&self.crypto, &secret_record_aad(user_id, &params.name))?;
-        let now = Utc::now();
+        let now = legacy_now()?;
         let record = Secret {
             id: Uuid::new_v4(),
             user_id: user_id.into(),
@@ -519,7 +518,7 @@ impl SecretsStore for InMemorySecretsStore {
             expires_at: params.expires_at,
         };
         let encrypted = value.encrypt(&self.crypto, &secret_record_aad(user_id, &params.name))?;
-        let now = Utc::now();
+        let now = legacy_now()?;
         let record = Secret {
             id: Uuid::new_v4(),
             user_id: user_id.into(),
@@ -709,7 +708,7 @@ impl SecretsStore for InMemorySecretsStore {
         {
             return Err(SecretError::NotFound(name));
         }
-        if secret.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if legacy_expired(secret.expires_at)? {
             return Err(SecretError::Expired);
         }
         Ok(secret)
@@ -730,7 +729,7 @@ impl SecretsStore for InMemorySecretsStore {
         if encrypted_legacy_reference(secret) != expected || !decoded.runtime_eligible() {
             return Ok(None);
         }
-        if secret.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if legacy_expired(secret.expires_at)? {
             return Err(SecretError::Expired);
         }
         Ok(Some(secret.clone()))
@@ -749,11 +748,11 @@ impl SecretsStore for InMemorySecretsStore {
             .get(&(user_id.to_string(), name.clone()))
             .cloned()
             .ok_or_else(|| SecretError::NotFound(name.clone()))?;
-        if secret.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if legacy_expired(secret.expires_at)? {
             return Err(SecretError::Expired);
         }
         let decoded = self.decode(user_id, &name, &secret)?;
-        if secret.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if legacy_expired(secret.expires_at)? {
             return Err(SecretError::Expired);
         }
         decoded
@@ -774,7 +773,7 @@ impl SecretsStore for InMemorySecretsStore {
         let Some(secret) = secrets.get(&key).cloned() else {
             return Ok(SecretConsumeResult::NotFound);
         };
-        if secret.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if legacy_expired(secret.expires_at)? {
             return Err(SecretError::Expired);
         }
         let decoded = self.decode(user_id, &name, &secret)?;
@@ -787,7 +786,7 @@ impl SecretsStore for InMemorySecretsStore {
         if !secret_values_match(material.expose_secret(), expected_value) {
             return Ok(SecretConsumeResult::Mismatched);
         }
-        if secret.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if legacy_expired(secret.expires_at)? {
             return Err(SecretError::Expired);
         }
         match decoded {
@@ -872,7 +871,7 @@ impl SecretsStore for InMemorySecretsStore {
             .usage_count
             .checked_add(1)
             .ok_or_else(|| SecretError::Database("secret usage counter is exhausted".into()))?;
-        secret.last_used_at = Some(Utc::now());
+        secret.last_used_at = Some(legacy_now()?);
         secret.usage_count = usage_count;
         Ok(())
     }
@@ -898,6 +897,15 @@ impl SecretsStore for InMemorySecretsStore {
         }
         Ok(false)
     }
+}
+
+fn legacy_now() -> Result<Timestamp, SecretError> {
+    crate::clock::now().map_err(|_| SecretError::Database("secret clock is unavailable".into()))
+}
+
+fn legacy_expired(deadline: Option<Timestamp>) -> Result<bool, SecretError> {
+    crate::clock::expired(deadline)
+        .map_err(|_| SecretError::Database("secret clock is unavailable".into()))
 }
 
 #[cfg(test)]

@@ -150,3 +150,29 @@ This slice intentionally keeps authorization narrow:
 - no network/secret/mount policy injection into runtimes yet
 
 Those should be added as follow-on slices once the pre-dispatch gate is stable.
+
+## Checked expiry observations (retained compatibility path)
+
+Authorization obtains wall-clock observations through Host API's checked
+SystemTime conversion. An unavailable observation for an expiring grant is a
+technical denial (`InternalInvariantViolation`), not `MissingGrant` or an
+approval request. Non-expiring grants need no time observation. One decision
+retains its first observation across candidate grants.
+
+Built-in lease stores expose `try_active_leases_for_context` and
+`try_active_grants_for_context` for checked callers. Clock failure returns
+`CapabilityLeaseError::ClockUnavailable`; lease-backed dispatch/spawn denies
+before effects instead of interpreting that failure as missing authority.
+Claim/consume checks run before changing status or invocation counts, inside
+the existing memory lock, filesystem CAS attempt or PostgreSQL locked-row
+transaction. The observation callback is private to the store.
+
+Existing Vec lookup methods remain fail-closed compatibility adapters. Default
+checked trait methods preserve custom legacy lookup overrides, including stricter
+ambient-grant filtering; legacy stores do not thereby acquire new error evidence.
+The built-in checked grant methods propagate their own checked lease results.
+Existing filesystem enumeration/read failure handling remains fail-closed; this
+change does not introduce a general filesystem error-reporting contract.
+
+These are retained grant/lease technical checks. They do not add an operation
+approval workflow or replace ordinary v3 live global Tool policy.

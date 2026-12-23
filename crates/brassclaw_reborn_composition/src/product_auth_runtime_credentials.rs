@@ -19,6 +19,7 @@ pub(crate) mod captured;
 pub(crate) struct ProductAuthRuntimeCredentialResolver {
     accounts: Arc<dyn RuntimeCredentialAccountSelectionService>,
     secrets: Arc<dyn brassclaw_secrets::SecretStore>,
+    clock: RuntimeExpiryClock,
 }
 
 impl ProductAuthRuntimeCredentialResolver {
@@ -26,7 +27,11 @@ impl ProductAuthRuntimeCredentialResolver {
         accounts: Arc<dyn RuntimeCredentialAccountSelectionService>,
         secrets: Arc<dyn brassclaw_secrets::SecretStore>,
     ) -> Self {
-        Self { accounts, secrets }
+        Self {
+            accounts,
+            secrets,
+            clock: runtime_expiry_observation,
+        }
     }
 }
 
@@ -70,11 +75,15 @@ impl RuntimeCredentialAccountSelectionRequest {
 
 pub(crate) struct ProductAuthRuntimeCredentialAccountSelector {
     accounts: Arc<dyn CredentialAccountRecordSource>,
+    clock: RuntimeExpiryClock,
 }
 
 impl ProductAuthRuntimeCredentialAccountSelector {
     pub(crate) fn new(accounts: Arc<dyn CredentialAccountRecordSource>) -> Self {
-        Self { accounts }
+        Self {
+            accounts,
+            clock: runtime_expiry_observation,
+        }
     }
 }
 
@@ -129,7 +138,7 @@ impl RuntimeCredentialAccountSelectionService for ProductAuthRuntimeCredentialAc
             {
                 return Err(AuthProductError::BackendConflict);
             }
-            if account.effective_status() != CredentialAccountStatus::Configured
+            if runtime_account_status(&account, self.clock)? != CredentialAccountStatus::Configured
                 || !account_has_provider_scopes(&account, &request.provider_scopes)
             {
                 return Err(AuthProductError::CredentialMissing);
@@ -141,18 +150,22 @@ impl RuntimeCredentialAccountSelectionService for ProductAuthRuntimeCredentialAc
             }
             return Ok(account);
         }
-        let configured = self
+        let accounts = self
             .accounts
             .accounts_for_owner(&request.lookup.scope)
-            .await?
-            .into_iter()
-            .filter(|account| {
-                account.provider == request.lookup.provider
-                    && account.effective_status() == CredentialAccountStatus::Configured
-                    && account_has_provider_scopes(account, &request.provider_scopes)
-                    && account_visible_from_runtime_scope(account, &request.runtime_scope)
-            })
-            .collect::<Vec<_>>();
+            .await?;
+        let mut configured = Vec::new();
+        let mut observation = None;
+        for account in accounts {
+            if account.provider == request.lookup.provider
+                && runtime_account_status(&account, || *observation.get_or_insert_with(self.clock))?
+                    == CredentialAccountStatus::Configured
+                && account_has_provider_scopes(&account, &request.provider_scopes)
+                && account_visible_from_runtime_scope(&account, &request.runtime_scope)
+            {
+                configured.push(account);
+            }
+        }
         if configured.is_empty() {
             return Err(AuthProductError::CredentialMissing);
         }
@@ -225,7 +238,9 @@ impl RuntimeCredentialAccountResolver for ProductAuthRuntimeCredentialResolver {
             )
             .await
             .map_err(map_account_error)?;
-        if account.effective_status() != CredentialAccountStatus::Configured {
+        if runtime_account_status(&account, self.clock).map_err(map_account_error)?
+            != CredentialAccountStatus::Configured
+        {
             return Err(CredentialStageError::AuthRequired);
         }
         // A Configured account missing access_secret indicates data corruption,
@@ -243,6 +258,25 @@ impl RuntimeCredentialAccountResolver for ProductAuthRuntimeCredentialResolver {
         )
         .await
     }
+}
+
+type RuntimeExpiryClock = fn() -> Option<brassclaw_host_api::Timestamp>;
+
+fn runtime_expiry_observation() -> Option<brassclaw_host_api::Timestamp> {
+    brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+}
+
+/// A technical clock failure must not become missing credentials or an Auth
+/// prompt. Raw stored status remains the publication/recovery snapshot.
+fn runtime_account_status(
+    account: &CredentialAccount,
+    clock: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+) -> Result<CredentialAccountStatus, AuthProductError> {
+    if account.status != CredentialAccountStatus::Configured || account.access_expires_at.is_none()
+    {
+        return Ok(account.status);
+    }
+    Ok(account.effective_status_at(clock().ok_or(AuthProductError::BackendUnavailable)?))
 }
 
 fn account_has_provider_scopes(
@@ -292,6 +326,10 @@ fn map_account_error(error: AuthProductError) -> CredentialStageError {
 }
 
 #[cfg(test)]
+#[path = "product_auth_runtime_credentials/checked_clock_tests.rs"]
+mod checked_clock_tests;
+
+#[cfg(test)]
 mod tests {
     use brassclaw_auth::{
         CredentialAccountLabel, CredentialAccountService, CredentialOwnership,
@@ -317,7 +355,7 @@ mod tests {
             .await
             .unwrap()
         {
-            if account.effective_status() != CredentialAccountStatus::Configured {
+            if account.effective_status().unwrap() != CredentialAccountStatus::Configured {
                 continue;
             }
             if let Some(handle) = account.access_secret {
@@ -396,7 +434,12 @@ mod tests {
                 owner_extension: None,
                 granted_extensions: vec![],
                 access_secret: Some(SecretHandle::new("expired-github-access").unwrap()),
-                access_expires_at: Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+                access_expires_at: Some(
+                    crate::clock::observe()
+                        .unwrap()
+                        .checked_sub(time::SignedDuration::seconds(1))
+                        .unwrap(),
+                ),
                 refresh_secret: None,
                 scopes: vec![],
             })

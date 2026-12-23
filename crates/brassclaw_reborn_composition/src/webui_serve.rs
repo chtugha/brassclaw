@@ -888,6 +888,78 @@ mod tests {
     use axum::body::Body;
     use axum::http::Method;
 
+    #[tokio::test]
+    async fn original_pure_behavior_routes_require_the_presented_operator_bearer() {
+        use tower::ServiceExt;
+        struct Mixed;
+        #[async_trait::async_trait]
+        impl WebuiAuthenticator for Mixed {
+            async fn authenticate(&self, token: &str) -> Option<UserId> {
+                matches!(token, "session" | "operator")
+                    .then(|| UserId::new("ordinary-user").unwrap())
+            }
+            fn allows_operator_webui_config(&self) -> bool {
+                true
+            }
+            async fn authenticate_operator(&self, token: &str) -> Option<UserId> {
+                (token == "operator").then(|| UserId::new("actual-operator").unwrap())
+            }
+        }
+        let routes = brassclaw_webui_v2::webui_v2_routes()
+            .into_iter()
+            .filter(|d| d.route_id().as_str().contains("pure_behavior_plan"))
+            .collect::<Vec<_>>();
+        assert_eq!(routes.len(), 4);
+        let state = AuthLayerState {
+            tenant_id: TenantId::new("fixture").unwrap(),
+            default_agent_id: None,
+            default_project_id: None,
+            authenticator: Arc::new(Mixed),
+            operator_routes: Arc::new(
+                routes
+                    .iter()
+                    .filter(|d| is_webui_v2_operator_route_id(d.route_id().as_str()))
+                    .map(|d| OperatorRoute {
+                        method: network_method_to_axum(d.method()),
+                        pattern: d.route_pattern().as_str().into(),
+                        segments: parse_pattern(d.route_pattern().as_str()),
+                    })
+                    .collect(),
+            ),
+        };
+        let mut router = Router::new();
+        for descriptor in &routes {
+            router=router.route(descriptor.route_pattern().as_str(),axum::routing::on(
+                if network_method_to_axum(descriptor.method())==Method::GET {axum::routing::MethodFilter::GET}else{axum::routing::MethodFilter::POST},
+                |axum::Extension(caller):axum::Extension<WebUiAuthenticatedCaller>| async move {
+                    assert_eq!(caller.user_id.as_str(),"actual-operator");
+                    StatusCode::OK
+                }));
+        }
+        let app = router.layer(axum::middleware::from_fn_with_state(
+            state,
+            authenticate_request,
+        ));
+        for descriptor in routes {
+            let uri = descriptor
+                .route_pattern()
+                .as_str()
+                .replace("{submission_id}", "00000000-0000-0000-0000-000000000001")
+                .replace("{plan_id}", "00000000-0000-0000-0000-000000000002");
+            for (token, status) in [
+                ("session", StatusCode::UNAUTHORIZED),
+                ("operator", StatusCode::OK),
+            ] {
+                let mut request = fake_request(network_method_to_axum(descriptor.method()), &uri);
+                request.headers_mut().insert(
+                    header::AUTHORIZATION,
+                    HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+                );
+                assert_eq!(app.clone().oneshot(request).await.unwrap().status(), status);
+            }
+        }
+    }
+
     fn fake_request(method: Method, path_and_query: &str) -> Request {
         Request::builder()
             .method(method)

@@ -11,7 +11,6 @@ publish = false
 
 [dependencies]
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
 deadpool-postgres = "0.14"
 brassclaw_filesystem = { path = "../brassclaw_filesystem", version = "0.1.0" }
 brassclaw_host_api = { path = "../brassclaw_host_api", version = "0.1.0" }

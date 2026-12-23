@@ -20,7 +20,6 @@ use brassclaw_turns::{
     TurnStateStore, TurnStatus,
     runner::{ClaimRunRequest, RecoverExpiredLeasesRequest, TurnRunTransitionPort},
 };
-use chrono::{TimeZone, Utc};
 
 /// Build a [`LocalFilesystem`] with `/engine` mounted to a tempdir; the
 /// `/turns` alias on the outer [`ScopedFilesystem`] resolves under
@@ -87,7 +86,7 @@ fn submit_request_for(scope: TurnScope, idempotency_key: &str) -> SubmitTurnRequ
         reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
         requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
         idempotency_key: IdempotencyKey::new(idempotency_key).unwrap(),
-        received_at: Utc.with_ymd_and_hms(2026, 5, 17, 12, 0, 0).unwrap(),
+        received_at: "2026-05-17T12:00:00Z".parse().unwrap(),
         requested_run_id: None,
         parent_run_id: None,
         subagent_depth: 0,
@@ -118,7 +117,7 @@ async fn filesystem_turn_state_store_does_not_write_unchanged_idle_runner_snapsh
 
     let recovered = store
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc.with_ymd_and_hms(2026, 5, 27, 0, 12, 0).unwrap(),
+            now: "2026-05-27T00:12:00Z".parse().unwrap(),
             scope_filter: None,
         })
         .await
@@ -153,7 +152,7 @@ fn child_run_request(
         reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
         requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
         idempotency_key: IdempotencyKey::new(idempotency_key).unwrap(),
-        received_at: Utc.with_ymd_and_hms(2026, 5, 17, 12, 0, 0).unwrap(),
+        received_at: "2026-05-17T12:00:00Z".parse().unwrap(),
         requested_run_id: Some(TurnRunId::new()),
         spawn_tree_descendant_cap: cap,
     }

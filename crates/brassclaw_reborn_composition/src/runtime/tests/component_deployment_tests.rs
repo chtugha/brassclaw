@@ -1792,7 +1792,7 @@ async fn exercise_prefix_model_records(
                 let observed_at = auth
                     .get_mut("observed_at")
                     .expect("native-auth status includes its observation timestamp");
-                chrono::DateTime::parse_from_rfc3339(observed_at.as_str().unwrap())
+                brassclaw_host_api::Timestamp::parse_rfc3339(observed_at.as_str().unwrap())
                     .expect("native-auth observation timestamp is RFC 3339");
                 *observed_at = Value::Null;
             }
@@ -2154,7 +2154,7 @@ async fn native_lifecycle_publication_isolates_equal_cursors_and_required_errors
             .unwrap(),
         requested_run_profile: None,
         idempotency_key: brassclaw_turns::IdempotencyKey::new(thread).unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: crate::clock::observe().unwrap(),
         requested_run_id: Some(run_id),
         parent_run_id: None,
         subagent_depth: 0,
@@ -2887,10 +2887,11 @@ async fn native_generation_unfinished_original_retains_fixture_after_profile_and
                 .with_runtime_policy(local_dev_runtime_policy()),
         )
     };
-    let interrupted = crate::bootstrap_generation_approval::interrupt_after_original_intents(
-        Box::pin(build_reborn_runtime(input())),
-    )
-    .await;
+    let interrupted =
+        crate::bootstrap_generation_approval::interrupt_after_original_intents(Box::pin(
+            crate::shipped_validation::qualify_package(build_reborn_runtime(input())),
+        ))
+        .await;
     let error = match interrupted {
         Err(error) => error,
         Ok(_) => panic!("real original-intent boundary must interrupt startup"),
@@ -2929,7 +2930,7 @@ async fn native_generation_unfinished_original_retains_fixture_after_profile_and
     drop(client);
     assert!(revision as u64 > original[0]["fixture"]["profile_revision"].as_u64().unwrap());
     let resumed = crate::bootstrap_generation_approval::forbid_fresh_fixture(Box::pin(
-        build_reborn_runtime(input()),
+        crate::shipped_validation::qualify_package(build_reborn_runtime(input())),
     ))
     .await;
     let error = match resumed {

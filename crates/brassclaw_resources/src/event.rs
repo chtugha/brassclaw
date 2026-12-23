@@ -6,7 +6,7 @@
 //! governor never *requires* a sink; callers wire one if they want UI
 //! chips and audit trails.
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 
 use crate::{
     BudgetApprovalGate, BudgetGateId, BudgetGateOutcome, BudgetWarning, ResourceAccount,
@@ -23,25 +23,25 @@ pub enum BudgetEvent {
         account: ResourceAccount,
         reservation: ResourceReservation,
         warnings: Vec<BudgetWarning>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     Reconciled {
         account: ResourceAccount,
         receipt: ResourceReceipt,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     Released {
         account: ResourceAccount,
         receipt: ResourceReceipt,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     Warned {
         warning: BudgetWarning,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     Denied {
         denial: ResourceDenial,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     /// The governor's cascade said approval is needed but no gate has been
     /// opened yet. Internal signal from the governor — the accountant
@@ -53,7 +53,7 @@ pub enum BudgetEvent {
     /// for `GateOpened` instead (review feedback: invented-gate-id bug).
     ApprovalRequested {
         needed: ResourceApprovalNeeded,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     /// A pending approval gate has been opened in the
     /// [`BudgetGateStore`]. Carries the real `BudgetGateId` so the
@@ -63,16 +63,16 @@ pub enum BudgetEvent {
     GateOpened {
         gate_id: BudgetGateId,
         needed: ResourceApprovalNeeded,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     ApprovalResolved {
         gate: BudgetApprovalGate,
         outcome: BudgetGateOutcome,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     LimitChanged {
         account: ResourceAccount,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
 }
 
@@ -226,7 +226,9 @@ mod tests {
         let sink = InMemoryBudgetEventSink::new();
         sink.emit(BudgetEvent::Warned {
             warning: sample_warning(),
-            at: Utc::now(),
+            at:
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                    .unwrap(),
         });
         assert_eq!(sink.snapshot().len(), 1);
         assert_eq!(sink.drain().len(), 1);
@@ -238,7 +240,9 @@ mod tests {
         let sink = NoOpBudgetEventSink;
         sink.emit(BudgetEvent::Warned {
             warning: sample_warning(),
-            at: Utc::now(),
+            at:
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                    .unwrap(),
         });
     }
 }

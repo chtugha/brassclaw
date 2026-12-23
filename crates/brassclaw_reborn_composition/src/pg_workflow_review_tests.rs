@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Real inspected definitions and PostgreSQL faults, without candidate approval.
 use super::*;
 use brassclaw_engine::{

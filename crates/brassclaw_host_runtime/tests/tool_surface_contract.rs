@@ -34,7 +34,6 @@ use brassclaw_trust::{
     AdminConfig, AdminEntry, AuthorityCeiling, EffectiveTrustClass, HostTrustAssignment,
     HostTrustPolicy, TrustDecision, TrustError, TrustPolicy, TrustPolicyInput, TrustProvenance,
 };
-use chrono::Utc;
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -520,7 +519,17 @@ async fn visible_surface_resolves_builtin_first_party_input_schema_refs() {
         .await
         .unwrap();
 
-    assert_eq!(surface.capabilities.len(), package.capabilities.len());
+    let public_ids: Vec<_> = package
+        .manifest
+        .capabilities
+        .iter()
+        .filter(|declaration| declaration.visibility == CapabilityVisibility::Model)
+        .map(|declaration| declaration.id.clone())
+        .collect();
+    assert!(!public_ids.contains(&capability_id(
+        brassclaw_host_runtime::PURE_CASE_CAPABILITY_ID
+    )));
+    assert_eq!(visible_ids(&surface), public_ids);
     for capability in &surface.capabilities {
         jsonschema::validator_for(&capability.descriptor.parameters_schema).unwrap_or_else(
             |error| {
@@ -543,9 +552,10 @@ async fn visible_surface_resolves_builtin_first_party_input_schema_refs() {
     }
     assert_schema_has_property(&surface, "builtin.glob", "pattern");
     assert_schema_has_property(&surface, "builtin.grep", "pattern");
-    assert_schema_has_property(&surface, "builtin.skill_install", "content");
-    assert_schema_has_property(&surface, "builtin.skill_install", "url");
-    assert_schema_has_property(&surface, "builtin.skill_install", "name");
+    assert!(!public_ids.contains(&capability_id("builtin.skill_install")));
+    assert_schema_has_property(&surface, "builtin.component_db", "op");
+    assert_schema_has_property(&surface, "builtin.component_db", "markdown");
+    assert_schema_has_property(&surface, "builtin.component_db", "title");
 
     let http_schema = &surface
         .capabilities
@@ -585,41 +595,24 @@ async fn visible_surface_resolves_builtin_first_party_input_schema_refs() {
         );
     }
 
-    let skill_install_schema = &surface
+    let component_schema = &surface
         .capabilities
         .iter()
-        .find(|capability| capability.descriptor.id == capability_id("builtin.skill_install"))
-        .expect("builtin.skill_install should be visible")
+        .find(|capability| capability.descriptor.id == capability_id("builtin.component_db"))
+        .expect("registered component primitive should be visible")
         .descriptor
         .parameters_schema;
-    let skill_install_validator =
-        jsonschema::validator_for(skill_install_schema).expect("skill_install schema is valid");
-
-    skill_install_validator
-        .validate(&json!({
-            "content": "---\nname: pasted-skill\n---\n\nUse multiline Markdown.\n"
-        }))
-        .expect("skill_install should accept multiline SKILL.md content");
-    assert!(
-        skill_install_validator
-            .validate(&json!({"name": "pasted-skill"}))
-            .is_err(),
-        "skill_install content remains required"
-    );
-    skill_install_validator
-        .validate(&json!({
-            "url": "https://example.test/SKILL.md"
-        }))
-        .expect("skill_install should accept a SKILL.md URL");
-    assert!(
-        skill_install_validator
-            .validate(&json!({
-                "url": "https://example.test/SKILL.md",
-                "content": "---\nname: pasted-skill\n---\n\nUse multiline Markdown.\n"
-            }))
-            .is_err(),
-        "skill_install should reject ambiguous content plus url input"
-    );
+    let component_validator = jsonschema::validator_for(component_schema).unwrap();
+    component_validator.validate(&json!({
+        "op":"extract_section", "markdown":"# Original\n\nMultiline component documentation.\n", "title":"Original"
+    })).expect("registered component primitive schema accepts its declared typed data");
+    for invalid in [
+        json!({"markdown":"# Original"}),
+        json!({"op":"unknown_operation"}),
+        json!({"op":"extract_section","unknown":true}),
+    ] {
+        assert!(component_validator.validate(&invalid).is_err());
+    }
 }
 
 #[tokio::test]
@@ -1542,7 +1535,10 @@ fn trust_decision_for(allowed_effects: Vec<EffectKind>) -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

@@ -72,7 +72,6 @@ use brassclaw_trust::{
     HostTrustPolicy, TrustDecision, TrustProvenance,
 };
 use brassclaw_turns::{NoopTurnRunWakeNotifier, TurnRunWake, TurnRunWakeNotifier};
-use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::json;
 
 #[tokio::test]
@@ -1348,7 +1347,12 @@ async fn host_runtime_services_resume_expired_lease_fails_before_dispatch() {
         &fixture.services,
         &scope,
         gate.approval_request_id,
-        Some(Utc::now() - ChronoDuration::seconds(1)),
+        Some(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test timestamp")
+                .checked_sub_nanos(1_000_000_000)
+                .unwrap(),
+        ),
     )
     .await;
 
@@ -4145,7 +4149,10 @@ fn trust_decision_with_authority(allowed_effects: Vec<EffectKind>) -> TrustDecis
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

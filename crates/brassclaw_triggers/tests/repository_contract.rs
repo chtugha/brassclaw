@@ -5,12 +5,11 @@ use brassclaw_triggers::{
     TriggerRunStatus, TriggerSchedule, TriggerSourceKind, TriggerState,
 };
 use brassclaw_turns::TurnRunId;
-use chrono::{TimeZone, Utc};
 
 use brassclaw_triggers::PostgresTriggerRepository;
 
 fn ts(seconds: i64) -> Timestamp {
-    Utc.timestamp_opt(seconds, 0).single().expect("valid ts")
+    Timestamp::from_timestamp(seconds, 0).expect("valid ts")
 }
 
 fn tenant(value: &str) -> TenantId {
@@ -991,16 +990,44 @@ async fn postgres_repository_rejects_malformed_persisted_rows() {
     repo.upsert_trigger(record).await.expect("insert record");
 
     let client = pool.get().await.expect("postgres connection");
+    let total_cases = malformed_row_cases().len();
+    let mut schema_refusals = 0;
+    let mut reader_refusals = 0;
     for (column, value, expected_field, read_mode) in malformed_row_cases() {
-        client
+        let write = client
             .execute(
                 &format!(
                     "UPDATE brassclaw_triggers SET {column} = $1 WHERE tenant_id = $2 AND trigger_id = $3"
                 ),
                 &[&value, &tenant_id.as_str(), &trigger_id.to_string()],
             )
-            .await
-            .expect("corrupt persisted row");
+            .await;
+        if let Err(error) = write {
+            // V021 has always constrained state. Exercise that real guard
+            // without weakening it to manufacture an unreadable stored row.
+            assert_eq!(column, "state");
+            let database = error.as_db_error().expect("schema refusal");
+            assert_eq!(
+                database.code(),
+                &tokio_postgres::error::SqlState::CHECK_VIOLATION
+            );
+            assert_eq!(
+                database.constraint(),
+                Some("brassclaw_triggers_state_check")
+            );
+            assert_eq!(
+                repo.get_trigger(tenant_id.clone(), trigger_id)
+                    .await
+                    .unwrap(),
+                Some(sample_record(
+                    trigger_id,
+                    tenant_id.clone(),
+                    ts(1_704_067_260)
+                ))
+            );
+            schema_refusals += 1;
+            continue;
+        }
 
         assert_malformed_row_error(
             &repo,
@@ -1010,6 +1037,7 @@ async fn postgres_repository_rejects_malformed_persisted_rows() {
             read_mode,
         )
         .await;
+        reader_refusals += 1;
 
         client
             .execute("DELETE FROM brassclaw_triggers", &[])
@@ -1023,6 +1051,11 @@ async fn postgres_repository_rejects_malformed_persisted_rows() {
         .await
         .expect("restore valid row");
     }
+    assert_eq!(schema_refusals, 1);
+    assert_eq!(reader_refusals + schema_refusals, total_cases);
+    println!(
+        "MALFORMED_TRIGGER_SCHEMA_REFUSALS={schema_refusals}; READER_REFUSALS={reader_refusals}"
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -1112,8 +1145,10 @@ async fn assert_malformed_row_error(
 }
 
 async fn postgres_pool_or_skip() -> Option<(
-    testcontainers_modules::testcontainers::ContainerAsync<
-        testcontainers_modules::postgres::Postgres,
+    Option<
+        testcontainers_modules::testcontainers::ContainerAsync<
+            testcontainers_modules::postgres::Postgres,
+        >,
     >,
     deadpool_postgres::Pool,
 )> {
@@ -1126,7 +1161,13 @@ async fn postgres_pool_or_skip() -> Option<(
 
     // Test-only bootstrap: production composition must pass a constructed pool
     // into PostgresTriggerRepository and keep URL parsing out of this crate.
-    let (container, database_url) = start_postgres_container().await?;
+    let dedicated = std::env::var("BRASSCLAW_TEMPORAL_TEST_PG_URL").ok();
+    let (container, database_url) = if let Some(database_url) = dedicated.as_ref() {
+        (None, database_url.clone())
+    } else {
+        let (container, database_url) = start_postgres_container().await?;
+        (Some(container), database_url)
+    };
     let config: tokio_postgres::Config = database_url
         .parse()
         .expect("testcontainer database URL must parse");
@@ -1136,6 +1177,10 @@ async fn postgres_pool_or_skip() -> Option<(
         .build()
         .expect("Postgres pool must build");
     if let Err(error) = pool.get().await {
+        assert!(
+            dedicated.is_none(),
+            "dedicated PostgreSQL fixture must be reachable"
+        );
         eprintln!("skipping Postgres trigger repository tests: database unavailable ({error})");
         return None;
     }
@@ -1804,7 +1849,7 @@ mod fire_claim_contract {
             .clear_active_fire(ClearActiveFireRequest {
                 tenant_id: tenant_id.clone(),
                 trigger_id,
-                fire_slot: fire_slot + chrono::Duration::minutes(1),
+                fire_slot: fire_slot.checked_add_nanos(60_000_000_000).unwrap(),
                 run_id,
             })
             .await

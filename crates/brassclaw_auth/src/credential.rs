@@ -98,8 +98,23 @@ impl CredentialAccount {
         }
     }
 
-    pub fn effective_status(&self) -> CredentialAccountStatus {
-        self.effective_status_at(chrono::Utc::now())
+    pub fn effective_status(&self) -> Result<CredentialAccountStatus, AuthProductError> {
+        self.effective_status_observing(|| crate::clock::now().ok())
+    }
+
+    pub(crate) fn effective_status_observing(
+        &self,
+        observation: impl FnOnce() -> Option<Timestamp>,
+    ) -> Result<CredentialAccountStatus, AuthProductError> {
+        if self.status == CredentialAccountStatus::Configured && self.access_expires_at.is_some() {
+            Ok(
+                self.effective_status_at(
+                    observation().ok_or(AuthProductError::BackendUnavailable)?,
+                ),
+            )
+        } else {
+            Ok(self.status)
+        }
     }
     /// Exact metadata snapshot identity, never an auth grant or a secret value.
     pub fn snapshot_ref(&self) -> Result<crate::CredentialAccountSnapshotRef, AuthProductError> {
@@ -107,24 +122,40 @@ impl CredentialAccount {
         crate::CredentialAccountSnapshotRef::new(brassclaw_common::hashing::sha256_hex(&bytes))
     }
 
-    pub fn projection(&self) -> CredentialAccountProjection {
-        self.projection_at(chrono::Utc::now())
+    pub fn projection(&self) -> Result<CredentialAccountProjection, AuthProductError> {
+        Ok(self.projection_with_status(self.effective_status()?))
     }
 
     pub fn projection_at(&self, now: Timestamp) -> CredentialAccountProjection {
+        self.projection_with_status(self.effective_status_at(now))
+    }
+
+    fn projection_with_status(
+        &self,
+        status: CredentialAccountStatus,
+    ) -> CredentialAccountProjection {
         let secret_handle_count =
             self.access_secret.iter().count() + self.refresh_secret.iter().count();
         CredentialAccountProjection {
             id: self.id,
             provider: self.provider.clone(),
             label: self.label.clone(),
-            status: self.effective_status_at(now),
+            status,
             access_expires_at: self.access_expires_at,
             ownership: self.ownership,
             owner_extension: self.owner_extension.clone(),
             granted_extensions: self.granted_extensions.clone(),
             secret_handle_count,
         }
+    }
+
+    /// Match a new refresh invocation to the retained account location. Every
+    /// other Auth/resource scope field remains exact. This metadata comparison
+    /// grants neither requester permission nor secret/transport access.
+    pub fn matches_refresh_scope(&self, scope: &AuthProductScope) -> bool {
+        let mut retained = self.scope.clone();
+        retained.resource.invocation_id = scope.resource.invocation_id;
+        retained == *scope
     }
 
     pub fn is_authorized_for_requester(&self, requester_extension: Option<&ExtensionId>) -> bool {
@@ -138,6 +169,28 @@ impl CredentialAccount {
                 .is_some_and(|requester| self.granted_extensions.contains(requester)),
             CredentialOwnership::System => false,
         }
+    }
+}
+
+/// One candidate-list decision retains its observation, including failure.
+/// Non-expiring and non-Configured accounts never request an observation.
+#[derive(Default)]
+pub struct CredentialAccountObservation(Option<Option<Timestamp>>);
+
+impl CredentialAccountObservation {
+    pub fn status(
+        &mut self,
+        account: &CredentialAccount,
+    ) -> Result<CredentialAccountStatus, AuthProductError> {
+        account
+            .effective_status_observing(|| *self.0.get_or_insert_with(|| crate::clock::now().ok()))
+    }
+
+    pub fn projection(
+        &mut self,
+        account: &CredentialAccount,
+    ) -> Result<CredentialAccountProjection, AuthProductError> {
+        Ok(account.projection_with_status(self.status(account)?))
     }
 }
 
@@ -675,15 +728,15 @@ pub trait CredentialAccountRecordSource: Send + Sync {
         &self,
         request: CredentialAccountSelectionRequest,
     ) -> Result<CredentialAccount, AuthProductError> {
-        let configured = self
-            .accounts_for_owner(&request.scope)
-            .await?
-            .into_iter()
-            .filter(|account| {
-                account.provider == request.provider
-                    && account.effective_status() == CredentialAccountStatus::Configured
-            })
-            .collect::<Vec<_>>();
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in self.accounts_for_owner(&request.scope).await? {
+            if account.provider == request.provider
+                && observation.status(&account)? == CredentialAccountStatus::Configured
+            {
+                configured.push(account);
+            }
+        }
         if configured.is_empty() {
             return Err(AuthProductError::CredentialMissing);
         }
@@ -739,12 +792,42 @@ pub trait CredentialSetupService: Send + Sync {
     ) -> Result<CredentialAccount, AuthProductError>;
 }
 
+/// Trusted original custodian for the selected durable backend. This port
+/// carries only existing Auth metadata; raw credentials and transport stay
+/// behind the concrete owner. A claimed original or an error must never become
+/// `None`, which would invite the ordinary provider path to submit again.
+#[async_trait]
+pub trait CredentialRefreshOriginalOwner: Send + Sync {
+    /// Authenticate this refresh's account location and requester through the
+    /// actual backend owner. Only the invocation may differ from storage;
+    /// every other scope field, provider and extension grant must still match.
+    async fn account_for_refresh(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<CredentialAccount, AuthProductError>;
+
+    async fn read_original(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<Option<crate::CredentialRefreshAction>, AuthProductError>;
+
+    /// Return `None` only when this owner does not select a native path and has
+    /// not admitted this request. The caller retains its account serialization;
+    /// the durable owner still authenticates admission and current policy.
+    async fn try_refresh(
+        &self,
+        request: &CredentialRefreshRequest,
+        expected_account: &CredentialAccount,
+    ) -> Result<Option<crate::CredentialRefreshAction>, AuthProductError>;
+}
+
 /// Credential account service that refreshes through the provider client and
 /// persists account mutations through the backing account/setup services.
 pub struct ProviderBackedCredentialAccountService {
     accounts: Arc<dyn CredentialAccountService>,
     setup: Arc<dyn CredentialSetupService>,
     provider: Arc<dyn AuthProviderClient>,
+    original_owner: Option<Arc<dyn CredentialRefreshOriginalOwner>>,
     refresh_locks: Mutex<HashMap<CredentialAccountId, Weak<tokio::sync::Mutex<()>>>>,
 }
 
@@ -758,7 +841,28 @@ impl ProviderBackedCredentialAccountService {
             accounts,
             setup,
             provider,
+            original_owner: None,
             refresh_locks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Attach the same backend's trusted original custodian before exporting
+    /// this shared account service. This does not grant transport authority.
+    pub fn with_original_refresh_owner(
+        mut self,
+        owner: Arc<dyn CredentialRefreshOriginalOwner>,
+    ) -> Self {
+        self.original_owner = Some(owner);
+        self
+    }
+
+    async fn read_owned_original(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<Option<crate::CredentialRefreshAction>, AuthProductError> {
+        match &self.original_owner {
+            Some(owner) => owner.read_original(request).await,
+            None => Ok(None),
         }
     }
 
@@ -788,6 +892,20 @@ impl ProviderBackedCredentialAccountService {
             lookup = lookup.for_extension(requester_extension);
         }
         lookup
+    }
+
+    async fn account_for_refresh(
+        &self,
+        request: &CredentialRefreshRequest,
+    ) -> Result<CredentialAccount, AuthProductError> {
+        match &self.original_owner {
+            Some(owner) => owner.account_for_refresh(request).await,
+            None => self
+                .accounts
+                .get_account(Self::refresh_lookup_request(request))
+                .await?
+                .ok_or(AuthProductError::CredentialMissing),
+        }
     }
 
     async fn reconcile_known_original(
@@ -825,13 +943,9 @@ impl ProviderBackedCredentialAccountService {
         request: &CredentialRefreshRequest,
     ) -> Result<CredentialRefreshReport, AuthProductError> {
         action.original.verify(request)?;
-        let account = self
-            .accounts
-            .get_account(Self::refresh_lookup_request(request))
-            .await?
-            .ok_or(AuthProductError::CredentialMissing)?;
+        let account = self.account_for_refresh(request).await?;
         let recovery_request =
-            CredentialRecoveryRequest::new(request.scope.clone(), request.provider.clone());
+            CredentialRecoveryRequest::new(account.scope.clone(), request.provider.clone());
         // This read may fail independently of the original committed result.
         // Propagation is safe: an original retry never repeats the issuer call.
         let recovery = self
@@ -846,7 +960,7 @@ impl ProviderBackedCredentialAccountService {
             receipt.confirmed_refresh() && action.published_account.as_ref() == Some(&account);
         Ok(CredentialRefreshReport {
             original: Some(receipt),
-            account: account.projection(),
+            account: account.projection()?,
             recovery,
             refreshed,
         })
@@ -912,25 +1026,29 @@ impl CredentialAccountService for ProviderBackedCredentialAccountService {
         &self,
         request: CredentialRefreshRequest,
     ) -> Result<CredentialRefreshReport, AuthProductError> {
-        let initial = self
-            .accounts
-            .get_account(Self::refresh_lookup_request(&request))
-            .await?
-            .ok_or(AuthProductError::CredentialMissing)?;
+        let initial = self.account_for_refresh(&request).await?;
+        if let Some(original) = self.read_owned_original(&request).await? {
+            return self.report_action(&original, &request).await;
+        }
         if let Some(original) = self.read_original_refresh(&request).await? {
             return self.report_action(&original, &request).await;
         }
         crate::domain::validate_refresh_target(&initial, &request)?;
         let _guard = self.acquire_refresh_lock(initial.id).await;
         // A waiting caller and an independent wrapper both read the original.
+        if let Some(original) = self.read_owned_original(&request).await? {
+            return self.report_action(&original, &request).await;
+        }
         if let Some(original) = self.read_original_refresh(&request).await? {
             return self.report_action(&original, &request).await;
         }
-        let current = self
-            .accounts
-            .get_account(Self::refresh_lookup_request(&request))
-            .await?
-            .ok_or(AuthProductError::CredentialMissing)?;
+        let current = self.account_for_refresh(&request).await?;
+        if current == initial
+            && let Some(owner) = &self.original_owner
+            && let Some(original) = owner.try_refresh(&request, &initial).await?
+        {
+            return self.report_action(&original, &request).await;
+        }
         let provider_request =
             initial
                 .refresh_secret
@@ -982,5 +1100,113 @@ impl CredentialAccountService for ProviderBackedCredentialAccountService {
             }
         };
         self.report_action(&action, &request).await
+    }
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::*;
+    use brassclaw_host_api::{InvocationId, ResourceScope};
+
+    fn account() -> CredentialAccount {
+        CredentialAccount {
+            id: CredentialAccountId::new(),
+            scope: AuthProductScope::new(
+                ResourceScope::local_default(
+                    UserId::new("clock-owner").unwrap(),
+                    InvocationId::new(),
+                )
+                .unwrap(),
+                crate::AuthSurface::Api,
+            ),
+            provider: AuthProviderId::new("clock-provider").unwrap(),
+            label: CredentialAccountLabel::new("clock account").unwrap(),
+            status: CredentialAccountStatus::Configured,
+            ownership: CredentialOwnership::UserReusable,
+            owner_extension: None,
+            granted_extensions: vec![],
+            access_secret: Some(SecretHandle::new("clock-access").unwrap()),
+            access_expires_at: Some(Timestamp::parse_rfc3339("2026-01-01T00:00:01Z").unwrap()),
+            refresh_secret: None,
+            scopes: vec![],
+            created_at: Timestamp::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn finite_account_clock_failure_preserves_raw_snapshot_and_status_precedence() {
+        let mut account = account();
+        let original = account.clone();
+        let snapshot = account.snapshot_ref().unwrap();
+        assert!(matches!(
+            account.effective_status_observing(|| None),
+            Err(AuthProductError::BackendUnavailable)
+        ));
+        assert_eq!(account, original);
+        assert_eq!(account.snapshot_ref().unwrap(), snapshot);
+        for status in [
+            CredentialAccountStatus::Revoked,
+            CredentialAccountStatus::Inactive,
+            CredentialAccountStatus::Missing,
+            CredentialAccountStatus::PendingSetup,
+            CredentialAccountStatus::RefreshFailed,
+            CredentialAccountStatus::Expired,
+        ] {
+            account.status = status;
+            assert_eq!(
+                account
+                    .effective_status_observing(|| panic!("status needs no clock"))
+                    .unwrap(),
+                status
+            );
+        }
+        account.status = CredentialAccountStatus::Configured;
+        account.access_expires_at = None;
+        assert_eq!(
+            account
+                .effective_status_observing(|| panic!("no deadline needs no clock"))
+                .unwrap(),
+            CredentialAccountStatus::Configured
+        );
+    }
+
+    #[test]
+    fn candidate_observation_retains_one_time_and_failed_observations() {
+        let mut account = account();
+        let time = Timestamp::parse_rfc3339("2026-01-01T00:00:00Z").unwrap();
+        let mut observation = CredentialAccountObservation(Some(Some(time)));
+        assert_eq!(
+            observation.status(&account).unwrap(),
+            CredentialAccountStatus::Configured
+        );
+        assert_eq!(
+            observation.projection(&account).unwrap(),
+            account.projection_at(time)
+        );
+        account.access_expires_at = Some(time);
+        assert_eq!(
+            observation.status(&account).unwrap(),
+            CredentialAccountStatus::Expired
+        );
+        assert_eq!(
+            observation.projection(&account).unwrap().status,
+            CredentialAccountStatus::Expired
+        );
+        let mut unavailable = CredentialAccountObservation(Some(None));
+        assert!(matches!(
+            unavailable.status(&account),
+            Err(AuthProductError::BackendUnavailable)
+        ));
+        assert!(matches!(
+            unavailable.projection(&account),
+            Err(AuthProductError::BackendUnavailable)
+        ));
+        account.access_expires_at = None;
+        assert_eq!(
+            unavailable.projection(&account).unwrap().status,
+            CredentialAccountStatus::Configured
+        );
+        assert_eq!(unavailable.0, Some(None));
     }
 }

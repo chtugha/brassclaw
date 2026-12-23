@@ -20,8 +20,11 @@ pub(crate) use brassclaw_auth::{
 pub(crate) use brassclaw_host_api::{
     ExtensionId, InvocationId, ResourceScope, SecretHandle, UserId,
 };
-pub(crate) use chrono::{Duration, Utc};
+#[path = "../support/clock.rs"]
+mod clock;
+pub(crate) use clock::observed_now;
 pub(crate) use secrecy::SecretString;
+pub(crate) use time::SignedDuration as Duration;
 
 pub(crate) fn scope(user: &str) -> AuthProductScope {
     AuthProductScope::new(
@@ -134,7 +137,7 @@ pub(crate) async fn oauth_flow(
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
             },
             continuation: AuthContinuationRef::LifecycleActivation {
                 package_ref: LifecyclePackageRef::new("github-extension").expect("valid package"),
@@ -142,7 +145,7 @@ pub(crate) async fn oauth_flow(
             update_binding: None,
             opaque_state_hash: Some(state_hash("state-hash")),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("flow")
@@ -172,7 +175,7 @@ pub(crate) async fn try_oauth_update_flow(
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
             },
             continuation: AuthContinuationRef::LifecycleActivation {
                 package_ref: LifecyclePackageRef::new("github-extension").expect("valid package"),
@@ -180,7 +183,7 @@ pub(crate) async fn try_oauth_update_flow(
             update_binding: Some(update_binding(account)),
             opaque_state_hash: Some(state_hash("state-hash")),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
 }

@@ -43,8 +43,11 @@ impl InMemoryAuthProductServices {
         if state.flows.contains_key(&definition.flow_id) {
             return Err(AuthProductError::BackendConflict);
         }
-        let (flow, custody) =
-            crate::AuthFlowCustody::prepared_oauth_setup(original, retirement, Utc::now())?;
+        let (flow, custody) = crate::AuthFlowCustody::prepared_oauth_setup(
+            original,
+            retirement,
+            crate::clock::now()?,
+        )?;
         let result = custody
             .oauth_setup_state(&flow)?
             .ok_or(AuthProductError::BackendConflict)?;

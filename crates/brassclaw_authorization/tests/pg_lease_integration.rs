@@ -46,6 +46,47 @@ struct TestDatabase {
     _temp_dir: Option<TempDir>,
 }
 
+impl Drop for TestDatabase {
+    fn drop(&mut self) {
+        self.pool.close();
+        let Some(server) = self._managed.take() else {
+            return;
+        };
+        // Borrow the owner so a failed acknowledgement cannot trigger an
+        // unrequested Drop retry or deletion of its still-live data directory.
+        let result = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("lease-fixture-postgres-stop".to_owned())
+                .spawn_scoped(scope, || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("private PostgreSQL cleanup runtime")
+                        .block_on(server.shutdown())
+                })
+                .map(|handle| handle.join())
+        });
+        match result {
+            Ok(Ok(Ok(()))) => {
+                if let Some(directory) = self._temp_dir.as_mut() {
+                    directory.disable_cleanup(false);
+                }
+            }
+            other => {
+                std::mem::forget(server);
+                let message = format!(
+                    "Private lease-test PostgreSQL shutdown unconfirmed; resources preserved: {other:?}"
+                );
+                if std::thread::panicking() {
+                    eprintln!("{message}");
+                } else {
+                    panic!("{message}");
+                }
+            }
+        }
+    }
+}
+
 async fn test_database() -> TestDatabase {
     let configured_url = std::env::var("BRASSCLAW_PG_URL")
         .or_else(|_| std::env::var("TEST_PG_URL"))
@@ -53,7 +94,10 @@ async fn test_database() -> TestDatabase {
     let (url, managed, temp_dir) = if let Some(url) = configured_url {
         (url, None, None)
     } else {
-        let temp_dir = TempDir::new().expect("create embedded PostgreSQL temp directory");
+        let mut temp_dir = TempDir::new().expect("create embedded PostgreSQL temp directory");
+        // From the first possible start until acknowledged shutdown, failure
+        // must preserve even a partially initialized private cluster.
+        temp_dir.disable_cleanup(true);
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("reserve embedded PostgreSQL port");
@@ -62,7 +106,9 @@ async fn test_database() -> TestDatabase {
         let config = EmbeddedPostgresConfig {
             port,
             data_dir: temp_dir.path().join("data"),
-            bin_cache_dir: std::env::temp_dir().join("brassclaw-postgresql-bin-cache"),
+            bin_cache_dir: brassclaw_embedded_postgres::extract::bundled_installation_dir(
+                &std::env::temp_dir().join("brassclaw-postgresql-bin-cache"),
+            ),
             database: "brassclaw".to_string(),
             superuser: "brassclaw".to_string(),
         };
@@ -72,14 +118,15 @@ async fn test_database() -> TestDatabase {
         (managed.connection_url(), Some(managed), Some(temp_dir))
     };
     let pool = Arc::new(build_pool(&url).expect("build PostgreSQL test pool"));
-    run_migrations(&pool)
-        .await
-        .expect("apply PostgreSQL test migrations");
-    TestDatabase {
+    let database = TestDatabase {
         pool,
         _managed: managed,
         _temp_dir: temp_dir,
-    }
+    };
+    run_migrations(&database.pool)
+        .await
+        .expect("apply PostgreSQL test migrations");
+    database
 }
 
 fn make_scope(tenant_id: &str, user_id: &str) -> ResourceScope {

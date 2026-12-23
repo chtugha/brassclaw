@@ -7,6 +7,7 @@
 //! composition slice consumes these primitives.
 #![warn(unreachable_pub)]
 
+mod clock;
 mod crypto;
 mod custody;
 mod identity_closure;
@@ -30,7 +31,6 @@ use brassclaw_host_api::{
     AgentId, CapabilityId, ExtensionId, InvocationId, NetworkMethod, ProjectId, ResourceScope,
     SecretHandle, TenantId, ThreadId, Timestamp, UserId,
 };
-use chrono::{Duration, Utc};
 pub use crypto::{
     SecretsCrypto, credential_account_aad, credential_session_aad, filesystem_secret_aad,
     secret_record_aad,
@@ -41,6 +41,7 @@ pub use secrecy::SecretString as SecretMaterial;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
+use time::SignedDuration;
 use uuid::Uuid;
 
 const CREDENTIAL_ID_MAX_LEN: usize = 128;
@@ -1212,7 +1213,7 @@ struct LeaseRecord {
 pub struct ScopedSecretsStoreAdapter<S> {
     inner: Arc<S>,
     leases: Mutex<HashMap<SecretLeaseKey, LeaseRecord>>,
-    lease_ttl: Duration,
+    lease_ttl: SignedDuration,
 }
 
 impl<S> ScopedSecretsStoreAdapter<S>
@@ -1220,10 +1221,13 @@ where
     S: SecretsStore + 'static,
 {
     pub fn new(inner: Arc<S>) -> Self {
-        Self::with_lease_ttl(inner, Duration::seconds(DEFAULT_SECRET_LEASE_TTL_SECONDS))
+        Self::with_lease_ttl(
+            inner,
+            SignedDuration::seconds(DEFAULT_SECRET_LEASE_TTL_SECONDS),
+        )
     }
 
-    pub fn with_lease_ttl(inner: Arc<S>, lease_ttl: Duration) -> Self {
+    pub fn with_lease_ttl(inner: Arc<S>, lease_ttl: SignedDuration) -> Self {
         Self {
             inner,
             leases: Mutex::new(HashMap::new()),
@@ -1247,6 +1251,7 @@ where
         handle: &SecretHandle,
         secret: legacy_store::Secret,
     ) -> Result<SecretLease, SecretStoreError> {
+        let lease_expires_at = crate::clock::lease_deadline(crate::clock::now()?, self.lease_ttl)?;
         let lease = SecretLease {
             id: SecretLeaseId::new(),
             scope: scope.clone(),
@@ -1259,14 +1264,11 @@ where
             LeaseRecord {
                 lease: lease.clone(),
                 secret_id: secret.id,
-                lease_expires_at: Utc::now() + self.lease_ttl,
+                lease_expires_at,
                 secret_expires_at: secret.expires_at,
             },
         );
-        if lease
-            .secret_expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(lease.secret_expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(lease)
@@ -1522,7 +1524,7 @@ where
     ) -> Result<SecretMaterial, SecretStoreError> {
         let (handle, secret_id, secret_expires_at) = {
             let mut leases = self.lock_leases()?;
-            expire_stale_active_leases(&mut leases, Utc::now());
+            expire_stale_active_leases(&mut leases, crate::clock::now()?);
             let key = SecretLeaseKey::new(scope, lease_id);
             let record = leases
                 .get_mut(&key)
@@ -1569,7 +1571,7 @@ where
             self.mark_consumed_lease(scope, lease_id, SecretLeaseStatus::Active)?;
             return Err(map_legacy_secret_error(error));
         }
-        if secret_expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if crate::clock::expired(secret_expires_at)? {
             self.mark_consumed_lease(scope, lease_id, SecretLeaseStatus::Expired)?;
             return Err(SecretStoreError::LeaseExpired { lease_id });
         }
@@ -1582,7 +1584,7 @@ where
         lease_id: SecretLeaseId,
     ) -> Result<SecretLease, SecretStoreError> {
         let mut leases = self.lock_leases()?;
-        expire_stale_active_leases(&mut leases, Utc::now());
+        expire_stale_active_leases(&mut leases, crate::clock::now()?);
         let key = SecretLeaseKey::new(scope, lease_id);
         let record = leases
             .get_mut(&key)
@@ -1601,7 +1603,7 @@ where
         scope: &ResourceScope,
     ) -> Result<Vec<SecretLease>, SecretStoreError> {
         let mut leases = self.lock_leases()?;
-        expire_stale_active_leases(&mut leases, Utc::now());
+        expire_stale_active_leases(&mut leases, crate::clock::now()?);
         Ok(leases
             .iter()
             .filter(|(key, _)| key.matches_scope(scope))
@@ -1835,7 +1837,6 @@ mod tests {
         AgentId, CapabilityId, ExtensionId, InvocationId, NetworkMethod, ProjectId, ResourceScope,
         SecretHandle, TenantId, ThreadId, UserId,
     };
-    use chrono::Utc;
     use secrecy::ExposeSecret;
     use serde_json::json;
 
@@ -2103,7 +2104,14 @@ mod tests {
             .unwrap();
         let session = broker
             .create_session(CredentialSessionRequest {
-                expires_at: Some(Utc::now() + chrono::Duration::seconds(60)),
+                expires_at: Some(
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap()
+                    .checked_add_nanos(60000000000)
+                    .unwrap(),
+                ),
                 max_uses: Some(1),
                 ..session_request(
                     scope.clone(),
@@ -2114,15 +2122,21 @@ mod tests {
             .unwrap();
 
         broker
-            .validate_session(session.correlation_id(), Utc::now())
+            .validate_session(session.correlation_id(), brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .unwrap();
         broker
-            .consume_session_use(session.correlation_id(), Utc::now())
+            .consume_session_use(session.correlation_id(), brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .unwrap();
         assert!(matches!(
-            broker.consume_session_use(session.correlation_id(), Utc::now()),
-            Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
-        ));
+                broker.consume_session_use(
+                    session.correlation_id(),
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now()
+                    )
+                    .unwrap()
+                ),
+                Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
+            ));
 
         let expired_id = CredentialAccountId::new("openai_expiring").unwrap();
         broker
@@ -2134,14 +2148,27 @@ mod tests {
             .unwrap();
         let expired = broker
             .create_session(CredentialSessionRequest {
-                expires_at: Some(Utc::now() - chrono::Duration::seconds(1)),
+                expires_at: Some(
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap()
+                    .checked_sub_nanos(1000000000)
+                    .unwrap(),
+                ),
                 ..session_request(scope, expired_id, "https://api.example.com/v1/models")
             })
             .unwrap();
         assert!(matches!(
-            broker.validate_session(expired.correlation_id(), Utc::now()),
-            Err(CredentialBrokerError::SessionExpired { .. })
-        ));
+                broker.validate_session(
+                    expired.correlation_id(),
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now()
+                    )
+                    .unwrap()
+                ),
+                Err(CredentialBrokerError::SessionExpired { .. })
+            ));
     }
 
     #[test]
@@ -2294,6 +2321,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unrepresentable_lease_deadline_preserves_original_and_creates_no_memory_lease() {
+        let crypto = Arc::new(
+            SecretsCrypto::new(SecretMaterial::from(
+                "0123456789abcdef0123456789abcdef".to_string(),
+            ))
+            .unwrap(),
+        );
+        let legacy = Arc::new(InMemorySecretsStore::new(crypto));
+        let store = ScopedSecretsStoreAdapter::with_lease_ttl(
+            Arc::clone(&legacy),
+            time::SignedDuration::MAX,
+        );
+        let scope = sample_scope("clock-range", "clock-range");
+        let handle = SecretHandle::new("clock-range").unwrap();
+        store
+            .put(scope.clone(), handle.clone(), "bounded test value".into())
+            .await
+            .unwrap();
+        let original = store.record_reference(&scope, &handle).await.unwrap();
+        assert!(matches!(
+            store.lease_once(&scope, &handle).await,
+            Err(SecretStoreError::StoreUnavailable { .. })
+        ));
+        assert!(store.leases_for_scope(&scope).await.unwrap().is_empty());
+        assert_eq!(
+            store.record_reference(&scope, &handle).await.unwrap(),
+            original
+        );
+        // A valid policy can still lease the same original; no failed claim or
+        // generated deadline was persisted by the overflow attempt.
+        let current = ScopedSecretsStoreAdapter::new(legacy);
+        let lease = current.lease_once(&scope, &handle).await.unwrap();
+        current.consume(&scope, lease.id).await.unwrap();
+        assert!(matches!(
+            current.consume(&scope, lease.id).await,
+            Err(SecretStoreError::LeaseConsumed { .. })
+        ));
+    }
+
+    #[tokio::test]
     async fn scoped_adapter_reuses_encrypted_legacy_store_for_scoped_leases() {
         let crypto = Arc::new(
             SecretsCrypto::new(SecretMaterial::from(
@@ -2369,7 +2436,12 @@ mod tests {
             let record = leases
                 .get_mut(&SecretLeaseKey::new(&scope, lease.id))
                 .unwrap();
-            record.lease_expires_at = Utc::now() - chrono::Duration::seconds(1);
+            record.lease_expires_at = brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_sub_nanos(1000000000)
+            .unwrap();
         }
 
         assert!(matches!(
@@ -2451,7 +2523,10 @@ mod tests {
                 "last_four": "1234",
                 "refresh_token": "sk-live-sentinel"
             })),
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
         }
     }
 

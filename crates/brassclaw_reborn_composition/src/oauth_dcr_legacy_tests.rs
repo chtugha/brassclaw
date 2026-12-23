@@ -1,3 +1,4 @@
+#![cfg(test)]
 use super::tests::{TestObligationHandler, sample_auth_scope, test_config};
 use super::*;
 use brassclaw_auth::{AuthFlowKind, AuthFlowRecord, NewAuthFlow};
@@ -128,7 +129,10 @@ async fn old_flow(
         )
         .await
         .unwrap();
-    let expires = Utc::now() + ChronoDuration::minutes(5);
+    let expires = crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::minutes(5))
+        .unwrap();
     manager
         .create_flow(NewAuthFlow {
             requirement_setup: None,
@@ -275,6 +279,7 @@ async fn verify_legacy(manager: Arc<dyn AuthFlowManager>, store: Arc<dyn SecretS
         .start_original_registration(
             &manager,
             original::DcrOriginalStart {
+                selected_installation: None,
                 requirement_setup: None,
                 scope: old.scope.clone(),
                 flow_id: old.id,
@@ -375,7 +380,9 @@ async fn verify_legacy(manager: Arc<dyn AuthFlowManager>, store: Arc<dyn SecretS
         dispatched: Some(dispatched.action),
         flow_id: old.id,
         opaque_state_hash: old.opaque_state_hash.clone().unwrap(),
-        outcome: ProviderCallbackOutcome::Authorized { exchange },
+        outcome: ProviderCallbackOutcome::Authorized {
+            exchange: Box::new(exchange),
+        },
     };
     let completed = manager
         .complete_oauth_callback(&old.scope, input.clone())

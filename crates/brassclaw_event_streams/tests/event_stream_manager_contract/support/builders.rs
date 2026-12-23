@@ -227,7 +227,7 @@ fn timeline_entry(scope: &ProjectionScope, cursor: u64, kind: TimelineEntryKind)
     TimelineEntry {
         cursor: EventCursor::new(cursor),
         event_id: brassclaw_events::RuntimeEventId::new(),
-        timestamp: chrono::Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("controlled test observation is representable"),
         kind,
         invocation_id: InvocationId::new(),
         thread_id: scope.read_scope.thread_id.clone(),
@@ -257,7 +257,7 @@ fn run_status(scope: &ProjectionScope, cursor: u64) -> RunStatusProjection {
         process_id: None,
         error_kind: None,
         last_cursor: EventCursor::new(cursor),
-        updated_at: chrono::Utc::now(),
+        updated_at: brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("controlled test observation is representable"),
     }
 }
 
@@ -274,7 +274,7 @@ fn capability_activity(scope: &ProjectionScope, cursor: u64) -> CapabilityActivi
         output_bytes: Some(12),
         error_kind: None,
         last_cursor: EventCursor::new(cursor),
-        updated_at: chrono::Utc::now(),
+        updated_at: brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("controlled test observation is representable"),
     }
 }
 

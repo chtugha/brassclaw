@@ -149,7 +149,7 @@ async fn session_private_values_stay_out_of_debug_parse_and_validation_errors() 
     );
     let record = SessionData {
         session_token: "private-debug-token".into(),
-        created_at: Utc::now(),
+        created_at: crate::clock::now("nearai").unwrap(),
         auth_provider: None,
     };
     assert!(!format!("{record:?}").contains("private-debug-token"));

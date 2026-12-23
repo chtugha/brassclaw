@@ -2,6 +2,7 @@ pub mod connection;
 pub mod error;
 pub mod migrations;
 pub mod pool;
+pub mod timestamp;
 pub mod transaction_client;
 pub mod wire_capacity;
 

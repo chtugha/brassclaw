@@ -180,6 +180,10 @@ impl ReviewSubmissionDraft {
     pub fn candidate(&self) -> ComponentRevisionRef {
         self.reference
     }
+    /// Exact author-selected lineage base, not approval or a current live head.
+    pub fn base(&self) -> Option<ComponentRevisionRef> {
+        self.base
+    }
     pub fn candidate_document(&self) -> &serde_json::Value {
         self.candidate.document()
     }
@@ -483,6 +487,68 @@ pub struct RetainedReviewSubmission {
     pub preparation: Option<RetainedPreparation>,
 }
 
+/// Integrity-checked original owned by exactly one still-open transaction.
+/// No caller constructor, mutation or serialization; this carries no approval
+/// and cannot certify COMMIT. Historical readers keep their complete checks.
+pub struct CheckedReviewSubmission<'checked, 'connection> {
+    tx: &'checked Transaction<'connection>,
+    subject: RetainedReviewSubmission,
+}
+impl CheckedReviewSubmission<'_, '_> {
+    pub fn subject(&self) -> &RetainedReviewSubmission {
+        &self.subject
+    }
+    pub fn into_subject(self) -> RetainedReviewSubmission {
+        self.subject
+    }
+    pub fn require_transaction(&self, tx: &Transaction<'_>) -> Result<(), SubmissionStoreError> {
+        if !std::ptr::eq(self.tx, tx) {
+            return Err(SubmissionStoreError::Invalid);
+        }
+        Ok(())
+    }
+    /// Compare a retry with this owner's fully checked immutable original.
+    /// Captured preparation policies remain part of the comparison even when
+    /// their values do not appear in the historical subject envelope.
+    pub fn require_proposal(
+        &self,
+        draft: &ReviewSubmissionDraft,
+    ) -> Result<(), SubmissionStoreError> {
+        require_original_proposal(&self.subject, draft)
+    }
+}
+
+fn require_original_proposal(
+    existing: &RetainedReviewSubmission,
+    draft: &ReviewSubmissionDraft,
+) -> Result<(), SubmissionStoreError> {
+    if existing.subject_bytes != draft.bytes
+        || existing.checksum != draft.checksum
+        || !existing
+            .snapshot
+            .revisions()
+            .get(&draft.reference.uuid)
+            .ok_or(SubmissionStoreError::Conflict)?
+            .draft()
+            .same_preparation(&draft.candidate)
+    {
+        return Err(SubmissionStoreError::Conflict);
+    }
+    if let Some(partner) = &draft.function_partner
+        && let FunctionReviewPartnerDraft::Changed { candidate, .. } = partner.to_draft()?
+        && !existing
+            .snapshot
+            .revisions()
+            .get(&candidate.uuid())
+            .ok_or(SubmissionStoreError::Conflict)?
+            .draft()
+            .same_preparation(&candidate)
+    {
+        return Err(SubmissionStoreError::Conflict);
+    }
+    Ok(())
+}
+
 /// Durable review intent read from the submission's exact immutable link. It
 /// contains no selected validator, claim, attempt, verdict or approval grant.
 pub struct RetainedReviewRequest {
@@ -614,6 +680,28 @@ impl PgReviewSubmissionStore {
         Self::retain_subject(tx, draft, CandidateRetention::Stage).await
     }
 
+    /// Reuse an original checked by this owner only in the same transaction.
+    /// Existing subjects still pass the full immutable reader and exact retry
+    /// comparison; new subjects retain all revision, graph, CAS and request checks.
+    pub async fn submit_checked_in_transaction<'checked, 'connection>(
+        tx: &'checked Transaction<'connection>,
+        draft: &ReviewSubmissionDraft,
+    ) -> Result<CheckedReviewSubmission<'checked, 'connection>, SubmissionStoreError> {
+        let subject = Self::retain_subject(tx, draft, CandidateRetention::Stage).await?;
+        Ok(CheckedReviewSubmission { tx, subject })
+    }
+
+    /// Full historical read, sealed to this exact caller transaction for
+    /// selection/validator-input reuse. This does not certify COMMIT or review.
+    pub async fn read_checked_in_transaction<'checked, 'connection>(
+        tx: &'checked Transaction<'connection>,
+        id: Uuid,
+    ) -> Result<Option<CheckedReviewSubmission<'checked, 'connection>>, SubmissionStoreError> {
+        Ok(Self::read_in_transaction(tx, id)
+            .await?
+            .map(|subject| CheckedReviewSubmission { tx, subject }))
+    }
+
     async fn retain_subject(
         tx: &Transaction<'_>,
         draft: &ReviewSubmissionDraft,
@@ -621,22 +709,7 @@ impl PgReviewSubmissionStore {
     ) -> Result<RetainedReviewSubmission, SubmissionStoreError> {
         require_snapshot(tx).await?;
         if let Some(existing) = read(tx, draft.id).await? {
-            if existing.subject_bytes != draft.bytes
-                || existing.checksum != draft.checksum
-                || !existing.snapshot.revisions()[&draft.reference.uuid]
-                    .draft()
-                    .same_preparation(&draft.candidate)
-            {
-                return Err(SubmissionStoreError::Conflict);
-            }
-            if let Some(partner) = &draft.function_partner
-                && let FunctionReviewPartnerDraft::Changed { candidate, .. } = partner.to_draft()?
-                && !existing.snapshot.revisions()[&candidate.uuid()]
-                    .draft()
-                    .same_preparation(&candidate)
-            {
-                return Err(SubmissionStoreError::Conflict);
-            }
+            require_original_proposal(&existing, draft)?;
             return Ok(existing);
         }
         // Historical bytes and identical original retries stay readable above.
@@ -827,6 +900,29 @@ impl PgReviewSubmissionStore {
         let Some(subject) = Self::read_in_transaction(tx, id).await? else {
             return Ok(None);
         };
+        Self::validator_subject(tx, &subject, limits)
+            .await
+            .map(Some)
+    }
+
+    /// Build the same complete bounded input without restoring a graph already
+    /// checked by this owner in this exact transaction. Never accepts raw data.
+    pub async fn validator_subject_from_checked_in_transaction(
+        tx: &Transaction<'_>,
+        checked: &CheckedReviewSubmission<'_, '_>,
+        limits: ContractLimits,
+    ) -> Result<RetainedValidatorSubject, SubmissionStoreError> {
+        checked.require_transaction(tx)?;
+        validate_data_bounds(&serde_json::Value::Null, limits)
+            .map_err(|_| SubmissionStoreError::Capacity)?;
+        Self::validator_subject(tx, checked.subject(), limits).await
+    }
+
+    async fn validator_subject(
+        tx: &Transaction<'_>,
+        subject: &RetainedReviewSubmission,
+        limits: ContractLimits,
+    ) -> Result<RetainedValidatorSubject, SubmissionStoreError> {
         let limits = subject
             .preparation
             .as_ref()
@@ -911,13 +1007,13 @@ impl PgReviewSubmissionStore {
             });
         }
         validate_data_bounds(&value, limits).map_err(|_| SubmissionStoreError::Capacity)?;
-        Ok(Some(RetainedValidatorSubject {
+        Ok(RetainedValidatorSubject {
             value,
             candidate: subject.candidate,
             submission_id,
             subject_checksum,
             function_review: subject.function_partner.is_some(),
-        }))
+        })
     }
 
     pub async fn read(
@@ -1208,7 +1304,7 @@ pub async fn read_original_preparation(
             .map_err(|_| SubmissionStoreError::Invalid)?,
     )
     .map_err(|_| SubmissionStoreError::Capacity)?;
-    let row = tx.query_opt("SELECT subject_bytes::jsonb->>'format', CASE WHEN subject_bytes::jsonb->>'format'='component-review-submission/4' AND octet_length(subject_bytes::jsonb->>'preparation_bytes')<=$2 THEN subject_bytes::jsonb->>'preparation_bytes' END, CASE WHEN subject_bytes::jsonb->>'format'='component-review-submission/4' AND octet_length(subject_bytes::jsonb->>'preparation_checksum')=64 THEN subject_bytes::jsonb->>'preparation_checksum' END, subject_bytes::jsonb ?| ARRAY['preparation_bytes','preparation_checksum'] FROM reborn_component_review_submissions WHERE submission_id=$1", &[&id,&carrier]).await.map_err(database)?;
+    let row = tx.query_opt("WITH original AS MATERIALIZED (SELECT subject_bytes::jsonb AS subject FROM reborn_component_review_submissions WHERE submission_id=$1) SELECT subject->>'format', CASE WHEN subject->>'format'='component-review-submission/4' AND octet_length(subject->>'preparation_bytes')<=$2 THEN subject->>'preparation_bytes' END, CASE WHEN subject->>'format'='component-review-submission/4' AND octet_length(subject->>'preparation_checksum')=64 THEN subject->>'preparation_checksum' END, subject ?| ARRAY['preparation_bytes','preparation_checksum'] FROM original", &[&id,&carrier]).await.map_err(database)?;
     let Some(row) = row else {
         return Ok(None);
     };

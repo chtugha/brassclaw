@@ -1,4 +1,6 @@
+#![cfg(test)]
 //! Actual Auth and SecretStore owners; source metadata never grants access.
+use super::super::RuntimeCredentialAccountSelectionService;
 use super::*;
 use brassclaw_auth::{
     AuthChallenge, AuthContinuationRef, AuthFlowKind, AuthFlowManager, AuthProviderId, AuthSurface,
@@ -59,6 +61,14 @@ impl Fixture {
         }
     }
     pub(crate) async fn account(&self, name: &str, with_material: bool) -> CredentialAccount {
+        self.account_with_expiry(name, with_material, None).await
+    }
+    async fn account_with_expiry(
+        &self,
+        name: &str,
+        with_material: bool,
+        expiry: Option<brassclaw_host_api::Timestamp>,
+    ) -> CredentialAccount {
         let handle = SecretHandle::new(name).unwrap();
         if with_material {
             self.secrets
@@ -76,7 +86,7 @@ impl Fixture {
                 owner_extension: None,
                 granted_extensions: Vec::new(),
                 access_secret: Some(handle),
-                access_expires_at: None,
+                access_expires_at: expiry,
                 refresh_secret: None,
                 scopes: Vec::new(),
             })
@@ -107,13 +117,16 @@ impl Fixture {
                 provider: provider.clone(),
                 challenge: AuthChallenge::AccountSelectionRequired {
                     provider,
-                    accounts: vec![account.projection()],
+                    accounts: vec![account.projection().unwrap()],
                 },
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
                 opaque_state_hash: None,
                 pkce_verifier_hash: None,
-                expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -153,6 +166,62 @@ fn request(usage: &CapturedAccountUsage) -> RuntimeCredentialAccountRequest<'_> 
         provider_scopes: &declaration.provider_scopes,
         requester_extension: usage.requirement.requester_extension(),
     }
+}
+
+#[tokio::test]
+async fn captured_expiring_source_refuses_unavailable_clock_without_reselecting() {
+    let fixture = Fixture::new();
+    let original = fixture
+        .account_with_expiry(
+            "captured-clock-original",
+            true,
+            Some("2100-01-01T00:00:00Z".parse().unwrap()),
+        )
+        .await;
+    fixture.select(&original).await;
+    let mut selector =
+        super::super::ProductAuthRuntimeCredentialAccountSelector::new(fixture.accounts.clone());
+    let lookup = || {
+        super::super::RuntimeCredentialAccountSelectionRequest::new(
+            brassclaw_auth::CredentialAccountSelectionRequest::new(
+                fixture.scope.clone(),
+                original.provider.clone(),
+            )
+            .for_extension(fixture.requirement.requester_extension().clone()),
+            fixture.scope.clone(),
+            Vec::new(),
+        )
+        .with_requirement(Some(&fixture.requirement))
+    };
+    selector.clock = || None;
+    assert_eq!(
+        selector
+            .select_unique_configured_runtime_account(lookup())
+            .await,
+        Err(AuthProductError::BackendUnavailable)
+    );
+    selector.clock = super::super::runtime_expiry_observation;
+    assert_eq!(
+        selector
+            .select_unique_configured_runtime_account(lookup())
+            .await
+            .unwrap()
+            .id,
+        original.id
+    );
+    let mut captured = fixture.capture().await;
+    let second = fixture.account("captured-clock-successor", true).await;
+    fixture.select(&second).await;
+    captured.clock = || None;
+    assert!(matches!(
+        captured.resolve(request(&captured)).await,
+        Err(CredentialStageError::Backend)
+    ));
+    assert_eq!(captured.previous().unwrap().account().id, original.id);
+    captured.clock = super::super::runtime_expiry_observation;
+    let resolved = captured.resolve(request(&captured)).await.unwrap();
+    assert_eq!(resolved.handle, original.access_secret.unwrap());
+    assert_ne!(resolved.handle, second.access_secret.unwrap());
 }
 
 #[tokio::test]

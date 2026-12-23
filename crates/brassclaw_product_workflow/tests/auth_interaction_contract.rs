@@ -32,7 +32,7 @@ use brassclaw_turns::{
     SubmitTurnRequest, SubmitTurnResponse, TurnActor, TurnCoordinator, TurnError, TurnId,
     TurnRunId, TurnRunState, TurnScope, TurnStatus,
 };
-use chrono::{Duration, Utc};
+use time::SignedDuration;
 
 #[derive(Default)]
 struct FakeAuthReadModel {
@@ -277,7 +277,9 @@ impl AuthFlowManager for RecordingFlowManager {
         }
         record.status = AuthFlowStatus::Completed;
         record.credential_account_id = Some(input.credential_account_id);
-        record.updated_at = Utc::now();
+        record.updated_at =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap();
         Ok(record.clone())
     }
 
@@ -321,7 +323,9 @@ impl AuthFlowManager for RecordingFlowManager {
             return Err(AuthProductError::CrossScopeDenied);
         }
         record.status = AuthFlowStatus::Canceled;
-        record.updated_at = Utc::now();
+        record.updated_at =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap();
         self.cancellations.lock().expect("lock").push(flow_id);
         Ok(record.clone())
     }
@@ -434,7 +438,10 @@ impl TurnCoordinator for RecordingTurnCoordinator {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             checkpoint_id: None,
             gate_ref: self.gate_ref.lock().expect("lock").clone(),
             credential_requirements: Vec::new(),
@@ -507,7 +514,8 @@ async fn list_pending_auth_projects_challenges_to_minimal_safe_views() {
     let oauth_gate = make_gate_ref("gate:auth-oauth");
     let manual_gate = make_gate_ref("gate:auth-manual");
     let account_gate = make_gate_ref("gate:auth-account");
-    let now = Utc::now();
+    let now = brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .unwrap();
     let account_id = CredentialAccountId::new();
     let flows = vec![
         auth_flow(
@@ -523,7 +531,7 @@ async fn list_pending_auth_projects_challenges_to_minimal_safe_views() {
                         .to_string(),
                 )
                 .expect("oauth url"),
-                expires_at: now + Duration::minutes(5),
+                expires_at: now.checked_add(SignedDuration::minutes(5)).unwrap(),
             },
         ),
         auth_flow(
@@ -537,7 +545,7 @@ async fn list_pending_auth_projects_challenges_to_minimal_safe_views() {
                 interaction_id: brassclaw_auth::AuthInteractionId::new(),
                 provider: provider(),
                 label: CredentialAccountLabel::new("private user token label").expect("label"),
-                expires_at: now + Duration::minutes(5),
+                expires_at: now.checked_add(SignedDuration::minutes(5)).unwrap(),
             },
         ),
         auth_flow(
@@ -1269,7 +1277,8 @@ fn auth_flow(
     credential_account_id: Option<CredentialAccountId>,
     challenge: AuthChallenge,
 ) -> AuthFlowRecord {
-    let now = Utc::now();
+    let now = brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .unwrap();
     AuthFlowRecord {
         id: AuthFlowId::new(),
         scope: auth_scope(scope, actor),
@@ -1289,7 +1298,7 @@ fn auth_flow(
         error: None,
         created_at: now,
         updated_at: now,
-        expires_at: now + Duration::minutes(10),
+        expires_at: now.checked_add(SignedDuration::minutes(10)).unwrap(),
         continuation_emitted_at: None,
     }
 }

@@ -7,7 +7,7 @@ use brassclaw_auth::{
     NativeDeviceLoginDefinition, NativeDeviceLoginOriginal, NativeDeviceOAuthClient,
 };
 use brassclaw_host_api::{InvocationId, ResourceScope, TenantId};
-use chrono::Utc;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -273,7 +273,8 @@ impl RebornLlmConfigService {
             Some(challenge)
                 if !brassclaw_auth::is_terminal_status(state.flow.status)
                     && challenge.expires_at == expires_at
-                    && expires_at > Utc::now() =>
+                    && expires_at
+                        > crate::clock::observe().ok_or(LlmConfigServiceError::Unavailable)? =>
             {
                 (
                     Some(challenge.user_code.expose_secret().to_owned()),
@@ -356,12 +357,10 @@ impl RebornLlmConfigService {
                     NativeDeviceOutcome::Challenge { next_poll_at, .. }
                     | NativeDeviceOutcome::Pending { next_poll_at, .. },
                 ) => {
-                    let now = Utc::now();
+                    let now = crate::clock::observe().ok_or(LlmConfigServiceError::Unavailable)?;
                     let next = (*next_poll_at).min(state.action.expiry());
                     if next > now {
-                        let delay = next
-                            .signed_duration_since(now)
-                            .to_std()
+                        let delay = std::time::Duration::try_from(next.signed_duration_since(now))
                             .map_err(|_| LlmConfigServiceError::Unavailable)?;
                         tokio::time::sleep(delay).await;
                     }
@@ -465,9 +464,9 @@ impl RebornLlmConfigService {
             .native_codex_limits()
             .await
             .map_err(|_| LlmConfigServiceError::Unavailable)?;
-        let created_at = Utc::now();
+        let created_at = crate::clock::observe().ok_or(LlmConfigServiceError::Unavailable)?;
         let expires_at = created_at
-            .checked_add_signed(chrono::Duration::seconds(i64::from(
+            .checked_add(time::SignedDuration::seconds(i64::from(
                 limits.oauth_setup_default_ttl_secs,
             )))
             .ok_or(LlmConfigServiceError::Unavailable)?;

@@ -1212,9 +1212,7 @@ fn auth_prompt_view_serialises_optional_fields_when_present() {
             "https://accounts.google.com/o/oauth2/auth?scope=calendar".to_string(),
         ),
         expires_at: Some(
-            chrono::DateTime::parse_from_rfc3339("2030-01-01T00:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            brassclaw_host_api::Timestamp::parse_rfc3339("2030-01-01T00:00:00Z").unwrap(),
         ),
     };
     let json = serde_json::to_value(&view).expect("serialise");
@@ -1296,7 +1294,7 @@ async fn challenge_for_gate_returns_oauth_url_view_for_seeded_flow() {
         InMemoryAuthProductServices, NewAuthFlow, OAuthAuthorizationUrl, TurnRunRef,
     };
     use brassclaw_product_adapters::AuthPromptChallengeKind;
-    use chrono::Utc;
+
     use std::sync::Arc;
 
     let shared = Arc::new(InMemoryAuthProductServices::new());
@@ -1313,7 +1311,11 @@ async fn challenge_for_gate_returns_oauth_url_view_for_seeded_flow() {
         "https://accounts.google.com/o/oauth2/auth?scope=calendar".to_string(),
     )
     .unwrap();
-    let expires_at = Utc::now() + chrono::Duration::hours(1);
+    let expires_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(1))
+            .unwrap();
 
     use brassclaw_host_api::ThreadId;
     use brassclaw_turns::{TurnRunId, TurnScope};
@@ -1429,7 +1431,7 @@ async fn challenge_for_gate_cancelled_flow_returns_none() {
     };
     use brassclaw_host_api::ThreadId;
     use brassclaw_turns::{TurnRunId, TurnScope};
-    use chrono::Utc;
+
     use std::sync::Arc;
 
     let shared = Arc::new(InMemoryAuthProductServices::new());
@@ -1445,7 +1447,11 @@ async fn challenge_for_gate_cancelled_flow_returns_none() {
     let auth_url =
         OAuthAuthorizationUrl::new("https://accounts.google.com/o/oauth2/auth".to_string())
             .unwrap();
-    let expires_at = Utc::now() + chrono::Duration::hours(1);
+    let expires_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(1))
+            .unwrap();
     let scope = caller_scope_with_invocation(InvocationId::new());
     let turn_run_id = TurnRunId::new();
 
@@ -1510,7 +1516,7 @@ async fn challenge_for_gate_threadless_flow_returns_none_for_thread_scope() {
     };
     use brassclaw_host_api::ThreadId;
     use brassclaw_turns::{TurnRunId, TurnScope};
-    use chrono::Utc;
+
     use std::sync::Arc;
 
     let shared = Arc::new(InMemoryAuthProductServices::new());
@@ -1523,7 +1529,11 @@ async fn challenge_for_gate_threadless_flow_returns_none_for_thread_scope() {
     );
 
     let gate_ref_str = "bbbbbbbb-cccc-dddd-eeee-222222222223";
-    let expires_at = Utc::now() + chrono::Duration::hours(1);
+    let expires_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(1))
+            .unwrap();
     let turn_run_id = TurnRunId::new();
     shared
         .create_flow(NewAuthFlow {
@@ -1585,7 +1595,7 @@ async fn challenge_for_gate_wrong_tenant_returns_none() {
     };
     use brassclaw_host_api::ThreadId;
     use brassclaw_turns::{TurnRunId, TurnScope};
-    use chrono::Utc;
+
     use std::sync::Arc;
 
     let shared = Arc::new(InMemoryAuthProductServices::new());
@@ -1601,7 +1611,11 @@ async fn challenge_for_gate_wrong_tenant_returns_none() {
     let auth_url =
         OAuthAuthorizationUrl::new("https://accounts.google.com/o/oauth2/auth".to_string())
             .unwrap();
-    let expires_at = Utc::now() + chrono::Duration::hours(1);
+    let expires_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(1))
+            .unwrap();
     let turn_run_id = TurnRunId::new();
 
     // Create the flow under TENANT (the test tenant).
@@ -1665,7 +1679,7 @@ async fn challenge_for_gate_returns_manual_token_view_for_seeded_flow() {
     use brassclaw_host_api::ThreadId;
     use brassclaw_product_adapters::AuthPromptChallengeKind;
     use brassclaw_turns::{TurnRunId, TurnScope};
-    use chrono::Utc;
+
     use std::sync::Arc;
 
     let shared = Arc::new(InMemoryAuthProductServices::new());
@@ -1678,7 +1692,11 @@ async fn challenge_for_gate_returns_manual_token_view_for_seeded_flow() {
     );
 
     let gate_ref_str = "dddddddd-eeee-ffff-aaaa-444444444444";
-    let expires_at = Utc::now() + chrono::Duration::hours(1);
+    let expires_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(1))
+            .unwrap();
     let thread_id = ThreadId::new("thread-manual-token".to_string()).expect("thread id");
     let turn_run_id = TurnRunId::new();
 
@@ -1746,7 +1764,7 @@ async fn challenge_for_gate_returns_other_kind_view_for_setup_required_flow() {
     use brassclaw_host_api::ThreadId;
     use brassclaw_product_adapters::AuthPromptChallengeKind;
     use brassclaw_turns::{TurnRunId, TurnScope};
-    use chrono::Utc;
+
     use std::sync::Arc;
 
     let shared = Arc::new(InMemoryAuthProductServices::new());
@@ -1759,7 +1777,11 @@ async fn challenge_for_gate_returns_other_kind_view_for_setup_required_flow() {
     );
 
     let gate_ref_str = "eeeeeeee-ffff-aaaa-bbbb-555555555555";
-    let expires_at = Utc::now() + chrono::Duration::hours(1);
+    let expires_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(1))
+            .unwrap();
     let thread_id = ThreadId::new("thread-setup-required".to_string()).expect("thread id");
     let turn_run_id = TurnRunId::new();
 
@@ -2015,7 +2037,10 @@ async fn native_manual_http_original_setup_and_reference_use_the_actual_factory_
         RuntimeProfile, SecretMode,
         runtime_policy::{ApprovalPolicy, EffectiveRuntimePolicy},
     };
-    use brassclaw_reborn_composition::{RebornBuildInput, build_reborn_services};
+    use brassclaw_reborn_composition::{
+        RebornBuildInput, RebornRuntimeIdentity, RebornRuntimeInput, build_reborn_runtime,
+        build_webui_services,
+    };
     let rig = native_manual_pg::NativePostgres::start().await;
     let home = tempfile::tempdir().unwrap();
     let input = RebornBuildInput::postgres(
@@ -2037,10 +2062,26 @@ async fn native_manual_http_original_setup_and_reference_use_the_actual_factory_
         approval_policy: ApprovalPolicy::AskDestructive,
         audit_mode: AuditMode::LocalMinimal,
     });
-    // Management does not require a model call. The real selected PostgreSQL
-    // auth/secret factory and actual protected HTTP mount are exercised here.
-    let services = build_reborn_services(input).await.unwrap();
-    let product_auth = services.product_auth.clone().unwrap();
+    // The complete runtime binds the acknowledged primitive settings used by
+    // this route. A service factory alone deliberately leaves that owner
+    // unavailable; management still requires no model call.
+    let runtime = Arc::new(
+        Box::pin(build_reborn_runtime(
+            RebornRuntimeInput::from_services(input)
+                .with_identity(RebornRuntimeIdentity {
+                    tenant_id: TENANT.into(),
+                    agent_id: AGENT.into(),
+                    source_binding_id: "native-manual-http-source".into(),
+                    reply_target_binding_id: "native-manual-http-reply".into(),
+                })
+                .with_default_project_id(ProjectId::new(PROJECT).unwrap()),
+        ))
+        .await
+        .unwrap(),
+    );
+    let bundle = build_webui_services(runtime.clone(), None).await.unwrap();
+    let product_auth = bundle.product_auth.clone().unwrap();
+    drop(bundle);
     let app = app_for_product_auth(product_auth.clone());
     let identity = ManualTokenSetupIdentity::default();
     let invocation = InvocationId::new();
@@ -2170,6 +2211,11 @@ async fn native_manual_http_original_setup_and_reference_use_the_actual_factory_
     assert_eq!(completed["status"], json!("completed"));
     assert_eq!(completed["expires_at"], first["expires_at"]);
     assert_eq!(completed["identity"], first["identity"]);
+    drop(app);
+    drop(product_auth);
+    let runtime = Arc::try_unwrap(runtime)
+        .unwrap_or_else(|_| panic!("manual-token fixture retained its runtime"));
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

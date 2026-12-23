@@ -9,7 +9,6 @@ use brassclaw_turns::{
         RecoverExpiredLeasesRequest, TurnRunTransitionPort,
     },
 };
-use chrono::Utc;
 use futures_util::FutureExt;
 use tokio::{
     sync::{Semaphore, mpsc},
@@ -528,9 +527,13 @@ fn scheduler_failure(category: &'static str) -> Option<SanitizedFailure> {
 }
 
 async fn recover_expired_leases(transitions: Arc<dyn TurnRunTransitionPort>) {
+    let Some(now) = crate::clock::now() else {
+        debug!("turn run scheduler lease recovery clock unavailable");
+        return;
+    };
     let result: Result<_, TurnError> = transitions
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now(),
+            now,
             // Scheduler currently owns one global worker pool; if composition
             // introduces per-tenant schedulers, thread that scope filter here.
             scope_filter: None,

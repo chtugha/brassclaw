@@ -15,7 +15,7 @@
 //! implement out-of-crate. The contract was widened from `pub(crate)` in
 //! the durable-backend split (PR 1/4): the trait is now `async` (durable
 //! backends are async; a sync trait would force `block_on` on the dispatch
-//! hot path) and the clock is [`chrono::DateTime<Utc>`] rather than
+//! hot path) and the clock is [`Timestamp`] rather than
 //! [`Instant`] (`Instant` is not serializable across processes).
 //!
 //! Backends are exercised against the shared [`contract`] harness so every
@@ -49,14 +49,13 @@
 //! `tokio-postgres` / libSQL I/O without blocking the dispatch hot path.
 //! The in-memory backend completes synchronously inside the async body.
 //!
-//! The clock is [`chrono::DateTime<Utc>`] rather than [`Instant`]: a
+//! The clock is [`Timestamp`] rather than [`Instant`]: a
 //! serializable wall-clock timestamp is required for durable rows that
 //! survive process restarts and are written by one host and read by
 //! another. Window trimming is age-based — an entry is trimmed when its
-//! timestamp is strictly older than `now - window`. Because
-//! `DateTime<Utc>` arithmetic saturates rather than panicking, the
-//! `Instant::checked_sub` underflow hazard of the prior design does not
-//! arise.
+//! timestamp is strictly older than `now - window`. The
+//! canonical cutoff uses checked Timestamp arithmetic and retains the
+//! existing overflow-to-now rule, without a monotonic-clock underflow.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
@@ -65,7 +64,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use brassclaw_host_api::TenantId;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use rust_decimal::Decimal;
 
 use crate::identity::HookId;
@@ -312,7 +311,7 @@ pub enum PredicateBackendError {
 /// Backend for the predicate evaluator's sliding-window state.
 ///
 /// Each method is bracketed by `now` so tests can drive a deterministic
-/// clock; production callers pass [`Utc::now()`].
+/// clock; production callers supply one checked wall-clock observation.
 ///
 /// # Atomicity contract
 ///
@@ -373,7 +372,7 @@ pub trait PredicateStateBackend: Send + Sync {
         &self,
         key: &InvocationKey,
         event_id: &PredicateEventId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         window: Duration,
     ) -> Result<u32, PredicateBackendError>;
 
@@ -384,7 +383,7 @@ pub trait PredicateStateBackend: Send + Sync {
         &self,
         key: &ValueKey,
         event_id: &PredicateEventId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         value: Decimal,
         window: Duration,
     ) -> Result<Decimal, PredicateBackendError>;
@@ -415,7 +414,7 @@ pub trait PredicateStateBackend: Send + Sync {
     /// is the only thing that reclaims idle expired rows. See
     /// `docs/successors/03-persistent-counter.md` (Reaper requirement).
     #[allow(dead_code)] // operator reaper hook for future durable backends
-    async fn evict_older_than(&self, _cutoff: DateTime<Utc>) -> Result<u64, PredicateBackendError> {
+    async fn evict_older_than(&self, _cutoff: Timestamp) -> Result<u64, PredicateBackendError> {
         Ok(0)
     }
 }
@@ -437,7 +436,7 @@ pub trait PredicateStateBackend: Send + Sync {
 ///   become a zombie LRU-skip.
 #[derive(Debug, Default)]
 struct InvocationBucket {
-    entries: VecDeque<(DateTime<Utc>, PredicateEventId)>,
+    entries: VecDeque<(Timestamp, PredicateEventId)>,
     dedup_ids: HashSet<PredicateEventId>,
 }
 
@@ -448,7 +447,7 @@ impl InvocationBucket {
         }
     }
 
-    fn push_back(&mut self, ts: DateTime<Utc>, event_id: PredicateEventId) {
+    fn push_back(&mut self, ts: Timestamp, event_id: PredicateEventId) {
         self.dedup_ids.insert(event_id.clone());
         self.entries.push_back((ts, event_id));
     }
@@ -464,7 +463,7 @@ impl InvocationBucket {
 /// two ways the deque mutates.
 #[derive(Debug, Default)]
 struct ValueBucket {
-    entries: VecDeque<(DateTime<Utc>, Decimal, PredicateEventId)>,
+    entries: VecDeque<(Timestamp, Decimal, PredicateEventId)>,
     dedup_ids: HashSet<PredicateEventId>,
     running_sum: Decimal,
 }
@@ -477,7 +476,7 @@ impl ValueBucket {
         }
     }
 
-    fn push_back(&mut self, ts: DateTime<Utc>, value: Decimal, event_id: PredicateEventId) {
+    fn push_back(&mut self, ts: Timestamp, value: Decimal, event_id: PredicateEventId) {
         self.dedup_ids.insert(event_id.clone());
         self.running_sum += value;
         self.entries.push_back((ts, value, event_id));
@@ -552,13 +551,11 @@ impl Default for InMemoryPredicateStateBackend {
 }
 
 /// Compute the sliding-window cutoff `now - window` as a wall-clock
-/// timestamp. `window` is a [`std::time::Duration`] (always non-negative);
-/// `chrono::Duration::from_std` only fails if the window exceeds chrono's
-/// `i64`-millisecond range (~292 million years), which no parsed predicate
-/// window can reach — in that pathological case we saturate to `now`,
-/// meaning nothing is trimmed (conservative for a rate/value cap). Unlike
-/// the prior `Instant::checked_sub`, `DateTime<Utc>` subtraction never
-/// panics or underflows.
+/// timestamp. `window` is a [`std::time::Duration`] (always non-negative).
+/// If conversion or subtraction exceeds the supported range, retain the
+/// historical cutoff of `now`: older entries are trimmed, while an entry at
+/// `now` remains. This is an explicit existing window policy, not a replacement
+/// clock observation or a clamp to the earliest representable date.
 ///
 /// # Canonical cross-backend cutoff (do not reimplement)
 ///
@@ -568,13 +565,13 @@ impl Default for InMemoryPredicateStateBackend {
 /// this function rather than reimplementing the `Duration → wall-clock`
 /// conversion, so the overflow/boundary behaviour cannot drift per backend. A
 /// libSQL backend storing epoch-millis converts the result with
-/// [`DateTime::timestamp_millis`]; the `i64::MAX`-saturating-then-`saturating_sub`
+/// [`Timestamp::timestamp_millis`]; the `i64::MAX`-saturating-then-`saturating_sub`
 /// shortcut a backend might write independently is **not** equivalent — on an
 /// oversized window it trims nothing, whereas this canonical rule trims to
 /// `now`. The cross-backend parity suite (#3937) covers this boundary.
-pub fn window_cutoff(now: DateTime<Utc>, window: Duration) -> DateTime<Utc> {
-    match chrono::Duration::from_std(window) {
-        Ok(d) => now.checked_sub_signed(d).unwrap_or(now),
+pub fn window_cutoff(now: Timestamp, window: Duration) -> Timestamp {
+    match time::SignedDuration::try_from(window) {
+        Ok(d) => now.checked_sub(d).unwrap_or(now),
         Err(_) => now,
     }
 }
@@ -585,7 +582,7 @@ impl PredicateStateBackend for InMemoryPredicateStateBackend {
         &self,
         key: &InvocationKey,
         event_id: &PredicateEventId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         window: Duration,
     ) -> Result<u32, PredicateBackendError> {
         // Single-lock atomic record-and-read (codex Critical: must not
@@ -617,11 +614,11 @@ impl PredicateStateBackend for InMemoryPredicateStateBackend {
         }
         let bucket = history.entry(key.clone()).or_default();
         // Trim entries outside the window using a wall-clock cutoff. With
-        // the `DateTime<Utc>` clock, `window_cutoff` computes `now - window`
-        // via saturating `chrono` arithmetic, so the `Instant::checked_sub`
+        // the `Timestamp` clock, `window_cutoff` computes `now - window`
+        // via checked Timestamp arithmetic, so the `Instant::checked_sub`
         // underflow that collapsed long windows to "only now" (codex review
         // on PR #3635, Bug 2) cannot arise — year-2026 minus any realistic
-        // window stays well above `DateTime::MIN`. The strict `<` keeps an
+        // window stays well above the supported minimum. The strict `<` keeps an
         // entry exactly at the cutoff in-window. Trimming via `pop_front`
         // keeps the `dedup_ids` set in sync.
         let cutoff = window_cutoff(now, window);
@@ -675,7 +672,7 @@ impl PredicateStateBackend for InMemoryPredicateStateBackend {
         &self,
         key: &ValueKey,
         event_id: &PredicateEventId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         value: Decimal,
         window: Duration,
     ) -> Result<Decimal, PredicateBackendError> {
@@ -696,7 +693,7 @@ impl PredicateStateBackend for InMemoryPredicateStateBackend {
         }
         let bucket = history.entry(key.clone()).or_default();
         // Wall-clock cutoff trim — see `record_invocation` for why the
-        // `DateTime<Utc>` clock removes the Bug 2 underflow hazard.
+        // `Timestamp` clock removes the Bug 2 underflow hazard.
         let cutoff = window_cutoff(now, window);
         while let Some((ts, _, _)) = bucket.entries.front() {
             if *ts < cutoff {
@@ -756,7 +753,7 @@ impl PredicateStateBackend for InMemoryPredicateStateBackend {
     /// is hitting those keys (henrypark133 MED on PR #3635 5-19 review:
     /// the default no-op was misleading because callers expected it to
     /// reclaim memory).
-    async fn evict_older_than(&self, cutoff: DateTime<Utc>) -> Result<u64, PredicateBackendError> {
+    async fn evict_older_than(&self, cutoff: Timestamp) -> Result<u64, PredicateBackendError> {
         let mut dropped: u64 = 0;
         {
             let mut history = match self.invocation_history.lock() {
@@ -964,16 +961,18 @@ pub mod contract {
     }
 
     /// Shared fixed wall-clock base so contracts are deterministic.
-    fn base() -> DateTime<Utc> {
-        DateTime::from_timestamp(1_700_000_000, 0).expect("valid fixed timestamp")
+    fn base() -> Result<Timestamp, &'static str> {
+        Timestamp::from_timestamp(1_700_000_000, 0).ok_or("invalid fixed fixture timestamp")
     }
 
-    fn at(secs: i64) -> DateTime<Utc> {
-        base() + chrono::Duration::seconds(secs)
+    fn at(secs: i64) -> Result<Timestamp, &'static str> {
+        base()?
+            .checked_add(time::SignedDuration::seconds(secs))
+            .ok_or("fixture time out of range")
     }
 
     /// Contract: invocations within the window accumulate.
-    pub async fn invocation_counts_within_window<B, F>(factory: F)
+    pub async fn invocation_counts_within_window<B, F>(factory: F) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -981,19 +980,20 @@ pub mod contract {
         let backend = factory();
         let key = inv_key("alpha", "cap.x");
         let c1 = backend
-            .record_invocation(&key, &ev("e1"), at(0), Duration::from_secs(60))
+            .record_invocation(&key, &ev("e1"), at(0)?, Duration::from_secs(60))
             .await
             .expect("ok");
         let c2 = backend
-            .record_invocation(&key, &ev("e2"), at(1), Duration::from_secs(60))
+            .record_invocation(&key, &ev("e2"), at(1)?, Duration::from_secs(60))
             .await
             .expect("ok");
         assert_eq!(c1, 1);
         assert_eq!(c2, 2);
+        Ok(())
     }
 
     /// Contract: entries older than the window are trimmed.
-    pub async fn invocation_trims_outside_window<B, F>(factory: F)
+    pub async fn invocation_trims_outside_window<B, F>(factory: F) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1001,18 +1001,19 @@ pub mod contract {
         let backend = factory();
         let key = inv_key("alpha", "cap.x");
         let _ = backend
-            .record_invocation(&key, &ev("e1"), at(0), Duration::from_secs(10))
+            .record_invocation(&key, &ev("e1"), at(0)?, Duration::from_secs(10))
             .await
             .expect("ok");
         let count = backend
-            .record_invocation(&key, &ev("e2"), at(100), Duration::from_secs(10))
+            .record_invocation(&key, &ev("e2"), at(100)?, Duration::from_secs(10))
             .await
             .expect("ok");
         assert_eq!(count, 1, "earlier entry should be trimmed");
+        Ok(())
     }
 
     /// Contract: numeric values within the window sum.
-    pub async fn value_sums_within_window<B, F>(factory: F)
+    pub async fn value_sums_within_window<B, F>(factory: F) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1023,7 +1024,7 @@ pub mod contract {
             .record_value(
                 &key,
                 &ev("e1"),
-                at(0),
+                at(0)?,
                 Decimal::from(TEST_VALUE_FIRST),
                 Duration::from_secs(60),
             )
@@ -1033,7 +1034,7 @@ pub mod contract {
             .record_value(
                 &key,
                 &ev("e2"),
-                at(1),
+                at(1)?,
                 Decimal::from(TEST_VALUE_SECOND),
                 Duration::from_secs(60),
             )
@@ -1041,10 +1042,11 @@ pub mod contract {
             .expect("ok");
         assert_eq!(s1, Decimal::from(TEST_VALUE_FIRST));
         assert_eq!(s2, Decimal::from(TEST_VALUE_FIRST + TEST_VALUE_SECOND));
+        Ok(())
     }
 
     /// Contract: one tenant's counter never inherits another's increments.
-    pub async fn tenant_isolation<B, F>(factory: F)
+    pub async fn tenant_isolation<B, F>(factory: F) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1054,24 +1056,27 @@ pub mod contract {
         let beta = inv_key("beta", "cap.x");
         for e in ["e1", "e2", "e3"] {
             backend
-                .record_invocation(&alpha, &ev(e), at(0), Duration::from_secs(60))
+                .record_invocation(&alpha, &ev(e), at(0)?, Duration::from_secs(60))
                 .await
                 .expect("ok");
         }
         let beta_count = backend
-            .record_invocation(&beta, &ev("b1"), at(0), Duration::from_secs(60))
+            .record_invocation(&beta, &ev("b1"), at(0)?, Duration::from_secs(60))
             .await
             .expect("ok");
         assert_eq!(
             beta_count, 1,
             "tenant β's counter must not inherit α's increments"
         );
+        Ok(())
     }
 
     /// Contract: re-emitting a recorded `event_id` is a no-op against the
     /// invocation count (replay refusal — load-bearing, codex Critical on
     /// PR #3635).
-    pub async fn duplicate_event_id_is_noop_for_invocations<B, F>(factory: F)
+    pub async fn duplicate_event_id_is_noop_for_invocations<B, F>(
+        factory: F,
+    ) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1079,24 +1084,25 @@ pub mod contract {
         let backend = factory();
         let key = inv_key("alpha", "cap.x");
         let c1 = backend
-            .record_invocation(&key, &ev("event-A"), at(0), Duration::from_secs(60))
+            .record_invocation(&key, &ev("event-A"), at(0)?, Duration::from_secs(60))
             .await
             .expect("ok");
         let c2 = backend
-            .record_invocation(&key, &ev("event-A"), at(1), Duration::from_secs(60))
+            .record_invocation(&key, &ev("event-A"), at(1)?, Duration::from_secs(60))
             .await
             .expect("ok");
         let c3 = backend
-            .record_invocation(&key, &ev("event-B"), at(2), Duration::from_secs(60))
+            .record_invocation(&key, &ev("event-B"), at(2)?, Duration::from_secs(60))
             .await
             .expect("ok");
         assert_eq!(c1, 1);
         assert_eq!(c2, 1, "duplicate event-A must not increment");
         assert_eq!(c3, 2, "distinct event-B advances the count");
+        Ok(())
     }
 
     /// Contract: replayed `event_id` is a no-op against the value sum.
-    pub async fn duplicate_event_id_is_noop_for_values<B, F>(factory: F)
+    pub async fn duplicate_event_id_is_noop_for_values<B, F>(factory: F) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1107,7 +1113,7 @@ pub mod contract {
             .record_value(
                 &key,
                 &ev("event-A"),
-                at(0),
+                at(0)?,
                 Decimal::from(50),
                 Duration::from_secs(60),
             )
@@ -1117,7 +1123,7 @@ pub mod contract {
             .record_value(
                 &key,
                 &ev("event-A"),
-                at(1),
+                at(1)?,
                 Decimal::from(TEST_VALUE_FIRST),
                 Duration::from_secs(60),
             )
@@ -1127,7 +1133,7 @@ pub mod contract {
             .record_value(
                 &key,
                 &ev("event-B"),
-                at(2),
+                at(2)?,
                 Decimal::from(75),
                 Duration::from_secs(60),
             )
@@ -1140,11 +1146,14 @@ pub mod contract {
             "duplicate event-A must not double-count"
         );
         assert_eq!(s3, Decimal::from(125));
+        Ok(())
     }
 
     /// Contract: an entry whose timestamp equals the cutoff is RETAINED
     /// (`< cutoff` trim, not `<=`).
-    pub async fn invocation_retains_entry_at_exact_window_cutoff<B, F>(factory: F)
+    pub async fn invocation_retains_entry_at_exact_window_cutoff<B, F>(
+        factory: F,
+    ) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1153,22 +1162,23 @@ pub mod contract {
         let key = inv_key("alpha", "cap.boundary");
         let window = Duration::from_secs(60);
         let _ = backend
-            .record_invocation(&key, &ev("e-at-t0"), at(0), window)
+            .record_invocation(&key, &ev("e-at-t0"), at(0)?, window)
             .await
             .expect("ok");
         let at_cutoff = backend
-            .record_invocation(&key, &ev("e-at-boundary"), at(60), window)
+            .record_invocation(&key, &ev("e-at-boundary"), at(60)?, window)
             .await
             .expect("ok");
         assert_eq!(
             at_cutoff, 2,
             "entry whose timestamp equals the cutoff is retained (< cutoff, not <=)"
         );
+        Ok(())
     }
 
     /// Contract: dedup is isolated across the invocation and value maps —
     /// the same `event_id` in both must not collide.
-    pub async fn event_id_dedup_isolated_across_maps<B, F>(factory: F)
+    pub async fn event_id_dedup_isolated_across_maps<B, F>(factory: F) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1178,14 +1188,14 @@ pub mod contract {
         let val = val_key("alpha", "cap.cross", "amount");
         let shared = ev("shared-event-id");
         let inv_count = backend
-            .record_invocation(&inv, &shared, at(0), Duration::from_secs(60))
+            .record_invocation(&inv, &shared, at(0)?, Duration::from_secs(60))
             .await
             .expect("ok");
         let val_sum = backend
             .record_value(
                 &val,
                 &shared,
-                at(0),
+                at(0)?,
                 Decimal::from(42),
                 Duration::from_secs(60),
             )
@@ -1200,6 +1210,7 @@ pub mod contract {
             Decimal::from(42),
             "invocation map's dedup must not pre-empt value"
         );
+        Ok(())
     }
 
     /// Contract: the per-key sample cap is FAIL CLOSED. Filling a single
@@ -1209,7 +1220,9 @@ pub mod contract {
     /// evaluator maps this `Err` to the restrictive `on_exceeded` action, so
     /// overflow surfaces as DENY, never a silent Allow. Every backend —
     /// in-memory and durable — must honor this by construction.
-    pub async fn record_invocation_overflow_is_fail_closed<B, F>(factory: F)
+    pub async fn record_invocation_overflow_is_fail_closed<B, F>(
+        factory: F,
+    ) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1220,11 +1233,15 @@ pub mod contract {
         // Space samples by 1ms so all `MAX_SAMPLES_PER_KEY` stay inside the
         // 1h window (seconds-spacing would push the earliest out of window
         // before the cap is reached).
-        let at_ms = |ms: i64| base() + chrono::Duration::milliseconds(ms);
+        let at_ms = |ms: i64| {
+            base()?
+                .checked_add(time::SignedDuration::milliseconds(ms))
+                .ok_or("fixture time out of range")
+        };
         // Fill exactly to the cap with distinct in-window ids — all succeed.
         for i in 0..MAX_SAMPLES_PER_KEY {
             let count = backend
-                .record_invocation(&key, &ev(&format!("e-{i}")), at_ms(i as i64), window)
+                .record_invocation(&key, &ev(&format!("e-{i}")), at_ms(i as i64)?, window)
                 .await
                 .expect("inserts up to the cap succeed");
             assert_eq!(count as usize, i + 1);
@@ -1234,7 +1251,7 @@ pub mod contract {
             .record_invocation(
                 &key,
                 &ev("e-overflow"),
-                at_ms(MAX_SAMPLES_PER_KEY as i64),
+                at_ms(MAX_SAMPLES_PER_KEY as i64)?,
                 window,
             )
             .await;
@@ -1249,7 +1266,7 @@ pub mod contract {
             .record_invocation(
                 &key,
                 &ev("e-0"),
-                at_ms(MAX_SAMPLES_PER_KEY as i64 + 1),
+                at_ms(MAX_SAMPLES_PER_KEY as i64 + 1)?,
                 window,
             )
             .await
@@ -1258,6 +1275,7 @@ pub mod contract {
             replay as usize, MAX_SAMPLES_PER_KEY,
             "replay at the cap is a no-op against the count"
         );
+        Ok(())
     }
 
     /// Contract: `evict_older_than` reaps rows STRICTLY older than the cutoff
@@ -1266,7 +1284,9 @@ pub mod contract {
     /// deleted. A backend that reaped with `<=` would also drop the row at the
     /// exact cutoff; a backend that reaped only one table would leave the other
     /// unreaped — both are caught here.
-    pub async fn evict_older_than_reaps_strictly_older_rows<B, F>(factory: F)
+    pub async fn evict_older_than_reaps_strictly_older_rows<B, F>(
+        factory: F,
+    ) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1281,14 +1301,14 @@ pub mod contract {
         // in BOTH tables.
         for (i, secs) in [0i64, 10, 20].iter().enumerate() {
             backend
-                .record_invocation(&inv, &ev(&format!("i{i}")), at(*secs), window)
+                .record_invocation(&inv, &ev(&format!("i{i}")), at(*secs)?, window)
                 .await
                 .expect("ok");
             backend
                 .record_value(
                     &val,
                     &ev(&format!("v{i}")),
-                    at(*secs),
+                    at(*secs)?,
                     Decimal::from(10),
                     window,
                 )
@@ -1300,7 +1320,10 @@ pub mod contract {
         // strictly older and must go; the t10 row is exactly at the cutoff and
         // must be retained (< vs <=); t20 survives. Two rows total (one per
         // table) are deleted.
-        let dropped = backend.evict_older_than(at(10)).await.expect("evict ok");
+        let dropped = backend
+            .evict_older_than(at(10)?)
+            .await
+            .map_err(|_| "predicate reaper failed")?;
         assert_eq!(
             dropped, 2,
             "exactly the two strictly-older rows (one per table) are reaped; \
@@ -1312,7 +1335,7 @@ pub mod contract {
         // value sum after the probe expose how many rows the reaper left behind.
         let probe_window = Duration::from_secs(86_400);
         let inv_count = backend
-            .record_invocation(&inv, &ev("probe-i"), at(20), probe_window)
+            .record_invocation(&inv, &ev("probe-i"), at(20)?, probe_window)
             .await
             .expect("ok");
         assert_eq!(
@@ -1324,7 +1347,7 @@ pub mod contract {
             .record_value(
                 &val,
                 &ev("probe-v"),
-                at(20),
+                at(20)?,
                 Decimal::from(10),
                 probe_window,
             )
@@ -1336,13 +1359,16 @@ pub mod contract {
             "value table keeps the t10 (exact-cutoff) and t20 rows summing 20, \
              plus the 10 probe; a reaper that skipped the value table would sum 40"
         );
+        Ok(())
     }
 
     /// Contract: the row whose `occurred_at` equals the cutoff is RETAINED by
     /// `evict_older_than`. Pinpoints the `<` vs `<=` boundary in isolation:
     /// seed a single row at the cutoff, reap at that exact instant, and assert
     /// nothing was dropped and the row is still observable.
-    pub async fn evict_older_than_retains_entry_at_exact_cutoff<B, F>(factory: F)
+    pub async fn evict_older_than_retains_entry_at_exact_cutoff<B, F>(
+        factory: F,
+    ) -> Result<(), &'static str>
     where
         B: PredicateStateBackend,
         F: Fn() -> B,
@@ -1352,15 +1378,18 @@ pub mod contract {
         let val = val_key("alpha", "cap.cutoff", "amount");
         let window = Duration::from_secs(86_400);
         backend
-            .record_invocation(&inv, &ev("i0"), at(10), window)
+            .record_invocation(&inv, &ev("i0"), at(10)?, window)
             .await
             .expect("ok");
         backend
-            .record_value(&val, &ev("v0"), at(10), Decimal::from(10), window)
+            .record_value(&val, &ev("v0"), at(10)?, Decimal::from(10), window)
             .await
             .expect("ok");
 
-        let dropped = backend.evict_older_than(at(10)).await.expect("evict ok");
+        let dropped = backend
+            .evict_older_than(at(10)?)
+            .await
+            .map_err(|_| "predicate reaper failed")?;
         assert_eq!(
             dropped, 0,
             "the row exactly at the cutoff is retained (< cutoff, not <=)"
@@ -1368,7 +1397,7 @@ pub mod contract {
 
         let probe_window = Duration::from_secs(86_400);
         let inv_count = backend
-            .record_invocation(&inv, &ev("probe-i"), at(10), probe_window)
+            .record_invocation(&inv, &ev("probe-i"), at(10)?, probe_window)
             .await
             .expect("ok");
         assert_eq!(
@@ -1379,7 +1408,7 @@ pub mod contract {
             .record_value(
                 &val,
                 &ev("probe-v"),
-                at(10),
+                at(10)?,
                 Decimal::from(10),
                 probe_window,
             )
@@ -1390,6 +1419,7 @@ pub mod contract {
             Decimal::from(20),
             "exact-cutoff value row survived the reaper"
         );
+        Ok(())
     }
 
     /// The **single canonical inventory** of `PredicateStateBackend` contract
@@ -1436,8 +1466,8 @@ pub mod contract {
                 macro_rules! emit_case {
                     ([$factory_expr:expr] $case:ident) => {
                         #[tokio::test]
-                        async fn $case() {
-                            $crate::predicate_state::contract::$case($factory_expr).await;
+                        async fn $case() -> Result<(), &'static str> {
+                            $crate::predicate_state::contract::$case($factory_expr).await
                         }
                     };
                 }
@@ -1481,19 +1511,23 @@ mod tests {
     }
 
     /// Fixed wall-clock base so window arithmetic is deterministic. The
-    /// clock is now `DateTime<Utc>` (serializable across processes) rather
-    /// than `Instant`; `+ chrono::Duration` advances it without the
+    /// clock is now `Timestamp` (serializable across processes) rather
+    /// than `Instant`; checked duration addition advances it without the
     /// `Instant::checked_sub` underflow hazard of the prior design.
-    fn base() -> DateTime<Utc> {
-        DateTime::from_timestamp(1_700_000_000, 0).expect("valid fixed timestamp")
+    fn base() -> Timestamp {
+        Timestamp::from_timestamp(1_700_000_000, 0).expect("valid fixed timestamp")
     }
 
-    fn at_secs(secs: i64) -> DateTime<Utc> {
-        base() + chrono::Duration::seconds(secs)
+    fn at_secs(secs: i64) -> Timestamp {
+        base()
+            .checked_add(time::SignedDuration::seconds(secs))
+            .expect("fixture time in range")
     }
 
-    fn at_millis(ms: i64) -> DateTime<Utc> {
-        base() + chrono::Duration::milliseconds(ms)
+    fn at_millis(ms: i64) -> Timestamp {
+        base()
+            .checked_add(time::SignedDuration::milliseconds(ms))
+            .expect("fixture time in range")
     }
 
     /// serrrfirat MEDIUM regression on PR #3635: caller-facing
@@ -1592,9 +1626,9 @@ mod tests {
     }
 
     /// henrypark133 MEDIUM on PR #3937: pin the `Err(_) => now` overflow branch
-    /// of the canonical `window_cutoff`. A `std::time::Duration` larger than
-    /// `chrono::Duration::MAX` (~292 million years) overflows
-    /// `chrono::Duration::from_std`; the canonical rule trims to `now` (NOT
+    /// of the canonical `window_cutoff`. `std::time::Duration::MAX`
+    /// exceeds the supported range;
+    /// the canonical rule trims to `now` (NOT
     /// nothing — the divergence the rustdoc warns against). No other test
     /// exercises this branch, so a refactor to a `saturating_sub`/`unwrap_or`
     /// shortcut would silently regress without it.
@@ -2119,8 +2153,8 @@ mod tests {
     /// collapse to "only now". Under the prior `Instant` clock,
     /// `now.checked_sub(window).unwrap_or(now)` underflowed the monotonic
     /// clock for a 24h window shortly after boot and collapsed the cutoff to
-    /// `now`, trimming every prior in-window entry. The `DateTime<Utc>` clock
-    /// (PR #3927) computes `now - window` via saturating `chrono` arithmetic
+    /// `now`, trimming every prior in-window entry. The `Timestamp` clock
+    /// (PR #3927) computes `now - window` via checked Timestamp arithmetic
     /// — a wall-clock instant minus 24h cannot underflow — so the cutoff is a
     /// real prior timestamp and in-window entries are retained. This test
     /// pins that intent against the new clock.

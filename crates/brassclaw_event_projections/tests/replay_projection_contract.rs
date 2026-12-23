@@ -18,7 +18,6 @@ use brassclaw_host_api::{
     CapabilitySet, CorrelationId, DenyReason, ExtensionId, InvocationId, MountView, ProcessId,
     ProjectId, ResourceScope, RuntimeKind, ScopedPath, TenantId, ThreadId, TrustClass, UserId,
 };
-use chrono::Utc;
 
 /// Stale event cursor position used in cursor-rebase / staleness tests.
 const STALE_CURSOR: u64 = 99;
@@ -38,6 +37,8 @@ async fn replay_audit_projection_preserves_valid_capability_targets() {
     };
 
     log.append(AuditEnvelope::denied(
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::Denied,
         ActionSummary::from_action(&action),
@@ -73,6 +74,8 @@ async fn replay_audit_projection_does_not_expose_unsafe_action_targets() {
     };
 
     log.append(AuditEnvelope::denied(
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::Denied,
         ActionSummary::from_action(&action),
@@ -108,6 +111,8 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
         estimated_resources: Default::default(),
     };
     let mut safe_audit = AuditEnvelope::denied(
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -121,6 +126,8 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
     log.append(safe_audit).await.unwrap();
 
     let mut unsafe_audit = AuditEnvelope::denied(
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -134,6 +141,8 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
     log.append(unsafe_audit).await.unwrap();
 
     let mut duplicate_audit = AuditEnvelope::denied(
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -183,20 +192,20 @@ async fn event_stream_manager_routes_runtime_projection_without_generic_event_pa
     let scope = scope_for_thread(ThreadId::new("thread-a").unwrap());
 
     runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
     runtime_log
-        .append(RuntimeEvent::dispatch_succeeded(
-            scope.clone(),
-            capability.clone(),
-            provider,
-            RuntimeKind::Mcp,
-            TEST_TOKEN_COUNT,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                scope.clone(),
+                capability.clone(),
+                provider,
+                RuntimeKind::Mcp,
+                TEST_TOKEN_COUNT,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -226,17 +235,11 @@ async fn event_stream_manager_rejects_cross_scope_runtime_resume_cursors() {
     let scope_b = scope_for_thread(ThreadId::new("thread-b").unwrap());
 
     runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            scope_a.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
     let foreign_event = runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            scope_b.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_b.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
 
@@ -279,14 +282,15 @@ async fn event_stream_manager_surfaces_domain_rebase_for_stale_resume_cursors() 
     };
 
     runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            ctx.resource_scope.clone(),
-            capability_id(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(ctx.resource_scope.clone(), capability_id()).unwrap(),
+        )
         .await
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -341,14 +345,15 @@ async fn event_stream_manager_resume_without_cursor_returns_initial_snapshots() 
     };
 
     runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            ctx.resource_scope.clone(),
-            capability_id(),
-        ))
+        .append(
+            RuntimeEvent::dispatch_requested(ctx.resource_scope.clone(), capability_id()).unwrap(),
+        )
         .await
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -411,20 +416,20 @@ async fn event_stream_manager_runtime_resume_returns_updates_for_valid_cursor() 
     let provider = provider_id();
 
     let first = runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
     runtime_log
-        .append(RuntimeEvent::dispatch_succeeded(
-            scope.clone(),
-            capability,
-            provider,
-            RuntimeKind::Mcp,
-            12,
-        ))
+        .append(
+            RuntimeEvent::dispatch_succeeded(
+                scope.clone(),
+                capability,
+                provider,
+                RuntimeKind::Mcp,
+                12,
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -458,10 +463,7 @@ async fn event_stream_manager_runtime_resume_rebases_stale_cursor_to_snapshot() 
         ProjectionCursor::for_scope(projection_scope.clone(), EventCursor::new(STALE_CURSOR));
 
     runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability_id()).unwrap())
         .await
         .unwrap();
 
@@ -501,10 +503,7 @@ async fn event_stream_manager_runtime_resume_rejects_foreign_cursor_instead_of_s
     let scope_b = scope_for_thread(ThreadId::new("thread-b").unwrap());
 
     runtime_log
-        .append(RuntimeEvent::dispatch_requested(
-            scope_a.clone(),
-            capability_id(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability_id()).unwrap())
         .await
         .unwrap();
 
@@ -537,6 +536,8 @@ async fn event_stream_manager_audit_resume_returns_updates_for_valid_cursor() {
 
     let first = audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Before,
             ActionSummary::from_action(&action),
@@ -546,6 +547,8 @@ async fn event_stream_manager_audit_resume_returns_updates_for_valid_cursor() {
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -591,6 +594,8 @@ async fn event_stream_manager_audit_resume_rebases_stale_cursor_to_snapshot() {
 
     audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -661,6 +666,8 @@ async fn event_stream_manager_resume_snapshot_serialization_remains_metadata_onl
 
     audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -698,6 +705,8 @@ async fn event_stream_manager_routes_audit_projection_and_preserves_no_exposure_
 
     audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -737,6 +746,8 @@ async fn event_stream_manager_rejects_cross_scope_audit_resume_cursors() {
 
     audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx_a,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -746,6 +757,8 @@ async fn event_stream_manager_rejects_cross_scope_audit_resume_cursors() {
         .unwrap();
     let foreign_entry = audit_log
         .append(AuditEnvelope::denied(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx_b,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -791,33 +804,33 @@ async fn replay_projection_service_projects_timeline_and_run_status_by_scope() {
     let scope_a = scope_for_thread(thread_a.clone());
     let scope_b = scope_for_thread(thread_b);
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_a.clone(),
-        capability.clone(),
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::runtime_selected(
+            scope_a.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::runtime_selected(
-        scope_a.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_b,
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope_a.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        TEST_TOKEN_COUNT,
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope_b, capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            scope_a.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            TEST_TOKEN_COUNT,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -860,12 +873,9 @@ async fn replay_projection_updates_return_rebase_signal_for_foreign_or_stale_cur
     let scope = scope_for_thread(ThreadId::new("thread-a").unwrap());
     let capability = capability_id();
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
 
     let error = service
         .updates(ProjectionRequest {
@@ -906,27 +916,24 @@ async fn replay_projection_updates_resume_after_projection_cursor() {
     let provider = provider_id();
 
     let first = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
-    log.append(RuntimeEvent::runtime_selected(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-    ))
+    log.append(
+        RuntimeEvent::runtime_selected(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        12,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 12)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -967,27 +974,30 @@ async fn replay_projection_folds_dispatch_lifecycle_into_capability_activity() {
     let capability = capability_id();
     let provider = provider_id();
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability.clone(),
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::runtime_selected(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::runtime_selected(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        TEST_TOKEN_COUNT,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            TEST_TOKEN_COUNT,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1020,22 +1030,28 @@ async fn replay_projection_folds_process_completed_into_completed_capability_act
     let provider = provider_id();
     let process_id = ProcessId::new();
 
-    log.append(RuntimeEvent::process_started(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-    ))
+    log.append(
+        RuntimeEvent::process_started(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::process_completed(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        process_id,
-    ))
+    log.append(
+        RuntimeEvent::process_completed(
+            scope.clone(),
+            capability,
+            provider,
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1072,12 +1088,9 @@ async fn replay_projection_snapshot_bounds_capability_activity_window_to_request
         invocations.push(invocation_id);
         let mut invocation_scope = scope.clone();
         invocation_scope.invocation_id = invocation_id;
-        log.append(RuntimeEvent::dispatch_requested(
-            invocation_scope,
-            capability.clone(),
-        ))
-        .await
-        .unwrap();
+        log.append(RuntimeEvent::dispatch_requested(invocation_scope, capability.clone()).unwrap())
+            .await
+            .unwrap();
     }
 
     let snapshot = service
@@ -1112,25 +1125,22 @@ async fn replay_projection_updates_capability_activity_only_for_touched_invocati
     let provider = provider_id();
 
     let first = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope_a.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
-    log.append(RuntimeEvent::dispatch_requested(
-        scope_b,
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope_a.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        7,
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope_b, capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            scope_a.clone(),
+            capability,
+            provider,
+            RuntimeKind::Mcp,
+            7,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1167,33 +1177,39 @@ async fn replay_projection_exposes_ordered_capability_activity_transitions() {
     let provider = provider_id();
 
     let first = log
-        .append(RuntimeEvent::model_started(
-            run_scope.clone(),
-            CapabilityId::new("loop.model").unwrap(),
-        ))
+        .append(
+            RuntimeEvent::model_started(
+                run_scope.clone(),
+                CapabilityId::new("loop.model").unwrap(),
+            )
+            .unwrap(),
+        )
         .await
         .unwrap();
-    log.append(RuntimeEvent::dispatch_requested(
-        tool_scope.clone(),
-        capability.clone(),
-    ))
+    log.append(RuntimeEvent::dispatch_requested(tool_scope.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::runtime_selected(
+            tool_scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::runtime_selected(
-        tool_scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        tool_scope.clone(),
-        capability.clone(),
-        provider,
-        RuntimeKind::Mcp,
-        7,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            tool_scope.clone(),
+            capability.clone(),
+            provider,
+            RuntimeKind::Mcp,
+            7,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1269,13 +1285,16 @@ async fn replay_projection_capability_activity_stays_metadata_only() {
     let service = ReplayEventProjectionService::new(Arc::clone(&log));
     let scope = scope_for_thread(ThreadId::new("thread-tool-activity-safe").unwrap());
 
-    log.append(RuntimeEvent::dispatch_failed(
-        scope.clone(),
-        capability_id(),
-        Some(provider_id()),
-        Some(RuntimeKind::Mcp),
-        "RAW_PROVIDER_ERROR_SENTINEL sk-secret /host/path TOOL_OUTPUT_SENTINEL",
-    ))
+    log.append(
+        RuntimeEvent::dispatch_failed(
+            scope.clone(),
+            capability_id(),
+            Some(provider_id()),
+            Some(RuntimeKind::Mcp),
+            "RAW_PROVIDER_ERROR_SENTINEL sk-secret /host/path TOOL_OUTPUT_SENTINEL",
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1307,18 +1326,12 @@ async fn replay_projection_keeps_model_completed_running_until_reply_finalized()
     let model_capability = CapabilityId::new("loop.model").unwrap();
     let reply_capability = CapabilityId::new("loop.assistant_reply").unwrap();
 
-    log.append(RuntimeEvent::model_started(
-        scope.clone(),
-        model_capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::model_completed(
-        scope.clone(),
-        model_capability.clone(),
-    ))
-    .await
-    .unwrap();
+    log.append(RuntimeEvent::model_started(scope.clone(), model_capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(RuntimeEvent::model_completed(scope.clone(), model_capability.clone()).unwrap())
+        .await
+        .unwrap();
 
     let after_model_completed = service
         .snapshot(ProjectionRequest {
@@ -1335,12 +1348,9 @@ async fn replay_projection_keeps_model_completed_running_until_reply_finalized()
         "model_completed only means provider returned; reply finalization can still fail"
     );
 
-    log.append(RuntimeEvent::assistant_reply_finalized(
-        scope.clone(),
-        reply_capability,
-    ))
-    .await
-    .unwrap();
+    log.append(RuntimeEvent::assistant_reply_finalized(scope.clone(), reply_capability).unwrap())
+        .await
+        .unwrap();
 
     let after_reply_finalized = service
         .snapshot(ProjectionRequest {
@@ -1369,17 +1379,12 @@ async fn replay_projection_keeps_model_failed_non_terminal_until_loop_terminal_e
     let model_capability = CapabilityId::new("loop.model").unwrap();
     let run_capability = CapabilityId::new("loop.run").unwrap();
 
-    log.append(RuntimeEvent::model_started(
-        scope.clone(),
-        model_capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::model_failed(
-        scope.clone(),
-        model_capability.clone(),
-        "unavailable",
-    ))
+    log.append(RuntimeEvent::model_started(scope.clone(), model_capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::model_failed(scope.clone(), model_capability.clone(), "unavailable").unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1402,24 +1407,15 @@ async fn replay_projection_keeps_model_failed_non_terminal_until_loop_terminal_e
         Some("unavailable")
     );
 
-    log.append(RuntimeEvent::model_started(
-        scope.clone(),
-        model_capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::model_completed(
-        scope.clone(),
-        model_capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::loop_completed(
-        scope.clone(),
-        run_capability.clone(),
-    ))
-    .await
-    .unwrap();
+    log.append(RuntimeEvent::model_started(scope.clone(), model_capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(RuntimeEvent::model_completed(scope.clone(), model_capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(RuntimeEvent::loop_completed(scope.clone(), run_capability.clone()).unwrap())
+        .await
+        .unwrap();
 
     let after_terminal_completion = service
         .snapshot(ProjectionRequest {
@@ -1444,18 +1440,19 @@ async fn replay_projection_keeps_model_failed_non_terminal_until_loop_terminal_e
     );
 
     let failed_scope = scope_for_thread(ThreadId::new("thread-loop-terminal-failed").unwrap());
-    log.append(RuntimeEvent::model_failed(
-        failed_scope.clone(),
-        CapabilityId::new("loop.model").unwrap(),
-        "unavailable",
-    ))
+    log.append(
+        RuntimeEvent::model_failed(
+            failed_scope.clone(),
+            CapabilityId::new("loop.model").unwrap(),
+            "unavailable",
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::loop_failed(
-        failed_scope.clone(),
-        run_capability,
-        "model_error",
-    ))
+    log.append(
+        RuntimeEvent::loop_failed(failed_scope.clone(), run_capability, "model_error").unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1486,13 +1483,10 @@ async fn replay_projection_projects_loop_cancelled_as_terminal_cancelled_status(
     let model_capability = CapabilityId::new("loop.model").unwrap();
     let run_capability = CapabilityId::new("loop.run").unwrap();
 
-    log.append(RuntimeEvent::model_started(
-        scope.clone(),
-        model_capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::loop_cancelled(scope.clone(), run_capability))
+    log.append(RuntimeEvent::model_started(scope.clone(), model_capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(RuntimeEvent::loop_cancelled(scope.clone(), run_capability).unwrap())
         .await
         .unwrap();
 
@@ -1526,29 +1520,26 @@ async fn replay_projection_updates_preserve_running_process_state_after_checkpoi
     let provider = provider_id();
     let process_id = ProcessId::new();
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
-    let started = log
-        .append(RuntimeEvent::process_started(
-            scope.clone(),
-            capability.clone(),
-            provider.clone(),
-            RuntimeKind::Mcp,
-            process_id,
-        ))
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        0,
-    ))
+    let started = log
+        .append(
+            RuntimeEvent::process_started(
+                scope.clone(),
+                capability.clone(),
+                provider.clone(),
+                RuntimeKind::Mcp,
+                process_id,
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 0)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1580,28 +1571,25 @@ async fn replay_projection_keeps_spawned_process_run_active_until_terminal_proce
     let provider = provider_id();
     let process_id = ProcessId::new();
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability.clone(),
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::process_started(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::process_started(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        0,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 0)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1639,13 +1627,10 @@ async fn replay_projection_orders_runs_by_recent_activity_descending() {
     let newer_scope = scope_for_thread_with_invocation(thread, newer_invocation);
     let capability = capability_id();
 
-    log.append(RuntimeEvent::dispatch_requested(
-        older_scope.clone(),
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_requested(newer_scope, capability))
+    log.append(RuntimeEvent::dispatch_requested(older_scope.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(RuntimeEvent::dispatch_requested(newer_scope, capability).unwrap())
         .await
         .unwrap();
 
@@ -1670,13 +1655,16 @@ async fn replay_projection_output_does_not_expose_raw_runtime_details() {
     let scope = scope_for_thread(ThreadId::new("thread-a").unwrap());
     let capability = capability_id();
 
-    log.append(RuntimeEvent::dispatch_failed(
-        scope.clone(),
-        capability,
-        None,
-        None,
-        "raw failure /tmp/private-host-path SECRET_PROJECTION_SENTINEL_sk_live",
-    ))
+    log.append(
+        RuntimeEvent::dispatch_failed(
+            scope.clone(),
+            capability,
+            None,
+            None,
+            "raw failure /tmp/private-host-path SECRET_PROJECTION_SENTINEL_sk_live",
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1842,7 +1830,10 @@ async fn replay_projection_re_sanitizes_unsanitized_runtime_events_from_custom_b
     let raw = "raw failure /tmp/private-host-path SECRET_PROJECTION_SENTINEL_sk_live";
     let unsanitized = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::ProcessFailed,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -1915,32 +1906,35 @@ async fn replay_projection_dispatch_succeeded_does_not_clobber_terminal_process_
     let provider = provider_id();
     let process_id = ProcessId::new();
 
-    log.append(RuntimeEvent::process_started(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-    ))
+    log.append(
+        RuntimeEvent::process_started(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::process_failed(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-        "process_crashed",
-    ))
+    log.append(
+        RuntimeEvent::process_failed(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+            "process_crashed",
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        0,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 0)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -1979,42 +1973,42 @@ async fn replay_projection_bounded_activity_window_preserves_terminal_process_st
     let provider = provider_id();
     let process_id = ProcessId::new();
 
-    log.append(RuntimeEvent::process_started(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-    ))
+    log.append(
+        RuntimeEvent::process_started(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::process_failed(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-        "process_crashed",
-    ))
+    log.append(
+        RuntimeEvent::process_failed(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+            "process_crashed",
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
     let mut other_scope = scope.clone();
     other_scope.invocation_id = InvocationId::new();
-    log.append(RuntimeEvent::dispatch_requested(
-        other_scope,
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
+    log.append(RuntimeEvent::dispatch_requested(other_scope, capability.clone()).unwrap())
+        .await
+        .unwrap();
 
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        0,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 0)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -2054,31 +2048,34 @@ async fn replay_projection_dispatch_succeeded_does_not_clobber_terminal_process_
     let provider = provider_id();
     let process_id = ProcessId::new();
 
-    log.append(RuntimeEvent::process_started(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-    ))
+    log.append(
+        RuntimeEvent::process_started(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::process_killed(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-    ))
+    log.append(
+        RuntimeEvent::process_killed(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        0,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 0)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -2118,12 +2115,9 @@ async fn replay_projection_updates_with_small_limit_handles_long_prefix() {
     // internal page limit so we exercise the paging fold path).
     let prefix_len: usize = TEST_PREFIX_LEN;
     for _ in 0..prefix_len {
-        log.append(RuntimeEvent::dispatch_requested(
-            scope.clone(),
-            capability.clone(),
-        ))
-        .await
-        .unwrap();
+        log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
+            .await
+            .unwrap();
     }
 
     // Resume from "just before the tail" so `updates(limit=1)` returns one
@@ -2304,18 +2298,12 @@ async fn replay_projection_rejects_cursor_minted_under_a_different_scope() {
     // Seed thread A first so it has an event at a low runtime cursor that
     // a foreign cursor would otherwise jump over.
     let thread_a_event = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope_a.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_a.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
     // Seed thread B and capture the cursor it returned.
     let thread_b_event = log
-        .append(RuntimeEvent::dispatch_requested(
-            scope_b.clone(),
-            capability.clone(),
-        ))
+        .append(RuntimeEvent::dispatch_requested(scope_b.clone(), capability.clone()).unwrap())
         .await
         .unwrap();
     assert!(thread_b_event.cursor > thread_a_event.cursor);
@@ -2401,19 +2389,13 @@ async fn replay_projection_snapshot_runs_reflect_current_stream_head_under_trunc
     // Two events for the same invocation: a Dispatch* request followed by
     // a Dispatch* terminal. The implicit `InvocationId` carried on both
     // matches because they're built from the same `scope`.
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        7,
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 7)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -2448,19 +2430,13 @@ async fn replay_projection_snapshot_capability_activities_reflect_current_stream
     let capability = capability_id();
     let provider = provider_id();
 
-    log.append(RuntimeEvent::dispatch_requested(
-        scope.clone(),
-        capability.clone(),
-    ))
-    .await
-    .unwrap();
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        7,
-    ))
+    log.append(RuntimeEvent::dispatch_requested(scope.clone(), capability.clone()).unwrap())
+        .await
+        .unwrap();
+    log.append(
+        RuntimeEvent::dispatch_succeeded(scope.clone(), capability, provider, RuntimeKind::Mcp, 7)
+            .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -2497,23 +2473,29 @@ async fn replay_projection_snapshot_runs_reflect_process_failed_under_truncation
     let provider = provider_id();
     let process_id = ProcessId::new();
 
-    log.append(RuntimeEvent::process_started(
-        scope.clone(),
-        capability.clone(),
-        provider.clone(),
-        RuntimeKind::Mcp,
-        process_id,
-    ))
+    log.append(
+        RuntimeEvent::process_started(
+            scope.clone(),
+            capability.clone(),
+            provider.clone(),
+            RuntimeKind::Mcp,
+            process_id,
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
-    log.append(RuntimeEvent::process_failed(
-        scope.clone(),
-        capability,
-        provider,
-        RuntimeKind::Mcp,
-        process_id,
-        "boom",
-    ))
+    log.append(
+        RuntimeEvent::process_failed(
+            scope.clone(),
+            capability,
+            provider,
+            RuntimeKind::Mcp,
+            process_id,
+            "boom",
+        )
+        .unwrap(),
+    )
     .await
     .unwrap();
 
@@ -2555,7 +2537,10 @@ async fn hook_runtime_events_project_with_sanitized_hook_metadata() {
     // decision emitted, failure recorded.
     let dispatched = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDispatched,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2574,7 +2559,10 @@ async fn hook_runtime_events_project_with_sanitized_hook_metadata() {
     };
     let decision = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDecisionEmitted,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2593,7 +2581,10 @@ async fn hook_runtime_events_project_with_sanitized_hook_metadata() {
     };
     let failed = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookFailed,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2671,7 +2662,10 @@ async fn non_hook_runtime_events_project_with_no_hook_metadata() {
     let scope = scope_for_thread(ThreadId::new("thread-non-hook").unwrap());
     let dispatch_succeeded = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::DispatchSucceeded,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2737,7 +2731,10 @@ async fn hook_runtime_events_do_not_alter_run_status_projection() {
     // 1. Drive the run to `Completed` via a terminal lifecycle event …
     let loop_completed = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::LoopCompleted,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2759,7 +2756,10 @@ async fn hook_runtime_events_do_not_alter_run_status_projection() {
     // `Failed` (HookFailed) or back to `Running` (HookDecisionEmitted).
     let hook_failed_after_completion = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookFailed,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2778,7 +2778,10 @@ async fn hook_runtime_events_do_not_alter_run_status_projection() {
     };
     let hook_decision_after_completion = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDecisionEmitted,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2840,7 +2843,10 @@ async fn hook_only_runtime_events_default_run_status_to_running() {
 
     let dispatched = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDispatched,
         scope: scope.clone(),
         parent_invocation_id: None,

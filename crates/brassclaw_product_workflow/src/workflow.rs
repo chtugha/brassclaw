@@ -990,7 +990,6 @@ mod tests {
         ProductInboundEnvelope, ProductInboundPayload, ProtocolAuthEvidence, TrustedInboundContext,
     };
     use brassclaw_turns::{AcceptedMessageRef, AdmissionRejection, TurnRunId};
-    use chrono::Utc;
 
     use super::*;
 
@@ -1010,7 +1009,8 @@ mod tests {
         let context = TrustedInboundContext::from_verified_evidence(
             adapter_id,
             installation_id,
-            Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &evidence,
         )
         .expect("trusted context");

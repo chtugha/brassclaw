@@ -115,7 +115,6 @@ use brassclaw_turns::{
     },
     runner::{ClaimRunRequest, ClaimedTurnRun, TurnRunTransitionPort},
 };
-use chrono::Utc;
 use serde_json::{Value, json};
 
 fn driver_requirements_for(
@@ -2692,7 +2691,10 @@ async fn default_planned_runtime_composes_no_profile_coordinator_and_profiled_ho
             reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
             requested_run_profile: None,
             idempotency_key: IdempotencyKey::new("idem-runtime-planned").unwrap(),
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,
@@ -6613,7 +6615,10 @@ fn trust_decision() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::AdminConfig,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 
@@ -6960,7 +6965,10 @@ async fn queue_fixture_turn(
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
                 requested_run_profile: None,
                 idempotency_key: IdempotencyKey::new(idempotency_key).unwrap(),
-                received_at: Utc::now(),
+                received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .expect("test timestamp"),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,
@@ -7089,7 +7097,10 @@ impl HostFixture {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),

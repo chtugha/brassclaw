@@ -4,7 +4,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::Utc;
 use tracing::debug;
 
 use crate::{
@@ -475,7 +474,10 @@ fn resume_event(request: &ResumeTurnRequest, response: &ResumeTurnResponse) -> T
     TurnLifecycleEvent {
         cursor: response.event_cursor,
         scope: request.scope.clone(),
-        occurred_at: Some(Utc::now()),
+        // Metadata follows a committed transition; absent time must not replay it.
+        occurred_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        ),
         owner_user_id: lifecycle_owner_user_id(&request.scope, Some(&request.actor.user_id)),
         run_id: response.run_id,
         status: response.status,
@@ -500,7 +502,10 @@ fn cancel_event(
     Some(TurnLifecycleEvent {
         cursor: response.event_cursor,
         scope: request.scope.clone(),
-        occurred_at: Some(Utc::now()),
+        // Metadata follows a committed transition; absent time must not replay it.
+        occurred_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        ),
         owner_user_id: lifecycle_owner_user_id(
             &request.scope,
             response.actor.as_ref().map(|actor| &actor.user_id),

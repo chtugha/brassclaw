@@ -1,8 +1,8 @@
 use brassclaw_authorization::*;
 use brassclaw_host_api::*;
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::{Duration, Utc};
 use serde_json::json;
+use time::SignedDuration as Duration;
 
 #[tokio::test]
 async fn capability_access_denies_without_matching_grant() {
@@ -657,7 +657,12 @@ async fn capability_access_skips_expired_and_exhausted_grants() {
         Principal::Extension(ExtensionId::new("caller").unwrap()),
         vec![EffectKind::DispatchCapability],
     );
-    expired.constraints.expires_at = Some(Utc::now() - Duration::minutes(1));
+    expired.constraints.expires_at = Some(
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("controlled test observation is representable")
+            .checked_sub(Duration::minutes(1))
+            .unwrap(),
+    );
     let mut exhausted = grant_for(
         descriptor.id.clone(),
         Principal::Extension(ExtensionId::new("caller").unwrap()),
@@ -956,7 +961,10 @@ fn trust_decision(
             max_resource_ceiling,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
     }
 }
 

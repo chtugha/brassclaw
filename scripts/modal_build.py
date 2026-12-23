@@ -68,8 +68,8 @@ def write_record(path, value):
         temporary.unlink(missing_ok=True)
 
 
-def observe_remote(state, original):
-    """Inspect the existing App/container, without submitting or stopping work."""
+def remote_containers(state, original):
+    """List only the original App's containers, without executing in them."""
     app_id = state.get("app_id", "")
     if (not isinstance(app_id, str) or re.fullmatch(r"ap-[A-Za-z0-9_-]+", app_id) is None
             or original.get("environment") != "brassclaw"
@@ -82,12 +82,20 @@ def observe_remote(state, original):
     containers = json.loads(listed.stdout)
     if not isinstance(containers, list) or len(containers) > 1:
         raise ValueError("Expected at most one container for the original single-container App")
-    samples = []
     for container in containers:
         identifier = container.get("container_id") if isinstance(container, dict) else None
         if (not isinstance(identifier, str) or re.fullmatch(r"ta-[A-Za-z0-9_-]+", identifier) is None
                 or container.get("app_id") != app_id):
             raise ValueError("Container listing differs from original App")
+    return containers
+
+
+def observe_remote(state, original):
+    """Inspect the existing App/container, without submitting or stopping work."""
+    containers = remote_containers(state, original)
+    samples = []
+    for container in containers:
+        identifier = container["container_id"]
         # The CLI's exec output races with process exit in SDK 1.6.3. This
         # authenticated PIPE adapter drains both streams before returning.
         inspected = subprocess.run([sys.executable, str(Path(__file__).with_name("modal_container_probe.py")), identifier,
@@ -99,7 +107,7 @@ def observe_remote(state, original):
                 for key in ("job_id", "image_id", "manifest_sha256")):
             raise ValueError("Remote observation differs from original job")
         samples.append({"container_id": identifier, **sample})
-    return {"job_id": original["job_id"], "app_id": app_id, "observed_at": time.time(),
+    return {"job_id": original["job_id"], "app_id": state["app_id"], "observed_at": time.time(),
             "containers": samples, "scope": "read-only live observation; not completion or proof of progress"}
 
 
@@ -131,6 +139,37 @@ def inspect_running(args):
     if state.get("job_id") != job_id or original.get("job_id") != job_id:
         raise ValueError("Local state/request differs from inspected job UUID")
     return 0 if record_remote_observation(directory, state, original) else 1
+
+
+def wait_original_build(call, directory, state, request):
+    """Poll only this admitted call; transport failure is no compiler outcome."""
+    import modal
+
+    next_observation = time.monotonic()
+    while True:
+        transport_error = False
+        try:
+            return call.get(timeout=5)
+        except (modal.exception.FunctionTimeoutError, modal.exception.RemoteError):
+            # Terminal Function results must still leave the running App context.
+            raise
+        except modal.exception.ConnectionError as error:
+            # This read failed. Do not leave app.run (which can stop the original
+            # worker) or spawn/replay any build. Keep its exact FunctionCall.
+            transport_error = True
+            write_record(directory / "result-transport-errors" / (str(uuid.uuid4()) + ".json"), {
+                "job_id": request["job_id"], "function_call_id": state["function_call_id"],
+                "observed_at": time.time(), "error": type(error).__name__,
+                "operation": "read_original_function_result",
+            })
+            print("Original build result transport failed; continuing the same call", flush=True)
+        except TimeoutError:
+            pass  # An ordinary empty result poll is not a terminal timeout.
+        if time.monotonic() >= next_observation:
+            record_remote_observation(directory, state, request)
+            next_observation = time.monotonic() + REMOTE_OBSERVATION_INTERVAL_SECS
+        if transport_error:
+            time.sleep(5)
 
 
 def rust_version():
@@ -199,6 +238,40 @@ def setup(args):
         print(json.dumps(result, indent=2))
 
 
+def require_explicit_test_subject(repository, command):
+    """Refuse self-dev features missing from the immutable worker's declaration.
+
+    This is a local check before source sync or paid work, not a second Cargo
+    resolver. The worker still verifies the actual Cargo artifact's features.
+    """
+    subject = test_subject(repository, command)
+    manifest_path = Path(subject["manifest_path"])
+    manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    selected = set(subject["features"])
+    required = set()
+    for alias, dependency in manifest.get("dev-dependencies", {}).items():
+        if not isinstance(dependency, dict) or "path" not in dependency:
+            continue
+        path = (manifest_path.parent / dependency["path"]).resolve(strict=True)
+        if path != manifest_path.parent:
+            continue
+        if dependency.get("package", alias) != subject["contract"]["package"]:
+            raise ValueError("Self dev-dependency package differs from the selected test subject")
+        features = dependency.get("features", [])
+        if (not isinstance(features, list)
+                or any(not isinstance(feature, str) or not feature for feature in features)
+                or type(dependency.get("default-features", True)) is not bool):
+            raise ValueError("Invalid self dev-dependency feature declaration")
+        required.update(features)
+        if dependency.get("default-features", True) and "default" in manifest.get("features", {}):
+            required.add("default")
+    missing = required - selected
+    if missing:
+        raise ValueError("The self dev-dependency enables undeclared test features; "
+                         "include them explicitly with --features=" + ",".join(sorted(missing)))
+    return subject
+
+
 def run(args):
     for key, value in modal_resources(args).items():
         setattr(args, key, value)
@@ -219,7 +292,7 @@ def run(args):
     mode = command_mode(command, target)
     if getattr(args, "tests", None) and mode != APPLE_TEST_MODE:
         raise ValueError("--native-test requires an Apple composition test build")
-    test_contract = test_subject(ROOT, command)["contract"] if mode == APPLE_TEST_MODE else None
+    test_contract = require_explicit_test_subject(ROOT, command)["contract"] if mode == APPLE_TEST_MODE else None
     # This worker is imported from /opt/brassclaw in the immutable image. Syncing
     # repository source cannot upgrade it. Old product image receipts retain
     # their product scope; they cannot authorize this new test protocol.
@@ -268,7 +341,7 @@ def run(args):
             if (prepared.get("worker_identity") != worker_identity()
                     or mode not in prepared.get("supported_modes", [])):
                 raise ValueError("Prepared worker changed before admission")
-            if test_subject(ROOT, command)["contract"] != test_contract:
+            if require_explicit_test_subject(ROOT, command)["contract"] != test_contract:
                 raise ValueError("Test subject changed before admission")
             request.update(original_command=original_command, mode=mode,
                            worker_identity=worker_identity(), test_subject=test_contract)
@@ -326,19 +399,7 @@ def run(args):
                 call = compile_source.spawn(request)
                 state.update(state="running", function_call_id=call.object_id)
                 write_record(directory / "state.json", state)
-                next_observation = time.monotonic()
-                while True:
-                    try:
-                        result = call.get(timeout=5)
-                        break
-                    except (modal.exception.FunctionTimeoutError, modal.exception.RemoteError):
-                        # A terminal Function result is never an empty poll.
-                        # Leave run; status reconciles any durable worker receipt.
-                        raise
-                    except TimeoutError:
-                        if time.monotonic() >= next_observation:
-                            record_remote_observation(directory, state, request)
-                            next_observation = time.monotonic() + REMOTE_OBSERVATION_INTERVAL_SECS
+                result = wait_original_build(call, directory, state, request)
                 # Remote termination and verified local collection are distinct.
                 state.update(state="collection_pending", remote_state="completed")
                 write_record(directory / "state.json", state)
@@ -546,6 +607,76 @@ def status(args):
         state.pop("reason", None)
         state.update(state="completed", returncode=result["returncode"], collection="verified")
         write_record(path, state)
+        print(json.dumps(state, indent=2))
+
+
+def reconcile_stopped(args):
+    """Settle only a physically stopped original App; never retry its build."""
+    import modal
+
+    with modal_lock():
+        job_id = str(uuid.UUID(args.job_id))
+        directory = records_root() / "jobs" / job_id
+        path = directory / "state.json"
+        state = json.loads(path.read_bytes())
+        original = json.loads((directory / "request.json").read_bytes())
+        app_id = state.get("app_id")
+        if (state.get("job_id") != job_id or original.get("job_id") != job_id
+                or state.get("environment") != "brassclaw" or original.get("environment") != "brassclaw"
+                or not isinstance(app_id, str) or re.fullmatch(r"ap-[A-Za-z0-9_-]+", app_id) is None
+                or state.get("state") not in {"unresolved", "running", "submitting", "collection_pending", "completed", "failed"}):
+            raise ValueError("Stopped reconciliation requires the original job/App/environment")
+        source_bytes = (directory / "source.json").read_bytes()
+        if hashlib.sha256(source_bytes).hexdigest() != original.get("manifest_sha256"):
+            raise ValueError("Stopped reconciliation source differs from the original manifest")
+        listed = subprocess.run([sys.executable, "-m", "modal", "app", "list", "--env", original["environment"],
+                                 "--json", "--limit", "0"], capture_output=True, text=True, check=True,
+                                timeout=REMOTE_INSPECTION_TIMEOUT_SECS)
+        apps = json.loads(listed.stdout)
+        if not isinstance(apps, list) or any(not isinstance(app, dict) for app in apps):
+            raise ValueError("Malformed provider App listing")
+        matches = [app for app in apps if app.get("app_id") == app_id]
+        if (len(matches) != 1 or matches[0].get("state") != "stopped"
+                or type(matches[0].get("tasks")) not in {str, int} or matches[0]["tasks"] not in (0, "0")
+                or not isinstance(matches[0].get("stopped_at"), str) or not matches[0]["stopped_at"]):
+            raise ValueError("Original App is not uniquely confirmed stopped with zero tasks")
+        containers = remote_containers(state, original)
+        if containers:
+            raise ValueError("Original App still has containers; preserve unresolved build custody")
+        observation = {"job_id": job_id, "app_id": app_id, "observed_at": time.time(), "containers": containers}
+        volume = modal.Volume.from_name(original["volume"], environment_name=original["environment"])
+        prefix = f"/cache/jobs/{job_id}"
+        # A stopped App alone says nothing about compiler success. Authenticate
+        # its immutable worker request before examining its completion. A missing
+        # request or any transport/parse error remains unresolved.
+        retained = json.loads(b"".join(volume.read_file(prefix + "/request.json")))
+        if retained != original:
+            raise ValueError("Stopped worker request differs from the original build")
+        try:
+            completion_bytes = b"".join(volume.read_file(prefix + "/completed.json"))
+        except FileNotFoundError:
+            if (state.get("remote_state") == "completed" or state.get("state") == "completed"
+                    or (directory / "completed.json").exists() or "returncode" in state):
+                raise ValueError("Missing remote completion contradicts existing completion evidence")
+            proof = {"job_id": job_id, "app_id": app_id, "environment": original["environment"],
+                     "function_call_id": state.get("function_call_id"), "image_id": original["image_id"],
+                     "manifest_sha256": original["manifest_sha256"], "request_sha256": hashlib.sha256(encoded(original)).hexdigest(),
+                     "provider": matches[0], "observation": observation, "worker_completion": "missing",
+                     "compilation_outcome": "unknown", "terminal_disposition": "provider_stopped"}
+            write_record(directory / "provider-stopped.json", proof)
+            state.update(state="failed", terminal_disposition="provider_stopped", compilation_outcome="unknown",
+                         reason="Provider confirmed original App stopped without worker completion; no compiler outcome asserted")
+            write_record(path, state)
+        else:
+            result = json.loads(completion_bytes)
+            state.update(state="collection_pending", remote_state="completed")
+            write_record(path, state)
+            collect_result(volume, directory, original, result)
+            state.pop("reason", None)
+            state.pop("compilation_outcome", None)
+            state.pop("terminal_disposition", None)
+            state.update(state="completed", returncode=result["returncode"], collection="verified")
+            write_record(path, state)
         print(json.dumps(state, indent=2))
 
 
@@ -770,6 +901,8 @@ def main(argv=None):
     execute.add_argument("cargo", nargs=argparse.REMAINDER)
     inspect = commands.add_parser("status")
     inspect.add_argument("job_id")
+    stopped = commands.add_parser("reconcile-stopped", help="Reconcile a confirmed stopped original App without retrying its build")
+    stopped.add_argument("job_id")
     live = commands.add_parser("inspect-running", help="Read the original remote process tree and bounded Cargo log without taking the build lock")
     live.add_argument("job_id")
     commands.add_parser("settings", help="Show resolved target settings without cloud access or compilation")
@@ -799,6 +932,8 @@ def main(argv=None):
         accept_native(args)
     elif args.action == "status":
         status(args)
+    elif args.action == "reconcile-stopped":
+        reconcile_stopped(args)
     elif args.action == "inspect-running":
         raise SystemExit(inspect_running(args))
     else:

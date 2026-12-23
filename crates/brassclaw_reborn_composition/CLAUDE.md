@@ -85,7 +85,30 @@ not historical blanket result-assignment or illustrative empty-binding examples.
   `RebornProductAuthServices` for flow preflight/callback handling; the
   handler must claim the scoped flow/state/provider through `AuthFlowManager`
   before exchanging provider material through `AuthProviderClient`, then
-  complete the flow and emit typed continuations.
+  complete the flow and emit typed continuations. The native PostgreSQL factory
+  binds its actual provider registry to the same host's private original-HTTP
+  port. That path retains the first callback input, prepared client/request,
+  admitted transport and full issuer reply under encrypted original references.
+  Token generations, client binding, account/requirement publication and its
+  authenticated receipt commit together. Recovery reads those originals without
+  another issuer request or adopting current client configuration; unconfirmed
+  transport stays unconfirmed. Already admitted late replies remain attributable
+  after cancellation or removal, while removal fences new output publication.
+  Legacy/custom/filesystem paths keep their distinct contracts. This source
+  wiring alone does not establish callback acceptance, complete
+  private Auth settlement or a public uninstall hook.
+- The exported shared `CredentialAccountService`, including GSuite's factory
+  consumer, binds the same native PostgreSQL owner and coherent provider view for
+  refresh originals. Admission, prepared request, final host request and full
+  issuer return precede joint token/client/account/action publication. Recovery
+  reads the sealed original before current provider configuration. Google keeps
+  its authenticated client lineage; DCR ordinary client copies require an exact
+  authenticated callback/refresh publication, not a derived handle alone.
+  Unknown returns remain unconfirmed; removal fences new outputs while retaining
+  attributable late replies. This does not close private Auth settlement.
+  Large native callback/recovery futures are boxed at their owning boundaries so
+  denied HTTP callbacks do not embed the entire authorized persistence pipeline
+  in the default Tokio worker stack. Do not mask growth with larger stacks.
 - New Google OAuth setup uses the existing host-owned encrypted original for
   the complete first client configuration plus PKCE, with original flow/invocation
   IDs, immutable account/usage metadata, native absent-flow recovery and exact
@@ -111,6 +134,11 @@ not historical blanket result-assignment or illustrative empty-binding examples.
   DTOs, projections, browser storage or route-local pending maps. Extension setup
   still needs its connected original per-requirement migration; the legacy lower
   operation does not establish this contract automatically.
+- Native Manual source retirement is a separate trusted lifecycle prerequisite:
+  authenticate the retained removal, completed publication and exact confirmed
+  child/source closure before retiring an Owned original. Metadata-only original
+  readback remains available; raw resubmission cannot revive retired material.
+  This internal facade port neither wires public uninstall nor settles all Auth.
 - `RebornProductAuthServices::flow_record_source` is an optional WebUI/local-dev
   read-projection port, not a required product-auth capability. Filesystem-backed
   local-dev composition wires the durable product-auth service itself as this

@@ -61,15 +61,17 @@ impl TuiWidget for ToolPanelWidget {
 
         // Active tools
         for tool in &state.active_tools {
-            let elapsed = chrono::Utc::now()
-                .signed_duration_since(tool.started_at)
-                .num_milliseconds()
-                .unsigned_abs();
+            let elapsed = crate::timestamp::elapsed_millis(tool.started_at);
             let name = truncate(&tool.name, max_name_len);
             lines.push(Line::from(vec![
                 Span::styled(" \u{25CF} ", self.theme.accent_style()),
                 Span::styled(name, self.theme.accent_style()),
-                Span::styled(format!("  {elapsed}ms"), self.theme.dim_style()),
+                Span::styled(
+                    elapsed
+                        .map(|value| format!("  {value}ms"))
+                        .unwrap_or_default(),
+                    self.theme.dim_style(),
+                ),
             ]));
             if show_detail && let Some(ref d) = tool.detail {
                 let detail_max = (inner.width as usize).saturating_sub(4);

@@ -34,27 +34,38 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use brassclaw_host_api::{AgentId, SYSTEM_RESERVED_ID, TenantId, UserId};
+use brassclaw_host_api::UserId;
+use brassclaw_host_runtime::TriggerCreateHook;
+use brassclaw_threads::ThreadScope;
 use brassclaw_triggers::{
     TriggerCompletionPolicy, TriggerId, TriggerRecord, TriggerRepository, TriggerSchedule,
     TriggerSourceKind, TriggerState,
 };
 use notify::{Event, RecursiveMode, Watcher};
+use secrecy::ExposeSecret;
 
-/// Fixed ULID for the file-change trigger. Deterministic → idempotent upsert.
-const FILE_CHANGE_TRIGGER_ULID: &str = "00000000000000000000000001";
-/// Fixed ULID for the docus-change trigger.
-const DOCUS_CHANGE_TRIGGER_ULID: &str = "00000000000000000000000002";
+#[path = "doc_sync_owner.rs"]
+mod owner;
+pub(crate) use owner::DocSyncOwner;
 
-/// Map a trigger name to its fixed ULID.  Unknown names fall back to a
-/// freshly-generated random id (non-deduplicating but non-panicking).
-fn trigger_id_for(name: &str) -> TriggerId {
-    let ulid = match name {
-        "doc-sync::file-change" => FILE_CHANGE_TRIGGER_ULID,
-        "doc-sync::docus-change" => DOCUS_CHANGE_TRIGGER_ULID,
-        _ => return TriggerId::new(),
-    };
-    TriggerId::parse(ulid).unwrap_or_else(|_| TriggerId::new())
+/// Stable event identity includes the complete creator scope. Two runtimes in
+/// the same tenant must not overwrite each other's creator, agent or project.
+fn trigger_id_for(scope: &ThreadScope, name: &str) -> Result<TriggerId, &'static str> {
+    use sha2::{Digest, Sha256};
+    let material = serde_json::to_vec(&(
+        "brassclaw-doc-sync-trigger/1",
+        scope.tenant_id.as_str(),
+        scope.owner_user_id.as_ref().map(|user| user.as_str()),
+        scope.agent_id.as_str(),
+        scope.project_id.as_ref().map(|project| project.as_str()),
+        name,
+    ))
+    .map_err(|_| "doc-sync trigger identity unavailable")?;
+    let digest = Sha256::digest(material);
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    let id = ulid::Ulid::from(u128::from_be_bytes(bytes));
+    TriggerId::parse(&id.to_string()).map_err(|_| "doc-sync trigger identity invalid")
 }
 
 // ---------------------------------------------------------------------------
@@ -65,28 +76,45 @@ fn trigger_id_for(name: &str) -> TriggerId {
 /// used to construct one-shot TriggerRecords.
 pub(crate) struct DocSyncWatcher {
     trigger_repo: Arc<dyn TriggerRepository>,
-    tenant_id: TenantId,
-    system_user: UserId,
+    scope: ThreadScope,
+    creator: UserId,
+    create_hook: Arc<dyn TriggerCreateHook>,
 }
 
 impl DocSyncWatcher {
-    pub(crate) fn new(trigger_repo: Arc<dyn TriggerRepository>, tenant_id: TenantId) -> Self {
-        Self {
+    pub(crate) fn new(
+        trigger_repo: Arc<dyn TriggerRepository>,
+        scope: ThreadScope,
+        create_hook: Arc<dyn TriggerCreateHook>,
+    ) -> Result<Self, &'static str> {
+        let creator = UserId::new(
+            scope
+                .owner_user_id
+                .as_ref()
+                .ok_or("doc-sync creator unavailable")?
+                .as_str(),
+        )
+        .map_err(|_| "doc-sync creator invalid")?;
+        Ok(Self {
             trigger_repo,
-            tenant_id,
-            system_user: UserId::from_trusted(SYSTEM_RESERVED_ID.to_string()),
-        }
+            scope,
+            creator,
+            create_hook,
+        })
     }
 
     /// Upsert a one-shot TriggerRecord for `doc-sync`.
     ///
-    /// Uses a deterministic `trigger_id` (UUID v5 of the name) so rapid
-    /// repeated calls with the same `trigger_name` coalesce to one row via
+    /// Uses a deterministic scope-and-event identity so rapid repeated calls
+    /// in this exact creator scope coalesce to one row via
     /// `ON CONFLICT (tenant_id, trigger_id) DO UPDATE`.
     ///
     /// The trigger fires within at most one poll interval (≤ 60 s).
     async fn fire_doc_sync(&self, trigger_name: &str) {
-        let now = chrono::Utc::now();
+        let Some(now) = crate::clock::observe() else {
+            tracing::debug!("doc-sync observation unavailable; trigger not written");
+            return;
+        };
         let schedule = match TriggerSchedule::cron("* * * * *") {
             Ok(s) => s,
             Err(e) => {
@@ -98,13 +126,19 @@ impl DocSyncWatcher {
                 return;
             }
         };
-        let trigger_id = trigger_id_for(trigger_name);
+        let trigger_id = match trigger_id_for(&self.scope, trigger_name) {
+            Ok(id) => id,
+            Err(reason) => {
+                tracing::debug!(trigger_name, reason, "doc-sync trigger identity refused");
+                return;
+            }
+        };
         let record = TriggerRecord {
             trigger_id,
-            tenant_id: self.tenant_id.clone(),
-            creator_user_id: self.system_user.clone(),
-            agent_id: Some(AgentId::from_trusted("default".to_string())),
-            project_id: None,
+            tenant_id: self.scope.tenant_id.clone(),
+            creator_user_id: self.creator.clone(),
+            agent_id: Some(self.scope.agent_id.clone()),
+            project_id: self.scope.project_id.clone(),
             name: trigger_name.to_string(),
             source: TriggerSourceKind::Schedule,
             schedule,
@@ -119,6 +153,17 @@ impl DocSyncWatcher {
             active_run_ref: None,
             created_at: now,
         };
+        // Reuse ordinary trigger creator pairing before persistence. A missing
+        // or rejected creator must not leave an unexecutable due record.
+        if self
+            .create_hook
+            .after_trigger_persisted(&record)
+            .await
+            .is_err()
+        {
+            tracing::debug!(trigger_name, "doc-sync watcher: creator pairing refused");
+            return;
+        }
         if let Err(e) = self.trigger_repo.upsert_trigger(record).await {
             tracing::debug!(
                 trigger_name,
@@ -138,48 +183,37 @@ impl DocSyncWatcher {
 /// Spawn a background task that watches `docs_dir` for `.md` file changes and
 /// upserts a one-shot `doc-sync::file-change` trigger on each event.
 ///
-/// Debounces events with a 500 ms quiet window.  Returns a `JoinHandle` that
-/// resolves when `shutdown` is cancelled or a fatal watcher error occurs.
+/// Registers the actual OS watcher before returning its owned task handle.
+/// Debounces events with a 500 ms quiet window. The task resolves when shutdown
+/// is cancelled or the watcher channel closes.
 pub(crate) fn spawn_doc_sync_file_watcher(
     docs_dir: PathBuf,
     watcher_ctx: Arc<DocSyncWatcher>,
     shutdown: tokio_util::sync::CancellationToken,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        // Channel from notify's OS thread → tokio async task.
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Event, notify::Error>>(32);
+) -> Result<tokio::task::JoinHandle<()>, &'static str> {
+    let docs_dir = docs_dir
+        .canonicalize()
+        .map_err(|_| "doc-sync watch directory unavailable")?;
+    // Installation is part of start acknowledgement. Creating the watcher only
+    // inside the spawned future can lose events emitted just after start().
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Event, notify::Error>>(32);
 
-        let tx_clone = tx.clone();
-        let mut fs_watcher = match notify::RecommendedWatcher::new(
-            move |event| {
-                let _ = tx_clone.try_send(event);
-            },
-            notify::Config::default(),
-        ) {
-            Ok(w) => w,
-            Err(e) => {
-                tracing::debug!(
-                    error = %e,
-                    "doc-sync file-watcher: failed to create watcher (non-fatal)"
-                );
-                return;
-            }
-        };
+    let mut fs_watcher = notify::RecommendedWatcher::new(
+        move |event| {
+            let _ = tx.try_send(event);
+        },
+        notify::Config::default(),
+    )
+    .map_err(|_| "doc-sync OS watcher unavailable")?;
+    fs_watcher
+        .watch(&docs_dir, RecursiveMode::NonRecursive)
+        .map_err(|_| "doc-sync watch registration failed")?;
+    tracing::debug!(
+        dir = %docs_dir.display(),
+        "doc-sync file-watcher: watching for .md changes"
+    );
 
-        if let Err(e) = fs_watcher.watch(&docs_dir, RecursiveMode::NonRecursive) {
-            tracing::debug!(
-                dir = %docs_dir.display(),
-                error = %e,
-                "doc-sync file-watcher: failed to watch dir (non-fatal)"
-            );
-            return;
-        }
-
-        tracing::debug!(
-            dir = %docs_dir.display(),
-            "doc-sync file-watcher: watching for .md changes"
-        );
-
+    Ok(tokio::spawn(async move {
         // Debounce: 500 ms quiet window after the last event before firing.
         let debounce = Duration::from_millis(500);
         let mut pending = false;
@@ -212,7 +246,7 @@ pub(crate) fn spawn_doc_sync_file_watcher(
         }
 
         drop(fs_watcher);
-    })
+    }))
 }
 
 /// Returns `true` if `event` is a write/create/remove of a `.md` file
@@ -240,7 +274,7 @@ fn is_md_change_event(event: &Event, docs_dir: &Path) -> bool {
 /// a persistent connection — pooled connections lose their LISTEN state on
 /// recycling).  Reconnects with exponential backoff on disconnection.
 pub(crate) fn spawn_doc_sync_pg_listener(
-    pg_url: String,
+    pg_url: brassclaw_secrets::SecretMaterial,
     watcher_ctx: Arc<DocSyncWatcher>,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
@@ -253,7 +287,13 @@ pub(crate) fn spawn_doc_sync_pg_listener(
                 break;
             }
 
-            match pg_listener_session(&pg_url, watcher_ctx.clone(), shutdown.clone()).await {
+            match pg_listener_session(
+                pg_url.expose_secret(),
+                watcher_ctx.clone(),
+                shutdown.clone(),
+            )
+            .await
+            {
                 ListenerExit::Shutdown => break,
                 ListenerExit::ConnectionError(e) => {
                     tracing::debug!(
@@ -282,7 +322,11 @@ async fn pg_listener_session(
     watcher_ctx: Arc<DocSyncWatcher>,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> ListenerExit {
-    let (client, mut connection) = match brassclaw_pg::connection::connect(pg_url).await {
+    let connected = tokio::select! {
+        _ = shutdown.cancelled() => return ListenerExit::Shutdown,
+        connected = brassclaw_pg::connection::connect(pg_url) => connected,
+    };
+    let (client, mut connection) = match connected {
         Ok(pair) => pair,
         Err(e) => return ListenerExit::ConnectionError(e.to_string()),
     };
@@ -315,8 +359,19 @@ async fn pg_listener_session(
         .await
     });
 
-    if let Err(e) = client.batch_execute("LISTEN reborn_docus_changed").await {
+    let subscribed = tokio::select! {
+        _ = shutdown.cancelled() => {
+            conn_task.abort();
+            let _ = conn_task.await;
+            return ListenerExit::Shutdown;
+        }
+        result = client.batch_execute(
+            "SET application_name TO 'brassclaw-doc-sync'; LISTEN reborn_docus_changed"
+        ) => result,
+    };
+    if let Err(e) = subscribed {
         conn_task.abort();
+        let _ = conn_task.await;
         return ListenerExit::ConnectionError(e.to_string());
     }
 
@@ -326,6 +381,7 @@ async fn pg_listener_session(
         tokio::select! {
             _ = shutdown.cancelled() => {
                 conn_task.abort();
+                let _ = conn_task.await;
                 return ListenerExit::Shutdown;
             }
             maybe = notify_rx.recv() => {
@@ -335,7 +391,8 @@ async fn pg_listener_session(
                         watcher_ctx.fire_doc_sync("doc-sync::docus-change").await;
                     }
                     None => {
-                        // Channel closed → connection task ended (error or PG shutdown).
+                        // Join the actual dedicated connection before reconnecting.
+                        let _ = conn_task.await;
                         return ListenerExit::ConnectionError(
                             "pg-listener connection task ended".to_string(),
                         );
@@ -354,19 +411,42 @@ async fn pg_listener_session(
 mod tests {
     use std::sync::Arc;
 
-    use brassclaw_host_api::TenantId;
+    use brassclaw_host_api::{AgentId, TenantId, UserId};
+    use brassclaw_host_runtime::TriggerCreateHook;
+    use brassclaw_threads::ThreadScope;
     use brassclaw_triggers::{
         InMemoryTriggerRepository, TriggerCompletionPolicy, TriggerRepository, TriggerState,
     };
 
     use super::DocSyncWatcher;
 
+    pub(super) struct CreatorPairing(pub brassclaw_conversations::InMemoryConversationServices);
+
+    #[async_trait::async_trait]
+    impl TriggerCreateHook for CreatorPairing {
+        async fn after_trigger_persisted(
+            &self,
+            record: &brassclaw_triggers::TriggerRecord,
+        ) -> Result<(), brassclaw_triggers::TriggerError> {
+            crate::factory::pair_trigger_creator(&self.0, record).await
+        }
+    }
+
     fn make_watcher() -> (Arc<InMemoryTriggerRepository>, Arc<DocSyncWatcher>) {
         let repo = Arc::new(InMemoryTriggerRepository::default());
-        let watcher = Arc::new(DocSyncWatcher::new(
-            repo.clone(),
-            TenantId::new("test-tenant").expect("tenant"),
-        ));
+        let watcher = Arc::new(
+            DocSyncWatcher::new(
+                repo.clone(),
+                ThreadScope {
+                    tenant_id: TenantId::new("test-tenant").expect("tenant"),
+                    agent_id: AgentId::new("doc-sync-agent").unwrap(),
+                    project_id: None,
+                    owner_user_id: Some(UserId::new("doc-sync-creator").unwrap()),
+                },
+                Arc::new(CreatorPairing(Default::default())),
+            )
+            .unwrap(),
+        );
         (repo, watcher)
     }
 
@@ -381,6 +461,8 @@ mod tests {
         let t = &triggers[0];
         assert_eq!(t.name, "doc-sync::file-change");
         assert_eq!(t.prompt, "run doc-sync");
+        assert_eq!(t.creator_user_id.as_str(), "doc-sync-creator");
+        assert_eq!(t.agent_id.as_ref().unwrap().as_str(), "doc-sync-agent");
         assert_eq!(t.state, TriggerState::Scheduled);
         assert_eq!(
             t.completion_policy,
@@ -418,5 +500,32 @@ mod tests {
         let tenant = TenantId::new("test-tenant").expect("tenant");
         let triggers = repo.list_triggers(tenant).await.expect("list");
         assert_eq!(triggers.len(), 2, "two distinct names → two rows");
+    }
+
+    #[tokio::test]
+    async fn creator_pairing_refusal_prevents_a_due_record() {
+        struct Refused;
+        #[async_trait::async_trait]
+        impl TriggerCreateHook for Refused {
+            async fn after_trigger_persisted(
+                &self,
+                _: &brassclaw_triggers::TriggerRecord,
+            ) -> Result<(), brassclaw_triggers::TriggerError> {
+                Err(brassclaw_triggers::TriggerError::Backend {
+                    reason: "controlled creator refusal".into(),
+                })
+            }
+        }
+        let (repository, watcher) = make_watcher();
+        let mut watcher = Arc::try_unwrap(watcher).ok().unwrap();
+        watcher.create_hook = Arc::new(Refused);
+        watcher.fire_doc_sync("doc-sync::file-change").await;
+        assert!(
+            repository
+                .list_triggers(watcher.scope.tenant_id.clone())
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

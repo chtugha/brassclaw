@@ -5,12 +5,12 @@
 //! whether a command may execute from that context.
 
 use async_trait::async_trait;
+use brassclaw_host_api::Timestamp;
 use brassclaw_product_adapters::{
     AdapterInstallationId, ExternalActorRef, ExternalConversationRef, ProductAdapterId,
     ProductInboundAck, ProductInboundEnvelope, ProductInboundPayload, ProductRejection,
     ProductRejectionKind, ProductTriggerReason, VerifiedAuthClaim,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::action::{ActionFingerprintKey, ProductActionId};
@@ -28,7 +28,7 @@ pub struct ProductCommandContext {
     pub external_conversation_ref: ExternalConversationRef,
     pub auth_claim: VerifiedAuthClaim,
     pub trigger: ProductTriggerReason,
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
 }
 
 impl ProductCommandContext {

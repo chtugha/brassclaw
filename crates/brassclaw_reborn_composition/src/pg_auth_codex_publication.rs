@@ -7,7 +7,7 @@ use std::sync::Arc;
 use brassclaw_auth::{CredentialAccount, CredentialAccountStatus, CredentialOwnership};
 use brassclaw_host_api::ResourceScope;
 use brassclaw_product_workflow::LlmConfigServiceError;
-use chrono::Utc;
+
 use secrecy::ExposeSecret as _;
 
 use crate::provider_codex_credentials::{CodexCredentialBinding, oauth_handle};
@@ -120,10 +120,13 @@ impl PgAuthProductServices {
             .native_device_tokens_in_transaction(transaction, ready)
             .await
             .map_err(|_| LlmConfigServiceError::Unavailable)?;
-        if tokens.expires_at != ready.access_expires_at || tokens.expires_at <= Utc::now() {
+        if tokens.expires_at != ready.access_expires_at
+            || tokens.expires_at
+                <= crate::clock::observe().ok_or(LlmConfigServiceError::Unavailable)?
+        {
             return Err(LlmConfigServiceError::Unavailable);
         }
-        let now = Utc::now();
+        let now = crate::clock::observe().ok_or(LlmConfigServiceError::Unavailable)?;
         let has_refresh_token = !tokens.refresh_token.expose_secret().is_empty();
         let account = CredentialAccount {
             id: definition.account_id,

@@ -15,7 +15,8 @@ pub struct EmbeddedPostgresConfig {
 
     /// Directory where the extracted PostgreSQL installation lives (the root
     /// containing `bin/`, `lib/`, `share/`, etc.).
-    /// Default: `$REBORN_HOME/postgres`
+    /// Default: `$REBORN_HOME/postgres/installations/<exact-package-identity>`.
+    /// This is the exact installation root, not its parent or the data root.
     pub bin_cache_dir: PathBuf,
 
     /// Name of the Postgres database and role created on first run.
@@ -51,7 +52,9 @@ impl EmbeddedPostgresConfig {
         Self {
             port,
             data_dir: home.join("postgres").join("data"),
-            bin_cache_dir: home.join("postgres"),
+            bin_cache_dir: crate::extract::bundled_installation_dir(
+                &home.join("postgres/installations"),
+            ),
             database: "brassclaw".to_string(),
             superuser: "brassclaw".to_string(),
         }

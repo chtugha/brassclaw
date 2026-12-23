@@ -6,6 +6,9 @@
 
 pub mod pg_store;
 
+#[cfg(test)]
+mod audit_clock_tests;
+
 use brassclaw_authorization::{CapabilityLease, CapabilityLeaseError, CapabilityLeaseStore};
 use brassclaw_events::AuditSink;
 use brassclaw_host_api::{
@@ -24,6 +27,7 @@ where
     approvals: &'a A,
     leases: &'a L,
     audit_sink: Option<&'a dyn AuditSink>,
+    audit_clock: fn() -> Option<Timestamp>,
 }
 
 impl<'a, A, L> ApprovalResolver<'a, A, L>
@@ -36,6 +40,9 @@ where
             approvals,
             leases,
             audit_sink: None,
+            audit_clock: || {
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            },
         }
     }
 
@@ -286,7 +293,13 @@ where
         resolved_by: Principal,
         decision: ApprovalDecisionKind,
     ) {
+        // Audit is best-effort even when its producer cannot represent time.
+        // The authority record and any issued lease already own the outcome.
+        let Some(timestamp) = (self.audit_clock)() else {
+            return;
+        };
         self.emit_audit_best_effort(brassclaw_host_api::AuditEnvelope::approval_resolved(
+            timestamp,
             scope,
             request,
             resolved_by,

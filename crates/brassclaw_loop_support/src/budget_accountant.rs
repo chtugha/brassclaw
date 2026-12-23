@@ -42,7 +42,6 @@ use brassclaw_turns::run_profile::{
     LoopModelResponse, LoopModelUsage, LoopRunContext, ModelCallOutcome, ModelWorkOutcome,
     ModelWorkRequest,
 };
-use chrono::Utc;
 use dashmap::{DashMap, DashSet};
 use rust_decimal::Decimal;
 
@@ -99,7 +98,7 @@ pub struct GovernorBackedAccountant {
     gate_store: Option<Arc<dyn BudgetGateStore>>,
     /// Default expiry window for gates opened by this accountant. Tests
     /// can shrink this to drive F5 (expiry).
-    gate_expires_after: chrono::Duration,
+    gate_expires_after: time::SignedDuration,
 }
 
 /// Per-run reservation bookkeeping. Held until `post_model_work` reconciles
@@ -163,7 +162,7 @@ impl GovernorBackedAccountant {
             seeding_policy: None,
             seeded: Arc::new(DashSet::new()),
             gate_store: None,
-            gate_expires_after: chrono::Duration::hours(24),
+            gate_expires_after: time::SignedDuration::hours(24),
             default_cost: ModelCost {
                 // ~GPT-4o pricing as the safe non-zero default. Matches
                 // `brassclaw_llm::costs::default_cost` so a model profile
@@ -231,7 +230,7 @@ impl GovernorBackedAccountant {
 
     /// Override the default 24h gate-expiry window. Tests set a short
     /// window to drive the F5 (expired) scenario.
-    pub fn with_gate_expiry(mut self, duration: chrono::Duration) -> Self {
+    pub fn with_gate_expiry(mut self, duration: time::SignedDuration) -> Self {
         self.gate_expires_after = duration;
         self
     }
@@ -251,13 +250,23 @@ impl GovernorBackedAccountant {
         needed: &ResourceApprovalNeeded,
     ) -> Option<BudgetGateId> {
         let store = self.gate_store.as_ref()?;
-        let now = Utc::now();
+        let now = match crate::clock::now() {
+            Ok(now) => now,
+            Err(error) => {
+                tracing::warn!(?error, "budget approval gate clock unavailable");
+                return None;
+            }
+        };
+        let Some(expires_at) = now.checked_add(self.gate_expires_after) else {
+            tracing::warn!("budget approval gate expiry unavailable");
+            return None;
+        };
         let id = BudgetGateId::new();
         let gate = BudgetApprovalGate {
             id,
             needed: needed.clone(),
             opened_at: now,
-            expires_at: now + self.gate_expires_after,
+            expires_at,
             status: BudgetGateStatus::Pending,
         };
         if let Err(error) = store.open(scope, gate) {
@@ -1101,7 +1110,6 @@ mod tests {
             SchedulingClass, SteeringPolicy,
         },
     };
-    use chrono::Utc;
     use rust_decimal::Decimal;
     use rust_decimal_macros::dec;
 
@@ -1904,8 +1912,33 @@ mod tests {
     fn fake_clock_governor_integration_smokes() {
         // Ensure the accountant compiles against a governor with a FakeClock
         // for downstream period-aware tests in later phases.
-        let clock = FakeClock::new(Utc::now());
+        let clock = FakeClock::new(crate::clock::now().unwrap());
         let _ = InMemoryResourceGovernor::with_clock(Arc::new(clock));
+    }
+
+    #[test]
+    fn unrepresentable_gate_expiry_never_persists_a_replacement_deadline() {
+        use brassclaw_resources::{InMemoryBudgetGateStore, ResourceDimension, ResourceValue};
+        let gates = Arc::new(InMemoryBudgetGateStore::new());
+        let accountant = GovernorBackedAccountant::new(
+            Arc::new(InMemoryResourceGovernor::new()),
+            Arc::new(ZeroCostTable),
+        )
+        .with_gate_store(gates.clone())
+        .with_gate_expiry(time::SignedDuration::MAX);
+        let scope = accountant.resource_scope(&run_context());
+        let needed = ResourceApprovalNeeded {
+            account: ResourceAccount::user(scope.tenant_id.clone(), scope.user_id.clone()),
+            dimension: ResourceDimension::InputTokens,
+            limit: ResourceValue::Integer(10),
+            current_usage: ResourceValue::Integer(9),
+            active_reserved: ResourceValue::Integer(0),
+            requested: ResourceValue::Integer(2),
+            utilization: 1.1,
+            period_end: None,
+        };
+        assert!(accountant.open_approval_gate(&scope, &needed).is_none());
+        assert!(gates.list_pending(&scope).unwrap().is_empty());
     }
 
     #[tokio::test]

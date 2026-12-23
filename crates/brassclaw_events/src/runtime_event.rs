@@ -1,8 +1,9 @@
+use crate::error::EventError;
 use brassclaw_host_api::{
     CapabilityId, ExtensionId, InvocationId, ProcessId, ResourceScope, RuntimeKind, Timestamp,
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 use uuid::Uuid;
 
 /// Runtime event identifier.
@@ -307,7 +308,10 @@ pub fn runtime_event_from_trusted_json_str(value: &str) -> Result<RuntimeEvent, 
 }
 
 impl RuntimeEvent {
-    pub fn dispatch_requested(scope: ResourceScope, capability_id: CapabilityId) -> Self {
+    pub fn dispatch_requested(
+        scope: ResourceScope,
+        capability_id: CapabilityId,
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::DispatchRequested,
             scope,
@@ -331,7 +335,7 @@ impl RuntimeEvent {
         capability_id: CapabilityId,
         provider: ExtensionId,
         runtime: RuntimeKind,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::RuntimeSelected,
             scope,
@@ -356,7 +360,7 @@ impl RuntimeEvent {
         provider: ExtensionId,
         runtime: RuntimeKind,
         output_bytes: u64,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::DispatchSucceeded,
             scope,
@@ -381,7 +385,7 @@ impl RuntimeEvent {
         provider: Option<ExtensionId>,
         runtime: Option<RuntimeKind>,
         error_kind: impl Into<String>,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::DispatchFailed,
             scope,
@@ -400,11 +404,17 @@ impl RuntimeEvent {
         })
     }
 
-    pub fn model_started(scope: ResourceScope, capability_id: CapabilityId) -> Self {
+    pub fn model_started(
+        scope: ResourceScope,
+        capability_id: CapabilityId,
+    ) -> Result<Self, EventError> {
         Self::new_metadata_only(RuntimeEventKind::ModelStarted, scope, capability_id)
     }
 
-    pub fn model_completed(scope: ResourceScope, capability_id: CapabilityId) -> Self {
+    pub fn model_completed(
+        scope: ResourceScope,
+        capability_id: CapabilityId,
+    ) -> Result<Self, EventError> {
         Self::new_metadata_only(RuntimeEventKind::ModelCompleted, scope, capability_id)
     }
 
@@ -412,7 +422,7 @@ impl RuntimeEvent {
         scope: ResourceScope,
         capability_id: CapabilityId,
         error_kind: impl Into<String>,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::ModelFailed,
             scope,
@@ -431,7 +441,10 @@ impl RuntimeEvent {
         })
     }
 
-    pub fn assistant_reply_finalized(scope: ResourceScope, capability_id: CapabilityId) -> Self {
+    pub fn assistant_reply_finalized(
+        scope: ResourceScope,
+        capability_id: CapabilityId,
+    ) -> Result<Self, EventError> {
         Self::new_metadata_only(
             RuntimeEventKind::AssistantReplyFinalized,
             scope,
@@ -439,11 +452,17 @@ impl RuntimeEvent {
         )
     }
 
-    pub fn loop_completed(scope: ResourceScope, capability_id: CapabilityId) -> Self {
+    pub fn loop_completed(
+        scope: ResourceScope,
+        capability_id: CapabilityId,
+    ) -> Result<Self, EventError> {
         Self::new_metadata_only(RuntimeEventKind::LoopCompleted, scope, capability_id)
     }
 
-    pub fn loop_cancelled(scope: ResourceScope, capability_id: CapabilityId) -> Self {
+    pub fn loop_cancelled(
+        scope: ResourceScope,
+        capability_id: CapabilityId,
+    ) -> Result<Self, EventError> {
         Self::new_metadata_only(RuntimeEventKind::LoopCancelled, scope, capability_id)
     }
 
@@ -451,7 +470,7 @@ impl RuntimeEvent {
         scope: ResourceScope,
         capability_id: CapabilityId,
         error_kind: impl Into<String>,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::LoopFailed,
             scope,
@@ -474,7 +493,7 @@ impl RuntimeEvent {
         kind: RuntimeEventKind,
         scope: ResourceScope,
         capability_id: CapabilityId,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind,
             scope,
@@ -499,7 +518,7 @@ impl RuntimeEvent {
         provider: ExtensionId,
         runtime: RuntimeKind,
         process_id: ProcessId,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::ProcessStarted,
             scope,
@@ -524,7 +543,7 @@ impl RuntimeEvent {
         provider: ExtensionId,
         runtime: RuntimeKind,
         process_id: ProcessId,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::ProcessCompleted,
             scope,
@@ -550,7 +569,7 @@ impl RuntimeEvent {
         runtime: RuntimeKind,
         process_id: ProcessId,
         error_kind: impl Into<String>,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::ProcessFailed,
             scope,
@@ -575,7 +594,7 @@ impl RuntimeEvent {
         provider: ExtensionId,
         runtime: RuntimeKind,
         process_id: ProcessId,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::ProcessKilled,
             scope,
@@ -594,10 +613,21 @@ impl RuntimeEvent {
         })
     }
 
-    fn new(payload: RuntimeEventPayload) -> Self {
-        Self {
+    fn new(payload: RuntimeEventPayload) -> Result<Self, EventError> {
+        Self::from_checked_timestamp(
+            payload,
+            brassclaw_host_api::checked_timestamp_from_system_time(SystemTime::now()),
+        )
+    }
+
+    fn from_checked_timestamp(
+        payload: RuntimeEventPayload,
+        timestamp: Option<Timestamp>,
+    ) -> Result<Self, EventError> {
+        let timestamp = timestamp.ok_or(EventError::TimestampOutOfRange)?;
+        Ok(Self {
             event_id: RuntimeEventId::new(),
-            timestamp: Utc::now(),
+            timestamp,
             kind: payload.kind,
             scope: payload.scope,
             parent_invocation_id: None,
@@ -613,17 +643,17 @@ impl RuntimeEvent {
             hook_decision: payload.hook_decision,
             hook_failure_category: payload.hook_failure_category,
             hook_failure_disposition: payload.hook_failure_disposition,
-        }
+        })
     }
 
     pub fn capability_activity_requested(
         scope: ResourceScope,
         capability_id: CapabilityId,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, EventError> {
+        Ok(Self {
             kind: RuntimeEventKind::CapabilityActivityRequested,
-            ..Self::dispatch_requested(scope, capability_id)
-        }
+            ..Self::dispatch_requested(scope, capability_id)?
+        })
     }
 
     pub fn capability_activity_succeeded(
@@ -632,11 +662,11 @@ impl RuntimeEvent {
         provider: ExtensionId,
         runtime: RuntimeKind,
         output_bytes: u64,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, EventError> {
+        Ok(Self {
             kind: RuntimeEventKind::CapabilityActivitySucceeded,
-            ..Self::dispatch_succeeded(scope, capability_id, provider, runtime, output_bytes)
-        }
+            ..Self::dispatch_succeeded(scope, capability_id, provider, runtime, output_bytes)?
+        })
     }
 
     pub fn capability_activity_failed(
@@ -645,11 +675,11 @@ impl RuntimeEvent {
         provider: Option<ExtensionId>,
         runtime: Option<RuntimeKind>,
         error_kind: impl Into<String>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, EventError> {
+        Ok(Self {
             kind: RuntimeEventKind::CapabilityActivityFailed,
-            ..Self::dispatch_failed(scope, capability_id, provider, runtime, error_kind)
-        }
+            ..Self::dispatch_failed(scope, capability_id, provider, runtime, error_kind)?
+        })
     }
 
     /// Construct a [`RuntimeEventKind::HookDispatched`] event.
@@ -665,7 +695,7 @@ impl RuntimeEvent {
         point: impl Into<String>,
         trust_class: impl Into<String>,
         owning_extension: Option<ExtensionId>,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::HookDispatched,
             scope,
@@ -695,7 +725,7 @@ impl RuntimeEvent {
         hook_id: impl Into<String>,
         decision: impl Into<String>,
         owning_extension: Option<ExtensionId>,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::HookDecisionEmitted,
             scope,
@@ -722,7 +752,7 @@ impl RuntimeEvent {
         category: impl Into<String>,
         disposition: impl Into<String>,
         owning_extension: Option<ExtensionId>,
-    ) -> Self {
+    ) -> Result<Self, EventError> {
         Self::new(RuntimeEventPayload {
             kind: RuntimeEventKind::HookFailed,
             scope,
@@ -914,7 +944,8 @@ mod tests {
             "before_capability",
             "builtin",
             None,
-        );
+        )
+        .unwrap();
         let wire = serde_json::to_string(&event).expect("serialize hook dispatched");
         let decoded: RuntimeEvent =
             serde_json::from_str(&wire).expect("deserialize hook dispatched");
@@ -936,7 +967,8 @@ mod tests {
             hook_id_hex(),
             "pause_approval",
             None,
-        );
+        )
+        .unwrap();
         let wire = serde_json::to_string(&event).expect("serialize hook decision");
         let decoded: RuntimeEvent = serde_json::from_str(&wire).expect("deserialize hook decision");
         assert_eq!(decoded, event);
@@ -954,7 +986,8 @@ mod tests {
             "timeout",
             "fail_closed",
             None,
-        );
+        )
+        .unwrap();
         let wire = serde_json::to_string(&event).expect("serialize hook failed");
         let decoded: RuntimeEvent = serde_json::from_str(&wire).expect("deserialize hook failed");
         assert_eq!(decoded, event);
@@ -983,7 +1016,8 @@ mod tests {
             "before_capability",
             "installed",
             Some(owner.clone()),
-        );
+        )
+        .unwrap();
         assert_eq!(dispatched.provider.as_ref(), Some(&owner));
         let decoded: RuntimeEvent =
             serde_json::from_str(&serde_json::to_string(&dispatched).expect("ser")).expect("de");
@@ -995,7 +1029,8 @@ mod tests {
             hook_id_hex(),
             "deny",
             Some(owner.clone()),
-        );
+        )
+        .unwrap();
         assert_eq!(decision.provider.as_ref(), Some(&owner));
         let decoded: RuntimeEvent =
             serde_json::from_str(&serde_json::to_string(&decision).expect("ser")).expect("de");
@@ -1008,7 +1043,8 @@ mod tests {
             "timeout",
             "fail_isolated",
             Some(owner.clone()),
-        );
+        )
+        .unwrap();
         assert_eq!(failed.provider.as_ref(), Some(&owner));
         let decoded: RuntimeEvent =
             serde_json::from_str(&serde_json::to_string(&failed).expect("ser")).expect("de");
@@ -1023,7 +1059,8 @@ mod tests {
             ExtensionId::new("builtin").expect("valid extension id"),
             RuntimeKind::FirstParty,
             0,
-        );
+        )
+        .unwrap();
         event.runtime = Some(RuntimeKind::System);
 
         for runtime in ["first_party", "system"] {
@@ -1057,7 +1094,8 @@ mod tests {
             ExtensionId::new("builtin").expect("valid extension id"),
             RuntimeKind::Mcp,
             0,
-        );
+        )
+        .unwrap();
         let mut wire =
             serde_json::to_value(&event).expect("runtime event should serialize to json");
         wire["runtime"] = serde_json::Value::String("admin".to_string());
@@ -1078,7 +1116,8 @@ mod tests {
             "Before Capability",
             "trusted",
             None,
-        );
+        )
+        .unwrap();
         let wire = serde_json::to_string(&event).expect("serialize");
         let decoded: RuntimeEvent = serde_json::from_str(&wire).expect("deserialize");
         assert_eq!(decoded.hook_id.as_deref(), Some(UNCLASSIFIED_HOOK_LABEL));
@@ -1092,5 +1131,81 @@ mod tests {
             !wire.contains("Before Capability"),
             "raw unsafe hook point label leaked into wire payload: {wire}"
         );
+    }
+}
+
+#[cfg(test)]
+mod checked_clock_tests {
+    use super::*;
+    use crate::{EventSink, InMemoryEventSink};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn payload() -> RuntimeEventPayload {
+        RuntimeEventPayload {
+            kind: RuntimeEventKind::ModelStarted,
+            scope: ResourceScope::local_default(
+                brassclaw_host_api::UserId::new("clock-event-owner").unwrap(),
+                InvocationId::new(),
+            )
+            .unwrap(),
+            capability_id: CapabilityId::new("loop.model").unwrap(),
+            provider: None,
+            runtime: None,
+            process_id: None,
+            output_bytes: None,
+            error_kind: None,
+            hook_id: None,
+            hook_point: None,
+            hook_trust_class: None,
+            hook_decision: None,
+            hook_failure_category: None,
+            hook_failure_disposition: None,
+        }
+    }
+
+    #[test]
+    fn checked_event_preserves_observed_wire_time_and_scope() {
+        for (observation, wire) in [
+            (
+                UNIX_EPOCH + Duration::new(2, 141),
+                "1970-01-01T00:00:02.000000141Z",
+            ),
+            (
+                UNIX_EPOCH - Duration::from_nanos(141),
+                "1969-12-31T23:59:59.999999859Z",
+            ),
+        ] {
+            let data = payload();
+            let scope = data.scope.clone();
+            let event = RuntimeEvent::from_checked_timestamp(
+                data,
+                brassclaw_host_api::checked_timestamp_from_system_time(observation),
+            )
+            .unwrap();
+            assert_eq!(event.scope, scope);
+            assert_eq!(serde_json::to_value(event).unwrap()["timestamp"], wire);
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_clock_never_becomes_a_fabricated_event() {
+        let sink = InMemoryEventSink::new();
+        let rejected = RuntimeEvent::from_checked_timestamp(payload(), None);
+        assert!(matches!(&rejected, Err(EventError::TimestampOutOfRange)));
+        assert!(matches!(
+            sink.emit_constructed(rejected).await,
+            Err(EventError::TimestampOutOfRange)
+        ));
+        assert!(sink.events().is_empty());
+
+        let event = RuntimeEvent::from_checked_timestamp(
+            payload(),
+            brassclaw_host_api::checked_timestamp_from_system_time(
+                UNIX_EPOCH + Duration::from_secs(42),
+            ),
+        )
+        .unwrap();
+        sink.emit_constructed(Ok(event.clone())).await.unwrap();
+        assert_eq!(sink.events(), vec![event]);
     }
 }

@@ -1,6 +1,7 @@
 //! Original authored validator input custody. No Work, claim, admission,
 //! approval or settings owner lives here; B02 retains the resulting bytes.
 use super::*;
+use crate::catalogue_review_preparation::QualifiedValidatorPhaseOriginal;
 use crate::{
     RebornBuildError, bootstrap_reply_validation::invalid,
     installed_monty_catalogue::PreparationCapture,
@@ -9,6 +10,23 @@ use brassclaw_host_runtime::PackagedExecutableImage;
 use brassclaw_skills::value_contract::strict_json;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct PhaseWire {
+    phase: brassclaw_turns::private_work::PrivateValidatorPhase,
+    qualification_bytes: String,
+    qualification_checksum: String,
+}
+impl PhaseWire {
+    fn from_original(original: &QualifiedValidatorPhaseOriginal) -> Self {
+        Self {
+            phase: brassclaw_turns::private_work::PrivateValidatorPhase::Q1,
+            qualification_bytes: original.binding_bytes().to_owned(),
+            qualification_checksum: hex::encode(original.binding_checksum()),
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,11 +43,90 @@ struct Wire {
     preparation_bytes: String,
     preparation_checksum: String,
     worker_checksum: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    phase: Option<PhaseWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original_pure_inputs: Option<serde_json::Value>,
+}
+/// One canonical document and the exact typed fields used to encode it. This
+/// owns no approval or transaction authority. Retaining those fields avoids a
+/// second large string decode/encode during the same definition's verification.
+pub(crate) struct StructuralCaptureDocument {
+    wire: Box<Wire>,
+    bytes: Box<serde_json::value::RawValue>,
+}
+impl Serialize for StructuralCaptureDocument {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.bytes.serialize(serializer)
+    }
+}
+impl StructuralCaptureDocument {
+    fn from_wire(wire: Wire) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        if wire.format != "validator-input-capture/1"
+            || wire.phase.is_some()
+            || wire.original_pure_inputs.is_some()
+        {
+            return Err(serde_json::Error::custom(
+                "invalid structural capture document",
+            ));
+        }
+        let bytes = serde_json::value::RawValue::from_string(serde_json::to_string(&wire)?)?;
+        Ok(Self {
+            wire: Box::new(wire),
+            bytes,
+        })
+    }
+    pub(crate) fn from_bytes(bytes: &str) -> Result<Self, serde_json::Error> {
+        use serde::de::Error;
+        let document = Self::from_wire(serde_json::from_str(bytes)?)?;
+        if document.get() != bytes {
+            return Err(serde_json::Error::custom(
+                "noncanonical structural capture document",
+            ));
+        }
+        Ok(document)
+    }
+    pub(crate) fn get(&self) -> &str {
+        self.bytes.get()
+    }
+}
+/// Encoding only, never admission or qualification. The private envelope's
+/// canonical-byte check and historical verifier remain independent checks.
+pub(crate) fn canonical_structural_document(
+    value: serde_json::Value,
+) -> Result<StructuralCaptureDocument, serde_json::Error> {
+    StructuralCaptureDocument::from_wire(serde_json::from_value(value)?)
+}
+fn capture_format(phase: Option<&QualifiedValidatorPhaseOriginal>) -> &'static str {
+    phase.map_or("validator-input-capture/1", |p| p.inputs().capture_format())
+}
+fn phase_references(phase: Option<&QualifiedValidatorPhaseOriginal>) -> Option<serde_json::Value> {
+    phase.and_then(|p| p.inputs().references())
+}
+fn original_task_inputs(
+    coverage: &RetainedValidatorCoverage,
+    subject: &RetainedValidatorSubject,
+    program: &brassclaw_engine::memory::retained_inputs::RetainedRecipeInputs,
+    phase: Option<&QualifiedValidatorPhaseOriginal>,
+    limits: ContractLimits,
+) -> Result<Value, &'static str> {
+    match phase.and_then(|p| p.inputs().pure()) {
+        Some(original) => coverage.original_subject_task_inputs(
+            brassclaw_engine::memory::retained_validator::OriginalValidatorInputView {
+                subject,
+                inputs: original.inputs(),
+            },
+            program,
+            limits,
+        ),
+        None => coverage.subject_task_inputs(subject, program, limits),
+    }
 }
 fn checksum(bytes: &str) -> String {
     hex::encode(Sha256::digest(bytes.as_bytes()))
 }
-pub(super) fn limits(preparation: &PreparationCapture) -> ContractLimits {
+pub(crate) fn limits(preparation: &PreparationCapture) -> ContractLimits {
     let bounds = preparation.limits().bounds;
     ContractLimits {
         max_depth: bounds.max_value_depth,
@@ -52,19 +149,61 @@ impl ValidatorInputCapture {
         selection: &RetainedValidatorSelection,
         definition: &crate::private_work_definition::PrivateWorkDefinition,
     ) -> Result<(), RebornBuildError> {
-        let crate::private_work_definition::DomainCapture::ValidatorStructural {
-            capture_bytes,
-            capture_checksum,
-        } = definition.domain()
-        else {
-            return Err(invalid("historical validator capture purpose differs"));
+        Self::verify_historical_expected(subject, selection, definition, None)
+    }
+    pub(crate) fn verify_historical_phase(
+        original: &QualifiedValidatorPhaseOriginal,
+        definition: &crate::private_work_definition::PrivateWorkDefinition,
+    ) -> Result<(), RebornBuildError> {
+        Self::verify_historical_expected(
+            &original.subject(),
+            &original.selection(),
+            definition,
+            Some(original),
+        )
+    }
+    fn verify_historical_expected(
+        subject: &RetainedValidatorSubject,
+        selection: &RetainedValidatorSelection,
+        definition: &crate::private_work_definition::PrivateWorkDefinition,
+        phase: Option<&QualifiedValidatorPhaseOriginal>,
+    ) -> Result<(), RebornBuildError> {
+        use crate::private_work_definition::DomainCapture;
+        let (capture_bytes, capture_checksum) = match phase {
+            None => definition
+                .domain()
+                .structural_capture()
+                .ok_or_else(|| invalid("historical validator capture purpose differs"))?,
+            Some(_) => match definition.domain() {
+                DomainCapture::ValidatorPhaseV1 {
+                    capture_bytes,
+                    capture_checksum,
+                } => (capture_bytes.as_str(), capture_checksum),
+                _ => return Err(invalid("historical validator capture purpose differs")),
+            },
         };
-        let wire: Wire = serde_json::from_str(capture_bytes).map_err(invalid)?;
+        let restored;
+        let (wire, canonical_document) = match definition.domain() {
+            DomainCapture::ValidatorStructuralJsonV2 { capture, .. } if phase.is_none() => {
+                (capture.wire.as_ref(), true)
+            }
+            _ => {
+                restored = serde_json::from_str::<Wire>(capture_bytes).map_err(invalid)?;
+                (&restored, false)
+            }
+        };
         if selection.phase()
-            != brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Original
+            != if phase.is_some() {
+                brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Q1
+            } else {
+                brassclaw_skills::review_submission_store::selection::ReviewSelectionPhase::Original
+            }
             || checksum(capture_bytes) != hex::encode(capture_checksum)
-            || serde_json::to_string(&wire).map_err(invalid)? != *capture_bytes
-            || wire.format != "validator-input-capture/1"
+            || (!canonical_document
+                && serde_json::to_string(wire).map_err(invalid)?.as_str() != capture_bytes)
+            || wire.format != capture_format(phase)
+            || wire.phase != phase.map(PhaseWire::from_original)
+            || wire.original_pure_inputs != phase_references(phase)
             || wire.submission_id != subject.submission_id()
             || wire.subject_checksum != subject.subject_checksum()
             || wire.validator_selection_bytes != selection.bytes()
@@ -96,10 +235,15 @@ impl ValidatorInputCapture {
                 "historical validator inputs differ from captured binding",
             ));
         }
-        if selection.source_qualification().is_some() {
-            let expected = coverage
-                .subject_task_inputs(subject, program.inputs(), limits(definition.preparation()))
-                .map_err(invalid)?;
+        if selection.source_qualification().is_some() || phase.is_some() {
+            let expected = original_task_inputs(
+                &coverage,
+                subject,
+                program.inputs(),
+                phase,
+                limits(definition.preparation()),
+            )
+            .map_err(invalid)?;
             if expected != inputs
                 || serde_json::to_string(&expected).map_err(invalid)? != wire.input_bytes
             {
@@ -135,8 +279,106 @@ pub(crate) struct PreparedValidatorReview {
     pub(super) inspected: Arc<InspectedRetainedProgram>,
     pub(super) coverage: RetainedValidatorCoverage,
     capture: ValidatorInputCapture,
+    phase: Option<Arc<QualifiedValidatorPhaseOriginal>>,
 }
 impl PreparedValidatorReview {
+    /// Only the positively bound metadata owner supplies this value. Ordinary
+    /// Source and passive-selection constructors retain their original refusal.
+    pub(crate) async fn prepare_qualified_phase(
+        original: Arc<QualifiedValidatorPhaseOriginal>,
+        worker: Arc<PackagedExecutableImage>,
+    ) -> Result<Arc<Self>, RebornBuildError> {
+        if worker.checksum() != original.worker_checksum() {
+            return Err(invalid(
+                "Catalogue phase worker differs from qualified original",
+            ));
+        }
+        let subject = original.subject();
+        let selection = original.selection();
+        let preparation = original.preparation();
+        let (worker, inspected, coverage) =
+            Self::inspect_selected(&subject, &selection, worker, &preparation).await?;
+        let inputs: brassclaw_host_api::JsonValue = original_task_inputs(
+            &coverage,
+            &subject,
+            inspected.program().inputs(),
+            Some(&original),
+            limits(&preparation),
+        )
+        .map_err(invalid)?
+        .into();
+        let input_bytes = serde_json::to_string(inputs.as_value()).map_err(invalid)?;
+        // Borrow originals while counting the whole escaped /3 envelope. A new
+        // phase cap cannot be bypassed by cloning old Case/plan strings first.
+        #[derive(Serialize)]
+        struct BorrowedPhase<'a> {
+            phase: brassclaw_turns::private_work::PrivateValidatorPhase,
+            qualification_bytes: &'a str,
+            qualification_checksum: String,
+        }
+        #[derive(Serialize)]
+        struct BorrowedWire<'a> {
+            format: &'a str,
+            submission_id: Uuid,
+            subject_checksum: &'a str,
+            validator_selection_bytes: &'a str,
+            validator_selection_checksum: String,
+            validator_bytes: &'a str,
+            validator_checksum: String,
+            input_bytes: &'a str,
+            input_checksum: String,
+            preparation_bytes: &'a str,
+            preparation_checksum: &'a str,
+            worker_checksum: String,
+            phase: BorrowedPhase<'a>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            original_pure_inputs: Option<&'a Value>,
+        }
+        let borrowed = BorrowedWire {
+            format: original.inputs().capture_format(),
+            submission_id: subject.submission_id(),
+            subject_checksum: subject.subject_checksum(),
+            validator_selection_bytes: selection.bytes(),
+            validator_selection_checksum: checksum(selection.bytes()),
+            validator_bytes: selection.validator_bytes(),
+            validator_checksum: checksum(selection.validator_bytes()),
+            input_bytes: &input_bytes,
+            input_checksum: checksum(&input_bytes),
+            preparation_bytes: preparation.bytes(),
+            preparation_checksum: preparation.checksum(),
+            worker_checksum: hex::encode(worker.checksum()),
+            phase: BorrowedPhase {
+                phase: brassclaw_turns::private_work::PrivateValidatorPhase::Q1,
+                qualification_bytes: original.binding_bytes(),
+                qualification_checksum: hex::encode(original.binding_checksum()),
+            },
+            original_pure_inputs: original.input_references(),
+        };
+        if original.inputs().pure().is_some() {
+            brassclaw_common::json::count_json_bytes(
+                &borrowed,
+                Some(u64::try_from(limits(&preparation).max_bytes).map_err(invalid)?),
+            )
+            .map_err(invalid)?;
+        }
+        let bytes = serde_json::to_string(&borrowed).map_err(invalid)?;
+        let wire: Wire = serde_json::from_str(&bytes).map_err(invalid)?;
+        let capture = ValidatorInputCapture {
+            wire,
+            inputs,
+            preparation,
+            checksum: checksum(&bytes),
+            bytes,
+        };
+        Ok(Arc::new(Self {
+            subject,
+            selection,
+            inspected,
+            coverage,
+            capture,
+            phase: Some(original),
+        }))
+    }
     /// Transaction-local data capture of W already inspected under the same
     /// acknowledged preparation. The qualification owner is the only caller.
     pub(crate) fn capture_qualified(
@@ -180,6 +422,8 @@ impl PreparedValidatorReview {
             preparation_bytes: preparation.bytes().to_owned(),
             preparation_checksum: preparation.checksum().to_owned(),
             worker_checksum: hex::encode(worker_checksum),
+            phase: None,
+            original_pure_inputs: None,
         };
         let bytes = serde_json::to_string(&wire).map_err(invalid)?;
         let capture = ValidatorInputCapture {
@@ -195,6 +439,7 @@ impl PreparedValidatorReview {
             inspected,
             coverage,
             capture,
+            phase: None,
         }))
     }
     /// Fresh task preparation is captured by the catalogue exactly once before
@@ -224,6 +469,8 @@ impl PreparedValidatorReview {
             preparation_bytes: preparation.bytes().to_owned(),
             preparation_checksum: preparation.checksum().to_owned(),
             worker_checksum: hex::encode(worker.checksum()),
+            phase: None,
+            original_pure_inputs: None,
         };
         let bytes = serde_json::to_string(&wire).map_err(invalid)?;
         let capture = ValidatorInputCapture {
@@ -239,6 +486,7 @@ impl PreparedValidatorReview {
             inspected,
             coverage,
             capture,
+            phase: None,
         }))
     }
     /// Restore only exact original metadata. B02 must independently prove Work
@@ -251,6 +499,46 @@ impl PreparedValidatorReview {
         capture_bytes: &str,
         capture_checksum: &str,
     ) -> Result<Arc<Self>, RebornBuildError> {
+        Self::restore_expected(
+            subject,
+            selection,
+            worker,
+            original_preparation,
+            capture_bytes,
+            capture_checksum,
+            None,
+        )
+        .await
+    }
+    pub(crate) async fn restore_qualified_phase(
+        original: Arc<QualifiedValidatorPhaseOriginal>,
+        worker: Arc<PackagedExecutableImage>,
+        capture_bytes: &str,
+        capture_checksum: &str,
+    ) -> Result<Arc<Self>, RebornBuildError> {
+        if worker.checksum() != original.worker_checksum() {
+            return Err(invalid("Catalogue phase retained worker differs"));
+        }
+        Self::restore_expected(
+            original.subject(),
+            original.selection(),
+            worker,
+            original.preparation(),
+            capture_bytes,
+            capture_checksum,
+            Some(original),
+        )
+        .await
+    }
+    async fn restore_expected(
+        subject: Arc<RetainedValidatorSubject>,
+        selection: Arc<RetainedValidatorSelection>,
+        worker: Arc<PackagedExecutableImage>,
+        original_preparation: PreparationCapture,
+        capture_bytes: &str,
+        capture_checksum: &str,
+        phase: Option<Arc<QualifiedValidatorPhaseOriginal>>,
+    ) -> Result<Arc<Self>, RebornBuildError> {
         if checksum(capture_bytes) != capture_checksum {
             return Err(invalid("validator input capture checksum differs"));
         }
@@ -258,7 +546,9 @@ impl PreparedValidatorReview {
         // missing fields. Nested typed data is decoded separately below under
         // the original capture's technical limits, never today's settings.
         let wire: Wire = serde_json::from_str(capture_bytes).map_err(invalid)?;
-        if wire.format != "validator-input-capture/1"
+        if wire.format != capture_format(phase.as_deref())
+            || wire.phase != phase.as_deref().map(PhaseWire::from_original)
+            || wire.original_pure_inputs != phase_references(phase.as_deref())
             || serde_json::to_string(&wire).map_err(invalid)? != capture_bytes
             || wire.submission_id != subject.submission_id()
             || wire.subject_checksum != subject.subject_checksum()
@@ -280,17 +570,26 @@ impl PreparedValidatorReview {
             &wire.preparation_checksum,
         )
         .map_err(invalid)?;
-        let (_, inspected, coverage) =
-            Self::inspect(&subject, &selection, worker, &preparation).await?;
+        let (_, inspected, coverage) = if phase.is_some() {
+            Self::inspect_selected(&subject, &selection, worker, &preparation).await?
+        } else {
+            Self::inspect(&subject, &selection, worker, &preparation).await?
+        };
         let original = strict_json(&wire.input_bytes, limits(&preparation)).map_err(invalid)?;
         let bound = inspected
             .program()
             .inputs()
             .bind_task_inputs_with_limits(&original, limits(&preparation))
             .map_err(invalid)?;
-        let expected =
-            subject_validator_task_inputs(&coverage, &subject, &inspected, limits(&preparation))
-                .map_err(invalid)?;
+        let expected: brassclaw_host_api::JsonValue = original_task_inputs(
+            &coverage,
+            &subject,
+            inspected.program().inputs(),
+            phase.as_deref(),
+            limits(&preparation),
+        )
+        .map_err(invalid)?
+        .into();
         if original != bound
             || original != *expected.as_value()
             || serde_json::to_string(expected.as_value()).map_err(invalid)? != wire.input_bytes
@@ -312,6 +611,7 @@ impl PreparedValidatorReview {
             inspected,
             coverage,
             capture,
+            phase,
         }))
     }
     async fn inspect(
@@ -334,6 +634,26 @@ impl PreparedValidatorReview {
         {
             return Err(invalid("validator original subject selection differs"));
         }
+        Self::inspect_selected(subject, selection, worker, preparation).await
+    }
+    async fn inspect_selected(
+        subject: &RetainedValidatorSubject,
+        selection: &RetainedValidatorSelection,
+        worker: Arc<PackagedExecutableImage>,
+        preparation: &PreparationCapture,
+    ) -> Result<
+        (
+            Arc<PackagedExecutableImage>,
+            Arc<InspectedRetainedProgram>,
+            RetainedValidatorCoverage,
+        ),
+        RebornBuildError,
+    > {
+        if subject.submission_id() != selection.submission_id()
+            || subject.subject_checksum() != selection.subject_checksum()
+        {
+            return Err(invalid("validator original subject selection differs"));
+        }
         let program = RetainedValidatorCoverage::restore_preparation(selection).map_err(invalid)?;
         let coverage = RetainedValidatorCoverage::from_inputs(program.inputs()).map_err(invalid)?;
         coverage.require_subject(subject).map_err(invalid)?;
@@ -352,6 +672,9 @@ impl PreparedValidatorReview {
     }
     pub(crate) fn input_capture(&self) -> &ValidatorInputCapture {
         &self.capture
+    }
+    pub(crate) fn phase_original(&self) -> Option<&Arc<QualifiedValidatorPhaseOriginal>> {
+        self.phase.as_ref()
     }
     pub(crate) fn inspected(&self) -> Arc<InspectedRetainedProgram> {
         self.inspected.clone()

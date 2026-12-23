@@ -185,10 +185,11 @@ async fn disabled_returns_empty_services() {
 #[tokio::test]
 async fn local_dev_builds_facades_without_production_claim() {
     let dir = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "test-owner",
-        dir.path().to_path_buf(),
-    ))
+    let services = build_reborn_services(
+        RebornBuildInput::local_dev("test-owner", dir.path().to_path_buf()).with_runtime_policy(
+            brassclaw_reborn_composition::local_dev_runtime_policy().expect("local-dev policy"),
+        ),
+    )
     .await
     .unwrap();
 
@@ -236,10 +237,13 @@ impl brassclaw_host_runtime::SandboxCommandTransport for ProductionReadySandboxT
 #[tokio::test]
 async fn local_dev_product_auth_entrypoint_redacts_manual_token_submit() {
     let dir = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "test-owner",
-        dir.path().to_path_buf(),
-    ))
+    let services = build_reborn_services(
+        brassclaw_reborn_composition::local_runtime_build_input(
+            "test-owner",
+            dir.path().to_path_buf(),
+        )
+        .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let product_auth = services
@@ -258,7 +262,12 @@ async fn local_dev_product_auth_entrypoint_redacts_manual_token_submit() {
             label: label.clone(),
             continuation: brassclaw_auth::AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
+            expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap(),
         })
         .await
         .unwrap();

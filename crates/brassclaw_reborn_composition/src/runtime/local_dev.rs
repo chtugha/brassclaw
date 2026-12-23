@@ -3,7 +3,6 @@ use std::{
     sync::{Arc, Mutex as StdMutex},
 };
 
-use chrono::Utc;
 use uuid::Uuid;
 
 use brassclaw_host_api::{
@@ -825,6 +824,12 @@ fn local_dev_provider_trust_for(
     };
     let builtin_provider =
         ExtensionId::new(policy.provider.id.as_str()).map_err(host_api_agent_loop_error)?;
+    let evaluated_at = crate::clock::observe().ok_or_else(|| {
+        AgentLoopHostError::new(
+            AgentLoopHostErrorKind::Internal,
+            "provider trust observation unavailable",
+        )
+    })?;
     let mut provider_trust = BTreeMap::new();
     provider_trust.insert(
         builtin_provider,
@@ -835,10 +840,10 @@ fn local_dev_provider_trust_for(
                 max_resource_ceiling: None,
             },
             provenance: TrustProvenance::AdminConfig,
-            evaluated_at: Utc::now(),
+            evaluated_at,
         },
     );
-    provider_trust.extend(extension_surface.provider_trust());
+    provider_trust.extend(extension_surface.provider_trust(evaluated_at));
     Ok(provider_trust)
 }
 

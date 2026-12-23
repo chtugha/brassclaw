@@ -13,12 +13,12 @@ postgres = []
 
 [dependencies]
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
 deadpool-postgres = "0.14"
 hex = "0.4"
 brassclaw_event_projections = { path = "../brassclaw_event_projections" }
 brassclaw_filesystem = { path = "../brassclaw_filesystem" }
 brassclaw_host_api = { path = "../brassclaw_host_api" }
+brassclaw_pg = { path = "../brassclaw_pg" }
 brassclaw_turns = { path = "../brassclaw_turns" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -29,7 +29,6 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 brassclaw_events = { path = "../brassclaw_events" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }

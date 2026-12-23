@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Idempotent label bootstrap for BrassClaw PR automation.
-# Uses `gh label create --force` so it can be re-run safely.
+# Manual default refreshes metadata; CI uses --missing-only to preserve edits.
 #
-# Usage: bash .github/scripts/create-labels.sh
+# Usage: bash .github/scripts/create-labels.sh [--missing-only] [--classification-only] [--repo OWNER/REPO]
 # Requires: gh CLI authenticated with repo scope
 
 set -euo pipefail
@@ -12,9 +12,60 @@ if ! command -v gh &>/dev/null; then
   exit 1
 fi
 
+missing_only=false
+classification_only=false
+REPO="${REPO:-}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --missing-only) missing_only=true; shift ;;
+    --classification-only) classification_only=true; shift ;;
+    --repo)
+      [[ $# -ge 2 ]] || { echo "--repo requires OWNER/REPO" >&2; exit 2; }
+      REPO="$2"; shift 2 ;;
+    *) echo "Unknown label bootstrap argument: $1" >&2; exit 2 ;;
+  esac
+done
+if [[ -z "$REPO" ]]; then
+  REPO=$(gh repo view --json nameWithOwner --jq '.nameWithOwner')
+fi
+[[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || {
+  echo "Invalid label repository: $REPO" >&2; exit 2;
+}
+
+load_labels() {
+  current_labels=$(gh api "repos/${REPO}/labels?per_page=100" --paginate --slurp) || return
+  jq -e 'type == "array" and all(.[]; type == "array" and all(.[]; (.name | type) == "string"))' \
+    <<< "$current_labels" >/dev/null
+}
+label_exists() {
+  jq -e --arg name "$1" 'any(.[][]; (.name | ascii_downcase) == ($name | ascii_downcase))' \
+    <<< "$current_labels" >/dev/null
+}
+if [[ "$missing_only" == true ]]; then
+  load_labels
+fi
+
 create() {
   local name="$1" color="$2" description="$3"
-  gh label create "$name" --color "$color" --description "$description" --force
+  if [[ "$classification_only" == true ]]; then
+    case "$name" in size:*|risk:*|contributor:*) ;; *) return 0 ;; esac
+  fi
+  if [[ "$missing_only" != true ]]; then
+    gh label create "$name" --repo "$REPO" --color "$color" --description "$description" --force
+  elif ! label_exists "$name"; then
+    # Never overwrite an existing operator colour/description. A failed or
+    # uncertain create is resolved only by reading the same label, not replayed.
+    if gh label create "$name" --repo "$REPO" --color "$color" --description "$description"; then
+      load_labels
+    else
+      echo "Label creation failed for $name; checking its original state" >&2
+      load_labels || return
+    fi
+    if ! label_exists "$name"; then
+      echo "Required label is still absent: $name" >&2
+      return 1
+    fi
+  fi
 }
 
 echo "==> Creating size labels..."
@@ -74,4 +125,4 @@ create "contributor: regular"     "FFE082" "2-5 merged PRs"
 create "contributor: experienced" "FFB74D" "6-19 merged PRs"
 create "contributor: core"        "FF8A65" "20+ merged PRs"
 
-echo "Done. All labels created/updated."
+echo "Done. Selected labels are available."

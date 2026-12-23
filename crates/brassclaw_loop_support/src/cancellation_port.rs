@@ -4,7 +4,7 @@ use std::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use async_trait::async_trait;
@@ -16,7 +16,6 @@ use brassclaw_turns::{
         LoopCancellationSignal,
     },
 };
-use chrono::Utc;
 use parking_lot::RwLock;
 use tokio::sync::Notify;
 
@@ -46,6 +45,16 @@ fn request_cancellation(
     notify: &Notify,
     reason_kind: LoopCancelReasonKind,
 ) {
+    request_cancellation_observing(fired, signal, notify, reason_kind, SystemTime::now);
+}
+
+fn request_cancellation_observing(
+    fired: &AtomicBool,
+    signal: &RwLock<Option<LoopCancellationSignal>>,
+    notify: &Notify,
+    reason_kind: LoopCancelReasonKind,
+    observe: impl FnOnce() -> SystemTime,
+) {
     if fired.load(Ordering::Acquire) {
         return;
     }
@@ -55,7 +64,7 @@ fn request_cancellation(
     }
     let new_signal = LoopCancellationSignal {
         reason_kind,
-        requested_at: Utc::now(),
+        requested_at: observe(),
     };
     *signal_lock = Some(new_signal);
     // Publish `fired` while the write guard is still held so any reader that
@@ -511,7 +520,6 @@ mod tests {
         TurnRunState, TurnRunWake, TurnRunWakeNotifier, TurnScope, TurnStateStore, TurnStatus,
         run_profile::AgentLoopHostError,
     };
-    use chrono::Utc;
 
     use super::{
         AlwaysAliveLoopCancellationPort, AlwaysAliveRunCancellationFactory, RunCancellationFactory,
@@ -594,7 +602,7 @@ mod tests {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: crate::clock::now().unwrap(),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),
@@ -683,14 +691,47 @@ mod tests {
     fn observe_payload_includes_requested_at() {
         let handle = RunCancellationHandle::default();
         let port = RunStateLoopCancellationPort::new(handle.clone());
-        let before = Utc::now();
+        let before = std::time::SystemTime::now();
 
         handle.request(LoopCancelReasonKind::Policy);
 
-        let after = Utc::now();
+        let after = std::time::SystemTime::now();
         let signal = port.observe_cancellation().expect("signal");
         assert!(signal.requested_at >= before);
-        assert!(signal.requested_at <= after + chrono::Duration::seconds(5));
+        assert!(signal.requested_at <= after.checked_add(Duration::from_secs(5)).unwrap());
+    }
+
+    #[tokio::test]
+    async fn cancellation_is_stable_and_observable_outside_the_civil_calendar_range() {
+        let handle = RunCancellationHandle::default();
+        let port = RunStateLoopCancellationPort::new(handle.clone());
+        let outside = std::time::SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_secs(9_000_000_000_000))
+            .unwrap();
+        assert!(brassclaw_host_api::checked_timestamp_from_system_time(outside).is_none());
+        super::request_cancellation_observing(
+            &handle.fired,
+            &handle.signal,
+            &handle.notify,
+            LoopCancelReasonKind::Policy,
+            || outside,
+        );
+        assert!(handle.is_requested());
+        let observed = port.observe_cancellation().unwrap();
+        assert_eq!(observed.requested_at, outside);
+        let awaited =
+            tokio::time::timeout(Duration::from_millis(100), port.cancellation_requested())
+                .await
+                .unwrap();
+        assert_eq!(awaited, observed);
+        super::request_cancellation_observing(
+            &handle.fired,
+            &handle.signal,
+            &handle.notify,
+            LoopCancelReasonKind::UserRequested,
+            || panic!("first cancellation is immutable"),
+        );
+        assert_eq!(port.observe_cancellation().unwrap(), observed);
     }
 
     #[test]

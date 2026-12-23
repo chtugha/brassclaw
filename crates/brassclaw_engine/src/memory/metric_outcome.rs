@@ -50,6 +50,7 @@ impl MetricRecorder {
         let mut recipe = Recipe::from_metadata(&doc.metadata).map_err(|e| EngineError::Store {
             reason: format!("recipe outcome: decode failed: {e}"),
         })?;
+        let updated_at = crate::clock::now()?;
         apply_outcome(
             &mut recipe.usage_count,
             &mut recipe.success_count,
@@ -58,7 +59,6 @@ impl MetricRecorder {
             &mut recipe.tier,
             success,
         );
-        let updated_at = chrono::Utc::now();
         recipe.updated_at = updated_at;
         doc.metadata = recipe.to_metadata().map_err(|e| EngineError::Store {
             reason: format!("recipe outcome: encode failed: {e}"),
@@ -85,6 +85,7 @@ impl MetricRecorder {
             ToolSkill::from_metadata(&doc.metadata).map_err(|e| EngineError::Store {
                 reason: format!("tool skill outcome: decode failed: {e}"),
             })?;
+        let updated_at = crate::clock::now()?;
         apply_outcome(
             &mut skill.usage_count,
             &mut skill.success_count,
@@ -93,7 +94,6 @@ impl MetricRecorder {
             &mut skill.tier,
             success,
         );
-        let updated_at = chrono::Utc::now();
         skill.updated_at = updated_at;
         doc.metadata = skill.to_metadata().map_err(|e| EngineError::Store {
             reason: format!("tool skill outcome: encode failed: {e}"),

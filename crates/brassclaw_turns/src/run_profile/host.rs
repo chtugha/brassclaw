@@ -7,7 +7,6 @@ use async_trait::async_trait;
 use brassclaw_host_api::{
     CapabilityId, ExtensionId, RuntimeCredentialAuthRequirement, RuntimeKind, ThreadId,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -2443,7 +2442,9 @@ pub trait LoopCancellationPort: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoopCancellationSignal {
     pub reason_kind: LoopCancelReasonKind,
-    pub requested_at: DateTime<Utc>,
+    /// Raw host observation for this run-local, nonserialized signal.
+    /// Publishing cancellation must not depend on civil-calendar range.
+    pub requested_at: std::time::SystemTime,
 }
 
 /// Recipe-Skill-Tool lookup port — opt-in. Hosts that want Tier 0/1

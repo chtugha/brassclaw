@@ -11,8 +11,9 @@ default = []
 
 [dependencies]
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
-cron = "0.13"
+time = "=0.3.55"
+croner = { version = "=5.0.1", default-features = false, features = ["std"] }
+nom = "7.1"
 hex = "0.4"
 deadpool-postgres = "0.14"
 brassclaw_host_api = { path = "../brassclaw_host_api" }

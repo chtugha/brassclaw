@@ -423,10 +423,13 @@ impl CredentialRefreshAction {
     }
     /// Retain the exact returned metadata independently of account publication.
     /// Repeated identical acknowledgements are read-only; changed results conflict.
+    /// The issuer result already exists. A missing new clock observation
+    /// leaves the last genuine metadata date intact; it cannot erase the reply,
+    /// create another dispatch or certify account/challenge publication.
     pub fn record_result(
         &mut self,
         completion: CredentialRefreshCompletion,
-        now: Timestamp,
+        observed_at: impl Into<Option<Timestamp>>,
     ) -> Result<(), AuthProductError> {
         if !self.same_intent(&completion.dispatched)
             || !matches!(
@@ -469,7 +472,9 @@ impl CredentialRefreshAction {
             };
         }
         self.outcome = outcome;
-        self.updated_at = now;
+        if let Some(observed_at) = observed_at.into() {
+            self.updated_at = observed_at;
+        }
         Ok(())
     }
 

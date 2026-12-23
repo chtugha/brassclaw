@@ -23,7 +23,6 @@ host-auth-mint = []
 
 [dependencies]
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
 brassclaw_host_api = { path = "../brassclaw_host_api", version = "0.1.0" }
 brassclaw_turns = { path = "../brassclaw_turns", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }

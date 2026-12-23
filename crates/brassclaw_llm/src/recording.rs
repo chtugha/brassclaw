@@ -27,6 +27,26 @@ use crate::provider::{
     ToolCompletionRequest, ToolCompletionResponse,
 };
 
+fn default_trace_path() -> Option<PathBuf> {
+    let now = crate::clock::now("trace_recording").ok()?;
+    trace_path_in_system_zone(now)
+}
+
+fn trace_path_in_system_zone(now: brassclaw_host_api::Timestamp) -> Option<PathBuf> {
+    let offset = time::UtcOffset::local_offset_at(now.as_utc().into()).ok()?;
+    trace_path_at(now, offset)
+}
+
+fn trace_path_at(now: brassclaw_host_api::Timestamp, offset: time::UtcOffset) -> Option<PathBuf> {
+    let format = time::format_description::parse_strftime_borrowed("%Y%m%dT%H%M%S").ok()?;
+    let local = now.as_utc().to_offset(offset);
+    if !(-262_143..=262_142).contains(&local.year()) {
+        return None;
+    }
+    let stamp = local.format(&format).ok()?;
+    Some(PathBuf::from(format!("trace_{stamp}.json")))
+}
+
 // ── Trace format types ─────────────────────────────────────────────
 
 /// Top-level trace file — extended format with memory snapshot and HTTP exchanges.
@@ -868,14 +888,13 @@ impl RecordingLlm {
             .filter(|v| !v.is_empty());
         enabled?;
 
-        let output_path = std::env::var("BRASSCLAW_TRACE_OUTPUT")
+        let output_path = match std::env::var("BRASSCLAW_TRACE_OUTPUT")
             .ok()
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                let ts = chrono::Local::now().format("%Y%m%dT%H%M%S");
-                PathBuf::from(format!("trace_{ts}.json"))
-            });
+            .filter(|value| !value.is_empty())
+        {
+            Some(path) => PathBuf::from(path),
+            None => default_trace_path()?,
+        };
 
         let model_name = std::env::var("BRASSCLAW_TRACE_MODEL_NAME")
             .ok()
@@ -1145,6 +1164,102 @@ impl LlmProvider for RecordingLlm {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn trace_filename_uses_actual_system_zone_in_isolated_processes() {
+        const CASE: &str = "BRASSCLAW_TRACE_SYSTEM_ZONE_CASE";
+        if let Ok(expected) = std::env::var(CASE) {
+            let expected: Vec<&str> = expected.split('|').collect();
+            assert_eq!(expected.len(), 2);
+            for (input, expected) in ["2000-01-15T12:34:56Z", "2000-07-15T12:34:56Z"]
+                .into_iter()
+                .zip(expected)
+            {
+                let instant = brassclaw_host_api::Timestamp::parse_rfc3339(input).unwrap();
+                assert_eq!(
+                    trace_path_in_system_zone(instant).unwrap(),
+                    PathBuf::from(expected)
+                );
+            }
+            println!("controlled actual system timezone checked");
+            return;
+        }
+        for (zone, winter, summer) in [
+            ("UTC0", "123456", "123456"),
+            ("America/New_York", "073456", "083456"),
+            ("Europe/Berlin", "133456", "143456"),
+            ("EST5EDT,M3.2.0,M11.1.0", "073456", "083456"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "recording::tests::trace_filename_uses_actual_system_zone_in_isolated_processes",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("TZ", zone)
+                .env(CASE, format!("trace_20000115T{winter}.json|trace_20000715T{summer}.json"))
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{zone}: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout)
+                    .contains("controlled actual system timezone checked")
+            );
+        }
+    }
+
+    #[test]
+    fn trace_filename_matches_original_extended_year_and_offset_vectors() {
+        #[derive(Deserialize)]
+        struct Original {
+            unix_seconds: i64,
+            offset: i32,
+            original: String,
+        }
+        let rows: Vec<Original> = serde_json::from_str(include_str!(
+            "../tests/fixtures/legacy-trace-filename-vectors.json"
+        ))
+        .unwrap();
+        assert_eq!(rows.len(), 40);
+        for row in rows {
+            let now = brassclaw_host_api::Timestamp::from_timestamp(row.unix_seconds, 0).unwrap();
+            assert_eq!(
+                trace_path_at(
+                    now,
+                    time::UtcOffset::from_whole_seconds(row.offset).unwrap()
+                )
+                .unwrap(),
+                PathBuf::from(row.original)
+            );
+        }
+        let maximum = "+262142-12-31T23:59:59Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap();
+        assert!(trace_path_at(maximum, time::UtcOffset::from_hms(1, 0, 0).unwrap()).is_none());
+        let minimum = "-262143-01-01T00:00:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap();
+        assert!(trace_path_at(minimum, time::UtcOffset::from_hms(-1, 0, 0).unwrap()).is_none());
+    }
+
+    #[test]
+    fn trace_filename_preserves_local_civil_day_and_legacy_spelling() {
+        let now = brassclaw_host_api::Timestamp::parse_rfc3339("1999-12-31T23:59:59Z").unwrap();
+        assert_eq!(
+            trace_path_at(now, time::UtcOffset::from_hms(2, 0, 0).unwrap()).unwrap(),
+            PathBuf::from("trace_20000101T015959.json")
+        );
+        assert_eq!(
+            trace_path_at(now, time::UtcOffset::from_hms(-5, 0, 0).unwrap()).unwrap(),
+            PathBuf::from("trace_19991231T185959.json")
+        );
+    }
+
     use super::*;
     use crate::testing::StubLlm;
 

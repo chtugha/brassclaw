@@ -5,6 +5,7 @@ pub const MONTY_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod args;
 mod builtins;
+mod clock_datetime;
 mod exceptions;
 mod file_mode;
 pub mod format;
@@ -22,6 +23,7 @@ mod virtual_path;
 
 pub use crate::{
     builtins::BuiltinsFunctions,
+    clock_datetime::ClockDateTime,
     exceptions::{
         CodeLoc, ExcData, ExcType, JsonErrorData, MontyException, SourceRange, StackFrame, UnicodeErrorData,
         UnicodeErrorObject, unicode_decode_error_msg,

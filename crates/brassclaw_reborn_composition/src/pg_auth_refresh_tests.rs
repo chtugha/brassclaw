@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Native PostgreSQL metadata CAS through independent product-auth owners.
 use super::*;
 use brassclaw_auth::{
@@ -65,10 +66,10 @@ async fn native_account_lookup_and_list_redact_rejected_database_values() {
     let canary = "Bearer rejected-db-token LOGIN-CODE-PRIVATE";
     let mut malformed = serde_json::to_value(&account).unwrap();
     malformed["status"] = serde_json::json!(canary);
-    rig.pool.get().await.unwrap().execute(
-        "UPDATE brassclaw_product_auth_accounts SET data=$3,revision=revision+1 WHERE tenant_id=$1 AND id=$2",
+    let corrupted_revision: i64 = rig.pool.get().await.unwrap().query_one(
+        "UPDATE brassclaw_product_auth_accounts SET data=$3,revision=revision+1 WHERE tenant_id=$1 AND id=$2 RETURNING revision",
         &[&owner.resource.tenant_id.as_str(), &account.id.to_string(), &malformed],
-    ).await.unwrap();
+    ).await.unwrap().get(0);
 
     let restarted = service(&rig.pool);
     let lookup = restarted
@@ -121,7 +122,44 @@ async fn native_account_lookup_and_list_redact_rejected_database_values() {
         .unwrap()
         .get(0);
     assert_eq!(row, malformed);
-    auth.write_account(&account, Some(1)).await.unwrap();
+    // Ordinary writers also fail closed on this deliberately malformed stored
+    // original. A private fixture reset is not a production corruption-repair API.
+    let write = auth
+        .write_account(&account, Some(corrupted_revision))
+        .await
+        .unwrap_err();
+    assert_eq!(write, AuthProductError::BackendUnavailable);
+    for value in [canary, "rejected-db-token", "LOGIN-CODE-PRIVATE"] {
+        assert!(!logs_contain(value));
+        assert!(!format!("{write:?} {write}").contains(value));
+    }
+    let current: serde_json::Value = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT data FROM brassclaw_product_auth_accounts WHERE tenant_id=$1 AND id=$2",
+            &[&owner.resource.tenant_id.as_str(), &account.id.to_string()],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        current, malformed,
+        "refused generic mutation preserves rejected original bytes"
+    );
+    // Restore only this fixture's exact corrupted row/revision. Do not loosen
+    // the real writer's private custody decoding to make fixture cleanup pass.
+    let original = serde_json::to_value(&account).unwrap();
+    let restored = rig.pool.get().await.unwrap().execute(
+        "UPDATE brassclaw_product_auth_accounts SET data=$3::jsonb,revision=revision+1,updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND revision=$4 AND data=$5::jsonb",
+        &[&owner.resource.tenant_id.as_str(), &account.id.to_string(), &original, &corrupted_revision, &malformed],
+    ).await.unwrap();
+    assert_eq!(
+        restored, 1,
+        "trusted fixture reset must match its exact original corruption"
+    );
     assert_eq!(
         restarted
             .get_account(CredentialAccountLookupRequest::new(
@@ -139,7 +177,7 @@ async fn native_account_lookup_and_list_redact_rejected_database_values() {
         ))
         .await
         .unwrap();
-    assert_eq!(listed.accounts, vec![account.projection()]);
+    assert_eq!(listed.accounts, vec![account.projection().unwrap()]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -234,7 +272,10 @@ async fn native_atomic_refresh_fence_rejects_revocation_and_wrong_update_identit
 }
 
 fn oauth_flow(scope: AuthProductScope) -> NewAuthFlow {
-    let expires_at = Utc::now() + chrono::Duration::minutes(5);
+    let expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_add(time::SignedDuration::minutes(5))
+        .unwrap();
     NewAuthFlow {
         requirement_setup: None,
         id: Some(AuthFlowId::new()),
@@ -308,7 +349,7 @@ async fn native_direct_auth_operations_and_lists_preserve_every_scope_dimension(
         ));
         assert!(matches!(
             service
-                .mark_continuation_dispatched(&other, flow.id, Utc::now())
+                .mark_continuation_dispatched(&other, flow.id, crate::clock::observe().unwrap())
                 .await,
             Err(AuthProductError::CrossScopeDenied)
         ));
@@ -423,7 +464,7 @@ async fn native_stable_owner_flow_queries_keep_original_invocations_and_bound_se
         .unwrap();
     let mut first = oauth_flow(scope.clone());
     first.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-        &account.projection(),
+        &account.projection().unwrap(),
     ));
     first.continuation = AuthContinuationRef::TurnGateResume {
         turn_run_ref: TurnRunRef::new("original-run").unwrap(),
@@ -470,9 +511,12 @@ async fn native_stable_owner_flow_queries_keep_original_invocations_and_bound_se
             label: account.label.clone(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(CredentialAccountUpdateBinding::from_projection(
-                &account.projection(),
+                &account.projection().unwrap(),
             )),
-            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -502,7 +546,10 @@ async fn native_manual_cancellation_selects_only_its_interaction_and_fences_aban
                 label: CredentialAccountLabel::new(name).unwrap(),
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
-                expires_at: Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -574,7 +621,7 @@ async fn native_callback_failure_and_continuation_ack_keep_validated_original_st
         .unwrap();
     assert!(matches!(
         service
-            .mark_continuation_dispatched(&scope, flow.id, Utc::now())
+            .mark_continuation_dispatched(&scope, flow.id, crate::clock::observe().unwrap())
             .await,
         Err(AuthProductError::FlowAlreadyTerminal)
     ));
@@ -621,13 +668,19 @@ async fn native_callback_failure_and_continuation_ack_keep_validated_original_st
         .write_flow(&completed, Some(revision))
         .await
         .unwrap();
-    let first_at = Utc::now();
+    let first_at = crate::clock::observe().unwrap();
     let first = service
         .mark_continuation_dispatched(&scope, flow.id, first_at)
         .await
         .unwrap();
     let repeated = service
-        .mark_continuation_dispatched(&scope, flow.id, first_at + chrono::Duration::seconds(1))
+        .mark_continuation_dispatched(
+            &scope,
+            flow.id,
+            first_at
+                .checked_add(time::SignedDuration::seconds(1))
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(first, repeated);
@@ -667,7 +720,7 @@ async fn native_credential_selection_requires_advertised_and_current_eligible_ac
     let mut selection = oauth_flow(scope.clone());
     selection.challenge = AuthChallenge::AccountSelectionRequired {
         provider: first.provider.clone(),
-        accounts: vec![first.projection()],
+        accounts: vec![first.projection().unwrap()],
     };
     let selection = service.create_flow(selection).await.unwrap();
     assert!(matches!(
@@ -746,9 +799,12 @@ async fn native_credential_selection_requires_advertised_and_current_eligible_ac
     let mut expired = oauth_flow(scope.clone());
     expired.challenge = AuthChallenge::AccountSelectionRequired {
         provider: first.provider.clone(),
-        accounts: vec![first.projection()],
+        accounts: vec![first.projection().unwrap()],
     };
-    expired.expires_at = Utc::now() - chrono::Duration::seconds(1);
+    expired.expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_sub(time::SignedDuration::seconds(1))
+        .unwrap();
     let expired = service.create_flow(expired).await.unwrap();
     assert!(matches!(
         service
@@ -787,7 +843,10 @@ async fn native_manual_abandon_surfaces_each_failed_transition_and_preserves_ret
             label: CredentialAccountLabel::new("abandon").unwrap(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -970,6 +1029,207 @@ mod durable_refresh_custody {
             .await
             .unwrap()
             .get(0)
+    }
+
+    #[cfg(test)]
+    fn owned_account_request(scope: AuthProductScope, name: &str) -> NewCredentialAccount {
+        let mut account = account_request(scope, name);
+        account.ownership = CredentialOwnership::ExtensionOwned;
+        account.owner_extension =
+            Some(brassclaw_host_api::ExtensionId::new("refresh-owned").unwrap());
+        account
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn native_owned_refresh_retains_returned_result_when_source_generation_changes() {
+        let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        run_auth_migrations(&rig.pool).await.unwrap();
+        let first = service(&rig.pool);
+        let owner = owner_scope();
+        let account = first
+            .create_account(owned_account_request(owner.clone(), "owned-generation"))
+            .await
+            .unwrap();
+        let request =
+            CredentialRefreshRequest::new(owner.clone(), account.provider.clone(), account.id)
+                .for_extension(account.owner_extension.clone().unwrap());
+        let action = dispatched(
+            first
+                .begin_refresh(prepared(&rig.pool, &account, &request).await)
+                .await
+                .unwrap(),
+        );
+        let source = action.source.as_ref().unwrap();
+        first
+            .secret_store
+            .put(
+                source.scope.clone(),
+                source.handle.clone(),
+                "replacement refresh".into(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            first
+                .complete_refresh(CredentialRefreshCompletion {
+                    outcome: returned(&action, true),
+                    dispatched: action.clone(),
+                })
+                .await,
+            Err(AuthProductError::BackendConflict)
+        ));
+        let restarted = service(&rig.pool);
+        let stored = restarted.refresh_action(&request).await.unwrap().unwrap();
+        assert_eq!(stored.outcome, returned(&action, true));
+        assert_eq!(stored.publication, CredentialRefreshPublication::Pending);
+        assert!(stored.published_account.is_none());
+        assert_eq!(account_revision(&rig.pool, &account).await, 0);
+        assert_eq!(
+            restarted
+                .get_account(
+                    CredentialAccountLookupRequest::new(owner.clone(), account.id)
+                        .for_extension(account.owner_extension.clone().unwrap())
+                )
+                .await
+                .unwrap(),
+            Some(account.clone())
+        );
+        // Reinstalling the same plaintext is a new encrypted generation, not
+        // permission to publish the retained issuer response against it.
+        restarted
+            .secret_store
+            .put(
+                source.scope.clone(),
+                source.handle.clone(),
+                "native refresh fixture material".into(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(
+            restarted
+                .secret_store
+                .record_reference(&source.scope, &source.handle)
+                .await
+                .unwrap(),
+            Some(source.record_reference.clone())
+        );
+        assert!(matches!(
+            restarted.reconcile_refresh(&request).await,
+            Err(AuthProductError::BackendConflict)
+        ));
+        assert_eq!(
+            restarted.refresh_action(&request).await.unwrap(),
+            Some(stored)
+        );
+        assert_eq!(account_revision(&rig.pool, &account).await, 0);
+        // An explicitly changed account can still supersede the old result;
+        // the failed source check must not trap normal revocation custody.
+        let revoked = restarted
+            .update_status(&owner, account.id, CredentialAccountStatus::Revoked)
+            .await
+            .unwrap();
+        let superseded = restarted
+            .reconcile_refresh(&request)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            superseded.publication,
+            CredentialRefreshPublication::Superseded
+        );
+        assert_eq!(superseded.outcome, returned(&action, true));
+        assert!(superseded.published_account.is_none());
+        assert_eq!(
+            restarted
+                .get_account(
+                    CredentialAccountLookupRequest::new(owner, account.id)
+                        .for_extension(account.owner_extension.clone().unwrap())
+                )
+                .await
+                .unwrap(),
+            Some(revoked)
+        );
+        assert_eq!(account_revision(&rig.pool, &account).await, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn native_owned_refresh_holds_source_generation_until_publication_commit() {
+        let rig = crate::runtime::test_pg::native_pg::NativePostgres::start().await;
+        run_auth_migrations(&rig.pool).await.unwrap();
+        let first = service(&rig.pool);
+        let owner = owner_scope();
+        let account = first
+            .create_account(owned_account_request(owner.clone(), "owned-lock"))
+            .await
+            .unwrap();
+        let request = CredentialRefreshRequest::new(owner, account.provider.clone(), account.id)
+            .for_extension(account.owner_extension.clone().unwrap());
+        let action = dispatched(
+            first
+                .begin_refresh(prepared(&rig.pool, &account, &request).await)
+                .await
+                .unwrap(),
+        );
+        let mut result_client = rig.pool.get().await.unwrap();
+        let result_transaction = result_client.transaction().await.unwrap();
+        first
+            .record_refresh_result_in_transaction(
+                &result_transaction,
+                CredentialRefreshCompletion {
+                    outcome: returned(&action, true),
+                    dispatched: action.clone(),
+                },
+            )
+            .await
+            .unwrap();
+        result_transaction.commit().await.unwrap();
+        drop(result_client);
+        let mut client = rig.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let (published, changed) = first
+            .reconcile_refresh_action_in_transaction(&transaction, &action.original)
+            .await
+            .unwrap();
+        assert!(changed);
+        let published = published.unwrap();
+        assert!(published.receipt().unwrap().confirmed_refresh());
+        let source = action.source.clone().unwrap();
+        let store = service(&rig.pool).secret_store;
+        let writer = tokio::spawn(async move {
+            store
+                .put(source.scope, source.handle, "concurrent replacement".into())
+                .await
+        });
+        // Observe the actual writer waiting in this dedicated PG fixture,
+        // rather than inferring a lock from a delayed task or a sleep.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let observer = rig.pool.get().await.unwrap();
+            loop {
+                let waiting: bool = observer.query_one(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE '%pg_advisory_xact_lock%')",
+                    &[],
+                ).await.unwrap().get(0);
+                if waiting { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        assert!(!writer.is_finished());
+        transaction.commit().await.unwrap();
+        writer.await.unwrap().unwrap();
+        assert_eq!(
+            first.refresh_action(&request).await.unwrap(),
+            Some(published)
+        );
+        assert_eq!(account_revision(&rig.pool, &account).await, 1);
+        let source = action.source.unwrap();
+        assert_ne!(
+            first
+                .secret_store
+                .record_reference(&source.scope, &source.handle)
+                .await
+                .unwrap(),
+            Some(source.record_reference)
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1597,7 +1857,9 @@ mod durable_callback_custody {
             dispatched: Some(action.clone()),
             flow_id: action.original.flow_id,
             opaque_state_hash: action.original.opaque_state_hash.clone(),
-            outcome: ProviderCallbackOutcome::Authorized { exchange },
+            outcome: ProviderCallbackOutcome::Authorized {
+                exchange: Box::new(exchange),
+            },
         }
     }
 
@@ -1721,7 +1983,7 @@ mod durable_callback_custody {
             .unwrap();
         let mut request = oauth_flow(owner.clone());
         request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-            &account.projection(),
+            &account.projection().unwrap(),
         ));
         let before_edit = backend.create_flow(request).await.unwrap();
         let revoked = backend
@@ -1757,7 +2019,7 @@ mod durable_callback_custody {
             .unwrap();
         let mut request = oauth_flow(owner.clone());
         request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-            &second_account.projection(),
+            &second_account.projection().unwrap(),
         ));
         let after_edit = backend.create_flow(request).await.unwrap();
         let original = dispatched(
@@ -1854,7 +2116,10 @@ mod durable_callback_custody {
             .unwrap();
         // Exercise real persisted expiry using the original exact revision,
         // rather than a short scheduling-sensitive wall-clock startup deadline.
-        expired_document.flow.expires_at = Utc::now() - chrono::Duration::seconds(1);
+        expired_document.flow.expires_at = crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(1))
+            .unwrap();
         backend
             .write_flow_document(&expired_document, Some(revision))
             .await
@@ -1965,7 +2230,7 @@ mod durable_callback_custody {
             );
             assert!(matches!(
                 backend
-                    .mark_continuation_dispatched(&owner, flow.id, Utc::now())
+                    .mark_continuation_dispatched(&owner, flow.id, crate::clock::observe().unwrap())
                     .await,
                 Err(AuthProductError::FlowAlreadyTerminal)
             ));
@@ -1993,7 +2258,7 @@ mod durable_callback_custody {
         assert_eq!(denied.error, Some(AuthErrorCode::ProviderDenied));
         assert!(matches!(
             backend
-                .mark_continuation_dispatched(&owner, flow.id, Utc::now())
+                .mark_continuation_dispatched(&owner, flow.id, crate::clock::observe().unwrap())
                 .await,
             Err(AuthProductError::FlowAlreadyTerminal)
         ));

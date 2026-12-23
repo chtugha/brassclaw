@@ -268,7 +268,13 @@ async fn native_resource_status_avoids_writes_but_commits_real_period_rollover()
     let mut payload: serde_json::Value = row.get(0);
     let anchors = payload["state"]["period_anchors"].as_array_mut().unwrap();
     assert_eq!(anchors.len(), 1, "one actual configured tenant period");
-    anchors[0][1] = serde_json::to_value(chrono::Utc::now() - chrono::Duration::days(2)).unwrap();
+    anchors[0][1] = serde_json::to_value(
+        crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::days(2))
+            .unwrap(),
+    )
+    .unwrap();
     // This changes real persisted input, not the store or clock implementation.
     client.execute("UPDATE brassclaw_resource_accounts SET payload=$2,version=version+1 WHERE tenant_id=$1", &[&tenant.as_str(), &payload]).await.unwrap();
     let before_rollover = row.get::<_, i64>(1) + 1;
@@ -408,8 +414,13 @@ async fn native_resource_cap_edits_preserve_windows_and_advance_expired_ledgers(
     assert_eq!(active.ledger.spent.output_bytes, bytes);
     assert_eq!(active.ledger.reserved.output_bytes, 7);
     let mut expired = after;
-    expired["state"]["period_anchors"][0][1] =
-        serde_json::to_value(chrono::Utc::now() - chrono::Duration::days(2)).unwrap();
+    expired["state"]["period_anchors"][0][1] = serde_json::to_value(
+        crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::days(2))
+            .unwrap(),
+    )
+    .unwrap();
     client.execute("UPDATE brassclaw_resource_accounts SET payload=$2,version=version+1 WHERE tenant_id=$1", &[&tenant.as_str(), &expired]).await.unwrap();
     governor.set_limit(account.clone(), limits(300)).unwrap();
     let advanced = governor.account_snapshot(&account).unwrap().unwrap();
@@ -449,7 +460,7 @@ async fn native_resource_cap_edits_preserve_windows_and_advance_expired_ledgers(
         7
     );
     let calendar = BudgetPeriod::Calendar {
-        tz: "UTC".parse().unwrap(),
+        tz: brassclaw_common::ValidTimezone::parse("UTC").unwrap(),
         unit: brassclaw_resources::PeriodUnit::Day,
     };
     governor
@@ -483,6 +494,42 @@ async fn native_resource_cap_edits_preserve_windows_and_advance_expired_ledgers(
         3,
         "period/cap changes retain original reservation receipts"
     );
+}
+
+mod calendar_timezone {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../brassclaw_resources/tests/support/calendar_timezone_contract.rs"
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_resource_calendar_bounds_errors_retain_postgres_ledger() {
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    for unavailable in [false, true] {
+        let tenant =
+            brassclaw_host_api::TenantId::new(format!("calendar-error-ledger-{unavailable}"))
+                .unwrap();
+        let clock = calendar_timezone::CalendarTestClock::new();
+        let governor = brassclaw_resources::PersistentResourceGovernor::with_clock(
+            brassclaw_resources::PgResourceGovernorStore::new(rig.pool.clone(), tenant.as_str()),
+            std::sync::Arc::new(clock.clone()),
+        );
+        let scope = brassclaw_host_api::ResourceScope {
+            tenant_id: tenant,
+            user_id: brassclaw_host_api::UserId::new("calendar-owner").unwrap(),
+            agent_id: None,
+            project_id: None,
+            thread_id: None,
+            invocation_id: brassclaw_host_api::InvocationId::new(),
+        };
+        if unavailable {
+            calendar_timezone::assert_clock_failure_preserves_ledger(&governor, &clock, scope);
+        } else {
+            calendar_timezone::assert_calendar_failure_preserves_ledger(&governor, &clock, scope);
+        }
+    }
 }
 
 mod aggregate_representation {

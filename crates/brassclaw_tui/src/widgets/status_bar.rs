@@ -78,10 +78,7 @@ impl TuiWidget for StatusBarWidget {
         };
 
         // Session duration
-        let elapsed = chrono::Utc::now()
-            .signed_duration_since(state.session_start)
-            .num_seconds()
-            .unsigned_abs();
+        let elapsed = state.session_started.elapsed().as_secs();
         let duration_str = format_duration(elapsed);
 
         let sep = Span::styled(" \u{2502} ", self.theme.dim_style());

@@ -58,23 +58,40 @@ impl SubmissionIo {
         #[cfg(not(all(test, feature = "skills-db")))]
         let _ = (phase, status);
         #[cfg(all(test, feature = "skills-db"))]
-        if let Some(observation) = &self.observation
-            && let Ok(mut observed) = observation.try_lock()
-        {
-            observed.phase = phase;
-            observed.status = status;
-            observed.revision = self.settings.revision;
-            if matches!(status, "error" | "deadline") && observed.first_failure.is_none() {
-                observed.first_failure = Some((phase, status));
-            }
-            if status == "started" && matches!(phase, "author_commit" | "queue_author_commit") {
-                observed.author_commit_started = true;
-            }
-            if status == "commit_acknowledgement_lost" {
-                observed.commit_acknowledgement_lost = true;
-            }
+        if let Some(observation) = &self.observation {
+            record(observation, phase, status, self.settings.revision);
         }
     }
+}
+
+#[cfg(all(test, feature = "skills-db"))]
+fn record(
+    observation: &Arc<Mutex<Observation>>,
+    phase: &'static str,
+    status: &'static str,
+    revision: u64,
+) {
+    if let Ok(mut observed) = observation.try_lock() {
+        observed.phase = phase;
+        observed.status = status;
+        observed.revision = revision;
+        if matches!(status, "error" | "deadline") && observed.first_failure.is_none() {
+            observed.first_failure = Some((phase, status));
+        }
+        if status == "started" && matches!(phase, "author_commit" | "queue_author_commit") {
+            observed.author_commit_started = true;
+        }
+        if status == "commit_acknowledgement_lost" {
+            observed.commit_acknowledgement_lost = true;
+        }
+    }
+}
+
+/// Closed stage metadata for nested original-store operations in this exact
+/// observed task. No payload, source, SQL text or additional I/O is recorded.
+#[cfg(all(test, feature = "skills-db"))]
+pub(crate) fn note_current(phase: &'static str, status: &'static str, revision: u64) {
+    let _ = OBSERVATION.try_with(|observed| record(observed, phase, status, revision));
 }
 
 #[cfg(all(test, feature = "skills-db"))]
@@ -87,6 +104,28 @@ struct Observation {
     author_commit_started: bool,
     commit_acknowledgement_lost: bool,
     projection: Option<Projection>,
+    native_started: Option<std::time::Instant>,
+    native_stages: Vec<(&'static str, u128)>,
+    native_stage_count: usize,
+}
+/// Passive test-only stage times. This neither performs I/O nor changes a
+/// captured deadline. Retain at most 64 markers in one observed request; the
+/// count makes a truncated diagnostic explicit.
+#[cfg(all(test, feature = "skills-db"))]
+pub(crate) fn native_stage(stage: &'static str) {
+    let _ = OBSERVATION.try_with(|observation| {
+        if let Ok(mut observed) = observation.try_lock() {
+            let start = *observed
+                .native_started
+                .get_or_insert_with(std::time::Instant::now);
+            observed.native_stage_count += 1;
+            if observed.native_stages.len() < 64 {
+                observed
+                    .native_stages
+                    .push((stage, start.elapsed().as_millis()));
+            }
+        }
+    });
 }
 #[cfg(all(test, feature = "skills-db"))]
 tokio::task_local! { static OBSERVATION: Arc<Mutex<Observation>>; }
@@ -96,6 +135,7 @@ fn facts(observation: &Arc<Mutex<Observation>>) -> serde_json::Value {
         "phase":observed.phase,"status":observed.status,"policy_revision":observed.revision,
         "first_failure":observed.first_failure,"author_commit_started":observed.author_commit_started,"commit_acknowledgement_lost":observed.commit_acknowledgement_lost,
         "projection":observed.projection.as_ref().map(Projection::facts),
+        "native_stages":observed.native_stages,"native_stage_count":observed.native_stage_count,
     })).unwrap_or_else(|_|serde_json::json!({"observation":"unavailable"}))
 }
 #[cfg(all(test, feature = "skills-db"))]
@@ -263,6 +303,7 @@ pub(crate) fn projection_driver_error(error: &brassclaw_turns::run_profile::Agen
 pub(crate) fn projection_build_error(error: &crate::RebornBuildError) {
     use crate::RebornBuildError::*;
     let kind = match error {
+        CatalogueDatabase(..) => "CatalogueDatabase",
         NativeInventoryOriginal { .. } => "NativeInventoryOriginal",
         OriginalShippedPure { .. } => "OriginalShippedPure",
         OriginalPureEncoderQualification { .. } => "OriginalPureEncoderQualification",

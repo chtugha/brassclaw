@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Real successor-owner tests. Raw listing fixtures confer no approval.
 use super::*;
 use crate::{
@@ -6,6 +8,7 @@ use crate::{
         PgSettingsListingService, SPEC_EXTENSION_CATALOGUES, SettingsListingError,
     },
 };
+use brassclaw_engine::memory::retrieval_source::PostgresSource;
 use brassclaw_skills::{
     component_revision::ComponentRevisionDraft,
     review_submission_store::{RetainedReviewSubmission, ReviewSubmissionDraft},
@@ -49,6 +52,193 @@ async fn submit(
     io: &SubmissionIo,
 ) -> Result<RetainedReviewSubmission, brassclaw_product_workflow::RecipeStoreError> {
     crate::queued_review_submission::create(pool, scope.clone(), draft, io, None).await
+}
+
+#[tokio::test]
+async fn catalogue_rollback_fixture_uses_real_original_guards_without_leaving_requests() {
+    use brassclaw_skills::review_submission_store::{PgReviewSubmissionStore, queue};
+
+    let rig = crate::runtime::test_pg::pg_rig().await;
+    let _database = rig.lock_db().await;
+    let scope = scope();
+    let draft = review_draft("rollback-only-qualification-original", "authored");
+    let candidate = draft.candidate().uuid;
+    let submission = draft.submission_id();
+    let row = || NewPgExtensionCatalogue {
+        tenant_id: scope.tenant_id.clone(),
+        user_id: scope.user_id.clone(),
+        agent_id: scope.agent_id.clone(),
+        project_id: scope.project_id.clone(),
+        name: "rollback-only-qualification-original".into(),
+        description: "Original catalogue metadata".into(),
+        version: "1.0".into(),
+        overview_doc: "Übersicht; host.forbidden() remains literal prose".into(),
+        task_groups: json!([{"group_name":"documented-usage","description":"Metadata only"}]),
+        child_component_ids: vec![],
+        intent_index: Some(json!({"audit":"original"})),
+        prior_knowledge_content: Some("Original prior knowledge".into()),
+        override_prompt_creation: true,
+        consumer_tags: vec!["02:orchestrator".into(), "05:validator".into()],
+        intent_examples: None,
+        source: "authored".into(),
+        dependency_registry: None,
+    };
+    let store = PgExtensionCatalogueStore::new(rig.pool.clone());
+    let queue_store = ValidationQueueStore::new(rig.pool.clone());
+    let mut client = crate::bootstrap_evidence::io::acquire(&rig.pool)
+        .await
+        .unwrap();
+    let tx = client
+        .build_transaction()
+        .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+        .start()
+        .await
+        .unwrap();
+    let (original, created) = store
+        .create_and_submit_review_in_transaction(&tx, row(), &draft, &queue_store)
+        .await
+        .unwrap();
+    assert!(created);
+    // Exercise the real deferred insert guards before retaining fixture facts.
+    // This transaction will still be rolled back, never published or scheduled.
+    tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
+        .await
+        .unwrap();
+    let subject = PgReviewSubmissionStore::read_validator_subject_in_transaction(
+        &tx,
+        submission,
+        brassclaw_skills::component_revision::REVISION_LIMITS,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(subject.subject_checksum(), original.checksum);
+    assert_eq!(subject.candidate(), original.candidate);
+    let queue_id: Uuid = tx
+        .query_one(
+            "SELECT id FROM reborn_validation_queue WHERE component_id=$1",
+            &[&candidate],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let binding = queue::read_in_transaction(&tx, queue_id)
+        .await
+        .unwrap()
+        .unwrap();
+    binding.require_subject(&subject).unwrap();
+    assert_eq!(binding.candidate().unwrap(), subject.candidate());
+    assert!(
+        ValidationQueueStore::original_queue_is_current(&tx, submission)
+            .await
+            .unwrap()
+    );
+    // Both ordinary Settings and qualification use these actual queries. The
+    // uncommitted pending row is visible only in this owned snapshot; borrowing
+    // another pool connection here would observe no row and prove nothing.
+    let listing = PgSettingsListingService::new(rig.pool.clone(), scope.tenant_id.clone());
+    let (class, detail) = listing
+        .get_with_client(&*tx, SPEC_EXTENSION_CATALOGUES, candidate)
+        .await
+        .unwrap();
+    assert_eq!(class, 23);
+    assert_eq!(detail["validation_status"], "pending");
+    for (field, value) in draft.candidate_document().as_object().unwrap() {
+        assert_eq!(
+            &detail[field], value,
+            "original administrative field {field}"
+        );
+    }
+    let list = listing
+        .list_with_client(&*tx, SPEC_EXTENSION_CATALOGUES)
+        .await
+        .unwrap();
+    assert_eq!(list.items.len(), 1);
+    assert_eq!(list.items[0].id, candidate.to_string());
+    assert_eq!(list.items[0].consumer_tags, row().consumer_tags);
+    assert_eq!(list.items[0].validation_status, "pending");
+    let foreign =
+        PgSettingsListingService::new(rig.pool.clone(), format!("{}-foreign", scope.tenant_id));
+    assert!(matches!(
+        foreign
+            .get_with_client(&*tx, SPEC_EXTENSION_CATALOGUES, candidate)
+            .await,
+        Err(SettingsListingError::NotFound(_))
+    ));
+    assert!(
+        foreign
+            .list_with_client(&*tx, SPEC_EXTENSION_CATALOGUES)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        PostgresSource::fetch_for_consumer_with_client(&*tx, &scope, None, "02:orchestrator")
+            .await
+            .unwrap()
+            .is_empty(),
+        "administrative visibility must not publish the pending original"
+    );
+    let (same, created) = store
+        .create_and_submit_review_in_transaction(&tx, row(), &draft, &queue_store)
+        .await
+        .unwrap();
+    assert!(!created);
+    assert_eq!(same.subject_bytes, original.subject_bytes);
+    tx.execute(
+        "UPDATE reborn_extension_catalogues SET overview_doc='changed after capture' WHERE id=$1",
+        &[&candidate],
+    )
+    .await
+    .unwrap();
+    assert!(
+        !ValidationQueueStore::original_queue_is_current(&tx, submission)
+            .await
+            .unwrap()
+    );
+    let retained = PgReviewSubmissionStore::read_validator_subject_in_transaction(
+        &tx,
+        submission,
+        brassclaw_skills::component_revision::REVISION_LIMITS,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        retained.value(),
+        subject.value(),
+        "mutable edits cannot rewrite an original"
+    );
+    tx.rollback().await.unwrap();
+    // The acknowledged ROLLBACK has returned this session to an idle boundary.
+    client.recycle_after_commit();
+    drop(client);
+
+    let counts = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT (SELECT count(*) FROM reborn_extension_catalogues WHERE id=$1),
+         (SELECT count(*) FROM reborn_validation_queue WHERE component_id=$1),
+         (SELECT count(*) FROM reborn_component_revisions WHERE component_id=$1),
+         (SELECT count(*) FROM reborn_component_review_submissions WHERE submission_id=$2),
+         (SELECT count(*) FROM reborn_component_review_requests WHERE submission_id=$2),
+         (SELECT count(*) FROM reborn_component_review_queue_bindings WHERE submission_id=$2),
+         (SELECT count(*) FROM brassclaw_turns WHERE validator_submission_id=$2)",
+            &[&candidate, &submission],
+        )
+        .await
+        .unwrap();
+    for column in 0..7 {
+        assert_eq!(
+            counts.get::<_, i64>(column),
+            0,
+            "rolled-back fixture column {column}"
+        );
+    }
 }
 
 #[tokio::test]

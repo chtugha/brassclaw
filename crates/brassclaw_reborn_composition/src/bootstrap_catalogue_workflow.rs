@@ -1,10 +1,14 @@
 //! Qualification of the actual canonical checking Recipe, not candidate-class Q1.
 use super::*;
-use brassclaw_engine::memory::{
-    retained_validator::RetainedValidatorCoverage, typed_bindings::PreparedReference,
-};
+use brassclaw_engine::memory::retained_validator::RetainedValidatorCoverage;
+use brassclaw_engine::memory::typed_bindings::PreparedReference;
 use brassclaw_skills::revision_store::SnapshotReadLimits;
 use fixtures::{FixtureRuntimeInput, FixtureStep};
+
+#[path = "bootstrap_catalogue_original_fixtures.rs"]
+pub(super) mod originals;
+#[path = "bootstrap_catalogue_profile.rs"]
+pub(super) mod profile;
 
 // Independent fixed fixture expectations, never candidate-derived answers.
 const FIXTURE_RULES: [(&str, &str); 3] = [
@@ -100,57 +104,7 @@ pub(crate) fn require_program(program: &RetainedToolProgram) -> Result<(), Rebor
 }
 fn steps(program: &RetainedToolProgram) -> Result<Vec<FixtureStep>, RebornBuildError> {
     require_program(program)?;
-    let inputs = program.inputs();
-    let instruction = inputs.instruction();
-    let recipe = instruction.snapshot().revisions()[&root_id()]
-        .draft()
-        .document();
-    let invocations = &recipe["invocations"][&instruction.variant().variant_key];
-    instruction
-        .ordered()
-        .step_order()
-        .iter()
-        .map(|step| {
-            let component = inputs
-                .components()
-                .get(step)
-                .ok_or_else(|| invalid("checking step component missing"))?
-                .uuid;
-            let export = invocations[step]
-                .as_str()
-                .ok_or_else(|| invalid("checking step export missing"))?;
-            let mut constants = serde_json::Map::new();
-            let mut results = BTreeMap::new();
-            for (name, source) in inputs
-                .layout()
-                .steps()
-                .get(step)
-                .ok_or_else(|| invalid("checking step bindings missing"))?
-            {
-                match source {
-                    PreparedReference::Input { .. } => {} // Actual task bindings remain in the selected layout.
-                    PreparedReference::Constant { value } => {
-                        constants.insert(name.clone(), value.clone());
-                    }
-                    PreparedReference::Result { step_id, path } if path.is_empty() => {
-                        results.insert(name.clone(), step_id.clone());
-                    }
-                    PreparedReference::Result { .. } => {
-                        return Err(invalid(
-                            "canonical checking profile requires complete result edges",
-                        ));
-                    }
-                }
-            }
-            Ok(FixtureStep {
-                id: step.clone(),
-                component,
-                export: export.into(),
-                constants: Value::Object(constants),
-                results,
-            })
-        })
-        .collect()
+    fixtures::selected_workflow_steps(program)
 }
 
 /// The selected executable revisions must equal their own independent proof
@@ -359,6 +313,7 @@ pub(super) struct CheckedWorkflow {
     deployment: Option<crate::shipped_validation::Components>,
     program: Arc<RetainedToolProgram>,
     pub(super) contexts: Vec<Arc<Context>>,
+    pub(super) original_contexts: Vec<Arc<Context>>,
     prerequisites: Vec<RecordRef>,
 }
 
@@ -398,6 +353,60 @@ impl QualifiedCatalogueCheckSet {
     }
 }
 impl CheckedWorkflow {
+    pub(super) async fn complete_profile(
+        &self,
+        base: &SessionInput,
+        pure: &CheckedPureCheckerClosure,
+        checked: &CheckedCheckerExtension,
+    ) -> Result<profile::Original, RebornBuildError> {
+        let selection = self
+            .program
+            .inputs()
+            .instruction()
+            .retained_selection()
+            .map_err(invalid)?;
+        let mut client = io::bounded_for(
+            base.storage.as_ref(),
+            "catalogue_profile_acquire",
+            root_id(),
+            io::acquire(&base.pool),
+        )
+        .await?;
+        let tx = io::bounded_for(
+            base.storage.as_ref(),
+            "catalogue_profile_begin",
+            root_id(),
+            async {
+                client
+                    .build_transaction()
+                    .isolation_level(IsolationLevel::RepeatableRead)
+                    .read_only(true)
+                    .start()
+                    .await
+                    .map_err(invalid)
+            },
+        )
+        .await?;
+        // Every existing original verifier retains its own bounded I/O. A
+        // whole qualification walk is not one wire exchange with an invented
+        // aggregate deadline; no native case is run by this restoration.
+        let complete = self
+            .qualified_check_set(&tx, pure, checked, &base.worker, selection.exact_bytes())
+            .await?
+            .ok_or_else(|| invalid("complete Catalogue checking selection missing"))?;
+        io::bounded_for(
+            base.storage.as_ref(),
+            "catalogue_profile_commit",
+            root_id(),
+            async { tx.commit().await.map_err(invalid) },
+        )
+        .await?;
+        client.recycle_after_commit();
+        drop(client);
+        // Release the coherent read before retaining the distinct original.
+        profile::prepare(base, &complete).await
+    }
+
     pub(super) async fn verify(
         &self,
         tx: &Transaction<'_>,
@@ -481,6 +490,57 @@ impl CheckedWorkflow {
             .await?;
             proofs.push(proof);
         }
+        // These are additional original-backed checking cases, not a
+        // reinterpretation of the historical literal workflow proofs above.
+        if self.original_contexts.len() != originals::KEYS.len() {
+            return Err(invalid("complete native Catalogue original cases required"));
+        }
+        for (context, key) in self.original_contexts.iter().zip(originals::KEYS) {
+            let profile = context
+                .profile
+                .as_ref()
+                .ok_or_else(|| invalid("native Catalogue checking profile missing"))?;
+            if !matches!(profile.scope, Scope::CatalogueOriginalWorkflow)
+                || profile.prerequisites != self.prerequisites
+                || profile.subject_id() != root_id()
+                || context.claim.root.uuid != root_id()
+                || context.claim.recipe
+                    != Reference::from(self.program.inputs().instruction().recipe())
+                || context.claim.suites.len() != 1
+                || profile.native_inputs.len() != 1
+            {
+                return Err(invalid("native Catalogue checking scope/coverage differs"));
+            }
+            let (reference, bytes) = &profile.native_inputs[0];
+            let original = originals::verify_input(tx, reference, bytes).await?;
+            originals::require_identity(
+                &original,
+                key,
+                &self.program,
+                &context.claim.worker_checksum,
+            )?;
+            let suite = &context.claim.suites[0];
+            if suite.task_input()? != json!({"subject_json":original.subject.to_string()})
+                || profile.expected
+                    != BTreeMap::from([(
+                        suite.variant.clone(),
+                        expected_results(&self.program, &original.expected)?,
+                    )])
+            {
+                return Err(invalid("native Catalogue original input/oracle differs"));
+            }
+            require_program(context.program(&suite.variant)?)?;
+            require_checkers(context.program(&suite.variant)?, checked, pure)?;
+            proofs.push(
+                io::bounded_for(
+                    self.storage.as_ref(),
+                    "catalogue_original_workflow",
+                    root_id(),
+                    context.verify_final(tx),
+                )
+                .await?,
+            );
+        }
         Ok(proofs)
     }
 
@@ -514,6 +574,7 @@ impl CheckedWorkflow {
         for context in self
             .contexts
             .iter()
+            .chain(&self.original_contexts)
             .chain(&checked.contexts)
             .chain(&pure.contexts)
             .chain(&pure.structural.contexts)
@@ -603,6 +664,15 @@ async fn prepare_program(
             .await?,
         );
     }
+    // These drafts come only from canonical(). Ordinary installation loads
+    // that exact shipped graph under its packaged profile, like the other
+    // shipped readers; a lower admission cap for NEW graphs cannot invalidate
+    // it on restart. Explicit development qualification keeps its captured cap.
+    let graph_limits = if crate::shipped_validation::transferring() {
+        SnapshotReadLimits::legacy_graph()
+    } else {
+        SnapshotReadLimits::captured(base.preparation.original()).map_err(invalid)?
+    };
     let snapshot = Arc::new(
         io::bounded_for(
             base.storage.as_ref(),
@@ -610,14 +680,11 @@ async fn prepare_program(
             root_id(),
             async {
                 store
-                    .read_exact(
-                        &[root_id()],
-                        &references,
-                        SnapshotReadLimits::captured(base.preparation.original())
-                            .map_err(invalid)?,
-                    )
+                    .read_exact(&[root_id()], &references, graph_limits)
                     .await
-                    .map_err(invalid)
+                    .map_err(|error| {
+                        invalid(format!("canonical Catalogue checking snapshot: {error}"))
+                    })
             },
         )
         .await?,
@@ -664,6 +731,7 @@ pub(super) async fn qualify(
             deployment: Some(deployment),
             program,
             contexts: vec![],
+            original_contexts: vec![],
             prerequisites: vec![],
         });
     }
@@ -734,6 +802,7 @@ pub(super) async fn qualify(
             expected: BTreeMap::from([(variant.clone(), expected)]),
             prerequisites: prerequisites.clone(),
             native_inputs: vec![],
+            pure_original: None,
         };
         let spec = Spec {
             candidate: recipe.clone(),
@@ -750,11 +819,53 @@ pub(super) async fn qualify(
         // They are not synthetic extra variants or dependencies on each other.
         contexts.extend(qualify_specs(base.clone(), vec![spec]).await?);
     }
+    let mut original_contexts = Vec::new();
+    for original in originals::prepare(&base, &program).await? {
+        let expected = expected_results(&program, &original.expected)?;
+        let profile = Profile {
+            scope: Scope::CatalogueOriginalWorkflow,
+            subject: root_id(),
+            drafts: drafts.clone(),
+            expected: BTreeMap::from([(variant.clone(), expected)]),
+            prerequisites: prerequisites.clone(),
+            native_inputs: vec![original.native_input],
+            pure_original: None,
+        };
+        let suite = Suite {
+            runtime_input: Some(FixtureRuntimeInput {
+                contract: contract.clone(),
+                json: json!({"subject_json":original.subject.to_string()}).to_string(),
+            }),
+            variant: variant.clone(),
+            steps: steps.clone(),
+            expected_receipt: None,
+            python_stop: false,
+            expected_python_line: None,
+        };
+        original_contexts.extend(
+            qualify_specs(
+                base.clone(),
+                vec![Spec {
+                    candidate: recipe.clone(),
+                    recipe: recipe.clone(),
+                    suites: vec![suite],
+                    dependencies: drafts
+                        .values()
+                        .filter(|draft| draft.uuid() != root_id())
+                        .cloned()
+                        .collect(),
+                    profile: Some(Arc::new(profile)),
+                }],
+            )
+            .await?,
+        );
+    }
     Ok(CheckedWorkflow {
         storage: base.storage,
         deployment: None,
         program,
         contexts,
+        original_contexts,
         prerequisites,
     })
 }

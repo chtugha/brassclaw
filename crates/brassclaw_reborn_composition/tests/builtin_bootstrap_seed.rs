@@ -181,13 +181,14 @@ async fn builtin_bootstrap_seed_lands_all_v3_components() {
         .await
         .unwrap();
 
-    // Reviewed installation inventory: 8 host primitives, 21 capability
-    // primitives, 2 prefix primitives. History persistence reuses memory_write;
-    // it is not a separate host Tool. Zencoder extension removed (archived).
+    // Reviewed installation inventory includes the retained file_exists usage
+    // and current host/capability/prefix primitives. History persistence reuses
+    // memory_write; it is not a separate host Tool. Zencoder remains archived.
     let expected_tools = [
         "apply_patch",
         "component_db",
         "echo",
+        "file_exists",
         "glob",
         "grep",
         "host.check_signals",
@@ -245,9 +246,11 @@ async fn builtin_bootstrap_seed_lands_all_v3_components() {
     for table in tables {
         counts.push(count_validated_system(&rig.pool, table, &tenant).await);
     }
+    // Exact current output of these two canonical seeders in an empty scope.
+    // Runtime-only retained definitions are not mutable installation rows.
     assert_eq!(
         counts,
-        [32, 46, 134, 179, 151, 34],
+        [32, 39, 132, 182, 141, 33],
         "complete installation inventory: {tables:?}"
     );
 

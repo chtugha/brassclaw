@@ -74,7 +74,8 @@ pub(super) async fn google_oauth_start_handler(
     Json(request): Json<GoogleOAuthStartRequest>,
 ) -> Result<Json<ProductOAuthStartResponse>, ProductAuthRouteFailure> {
     let flow = start_google_oauth_flow(state, caller, request, None).await?;
-    let expired = flow.expires_at <= Utc::now();
+    let expired =
+        flow.expires_at <= crate::clock::auth_now().map_err(ProductAuthRouteFailure::from)?;
     let terminal = brassclaw_auth::is_terminal_status(flow.status) || expired;
     let authorization_url = if terminal {
         None
@@ -189,7 +190,8 @@ pub(super) async fn extension_oauth_start_handler(
     extension_oauth_requirement::verify(&state, &scope, &flow, &requester_extension, &request)
         .await?;
     let terminal = brassclaw_auth::is_terminal_status(flow.status);
-    let expired = !terminal && flow.expires_at <= Utc::now();
+    let expired = !terminal
+        && flow.expires_at <= crate::clock::auth_now().map_err(ProductAuthRouteFailure::from)?;
     if terminal {
         state.remove_pkce_verifier(flow.id);
     }
@@ -418,7 +420,8 @@ async fn start_dcr_extension_oauth_flow(
     );
     let status = flow.status;
     let terminal = brassclaw_auth::is_terminal_status(status);
-    let expired = !terminal && flow.expires_at <= Utc::now();
+    let expired = !terminal
+        && flow.expires_at <= crate::clock::auth_now().map_err(ProductAuthRouteFailure::from)?;
     let authorization_url = if status == AuthFlowStatus::AwaitingUser && error.is_none() && !expired
     {
         match &flow.challenge {
@@ -518,6 +521,7 @@ async fn start_google_oauth_flow(
                 requirement_setup,
                 update_binding,
                 update_account_snapshot: None,
+                selected_installation: None,
                 deadline: crate::oauth_provider_client::OAuthSetupDeadline::Exact(
                     request.expires_at,
                 ),
@@ -1068,7 +1072,10 @@ mod tests {
                 opaque_state_hash: hash.clone(),
                 pkce_verifier_hash: pkce_verifier_hash("owned-verifier").unwrap(),
                 update_binding: None,
-                expires_at: Utc::now() + ChronoDuration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();

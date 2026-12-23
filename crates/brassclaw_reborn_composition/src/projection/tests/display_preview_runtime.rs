@@ -28,7 +28,7 @@ impl PreviewProjectionFixture {
     fn completed(
         label: &str,
         capability_name: &str,
-        updated_at: chrono::DateTime<chrono::Utc>,
+        updated_at: brassclaw_host_api::Timestamp,
     ) -> Self {
         let tenant_id = TenantId::new(format!("webui-preview-{label}-tenant")).unwrap();
         let user_id = UserId::new(format!("webui-preview-{label}-user")).unwrap();
@@ -139,7 +139,7 @@ impl PreviewProjectionFixture {
         &mut self,
         label: &str,
         capability_name: &str,
-        updated_at: chrono::DateTime<chrono::Utc>,
+        updated_at: brassclaw_host_api::Timestamp,
         cursor: brassclaw_events::EventCursor,
     ) -> PreviewActivityRefs {
         let capability = CapabilityId::new(format!("builtin.{capability_name}")).unwrap();
@@ -181,7 +181,7 @@ impl PreviewProjectionFixture {
         }
     }
 
-    fn set_first_activity_updated_at(&mut self, updated_at: chrono::DateTime<chrono::Utc>) {
+    fn set_first_activity_updated_at(&mut self, updated_at: brassclaw_host_api::Timestamp) {
         self.snapshot.runs[0].updated_at = updated_at;
         self.snapshot.capability_activities[0].updated_at = updated_at;
     }
@@ -198,7 +198,11 @@ impl PreviewProjectionFixture {
 
 #[tokio::test]
 async fn webui_projection_snapshot_resumes_preview_payload() {
-    let fixture = PreviewProjectionFixture::completed("resume", "read_file", chrono::Utc::now());
+    let fixture = PreviewProjectionFixture::completed(
+        "resume",
+        "read_file",
+        crate::clock::observe().unwrap(),
+    );
     fixture.record_input("read_file");
     fixture.record_result(
         "result:preview-resume",
@@ -248,7 +252,11 @@ async fn webui_projection_snapshot_resumes_preview_payload() {
 
 #[tokio::test]
 async fn webui_projection_holds_cursor_when_completed_preview_is_pending() {
-    let fixture = PreviewProjectionFixture::completed("pending", "write_file", chrono::Utc::now());
+    let fixture = PreviewProjectionFixture::completed(
+        "pending",
+        "write_file",
+        crate::clock::observe().unwrap(),
+    );
     fixture.record_input("write_file");
 
     let first = runtime_payloads_for_item(
@@ -340,7 +348,10 @@ async fn webui_projection_advances_stale_completed_activity_without_preview_reco
     let fixture = PreviewProjectionFixture::completed(
         "stale",
         "write_file",
-        chrono::Utc::now() - chrono::Duration::seconds(11),
+        crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(11))
+            .unwrap(),
     );
 
     let item = runtime_payloads_for_item(
@@ -384,8 +395,11 @@ async fn webui_projection_advances_stale_completed_activity_without_preview_reco
 
 #[tokio::test]
 async fn webui_projection_advances_held_cursor_when_pending_preview_times_out() {
-    let mut fixture =
-        PreviewProjectionFixture::completed("pending-timeout", "write_file", chrono::Utc::now());
+    let mut fixture = PreviewProjectionFixture::completed(
+        "pending-timeout",
+        "write_file",
+        crate::clock::observe().unwrap(),
+    );
     fixture.record_input("write_file");
 
     let first = runtime_payloads_for_item(
@@ -403,7 +417,12 @@ async fn webui_projection_advances_held_cursor_when_pending_preview_times_out() 
     assert_eq!(first.payloads.len(), 2);
     assert_eq!(first.payloads[1].delivered, 2);
 
-    fixture.set_first_activity_updated_at(chrono::Utc::now() - chrono::Duration::seconds(11));
+    fixture.set_first_activity_updated_at(
+        crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(11))
+            .unwrap(),
+    );
     let timed_out = runtime_payloads_for_item(
         &fixture.scope,
         &fixture.display_previews,
@@ -445,7 +464,7 @@ async fn webui_projection_advances_held_cursor_when_pending_preview_times_out() 
 
 #[tokio::test]
 async fn webui_projection_with_pending_preview_on_first_activity_defers_second_activity() {
-    let now = chrono::Utc::now();
+    let now = crate::clock::observe().unwrap();
     let mut fixture = PreviewProjectionFixture::completed("multi", "read_file", now);
     let second = fixture.add_completed_activity(
         "multi-second",

@@ -405,6 +405,21 @@ mod tests {
         let rig = crate::runtime::test_pg::pg_rig().await;
         rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
             .await;
+        // This fixture checks settings persistence across real startup, not the
+        // independent production storage deadline. Capture a finite technical
+        // I/O budget through the existing Settings owner before startup ACK.
+        use brassclaw_product_workflow::MontyVmSettingsStore;
+        let settings = crate::pg_monty_vm_settings::PgMontyVmSettingsStore::new(
+            rig.pool.clone(),
+            "default",
+            "default",
+        );
+        let previous = settings.get("default", "default").await.unwrap();
+        let mut limits = previous.execution_limits;
+        limits.resource_store_timeout_millis = 30_000;
+        settings.upsert("default", "default", &serde_json::from_value(
+            serde_json::json!({"expected_revision":previous.revision,"execution_limits":limits})
+        ).unwrap()).await.unwrap();
         let home = tempfile::tempdir().unwrap();
         let gateway = Arc::new(crate::test_support::BudgetTestGateway::new());
         for pass in 0..2 {
@@ -413,7 +428,9 @@ mod tests {
                     .with_runtime_policy(crate::local_dev_runtime_policy().unwrap()),
             )
             .with_model_gateway_override(gateway.clone());
-            let runtime = Arc::new(crate::build_reborn_runtime(input).await.unwrap());
+            let runtime = Arc::new(crate::build_reborn_runtime(input).await.unwrap_or_else(
+                |error| panic!("ruleset runtime pass {pass} startup failed: {error:?}"),
+            ));
             let bundle = crate::webui::build_webui_services(runtime.clone(), None)
                 .await
                 .unwrap();

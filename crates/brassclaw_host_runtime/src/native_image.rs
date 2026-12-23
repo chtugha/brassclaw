@@ -4,7 +4,7 @@
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use sha2::{Digest, Sha256};
@@ -12,6 +12,9 @@ use sha2::{Digest, Sha256};
 #[cfg(target_os = "windows")]
 #[path = "native_image_windows.rs"]
 mod windows;
+
+#[path = "native_image_retention.rs"]
+mod retention;
 
 /// Bounds for the native identity verifier, separate from artifact file size.
 /// The installation owner supplies its accepted preparation policy; these are
@@ -59,6 +62,7 @@ impl NativeVerificationLimits {
 pub struct PackagedExecutableImage {
     directory: tempfile::TempDir,
     checksum: [u8; 32],
+    retention_directory: OnceLock<std::path::PathBuf>,
 }
 const PACKAGED_EXECUTABLE_NAME: &str = if cfg!(windows) {
     "executable.exe"
@@ -138,6 +142,7 @@ fn stage_packaged(
     Ok(PackagedExecutableImage {
         directory,
         checksum: hash.finalize().into(),
+        retention_directory: OnceLock::new(),
     })
 }
 
@@ -452,10 +457,8 @@ mod macos {
     }
 }
 
-#[cfg(all(
-    test,
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     #[tokio::test]
@@ -494,6 +497,42 @@ mod tests {
         assert!(image.size() > 0);
         assert_ne!(image.checksum(), [0; 32]);
         image.verify().await.unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let originals = root.path().join("native-originals");
+        let max_bytes =
+            brassclaw_host_api::MontyExecutionLimits::default().max_native_artifact_bytes;
+        for invalid in [0, u64::MAX] {
+            assert_eq!(
+                image.retain_at(&originals, invalid).await,
+                Err(NativeImageError::Capacity)
+            );
+        }
+        assert_eq!(
+            image.retain_at(&originals, image.size() - 1).await,
+            Err(NativeImageError::Capacity)
+        );
+        assert!(!originals.exists());
+        let worker_source = root.path().join("worker-source");
+        std::fs::write(&worker_source, b"nonexecuted package fixture").unwrap();
+        let worker = PackagedExecutableImage::capture(&worker_source, 128)
+            .await
+            .unwrap();
+        assert_eq!(
+            worker.retain_native_companion(&image, max_bytes).await,
+            Err(NativeImageError::Identity)
+        );
+        worker.retain_at(&originals, 128).await.unwrap();
+        worker
+            .retain_native_companion(&image, max_bytes)
+            .await
+            .unwrap();
+        image.retain_at(&originals, max_bytes).await.unwrap();
+        let archived = originals.join(hex::encode(image.checksum()));
+        let mut original = File::open(&archived).unwrap();
+        assert_eq!(
+            hash_file(&mut original, max_bytes).unwrap(),
+            (image.checksum(), image.size())
+        );
         // Corrupt this private artifact only; the running executable is untouched.
         let path = image._directory.path().join("executable");
         #[cfg(unix)]
@@ -505,6 +544,15 @@ mod tests {
         file.write_all(b"BAD!").unwrap();
         file.flush().unwrap();
         assert_eq!(image.verify().await, Err(NativeImageError::Integrity));
+        assert_eq!(
+            image.retain_at(&originals, max_bytes).await,
+            Err(NativeImageError::Integrity)
+        );
+        let expected = (image.checksum(), image.size());
+        drop(file);
+        drop(image);
+        let mut original = File::open(&archived).unwrap();
+        assert_eq!(hash_file(&mut original, max_bytes).unwrap(), expected);
     }
     #[tokio::test]
     async fn invalid_capacity_never_returns_a_native_identity() {

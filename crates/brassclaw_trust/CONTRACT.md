@@ -214,6 +214,13 @@ Recommended chain order for production wiring:
 
 ### 4.5 Default fallback
 
+Evaluation first acquires a checked host-clock observation. `Clock::now`
+returns `Result<Timestamp, TrustError>`; an unavailable or out-of-range value
+returns `ClockUnavailable` before reading sources. It never becomes a source
+miss or a default trust decision. The system clock uses checked conversion
+from `SystemTime`; the Host API timestamp representation and audit wire format
+remain unchanged.
+
 When no source matches, `default_decision` returns:
 
 ```text
@@ -299,7 +306,9 @@ orchestration:
    cannot disagree with evaluation about which source instance is active.
 2. Acquire a policy-level mutation gate so concurrent `evaluate()` calls
    cannot observe in-flight mutations.
-3. Pre-evaluate `affected_identity` to capture the previous full decision.
+3. Acquire one checked clock observation and pre-evaluate `affected_identity`
+   to capture the previous full decision. Clock failure precedes the closure
+   and all source mutations.
 4. Run the closure with mutator handles that stage operations rather than
    mutating live source state.
 5. If the closure returns an error, discard staged operations and return
@@ -311,6 +320,10 @@ orchestration:
    A listener running on the publishing thread may re-enter `evaluate()` for
    read-only inspection without deadlocking; other threads remain blocked
    until publication completes.
+
+The pre/post evaluations and resulting invalidation reuse that same observation.
+No second clock acquisition may fail after mutations commit and prevent their
+synchronous invalidation. An ordinary later evaluation acquires its own time.
 
 Construction-time population (`with_entries` / `with_signers`)
 remains `pub` because no policy state exists for an invalidation to

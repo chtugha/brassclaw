@@ -1,6 +1,8 @@
 //! Actual immutable subject -> IBS -> PostgreSQL preparation -> IBS restoration.
 //! The small private workflow reuses real presence/collection/aggregate exports.
 //! Preparation is not execution, a complete class validator, Q1 or Free approval.
+#![cfg(all(test, feature = "skills-db"))]
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use brassclaw_engine::{
@@ -24,7 +26,25 @@ use sha2::{Digest, Sha256};
 use tokio_postgres::IsolationLevel;
 use uuid::Uuid;
 
+pub(super) fn receipt() -> ComponentRevisionDraft {
+    use brassclaw_skills::validator_components::{
+        structural_validator_pc_id, structural_validator_receipt_id,
+        structural_validator_recipe_drafts,
+    };
+    let presence = structural_presence_draft(structural_validator_pc_id(22)).unwrap();
+    structural_validator_recipe_drafts(
+        22,
+        "PythonCode",
+        presence.document()["content"].as_str().unwrap(),
+    )
+    .unwrap()
+    .into_iter()
+    .find(|draft| draft.uuid() == structural_validator_receipt_id(22))
+    .expect("actual canonical single-rule receipt encoder")
+}
+
 pub(super) fn recipe(root: Uuid, rule: Uuid, collection: Uuid, aggregation: Uuid) -> Value {
+    let receipt = brassclaw_skills::validator_components::structural_validator_receipt_id(22);
     let layout = json!({"format":"recipe-input-layout/1",
     "task_inputs":{"subject_json":{"type":"string","required":true,"checks":[]}},
     "steps":{
@@ -33,17 +53,21 @@ pub(super) fn recipe(root: Uuid, rule: Uuid, collection: Uuid, aggregation: Uuid
             "content":{"kind":"task_input","reference":"{{vars.subject_json}}"}},
         "0:2":{"structural_presence":{"kind":"result","step_id":"0:1","path":[]}},
         "0:3":{"required_rule_ids":{"kind":"constant","value":["structural_presence"]},
-            "checks":{"kind":"result","step_id":"0:2","path":[]}}
+            "checks":{"kind":"result","step_id":"0:2","path":[]}},
+        "0:4":{"rule_result":{"kind":"result","step_id":"0:1","path":[]},
+            "collect_result":{"kind":"result","step_id":"0:2","path":[]},
+            "aggregate":{"kind":"result","step_id":"0:3","path":[]}}
     }});
     let invocations = json!({"0:1":"check_structural_presence",
-        "0:2":"collect_validator_checks","0:3":"aggregate_validator_checks"});
+        "0:2":"collect_validator_checks","0:3":"aggregate_validator_checks",
+        "0:4":"encode_structural_receipt"});
     json!({"format":"component-revision/1","uuid":root,"class_code":21,
         "document":{"name":"private preparation fixture",
             "description":"Unapproved partial presence workflow; no execution or Q1 claimed",
             "validates_class_code":22,"consumer_tags":["05:validator"],
             "validator_coverage":{"format":"validator-coverage/1",
                 "rules":[{"rule_id":"structural_presence","step_id":"0:1"}],
-                "aggregate_step":"0:3"},
+                "aggregate_step":"0:3","receipt_step":"0:4"},
             "variants":[
                 {"variant_key":"selected","step_link":"0:1-0:E","intent_examples":[],"variable_patterns":[]},
                 {"variant_key":"other","step_link":"0:1-0:E","intent_examples":[],"variable_patterns":[]}
@@ -55,11 +79,13 @@ pub(super) fn recipe(root: Uuid, rule: Uuid, collection: Uuid, aggregation: Uuid
                     {"stepnumber":2,"knowledge":"orchestrator","goal":"Collect the real rule result",
                         "content":"","type":"component","include":[collection]},
                     {"stepnumber":3,"knowledge":"orchestrator","goal":"Aggregate declared coverage only",
-                        "content":"","type":"component","include":[aggregation]}
+                        "content":"","type":"component","include":[aggregation]},
+                    {"stepnumber":4,"knowledge":"orchestrator","goal":"Encode the original rule results",
+                        "content":"","type":"component","include":[receipt]}
                 ]}],
             "input_layouts":{"selected":layout,"other":layout},
             "invocations":{"selected":invocations,"other":invocations}},
-        "dependencies":[rule,collection,aggregation],"association":null})
+        "dependencies":[rule,collection,aggregation,receipt],"association":null})
 }
 
 /// Rewrite the nested selection AND its checksum so a rejection exercises the
@@ -90,6 +116,7 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         structural_presence_draft(rule).unwrap(),
         collect_draft(collection, &["structural_presence".into()]).unwrap(),
         aggregate_draft(aggregation).unwrap(),
+        receipt(),
     ];
     let mut references = Vec::new();
     for draft in &helpers {
@@ -123,7 +150,7 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         ),
     ];
     let mut previous_version = 0;
-    let mut originals = BTreeMap::new();
+    let mut originals: BTreeMap<Uuid, (String, String)> = BTreeMap::new();
     let worker = brassclaw_monty_host::process::installed_worker().unwrap();
     for (declaration, expected) in cases {
         let mut document = recipe(root, rule, collection, aggregation);
@@ -170,17 +197,16 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
 
         let submission = Uuid::new_v4();
         // Real immutable source subject; no candidate or validator is activated.
+        let draft = ReviewSubmissionDraft::new(
+            submission,
+            "native-review-preparation",
+            structural_presence_draft(Uuid::new_v4()).unwrap(),
+            None,
+            vec![],
+        )
+        .unwrap();
         PgReviewSubmissionStore::new(database.pool.clone())
-            .submit(
-                &ReviewSubmissionDraft::new(
-                    submission,
-                    "native-review-preparation",
-                    structural_presence_draft(Uuid::new_v4()).unwrap(),
-                    None,
-                    vec![],
-                )
-                .unwrap(),
-            )
+            .submit(&draft)
             .await
             .unwrap();
         let mut client = database.pool.get().await.unwrap();
@@ -198,12 +224,71 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         .await
         .unwrap()
         .unwrap();
+        let checked = PgReviewSubmissionStore::submit_checked_in_transaction(&tx, &draft)
+            .await
+            .unwrap();
+        let checked_input = PgReviewSubmissionStore::validator_subject_from_checked_in_transaction(
+            &tx,
+            &checked,
+            REVISION_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(checked_input.value(), subject.value());
+        // A genuine original from another transaction is not a reusable proof,
+        // even in the same database with identical submission bytes.
+        let mut other_client = database.pool.get().await.unwrap();
+        let other_tx = other_client
+            .build_transaction()
+            .isolation_level(IsolationLevel::RepeatableRead)
+            .start()
+            .await
+            .unwrap();
+        assert!(matches!(
+            checked.require_transaction(&other_tx),
+            Err(SubmissionStoreError::Invalid)
+        ));
         let bytes =
             RetainedValidatorCoverage::selection_bytes(&subject, &inspected, REVISION_LIMITS)
                 .unwrap();
-        selection::retain_in_transaction(&tx, &bytes, REVISION_LIMITS)
-            .await
-            .unwrap();
+        assert!(matches!(
+            selection::retain_preparation_for_checked_subject_in_transaction(
+                &other_tx,
+                &checked,
+                &bytes,
+                REVISION_LIMITS,
+            )
+            .await,
+            Err(SubmissionStoreError::Invalid)
+        ));
+        other_tx.rollback().await.unwrap();
+        drop(other_client);
+        let checked_selection = selection::retain_preparation_for_checked_subject_in_transaction(
+            &tx,
+            &checked,
+            &bytes,
+            REVISION_LIMITS,
+        )
+        .await
+        .unwrap();
+        assert_eq!(checked_selection.bytes(), bytes);
+        let mut crossed_subject: Value = serde_json::from_str(&bytes).unwrap();
+        crossed_subject["submission_id"] = json!(Uuid::new_v4());
+        assert!(matches!(
+            selection::retain_preparation_for_checked_subject_in_transaction(
+                &tx,
+                &checked,
+                &crossed_subject.to_string(),
+                REVISION_LIMITS,
+            )
+            .await,
+            Err(SubmissionStoreError::Invalid)
+        ));
+        drop(checked);
+        let fresh =
+            selection::retain_preparation_in_transaction(&tx, submission, &bytes, REVISION_LIMITS)
+                .await
+                .unwrap();
         selection::retain_in_transaction(&tx, &bytes, REVISION_LIMITS)
             .await
             .unwrap();
@@ -212,6 +297,50 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
             .unwrap()
             .unwrap();
         assert_eq!(saved.bytes(), bytes);
+        assert_eq!(fresh.bytes(), saved.bytes());
+        assert_eq!(fresh.validator_bytes(), saved.validator_bytes());
+        assert_eq!(fresh.subject_checksum(), saved.subject_checksum());
+        let bounds = |limits: brassclaw_skills::value_contract::ContractLimits| {
+            [limits.max_depth, limits.max_nodes, limits.max_bytes]
+        };
+        assert_eq!(
+            bounds(fresh.parsing_limits()),
+            bounds(saved.parsing_limits())
+        );
+        if let Some((other_id, (other_bytes, _))) = originals.iter().next() {
+            assert!(
+                matches!(
+                    selection::retain_preparation_in_transaction(
+                        &tx,
+                        *other_id,
+                        &bytes,
+                        REVISION_LIMITS
+                    )
+                    .await,
+                    Err(SubmissionStoreError::Invalid)
+                ),
+                "a verified selection cannot be handed off as another original"
+            );
+            // Both programme graphs are genuinely retained and valid. This
+            // is a same-ID byte conflict, not a malformed-parser rejection.
+            let mut changed: Value = serde_json::from_str(&bytes).unwrap();
+            let other: Value = serde_json::from_str(other_bytes).unwrap();
+            changed["validator_selection_bytes"] = other["validator_selection_bytes"].clone();
+            changed["validator_selection_checksum"] = other["validator_selection_checksum"].clone();
+            assert!(
+                matches!(
+                    selection::retain_preparation_in_transaction(
+                        &tx,
+                        submission,
+                        &changed.to_string(),
+                        REVISION_LIMITS
+                    )
+                    .await,
+                    Err(SubmissionStoreError::Conflict)
+                ),
+                "valid different bytes cannot replace the original selection"
+            );
+        }
         let restored = RetainedValidatorCoverage::restore_preparation(&saved).unwrap();
         assert_eq!(
             restored
@@ -256,7 +385,13 @@ async fn native_validator_preparation_pins_model_input_and_rejects_rewritten_bin
         for changed in invalid {
             assert!(
                 matches!(
-                    selection::retain_in_transaction(&tx, &changed, REVISION_LIMITS).await,
+                    selection::retain_preparation_in_transaction(
+                        &tx,
+                        submission,
+                        &changed,
+                        REVISION_LIMITS
+                    )
+                    .await,
                     Err(SubmissionStoreError::Invalid)
                 ),
                 "forged binding was retained"

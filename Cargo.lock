@@ -1250,11 +1250,8 @@ dependencies = [
  "brassclaw_trust",
  "brassclaw_turns",
  "bytes",
- "chrono",
- "chrono-tz",
  "clap",
  "clap_complete",
- "cron",
  "deadpool-postgres",
  "dirs",
  "dotenvy",
@@ -1328,7 +1325,6 @@ dependencies = [
  "brassclaw_common",
  "brassclaw_host_api",
  "brassclaw_turns",
- "chrono",
  "futures",
  "serde",
  "serde_jcs",
@@ -1350,7 +1346,6 @@ dependencies = [
  "brassclaw_pg",
  "brassclaw_run_state",
  "brassclaw_trust",
- "chrono",
  "deadpool-postgres",
  "serde_json",
  "tempfile",
@@ -1374,12 +1369,12 @@ dependencies = [
  "base64 0.22.1",
  "brassclaw_common",
  "brassclaw_host_api",
- "chrono",
  "secrecy",
  "serde",
  "serde_json",
  "subtle",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "url",
  "uuid",
@@ -1395,12 +1390,12 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_pg",
  "brassclaw_trust",
- "chrono",
  "deadpool-postgres",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "uuid",
@@ -1422,9 +1417,9 @@ dependencies = [
  "brassclaw_resources",
  "brassclaw_run_state",
  "brassclaw_trust",
- "chrono",
  "serde_json",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tracing",
 ]
@@ -1434,9 +1429,9 @@ name = "brassclaw_common"
 version = "0.4.2"
 dependencies = [
  "base64 0.22.1",
- "chrono-tz",
  "dirs",
  "hex",
+ "jiff-tzdb",
  "rand 0.8.8",
  "serde",
  "serde_json",
@@ -1444,6 +1439,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.20",
  "tracing",
+ "tz-rs",
 ]
 
 [[package]]
@@ -1456,7 +1452,6 @@ dependencies = [
  "brassclaw_safety",
  "brassclaw_triggers",
  "brassclaw_turns",
- "chrono",
  "deadpool-postgres",
  "serde",
  "serde_json",
@@ -1502,6 +1497,7 @@ dependencies = [
  "tokio-postgres",
  "tracing",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1529,7 +1525,6 @@ dependencies = [
  "brassclaw_monty_host",
  "brassclaw_pg",
  "brassclaw_skills",
- "chrono",
  "monty",
  "monty-types",
  "pretty_assertions",
@@ -1539,6 +1534,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -1557,7 +1553,6 @@ dependencies = [
  "brassclaw_memory",
  "brassclaw_reborn_event_store",
  "brassclaw_turns",
- "chrono",
  "serde",
  "serde_json",
  "tempfile",
@@ -1575,7 +1570,6 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_outbound",
  "brassclaw_turns",
- "chrono",
  "parking_lot",
  "serde",
  "serde_json",
@@ -1589,7 +1583,6 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "brassclaw_host_api",
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -1603,13 +1596,16 @@ name = "brassclaw_extensions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "brassclaw_embedded_postgres",
  "brassclaw_filesystem",
  "brassclaw_host_api",
  "brassclaw_pg",
+ "brassclaw_secrets",
  "brassclaw_trust",
- "chrono",
  "deadpool-postgres",
  "parking_lot",
+ "refinery",
+ "secrecy",
  "serde",
  "serde_json",
  "tempfile",
@@ -1685,12 +1681,12 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_prompt_envelope",
  "brassclaw_turns",
- "chrono",
  "futures",
  "rust_decimal",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "toml",
  "tracing",
@@ -1705,10 +1701,11 @@ dependencies = [
  "blake3",
  "brassclaw_hooks",
  "brassclaw_host_api",
- "chrono",
+ "brassclaw_pg",
  "deadpool-postgres",
  "rust_decimal",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -1720,7 +1717,6 @@ name = "brassclaw_host_api"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "chrono",
  "rust_decimal",
  "rust_decimal_macros",
  "serde",
@@ -1729,6 +1725,7 @@ dependencies = [
  "sha2 0.10.9",
  "static_assertions",
  "thiserror 2.0.20",
+ "time",
  "uuid",
  "zeroize",
 ]
@@ -1745,6 +1742,7 @@ dependencies = [
  "brassclaw_capabilities",
  "brassclaw_common",
  "brassclaw_dispatcher",
+ "brassclaw_embedded_postgres",
  "brassclaw_event_projections",
  "brassclaw_events",
  "brassclaw_extensions",
@@ -1754,6 +1752,7 @@ dependencies = [
  "brassclaw_mcp",
  "brassclaw_memory",
  "brassclaw_network",
+ "brassclaw_pg",
  "brassclaw_process_sandbox",
  "brassclaw_processes",
  "brassclaw_product_adapter_registry",
@@ -1767,11 +1766,10 @@ dependencies = [
  "brassclaw_triggers",
  "brassclaw_trust",
  "brassclaw_turns",
- "chrono",
- "chrono-tz",
  "core-foundation 0.10.1",
  "deadpool-postgres",
  "dirs",
+ "flate2",
  "futures-util",
  "hex",
  "jsonschema",
@@ -1785,9 +1783,11 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
+ "tz-rs",
  "url",
  "uuid",
  "windows-sys 0.61.2",
@@ -1799,11 +1799,13 @@ name = "brassclaw_interceptor"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "brassclaw_embedded_postgres",
+ "brassclaw_host_api",
  "brassclaw_pg",
- "chrono",
  "deadpool-postgres",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.20",
  "tokio",
  "tokio-postgres",
@@ -1822,9 +1824,9 @@ dependencies = [
  "aws-smithy-types",
  "base64 0.22.1",
  "brassclaw_common",
+ "brassclaw_host_api",
  "brassclaw_safety",
  "bytes",
- "chrono",
  "dirs",
  "eventsource-stream",
  "futures",
@@ -1842,6 +1844,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tracing",
  "tracing-test",
@@ -1854,6 +1857,7 @@ name = "brassclaw_loop_support"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "brassclaw_embedded_postgres",
  "brassclaw_filesystem",
  "brassclaw_host_api",
  "brassclaw_host_runtime",
@@ -1865,7 +1869,6 @@ dependencies = [
  "brassclaw_threads",
  "brassclaw_trust",
  "brassclaw_turns",
- "chrono",
  "dashmap",
  "deadpool-postgres",
  "futures",
@@ -1878,6 +1881,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -1997,8 +2001,8 @@ dependencies = [
  "brassclaw_events",
  "brassclaw_filesystem",
  "brassclaw_host_api",
+ "brassclaw_pg",
  "brassclaw_turns",
- "chrono",
  "deadpool-postgres",
  "hex",
  "serde",
@@ -2016,10 +2020,14 @@ dependencies = [
 name = "brassclaw_pg"
 version = "0.1.0"
 dependencies = [
+ "brassclaw_host_api",
+ "bytes",
  "deadpool-postgres",
  "refinery",
  "rustls",
  "rustls-native-certs",
+ "serde",
+ "serde_json",
  "testcontainers-modules",
  "thiserror 2.0.20",
  "tokio",
@@ -2075,7 +2083,6 @@ dependencies = [
  "brassclaw_extensions",
  "brassclaw_host_api",
  "brassclaw_product_adapters",
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -2091,7 +2098,6 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_product_adapters",
  "brassclaw_turns",
- "chrono",
  "hex",
  "hmac 0.12.1",
  "http 1.5.0",
@@ -2132,7 +2138,6 @@ dependencies = [
  "brassclaw_threads",
  "brassclaw_trust",
  "brassclaw_turns",
- "chrono",
  "deadpool-postgres",
  "secrecy",
  "serde",
@@ -2140,6 +2145,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tokio-util",
@@ -2156,10 +2162,10 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_product_adapters",
  "brassclaw_product_workflow",
- "chrono",
  "deadpool-postgres",
  "serde_json",
  "tempfile",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -2197,7 +2203,6 @@ dependencies = [
  "brassclaw_threads",
  "brassclaw_trust",
  "brassclaw_turns",
- "chrono",
  "deadpool-postgres",
  "futures-util",
  "parking_lot",
@@ -2207,6 +2212,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2222,13 +2228,13 @@ dependencies = [
  "anyhow",
  "async-trait",
  "brassclaw_embedded_postgres",
+ "brassclaw_host_api",
  "brassclaw_pg",
  "brassclaw_reborn_composition",
  "brassclaw_reborn_config",
  "brassclaw_reborn_traces",
  "brassclaw_reborn_webui_ingress",
  "brassclaw_secrets",
- "chrono",
  "clap",
  "clap_complete",
  "deadpool-postgres",
@@ -2241,6 +2247,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "time",
  "tokio",
  "tokio-postgres",
  "tokio-util",
@@ -2313,7 +2320,6 @@ dependencies = [
  "brassclaw_turns",
  "brassclaw_webui_v2",
  "brassclaw_webui_v2_static",
- "chrono",
  "deadpool-postgres",
  "futures",
  "hex",
@@ -2338,6 +2344,7 @@ dependencies = [
  "tempfile",
  "testcontainers-modules",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tokio-tungstenite",
@@ -2368,11 +2375,11 @@ name = "brassclaw_reborn_event_store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "brassclaw_embedded_postgres",
  "brassclaw_events",
  "brassclaw_filesystem",
  "brassclaw_host_api",
  "brassclaw_pg",
- "chrono",
  "deadpool-postgres",
  "secrecy",
  "serde",
@@ -2393,12 +2400,12 @@ dependencies = [
  "base64 0.22.1",
  "brassclaw_filesystem",
  "brassclaw_host_api",
- "chrono",
  "deadpool-postgres",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "ulid",
@@ -2414,9 +2421,9 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "brassclaw_common",
+ "brassclaw_host_api",
  "brassclaw_llm",
  "brassclaw_safety",
- "chrono",
  "dirs",
  "hex",
  "jsonwebtoken",
@@ -2427,6 +2434,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tracing",
  "uuid",
@@ -2447,7 +2455,7 @@ dependencies = [
  "brassclaw_secrets",
  "brassclaw_threads",
  "brassclaw_turns",
- "chrono",
+ "futures",
  "hex",
  "hmac 0.12.1",
  "http 1.5.0",
@@ -2466,6 +2474,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tower",
@@ -2479,11 +2488,11 @@ dependencies = [
 name = "brassclaw_resources"
 version = "0.1.0"
 dependencies = [
+ "brassclaw_common",
+ "brassclaw_embedded_postgres",
  "brassclaw_filesystem",
  "brassclaw_host_api",
  "brassclaw_pg",
- "chrono",
- "chrono-tz",
  "deadpool-postgres",
  "fs2",
  "rust_decimal",
@@ -2492,9 +2501,11 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
+ "tz-rs",
  "uuid",
  "windows-sys 0.61.2",
 ]
@@ -2547,10 +2558,10 @@ dependencies = [
  "aes-gcm",
  "async-trait",
  "base64 0.22.1",
+ "brassclaw_embedded_postgres",
  "brassclaw_filesystem",
  "brassclaw_host_api",
  "brassclaw_pg",
- "chrono",
  "deadpool-postgres",
  "hkdf",
  "rand 0.8.8",
@@ -2563,6 +2574,7 @@ dependencies = [
  "subtle",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -2576,9 +2588,9 @@ version = "0.3.0"
 dependencies = [
  "async-trait",
  "brassclaw_common",
+ "brassclaw_embedded_postgres",
  "brassclaw_host_api",
  "brassclaw_pg",
- "chrono",
  "futures-util",
  "regex",
  "serde",
@@ -2598,9 +2610,9 @@ name = "brassclaw_telegram_v2_adapter"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "brassclaw_host_api",
  "brassclaw_product_adapters",
  "brassclaw_turns",
- "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -2617,13 +2629,13 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_pg",
  "brassclaw_safety",
- "chrono",
  "deadpool-postgres",
  "futures",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -2638,16 +2650,17 @@ dependencies = [
  "brassclaw_host_api",
  "brassclaw_pg",
  "brassclaw_turns",
- "chrono",
- "cron",
+ "croner",
  "deadpool-postgres",
  "hex",
+ "nom",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "testcontainers-modules",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -2659,7 +2672,6 @@ name = "brassclaw_trust"
 version = "0.1.0"
 dependencies = [
  "brassclaw_host_api",
- "chrono",
  "serde",
  "serde_json",
  "static_assertions",
@@ -2672,7 +2684,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "brassclaw_common",
- "chrono",
+ "brassclaw_host_api",
  "image",
  "pulldown-cmark",
  "ratatui",
@@ -2680,6 +2692,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tracing",
  "tui-textarea",
@@ -2694,7 +2707,6 @@ dependencies = [
  "brassclaw_filesystem",
  "brassclaw_host_api",
  "brassclaw_pg",
- "chrono",
  "deadpool-postgres",
  "hex",
  "serde",
@@ -2703,6 +2715,7 @@ dependencies = [
  "static_assertions",
  "tempfile",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -2721,7 +2734,6 @@ dependencies = [
  "brassclaw_product_workflow",
  "brassclaw_threads",
  "brassclaw_turns",
- "chrono",
  "futures",
  "http 1.5.0",
  "http-body-util",
@@ -2909,22 +2921,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link",
-]
-
-[[package]]
-name = "chrono-tz"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
-dependencies = [
- "chrono",
- "phf 0.12.1",
- "serde",
 ]
 
 [[package]]
@@ -3026,9 +3025,9 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "clipboard-win"
-version = "5.4.1"
+version = "5.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bde03770d3df201d4fb868f2c9c59e66a3e4e2bd06692a0fe701e7103c7e84d4"
+checksum = "052af7878466feccda12ba7a6a67d019d712f296809559b47c12c8cc196d3a9a"
 dependencies = [
  "error-code",
 ]
@@ -3257,14 +3256,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
 
 [[package]]
-name = "cron"
-version = "0.13.0"
+name = "croner"
+version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eee8b2b4516038bc0f1d3c9934bcb4a13dd316e04abbc63c96757a6d75978532"
+checksum = "ecc2cf2521b1ad228da5c87b135855eb146b4aed7a2da389afc682c540e5d515"
 dependencies = [
  "chrono",
- "nom",
- "once_cell",
+ "jiff 1.1.1",
+ "serde",
 ]
 
 [[package]]
@@ -3504,8 +3503,6 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 [[package]]
 name = "deadpool"
 version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e98a7e119cd347f4201e1159b19831029e203e2d8b790547708e8157b4acf1e"
 dependencies = [
  "deadpool-runtime",
  "tokio",
@@ -4959,14 +4956,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab1baf72f08796de0260609515130699b890ac25f30e610ad894bc5856cafdb"
 dependencies = [
  "defmt",
- "jiff-core",
- "jiff-static",
+ "jiff-core 0.1.1",
+ "jiff-static 0.2.37",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core 1.1.1",
+ "jiff-static 1.1.1",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
 ]
 
 [[package]]
@@ -4980,15 +4991,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "378268a1116ad67ae6228701118ac9f491d78fda38a40a1f1a9e1348de6f7212"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core 1.1.1",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.5",
 ]
 
 [[package]]
@@ -5489,7 +5521,6 @@ name = "monty"
 version = "1.0.0-brassclaw.control.7"
 dependencies = [
  "ahash",
- "chrono",
  "fancy-regex",
  "getrandom 0.3.4",
  "hashbrown 0.16.1",
@@ -5518,6 +5549,7 @@ dependencies = [
  "smallvec",
  "speedate",
  "strum 0.27.2",
+ "time",
  "unicode-general-category",
  "unicode-normalization",
  "unicode_names2",
@@ -5543,14 +5575,14 @@ dependencies = [
 name = "monty-types"
 version = "1.0.0-brassclaw.control.7"
 dependencies = [
- "chrono",
- "jiff",
+ "jiff 0.2.37",
  "monty-macros",
  "num-bigint",
  "num-traits",
  "serde",
  "serde_bytes",
  "strum 0.27.2",
+ "time",
  "unicode-general-category",
  "web-time",
 ]
@@ -5735,6 +5767,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "num_threads"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -6089,15 +6130,6 @@ dependencies = [
 
 [[package]]
 name = "phf"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
-dependencies = [
- "phf_shared 0.12.1",
-]
-
-[[package]]
-name = "phf"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
@@ -6137,15 +6169,6 @@ dependencies = [
 
 [[package]]
 name = "phf_shared"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
-dependencies = [
- "siphasher",
-]
-
-[[package]]
-name = "phf_shared"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
@@ -6175,9 +6198,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pin-utils"
@@ -6342,7 +6365,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "851ca9db4932932d69f3ea811b1abe63087a0f740a47692619dd40d4899b68be"
 dependencies = [
  "bytes",
- "chrono",
  "fallible-iterator",
  "postgres-protocol",
  "serde_core",
@@ -7435,9 +7457,9 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -7455,18 +7477,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7507,9 +7529,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -7597,7 +7619,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.37",
  "schemars 0.9.0",
  "schemars 1.2.2",
  "serde_core",
@@ -8177,7 +8199,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",
@@ -8720,6 +8744,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "tz-rs"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fc6c929ffa10fb34f4a3c7e9a73620a83ef2e85e47f9ec3381b8289e6762f42"
 
 [[package]]
 name = "ucd-trie"

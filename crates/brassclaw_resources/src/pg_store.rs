@@ -17,8 +17,8 @@ use std::{
 };
 
 use brassclaw_host_api::ResourceScope;
-use brassclaw_pg::PgPool;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
+use brassclaw_pg::{PgPool, timestamp::PgTimestamp};
 use rust_decimal::Decimal;
 use serde_json::Value;
 
@@ -327,19 +327,24 @@ impl PgBudgetGateStore {
             crate::ResourceValue::Decimal(value) => *value,
             crate::ResourceValue::Integer(value) => Decimal::from(*value),
         };
-        let epoch = DateTime::from_timestamp(946_684_800, 0).expect("valid PostgreSQL epoch");
-        let expires_at: Option<DateTime<Utc>> = row.try_get("expires_at").map_err(map_pg_b)?;
-        let expected_expiry = gate
-            .expires_at
-            .signed_duration_since(epoch)
-            .num_microseconds();
+        let epoch =
+            Timestamp::from_timestamp(946_684_800, 0).ok_or_else(|| BudgetGateError::Storage {
+                reason: "invalid PostgreSQL timestamp origin".into(),
+            })?;
+        let expires_at = row
+            .try_get::<_, Option<PgTimestamp>>("expires_at")
+            .map_err(map_pg_b)?
+            .map(|value| value.0);
+        let micros = |value: Timestamp| {
+            i64::try_from(value.signed_duration_since(epoch).whole_microseconds()).ok()
+        };
+        let expected_expiry = micros(gate.expires_at);
         if row.get::<_, String>("id") != gate.id.to_string()
             || row.get::<_, String>("status") != Self::status_kind_str(&gate.status)
             || row.get::<_, String>("gate_kind") != gate.needed.dimension.to_string()
             || amount != expected_amount
             || expected_expiry.is_none()
-            || expires_at.and_then(|value| value.signed_duration_since(epoch).num_microseconds())
-                != expected_expiry
+            || expires_at.and_then(micros) != expected_expiry
         {
             return Err(BudgetGateError::Storage {
                 reason: "inconsistent budget gate envelope".into(),
@@ -417,7 +422,7 @@ impl BudgetGateStore for PgBudgetGateStore {
                             &gate_kind,
                             &requested_amount,
                             &payload,
-                            &gate.expires_at,
+                            &PgTimestamp(gate.expires_at),
                         ],
                     )
                     .await
@@ -452,7 +457,7 @@ impl BudgetGateStore for PgBudgetGateStore {
         _scope: &ResourceScope,
         id: BudgetGateId,
         outcome: BudgetGateOutcome,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BudgetApprovalGate, BudgetGateError> {
         blocking_pg(
             async {
@@ -514,7 +519,7 @@ impl BudgetGateStore for PgBudgetGateStore {
     fn expire_pending_older_than(
         &self,
         _scope: &ResourceScope,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<Vec<BudgetApprovalGate>, BudgetGateError> {
         blocking_pg(
             async {
@@ -528,7 +533,7 @@ impl BudgetGateStore for PgBudgetGateStore {
                  FROM brassclaw_budget_gates
                  WHERE tenant_id=$1 AND status='pending' AND expires_at <= $2
                  ORDER BY id FOR UPDATE",
-                        &[&self.tenant_id, &cutoff],
+                        &[&self.tenant_id, &PgTimestamp(cutoff)],
                     )
                     .await
                     .map_err(map_pg_b)?;

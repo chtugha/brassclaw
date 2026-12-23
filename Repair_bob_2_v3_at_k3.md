@@ -134,15 +134,18 @@ needing new own-function/pure/qualification references. Use an explicitly new
 selection format version, with an explicit compatible reader of old `/1`.
 Do not create a second persistent BuildInstruction or manifest store.
 
-**Prepared-work audit follow-up — serializer allocation, existing B2-02 owner:**
-before connecting any ordinary `/3` producer, repair
-`brassclaw_skills::retained_selection_contract::build_v3_bytes`. It currently
-clones the complete borrowed base into a new `Value` before checking the new
-bounds; a smaller new policy must not first duplicate a larger original graph.
-Current repository callers of this builder are passive contract tests, not an
-ordinary production writer; general `/3` publication/execution stays closed.
-This is remaining B2-02 implementation, not a reason to introduce another codec,
-resource monitor, quota or workflow service.
+**Scoped serializer repair accepted — 2026-12-12, existing B2-02 owner:**
+`brassclaw_skills::retained_selection_contract::build_v3_bytes` now borrows the
+base and typed approval maps through private canonical wire adapters shared with
+their passive `to_value` methods. The supported parser profile, shared aggregate
+data bounds and complete encoded byte count are checked before fallible bounded
+output allocation, followed by one strict version decode. No complete source
+tree is cloned before admission. Seventeen real contract cases, Skills/Engine
+all-target strict lint and 33 architecture cases pass; see the
+[scoped serializer receipt](docs/validation/2026-12-12-borrowed-selection-encoding.md).
+The following requirements remain binding for future producers. This closes the
+prepared serializer allocation gap only; ordinary `/3` publication/execution and
+the complete B2-02 producer/reader cutover remain open.
 
 Use the existing canonical serialization owner and shared bounded/counting JSON
 helpers. Validate the supplied supported parser profile first. Count/bound the
@@ -356,6 +359,15 @@ ordinary publication, retained child and full component-deployment regressions
 passed in the [current scoped repair record](docs/validation/2026-11-03-bob-repair-progress.md).
 Final twelve-package strict lint passes. The general own-approval producer and
 successor carriage below are still required; do not recreate the removed UUID-only helper.
+
+**Scoped B1 batch prerequisite accepted — 2026-12-13:** the same B1 native
+original verifier now reads deduplicated exact approval indexes in finite SQL
+batches, authenticating each distinct original once. Existing single GET delegates
+to that core. Actual old/new approved revisions of one UUID remain distinct;
+missing/conflicting references fail and restart reuses originals without Q1/Case
+execution. See the [batch receipt](docs/validation/2026-12-13-pure-own-reference-batches.md).
+This covers the original-reader prerequisite of item 7, not its integration into
+the catalogue's occurrence/dependency checker. Complete B2-03 remains open.
 
 1. Keep the removed UUID-only `load_independently_qualified` absent. Extend the
    current exact shared occurrence checker with B1's genuinely verified general
@@ -576,10 +588,15 @@ this consumer path is resolved.
    under the same name cannot satisfy old artifact identity. Preserve existing
    `PackagedExecutableImage`/native retention owners instead of copying another
    interpreter per product or task.
+   The [2026-12-22 bounded file prerequisite](docs/validation/2026-12-22-pr3-packaged-worker-retention.md)
+   qualifies the existing packaged-image archive, exact private-copy restoration,
+   actual nonexecuting utility use and startup refusal on Darwin/Linux. It does
+   not close this item: old-task/global-VM selection, native-vtable compatibility
+   and supported upgrade/drain remain open, with existing checksum refusals intact.
    The [dependency-health migration](docs/plans/subplan_step_b1_ci_dependency_health_of_bob1.md)
    consumes this boundary before replacing the temporal backing in the VM and
-   closing its upgrade acceptance. Today's temporary image copy and current-image
-   checksum comparison do not implement cross-upgrade artifact restoration.
+   closing its upgrade acceptance. Exact file archiving/private copies and the
+   current-image comparison do not implement compatible cross-upgrade dispatch.
    Connect that existing owner and B2-07, then execute the temporal migration's
    retained-wire/old-worker checks; do not substitute a new worker, weaken the
    checksum refusal or leave the dependency advisories permanently deferred.

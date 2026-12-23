@@ -6,7 +6,6 @@
 //! secrets or raw host paths. Service crates are responsible for persisting and
 //! emitting these envelopes at the required before/after/denied stages.
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -41,7 +40,9 @@ pub struct AuditEnvelope {
 }
 
 impl AuditEnvelope {
+    /// Build redacted data using the host producer's clock observation.
     pub fn denied(
+        timestamp: Timestamp,
         ctx: &ExecutionContext,
         stage: AuditStage,
         action: ActionSummary,
@@ -51,7 +52,7 @@ impl AuditEnvelope {
             event_id: AuditEventId::new(),
             correlation_id: ctx.correlation_id,
             stage,
-            timestamp: Utc::now(),
+            timestamp,
             tenant_id: ctx.tenant_id.clone(),
             user_id: ctx.user_id.clone(),
             agent_id: ctx.agent_id.clone(),
@@ -71,7 +72,9 @@ impl AuditEnvelope {
         }
     }
 
+    /// Build redacted data without acquiring a clock in the contract crate.
     pub fn approval_resolved(
+        timestamp: Timestamp,
         scope: &crate::ResourceScope,
         request: &ApprovalRequest,
         resolved_by: Principal,
@@ -81,7 +84,7 @@ impl AuditEnvelope {
             event_id: AuditEventId::new(),
             correlation_id: request.correlation_id,
             stage: AuditStage::ApprovalResolved,
-            timestamp: Utc::now(),
+            timestamp,
             tenant_id: scope.tenant_id.clone(),
             user_id: scope.user_id.clone(),
             agent_id: scope.agent_id.clone(),

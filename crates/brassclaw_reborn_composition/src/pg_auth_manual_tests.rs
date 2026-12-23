@@ -1,9 +1,9 @@
+#![cfg(test)]
 //! Native publication failures and independent callers, using actual storage.
 use super::*;
 use brassclaw_auth::{AuthContinuationRef, AuthSurface};
 use brassclaw_host_api::{InvocationId, ResourceScope, ThreadId, UserId};
 use brassclaw_pg::test_support::{AckCutRule, AckCutTransport};
-use chrono::Duration;
 use secrecy::ExposeSecret;
 
 #[derive(Default)]
@@ -48,7 +48,10 @@ async fn native_manual_actual_facade_never_recovers_a_changed_raw_input_as_lates
             AuthProviderId::new("manual-provider").unwrap(),
             CredentialAccountLabel::new("manual-account").unwrap(),
             AuthContinuationRef::SetupOnly,
-            Utc::now() + Duration::minutes(5),
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         ))
         .await
         .unwrap();
@@ -140,7 +143,10 @@ async fn native_manual_legacy_bound_interaction_uses_its_original_flow_snapshot(
                 owner_extension: before.owner_extension.clone(),
                 granted_extensions: before.granted_extensions.clone(),
             }),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -301,7 +307,10 @@ async fn setup(service: &PgAuthProductServices, scope: &AuthProductScope) -> Aut
             label: CredentialAccountLabel::new("manual-account").unwrap(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap()
@@ -386,7 +395,7 @@ async fn native_manual_original_survives_restart_acknowledgement_and_later_accou
         .await
         .unwrap();
     let acknowledged = first
-        .mark_continuation_dispatched(&scope, flow.id, Utc::now())
+        .mark_continuation_dispatched(&scope, flow.id, crate::clock::observe().unwrap())
         .await
         .unwrap();
     let restarted = service(&rig.pool);
@@ -643,7 +652,10 @@ async fn native_manual_cancellation_and_stale_bound_setup_cannot_publish_secrets
                 owner_extension: original_account.owner_extension.clone(),
                 granted_extensions: original_account.granted_extensions.clone(),
             }),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -851,7 +863,10 @@ fn original_setup_request(scope: &AuthProductScope) -> ManualTokenSetupRequest {
         label: CredentialAccountLabel::new("original-manual-account").unwrap(),
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap(),
     }
 }
 
@@ -945,7 +960,7 @@ async fn native_manual_v1_original_keeps_its_historical_bound_scope_result() {
         .await
         .unwrap()
         .unwrap();
-    let now = Utc::now();
+    let now = crate::clock::observe().unwrap();
     let mut account = prepare_account(&pending, Some(&previous), now).unwrap();
     // Archive-shaped v1 producer: the old owner cleared these declared scopes.
     // Retain real encrypted input/output and native account/flow/interaction
@@ -1421,7 +1436,10 @@ async fn native_manual_setup_original_reconciles_actual_commit_loss_and_keeps_fi
     let first = service(&rig.pool);
     let second = service(&rig.pool);
     let mut retried = request.clone();
-    retried.expires_at += Duration::hours(2);
+    retried.expires_at = retried
+        .expires_at
+        .checked_add(time::SignedDuration::hours(2))
+        .unwrap();
     let (a, b) = tokio::join!(
         first.request_original_manual_token_flow(identity, retried.clone()),
         second.request_original_manual_token_flow(identity, retried.clone())
@@ -1507,7 +1525,10 @@ async fn native_manual_setup_original_fences_pair_before_effects_and_reference_u
         AuthProviderId::new("manual-provider").unwrap(),
         CredentialAccountLabel::new("manual-account").unwrap(),
         AuthContinuationRef::SetupOnly,
-        Utc::now() + Duration::minutes(5),
+        crate::clock::observe()
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap(),
     );
     let receipt = facade
         .request_original_manual_token_setup(identity, request.clone())
@@ -1599,7 +1620,10 @@ async fn native_manual_setup_original_fences_pair_before_effects_and_reference_u
     assert_eq!(resumed.account_id, account_id);
     assert_eq!(dispatcher.0.load(std::sync::atomic::Ordering::SeqCst), 2);
     let mut retry = request;
-    retry.expires_at += Duration::hours(1);
+    retry.expires_at = retry
+        .expires_at
+        .checked_add(time::SignedDuration::hours(1))
+        .unwrap();
     let terminal = facade
         .request_original_manual_token_setup(identity, retry)
         .await
@@ -1672,7 +1696,9 @@ async fn native_manual_setup_recovery_reads_original_binding_without_new_setup_o
     let second_id = ManualTokenSetupIdentity::default();
     let mut request = original_setup_request(&scope);
     request.update_binding = Some(
-        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+            &account.projection().unwrap(),
+        ),
     );
     let original = service
         .request_original_manual_token_flow(second_id, request.clone())

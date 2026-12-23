@@ -37,8 +37,8 @@ use brassclaw_reborn::{
 use brassclaw_reborn_composition::{
     ProductLiveCapabilityAuthorityResolver, ProductLiveCapabilityIo, ProductLiveModelRouteSettings,
     ProductLivePlannedRuntimeAdapterConfig, ProductLivePlannedRuntimeAdapterError,
-    ProductLivePlannedRuntimeAdapters, ProductLiveVisibleCapabilityRequestConfig, RebornBuildInput,
-    RebornServices, build_reborn_services, capability_allowlist,
+    ProductLivePlannedRuntimeAdapters, ProductLiveVisibleCapabilityRequestConfig, RebornServices,
+    build_reborn_services, capability_allowlist, local_runtime_build_input,
     visible_capability_request_for_run,
 };
 use brassclaw_threads::{InMemorySessionThreadService, SessionThreadService, ThreadScope};
@@ -54,7 +54,6 @@ use brassclaw_turns::{
         NoOpPolicyGuard, PromptMode, ProviderToolCall, VisibleCapabilityRequest,
     },
 };
-use chrono::Utc;
 
 async fn write_capability_result_for_test(
     io: &ProductLiveCapabilityIo,
@@ -306,7 +305,8 @@ async fn visible_capability_request_builder_scopes_context_to_loop_run() {
         .with_provider_trust(
             ExtensionId::new("demo").unwrap(),
             EffectiveTrustClass::user_trusted(),
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
 
@@ -344,7 +344,10 @@ async fn visible_capability_request_preserves_custom_provider_trust_decision() {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
 
     let request = visible_capability_request_for_run(
@@ -366,10 +369,10 @@ async fn visible_capability_request_preserves_custom_provider_trust_decision() {
 #[tokio::test]
 async fn local_dev_adapter_invokes_builtin_echo_through_host_runtime_port() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "builtin-echo-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("builtin-echo-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let run_context = loop_run_context("builtin-echo").await;
@@ -399,7 +402,8 @@ async fn local_dev_adapter_invokes_builtin_echo_through_host_runtime_port() {
                 .with_provider_trust(
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -448,10 +452,10 @@ async fn local_dev_adapter_invokes_builtin_echo_through_host_runtime_port() {
 #[tokio::test]
 async fn local_dev_adapter_invokes_builtin_shell_through_product_live_surface() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "builtin-shell-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("builtin-shell-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let run_context = loop_run_context("builtin-shell").await;
@@ -513,7 +517,8 @@ async fn local_dev_adapter_invokes_builtin_shell_through_product_live_surface() 
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
                     shell_effects,
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -566,10 +571,10 @@ async fn local_dev_adapter_invokes_builtin_shell_through_product_live_surface() 
 #[tokio::test]
 async fn local_dev_adapter_invokes_extension_scoped_grants_with_loop_driver_principal() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "extension-grant-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("extension-grant-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let run_context = loop_run_context("extension-grant").await;
@@ -602,7 +607,8 @@ async fn local_dev_adapter_invokes_extension_scoped_grants_with_loop_driver_prin
                 .with_provider_trust(
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -649,10 +655,10 @@ async fn local_dev_adapter_invokes_extension_scoped_grants_with_loop_driver_prin
 #[tokio::test]
 async fn local_dev_adapter_registers_provider_tool_calls_as_run_scoped_inputs() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "provider-tool-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("provider-tool-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let run_context = loop_run_context("provider-tool").await;
@@ -676,7 +682,8 @@ async fn local_dev_adapter_registers_provider_tool_calls_as_run_scoped_inputs() 
                 .with_provider_trust(
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -778,10 +785,10 @@ async fn local_dev_adapter_registers_provider_tool_calls_as_run_scoped_inputs() 
 #[tokio::test]
 async fn adapter_config_can_authorize_non_dispatch_provider_trust_effects() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "read-effect-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("read-effect-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let run_context = loop_run_context("read-effect").await;
@@ -807,7 +814,8 @@ async fn adapter_config_can_authorize_non_dispatch_provider_trust_effects() {
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
                     vec![EffectKind::ReadFilesystem],
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io,
@@ -841,10 +849,11 @@ async fn local_dev_adapter_invokes_read_file_with_configured_mounts() {
     let storage_root = root.path().join("local-dev");
     std::fs::create_dir_all(storage_root.join("workspace")).unwrap();
     std::fs::write(storage_root.join("workspace/readme.md"), "alpha\nbeta\n").unwrap();
-    let services =
-        build_reborn_services(RebornBuildInput::local_dev("read-file-owner", storage_root))
-            .await
-            .unwrap();
+    let services = build_reborn_services(
+        local_runtime_build_input("read-file-owner", storage_root).expect("local-dev input"),
+    )
+    .await
+    .unwrap();
     let run_context = loop_run_context("read-file").await;
     let io = Arc::new(ProductLiveCapabilityIo::default());
     let input_ref = io
@@ -877,7 +886,8 @@ async fn local_dev_adapter_invokes_read_file_with_configured_mounts() {
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
                     vec![EffectKind::ReadFilesystem],
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -936,10 +946,10 @@ async fn adapter_bundle_requires_host_runtime_facade() {
 #[tokio::test]
 async fn adapter_bundle_maps_authority_resolution_failure_to_host_error() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "authority-failure-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("authority-failure-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let adapters = ProductLivePlannedRuntimeAdapters::from_services(
@@ -977,10 +987,10 @@ async fn adapter_bundle_maps_authority_resolution_failure_to_host_error() {
 #[tokio::test]
 async fn adapter_bundle_wires_required_product_live_components() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "adapter-test-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("adapter-test-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let adapters =
@@ -1028,10 +1038,10 @@ async fn adapter_bundle_wires_required_product_live_components() {
 #[tokio::test]
 async fn adapter_bundle_builds_visible_requests_from_each_run_context() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "multi-run-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("multi-run-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let adapters =
@@ -1060,10 +1070,10 @@ async fn adapter_bundle_builds_visible_requests_from_each_run_context() {
 #[tokio::test]
 async fn adapter_bundle_resolves_authority_for_each_run_context() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "run-authority-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("run-authority-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -1112,10 +1122,10 @@ async fn adapter_bundle_resolves_authority_for_each_run_context() {
 #[tokio::test]
 async fn adapter_bundle_satisfies_product_live_runtime_readiness_gate() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "runtime-gate-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("runtime-gate-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let thread_service = Arc::new(InMemorySessionThreadService::default());
@@ -1193,10 +1203,10 @@ async fn adapter_bundle_satisfies_product_live_runtime_readiness_gate() {
 #[tokio::test]
 async fn model_route_settings_wire_default_and_mission_slots() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "route-settings-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("route-settings-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let settings = ProductLiveModelRouteSettings::new("nearai", "qwen3-coder")
@@ -1223,10 +1233,10 @@ async fn model_route_settings_wire_default_and_mission_slots() {
 #[tokio::test]
 async fn model_route_settings_respect_selection_mode_override() {
     let root = tempfile::tempdir().unwrap();
-    let services = build_reborn_services(RebornBuildInput::local_dev(
-        "route-selection-mode-owner",
-        root.path().join("local-dev"),
-    ))
+    let services = build_reborn_services(
+        local_runtime_build_input("route-selection-mode-owner", root.path().join("local-dev"))
+            .expect("local-dev input"),
+    )
     .await
     .unwrap();
     let settings = ProductLiveModelRouteSettings::new("nearai", "qwen3-coder")
@@ -1351,7 +1361,8 @@ impl ProductLiveCapabilityAuthorityResolver for RecordingAuthorityResolver {
         .with_provider_trust(
             ExtensionId::new("builtin").unwrap(),
             EffectiveTrustClass::user_trusted(),
-        ))
+        )
+        .unwrap())
     }
 }
 

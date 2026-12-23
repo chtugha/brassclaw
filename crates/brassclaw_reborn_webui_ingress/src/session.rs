@@ -14,12 +14,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{TenantId, UserId};
 use brassclaw_reborn_composition::WebuiAuthenticator;
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use time::SignedDuration;
 
 // Imports below are only used by `InMemorySessionStore`, which is gated
 // behind `dev-in-memory-session`. Gate the imports too so non-feature
@@ -71,12 +72,12 @@ pub struct SessionRecord {
     pub session_id: SessionId,
     pub tenant_id: TenantId,
     pub user_id: UserId,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl SessionRecord {
-    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_expired(&self, now: Timestamp) -> bool {
         now >= self.expires_at
     }
 }
@@ -88,6 +89,13 @@ pub enum SessionStoreError {
     NotFound,
     #[error("session backend failure: {0}")]
     Backend(String),
+}
+
+/// Checked ingress timestamp observation. A missing observation is a backend
+/// failure, never an invented timestamp or a successful expiry decision.
+pub(crate) fn observe_session_clock() -> Result<Timestamp, SessionStoreError> {
+    brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .ok_or_else(|| SessionStoreError::Backend("session clock unavailable".into()))
 }
 
 /// Pluggable session backend. Host binaries implement this against
@@ -102,7 +110,7 @@ pub trait SessionStore: Send + Sync + 'static {
         &self,
         tenant_id: TenantId,
         user_id: UserId,
-        lifetime: ChronoDuration,
+        lifetime: SignedDuration,
     ) -> Result<SecretString, SessionStoreError>;
 
     /// Look up the session record bound to `candidate`. Implementations
@@ -149,7 +157,7 @@ impl InMemorySessionStore {
     /// Returns the number of records removed. Called automatically
     /// from `create_session` and `lookup` so a long-running process
     /// cannot leak memory through never-revoked expired sessions.
-    pub fn purge_expired(&self, now: DateTime<Utc>) -> usize {
+    pub fn purge_expired(&self, now: Timestamp) -> usize {
         let mut guard = self.inner.write();
         let before = guard.len();
         guard.retain(|_, record| !record.is_expired(now));
@@ -158,13 +166,13 @@ impl InMemorySessionStore {
 }
 
 #[cfg(any(test, feature = "dev-in-memory-session"))]
-#[async_trait]
-impl SessionStore for InMemorySessionStore {
-    async fn create_session(
+impl InMemorySessionStore {
+    fn create_session_observing(
         &self,
         tenant_id: TenantId,
         user_id: UserId,
-        lifetime: ChronoDuration,
+        lifetime: SignedDuration,
+        observe: impl FnOnce() -> Result<Timestamp, SessionStoreError>,
     ) -> Result<SecretString, SessionStoreError> {
         // Two distinct UUIDs: one is the operator-visible audit id
         // (`SessionId`, OK to log), the other is the bearer token
@@ -174,7 +182,10 @@ impl SessionStore for InMemorySessionStore {
         // leaks live bearer material.
         let session_id = SessionId::new(Uuid::new_v4().to_string());
         let bearer = Uuid::new_v4().to_string();
-        let now = Utc::now();
+        let now = observe()?;
+        let expires_at = now
+            .checked_add(lifetime)
+            .ok_or_else(|| SessionStoreError::Backend("session lifetime overflow".into()))?;
         // Opportunistic GC: sweep expired records on every insert so
         // the map size stays proportional to "active sessions", not
         // "every session ever issued".
@@ -184,20 +195,22 @@ impl SessionStore for InMemorySessionStore {
             tenant_id,
             user_id,
             created_at: now,
-            expires_at: now
-                .checked_add_signed(lifetime)
-                .ok_or_else(|| SessionStoreError::Backend("session lifetime overflow".into()))?,
+            expires_at,
         };
         self.inner.write().insert(bearer.clone(), record);
         Ok(SecretString::from(bearer))
     }
 
-    async fn lookup(&self, candidate: &str) -> Result<Option<SessionRecord>, SessionStoreError> {
+    fn lookup_observing(
+        &self,
+        candidate: &str,
+        observe: impl FnOnce() -> Result<Timestamp, SessionStoreError>,
+    ) -> Result<Option<SessionRecord>, SessionStoreError> {
         // Opportunistic GC: same reasoning as create_session; bounded
         // by the lock contention on the write path so we only invoke
         // on the warm path when there is at least one entry present.
         if !self.inner.read().is_empty() {
-            self.purge_expired(Utc::now());
+            self.purge_expired(observe()?);
         }
 
         // Walk the map with constant-time comparison so that a hostile
@@ -218,6 +231,28 @@ impl SessionStore for InMemorySessionStore {
             }
         }
         Ok(hit)
+    }
+}
+
+#[cfg(any(test, feature = "dev-in-memory-session"))]
+#[async_trait]
+impl SessionStore for InMemorySessionStore {
+    async fn create_session(
+        &self,
+        tenant_id: TenantId,
+        user_id: UserId,
+        lifetime: SignedDuration,
+    ) -> Result<SecretString, SessionStoreError> {
+        self.create_session_observing(
+            tenant_id,
+            user_id,
+            lifetime,
+            crate::session::observe_session_clock,
+        )
+    }
+
+    async fn lookup(&self, candidate: &str) -> Result<Option<SessionRecord>, SessionStoreError> {
+        self.lookup_observing(candidate, crate::session::observe_session_clock)
     }
 
     async fn revoke(&self, candidate: &str) -> Result<(), SessionStoreError> {
@@ -271,7 +306,14 @@ impl WebuiAuthenticator for SessionAuthenticator {
                 return None;
             }
         };
-        if record.is_expired(Utc::now()) {
+        let now = match observe_session_clock() {
+            Ok(now) => now,
+            Err(error) => {
+                tracing::warn!(error = %error, "session clock unavailable; failing closed");
+                return None;
+            }
+        };
+        if record.is_expired(now) {
             tracing::debug!(
                 target = "brassclaw::reborn::webui_ingress::session",
                 user = %record.user_id,
@@ -303,7 +345,7 @@ mod tests {
     async fn create_then_lookup_returns_session() {
         let store = InMemorySessionStore::new();
         let token = store
-            .create_session(tenant(), user(), ChronoDuration::hours(1))
+            .create_session(tenant(), user(), SignedDuration::hours(1))
             .await
             .expect("create");
         let record = store
@@ -318,7 +360,7 @@ mod tests {
     async fn expired_session_is_rejected_by_authenticator() {
         let store = Arc::new(InMemorySessionStore::new());
         let token = store
-            .create_session(tenant(), user(), ChronoDuration::seconds(-1))
+            .create_session(tenant(), user(), SignedDuration::seconds(-1))
             .await
             .expect("create");
         let auth = SessionAuthenticator::new(store.clone());
@@ -336,7 +378,7 @@ mod tests {
     async fn live_session_resolves_to_caller_user_id() {
         let store = Arc::new(InMemorySessionStore::new());
         let token = store
-            .create_session(tenant(), user(), ChronoDuration::hours(1))
+            .create_session(tenant(), user(), SignedDuration::hours(1))
             .await
             .expect("create");
         let auth = SessionAuthenticator::new(store);
@@ -358,7 +400,7 @@ mod tests {
     async fn session_record_debug_and_serialize_do_not_contain_bearer() {
         let store = InMemorySessionStore::new();
         let token = store
-            .create_session(tenant(), user(), ChronoDuration::hours(1))
+            .create_session(tenant(), user(), SignedDuration::hours(1))
             .await
             .expect("create");
         let bearer = token.expose_secret().to_string();
@@ -403,7 +445,7 @@ mod tests {
                 &self,
                 _tenant_id: TenantId,
                 _user_id: UserId,
-                _lifetime: ChronoDuration,
+                _lifetime: SignedDuration,
             ) -> Result<SecretString, SessionStoreError> {
                 unreachable!()
             }
@@ -430,5 +472,46 @@ mod tests {
         // collapses it back to `let Ok(...) else { return None }`
         // would still pass `is_none()` but lose the operator log.
         // We capture that contract by reading the source.
+    }
+}
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+    use secrecy::ExposeSecret;
+    fn unavailable() -> Result<Timestamp, SessionStoreError> {
+        Err(SessionStoreError::Backend(
+            "controlled clock unavailable".into(),
+        ))
+    }
+    #[tokio::test]
+    async fn clock_failure_preserves_existing_session_and_empty_lookup_needs_no_clock() {
+        let store = InMemorySessionStore::new();
+        assert!(
+            store
+                .lookup_observing("absent", || panic!("empty store must not observe clock"))
+                .unwrap()
+                .is_none()
+        );
+        let tenant = TenantId::new("clock-tenant").unwrap();
+        let user = UserId::new("clock-user").unwrap();
+        let bearer = store
+            .create_session(tenant.clone(), user.clone(), SignedDuration::hours(1))
+            .await
+            .unwrap();
+        let before = store.lookup(bearer.expose_secret()).await.unwrap().unwrap();
+        assert!(matches!(
+            store.create_session_observing(tenant, user, SignedDuration::hours(1), unavailable),
+            Err(SessionStoreError::Backend(_))
+        ));
+        assert!(matches!(
+            store.lookup_observing(bearer.expose_secret(), unavailable),
+            Err(SessionStoreError::Backend(_))
+        ));
+        assert_eq!(store.len(), 1);
+        assert_eq!(
+            store.lookup(bearer.expose_secret()).await.unwrap(),
+            Some(before)
+        );
     }
 }

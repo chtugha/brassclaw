@@ -5,7 +5,7 @@
 //! (scheduled execution), and Sub-agent (delegated reasoning) into a single
 //! abstraction with a shared state machine.
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -233,9 +233,9 @@ pub struct Thread {
     pub events: Vec<ThreadEvent>,
     pub capability_leases: Vec<LeaseId>,
     pub metadata: serde_json::Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
     pub step_count: usize,
     pub total_tokens_used: u64,
     /// Cumulative USD cost across all steps.
@@ -250,9 +250,9 @@ impl Thread {
         project_id: ProjectId,
         user_id: impl Into<String>,
         config: ThreadConfig,
-    ) -> Self {
-        let now = Utc::now();
-        Self {
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: ThreadId::new(),
             goal: goal.into(),
             title: None,
@@ -275,7 +275,7 @@ impl Thread {
             step_count: 0,
             total_tokens_used: 0,
             total_cost_usd: 0.0,
-        }
+        })
     }
 
     /// Create a child thread with a parent reference.
@@ -352,26 +352,30 @@ impl Thread {
                 to: new_state,
                 reason,
             },
-        );
+        )?;
+        let observed_at = event.timestamp;
         self.events.push(event);
         self.state = new_state;
-        self.updated_at = Utc::now();
+        self.updated_at = observed_at;
 
         if new_state == ThreadState::Completed || new_state == ThreadState::Done {
-            self.completed_at = Some(Utc::now());
+            self.completed_at = Some(observed_at);
         }
 
         Ok(())
     }
 
     /// Add an event to this thread's log.
-    pub fn add_event(&mut self, kind: EventKind) {
-        self.events.push(ThreadEvent::new(self.id, kind));
-        self.updated_at = Utc::now();
+    pub fn add_event(&mut self, kind: EventKind) -> Result<(), EngineError> {
+        let event = ThreadEvent::new(self.id, kind)?;
+        let observed_at = event.timestamp;
+        self.events.push(event);
+        self.updated_at = observed_at;
+        Ok(())
     }
 
     /// Add a message to this thread's conversation.
-    pub fn add_message(&mut self, message: ThreadMessage) {
+    pub fn add_message(&mut self, message: ThreadMessage) -> Result<(), EngineError> {
         const THREAD_MSG_PREVIEW_CHARS: usize = 80;
         let preview = if message.content.chars().count() > THREAD_MSG_PREVIEW_CHARS {
             let p: String = message
@@ -386,15 +390,18 @@ impl Thread {
         self.add_event(EventKind::MessageAdded {
             role: format!("{:?}", message.role),
             content_preview: preview,
-        });
+        })?;
         self.messages.push(message);
+        Ok(())
     }
 
     /// Add a message to the internal execution transcript without exposing it
     /// as a user-visible conversation message.
-    pub fn add_internal_message(&mut self, message: ThreadMessage) {
+    pub fn add_internal_message(&mut self, message: ThreadMessage) -> Result<(), EngineError> {
+        let observed_at = crate::clock::now()?;
         self.internal_messages.push(message);
-        self.updated_at = Utc::now();
+        self.updated_at = observed_at;
+        Ok(())
     }
 }
 
@@ -410,6 +417,7 @@ mod tests {
             "test-user",
             ThreadConfig::default(),
         )
+        .unwrap()
     }
 
     // ── State machine tests ─────────────────────────────────
@@ -543,7 +551,8 @@ mod tests {
     #[test]
     fn add_message_records_event() {
         let mut t = make_thread();
-        t.add_message(ThreadMessage::user("hello"));
+        t.add_message(ThreadMessage::user("hello").unwrap())
+            .unwrap();
         assert_eq!(t.messages.len(), 1);
         assert_eq!(t.events.len(), 1);
         match &t.events[0].kind {
@@ -562,6 +571,7 @@ mod tests {
             "test-user",
             ThreadConfig::default(),
         )
+        .unwrap()
         .with_parent(parent.id);
         assert_eq!(child.parent_id, Some(parent.id));
     }

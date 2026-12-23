@@ -71,7 +71,8 @@ use brassclaw_hooks::predicate_state::{
     InvocationKey, MAX_KEYS_PER_TENANT, MAX_SAMPLES_PER_KEY, PredicateBackendError,
     PredicateEventId, PredicateStateBackend, ValueKey, window_cutoff,
 };
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
+use brassclaw_pg::timestamp::PgTimestamp;
 use deadpool_postgres::Pool;
 use rust_decimal::Decimal;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -167,9 +168,9 @@ impl PostgresPredicateStateBackend {
     /// **canonical** [`brassclaw_hooks::predicate_state::window_cutoff`] (the
     /// same function the libSQL backend uses) rather than reimplementing the
     /// `Duration → cutoff` math, so the overflow/boundary behaviour — saturate
-    /// to `now` for windows beyond chrono's range, trim `occurred_at < cutoff`
+    /// to `now` when checked subtraction exceeds the supported range, trim `occurred_at < cutoff`
     /// strictly — is byte-for-byte identical across backends and can't drift.
-    fn cutoff(now: DateTime<Utc>, window: Duration) -> DateTime<Utc> {
+    fn cutoff(now: Timestamp, window: Duration) -> Timestamp {
         window_cutoff(now, window)
     }
 
@@ -186,7 +187,7 @@ impl PostgresPredicateStateBackend {
         &self,
         bucket: Bucket,
         event_id: &PredicateEventId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         value: Option<Decimal>,
         window: Duration,
     ) -> Result<Decimal, PredicateBackendError> {
@@ -202,7 +203,8 @@ impl PostgresPredicateStateBackend {
             "value presence must match the value table"
         );
         let table = kind.table();
-        let cutoff = Self::cutoff(now, window);
+        let cutoff = PgTimestamp(Self::cutoff(now, window));
+        let now = PgTimestamp(now);
         let mut client = self.client().await?;
         // READ COMMITTED + a transaction-scoped advisory lock keyed on the
         // bucket. The advisory lock serializes ALL writers to the same
@@ -397,7 +399,7 @@ impl PostgresPredicateStateBackend {
         tx: &deadpool_postgres::Transaction<'_>,
         kind: RecordKind,
         key_ref: &[u8],
-        cutoff: &DateTime<Utc>,
+        cutoff: &PgTimestamp,
     ) -> Result<Decimal, PredicateBackendError> {
         let table = kind.table();
         match kind {
@@ -607,7 +609,7 @@ impl PredicateStateBackend for PostgresPredicateStateBackend {
         &self,
         key: &InvocationKey,
         event_id: &PredicateEventId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         window: Duration,
     ) -> Result<u32, PredicateBackendError> {
         let bucket = Bucket {
@@ -629,7 +631,7 @@ impl PredicateStateBackend for PostgresPredicateStateBackend {
         &self,
         key: &ValueKey,
         event_id: &PredicateEventId,
-        now: DateTime<Utc>,
+        now: Timestamp,
         value: Decimal,
         window: Duration,
     ) -> Result<Decimal, PredicateBackendError> {
@@ -652,7 +654,8 @@ impl PredicateStateBackend for PostgresPredicateStateBackend {
         self.evictions.load(Ordering::Relaxed)
     }
 
-    async fn evict_older_than(&self, cutoff: DateTime<Utc>) -> Result<u64, PredicateBackendError> {
+    async fn evict_older_than(&self, cutoff: Timestamp) -> Result<u64, PredicateBackendError> {
+        let cutoff = PgTimestamp(cutoff);
         let client = self.client().await?;
         // Reap both typed tables; return the total rows deleted.
         let inv = client

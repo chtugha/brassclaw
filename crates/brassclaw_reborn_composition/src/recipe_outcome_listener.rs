@@ -236,7 +236,7 @@ mod tests {
     }
 
     fn make_event(kind: EventKind) -> ThreadEvent {
-        ThreadEvent::new(ThreadId::new(), kind)
+        ThreadEvent::new(ThreadId::new(), kind).unwrap()
     }
 
     #[tokio::test]

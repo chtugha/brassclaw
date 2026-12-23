@@ -33,7 +33,6 @@ use brassclaw_turns::{
         LoopHostMilestoneSink, LoopSafeSummary, sanitize_model_visible_text,
     },
 };
-use chrono::Utc;
 
 // Live progress uses a synthetic cursor because it is an ephemeral UI hint,
 // not a durable runtime event. This sink must remain the only producer on this
@@ -185,7 +184,7 @@ pub(super) fn product_items_for_live_update(
                 process_id: None,
                 output_bytes: None,
                 error_kind: None,
-                updated_at: Utc::now(),
+                updated_at: crate::clock::observe()?,
             }) {
                 Ok(activity) => Some(ProductProjectionItem::CapabilityActivity(activity)),
                 Err(error) => {

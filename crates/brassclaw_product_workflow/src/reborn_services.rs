@@ -28,7 +28,7 @@ use brassclaw_turns::{
     ResumeTurnRequest, SanitizedCancelReason, SubmitTurnRequest, SubmitTurnResponse, TurnActor,
     TurnCoordinator, TurnError, TurnRunId, TurnScope, TurnStatus,
 };
-use chrono::Utc;
+
 use secrecy::SecretString;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use uuid::Uuid;
@@ -1339,6 +1339,39 @@ pub trait RebornServicesApi: Send + Sync {
         Err(recipe_store_unavailable())
     }
 
+    async fn prepare_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _request: crate::SubmitPureBehaviorPlanRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
     async fn submit_original_pure_case(
         &self,
         _caller: WebUiAuthenticatedCaller,
@@ -1369,6 +1402,16 @@ pub trait RebornServicesApi: Send + Sync {
         _caller: WebUiAuthenticatedCaller,
         _submission_id: &str,
     ) -> Result<crate::recipes::ComponentReviewSubmissionView, RebornServicesError> {
+        Err(recipe_store_unavailable())
+    }
+
+    async fn decide_component_review(
+        &self,
+        _caller: WebUiAuthenticatedCaller,
+        _submission_id: &str,
+        _request: crate::recipes::ComponentReviewDecisionRequest,
+        _preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::recipes::ComponentReviewDecisionReceipt, RebornServicesError> {
         Err(recipe_store_unavailable())
     }
 
@@ -2840,14 +2883,25 @@ impl RebornServicesApi for RebornServices {
         let source_binding_id = webui_source_binding_id(&scope, &actor);
         let external_event_id = client_action_id.as_str().to_string();
 
-        let handoff = if let Some((replay, replay_source_binding_id)) = replay_webui_send_message(
-            &*self.thread_service,
-            &thread_scope,
-            &scope,
-            &actor,
-            &external_event_id,
-        )
-        .await?
+        let observe_received_at = || {
+            crate::clock::observe().ok_or_else(|| {
+                RebornServicesError::from_status_kind(
+                    RebornServicesErrorCode::Unavailable,
+                    RebornServicesErrorKind::ServiceUnavailable,
+                    503,
+                    true,
+                )
+            })
+        };
+        let (handoff, received_at) = if let Some((replay, replay_source_binding_id)) =
+            replay_webui_send_message(
+                &*self.thread_service,
+                &thread_scope,
+                &scope,
+                &actor,
+                &external_event_id,
+            )
+            .await?
         {
             if replay.thread_id != scope.thread_id {
                 return Err(RebornServicesError::from_status_kind(
@@ -2876,17 +2930,23 @@ impl RebornServicesApi for RebornServices {
                         event_cursor: state.event_cursor,
                     });
                 }
-                MessageStatus::Accepted | MessageStatus::DeferredBusy => AcceptedWebUiMessage {
-                    thread_id: replay.thread_id,
-                    message_id: replay.message_id,
-                    actor_id: actor.user_id.as_str().to_string(),
-                    source_binding_id: replay
-                        .source_binding_id
-                        .unwrap_or_else(|| replay_source_binding_id.clone()),
-                    reply_target_binding_id: replay
-                        .reply_target_binding_id
-                        .unwrap_or(replay_source_binding_id),
-                },
+                MessageStatus::Accepted | MessageStatus::DeferredBusy => {
+                    let received_at = observe_received_at()?;
+                    (
+                        AcceptedWebUiMessage {
+                            thread_id: replay.thread_id,
+                            message_id: replay.message_id,
+                            actor_id: actor.user_id.as_str().to_string(),
+                            source_binding_id: replay
+                                .source_binding_id
+                                .unwrap_or_else(|| replay_source_binding_id.clone()),
+                            reply_target_binding_id: replay
+                                .reply_target_binding_id
+                                .unwrap_or(replay_source_binding_id),
+                        },
+                        received_at,
+                    )
+                }
                 _ => {
                     return Err(RebornServicesError::from_status(
                         RebornServicesErrorCode::Conflict,
@@ -2896,6 +2956,7 @@ impl RebornServicesApi for RebornServices {
                 }
             }
         } else {
+            let received_at = observe_received_at()?;
             let accepted = self
                 .thread_service
                 .accept_inbound_message(AcceptInboundMessageRequest {
@@ -2909,13 +2970,16 @@ impl RebornServicesApi for RebornServices {
                 })
                 .await
                 .map_err(map_thread_error)?;
-            AcceptedWebUiMessage {
-                thread_id: accepted.thread_id,
-                message_id: accepted.message_id,
-                actor_id: actor.user_id.as_str().to_string(),
-                source_binding_id: source_binding_id.clone(),
-                reply_target_binding_id: source_binding_id.clone(),
-            }
+            (
+                AcceptedWebUiMessage {
+                    thread_id: accepted.thread_id,
+                    message_id: accepted.message_id,
+                    actor_id: actor.user_id.as_str().to_string(),
+                    source_binding_id: source_binding_id.clone(),
+                    reply_target_binding_id: source_binding_id.clone(),
+                },
+                received_at,
+            )
         };
 
         let accepted_message_ref = accepted_message_ref(handoff.message_id.to_string())?;
@@ -2933,7 +2997,7 @@ impl RebornServicesApi for RebornServices {
             reply_target_binding_ref,
             requested_run_profile: None,
             idempotency_key: client_action_id.clone(),
-            received_at: Utc::now(),
+            received_at,
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,
@@ -4731,6 +4795,59 @@ impl RebornServicesApi for RebornServices {
             .map_err(map_recipe_store_error)
     }
 
+    async fn prepare_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        submission: &str,
+    ) -> Result<crate::PureBehaviorSourceView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .prepare_pure_behavior_plan(&caller, submission)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn submit_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        request: crate::SubmitPureBehaviorPlanRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .submit_pure_behavior_plan(&caller, request, preparation)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn get_pure_behavior_plan(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .get_pure_behavior_plan(&caller, plan_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn admit_pure_behavior_plan_cases(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        plan_id: &str,
+    ) -> Result<crate::PureBehaviorPlanView, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .admit_pure_behavior_plan_cases(&caller, plan_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
     async fn submit_original_pure_case(
         &self,
         _caller: WebUiAuthenticatedCaller,
@@ -4780,6 +4897,26 @@ impl RebornServicesApi for RebornServices {
             .as_ref()
             .ok_or_else(recipe_store_unavailable)?
             .get_component_review_submission(submission_id)
+            .await
+            .map_err(map_recipe_store_error)
+    }
+
+    async fn decide_component_review(
+        &self,
+        caller: WebUiAuthenticatedCaller,
+        submission_id: &str,
+        request: crate::recipes::ComponentReviewDecisionRequest,
+        preparation: Option<brassclaw_host_api::task_preparation::RetainedPreparation>,
+    ) -> Result<crate::recipes::ComponentReviewDecisionReceipt, RebornServicesError> {
+        self.recipe_store
+            .as_ref()
+            .ok_or_else(recipe_store_unavailable)?
+            .decide_component_review(
+                crate::recipes::ComponentHumanReviewer::authenticated(caller),
+                submission_id,
+                request,
+                preparation,
+            )
             .await
             .map_err(map_recipe_store_error)
     }
@@ -7459,15 +7596,14 @@ fn prefix_model_targets(snapshot: &LlmConfigSnapshot) -> Vec<PrefixModelTarget> 
             provider_revision: provider.revision,
             model: model.clone(),
             consumer: consumer.into(),
-            configured_context_window: (model == &provider.default_model)
-                .then_some(provider.context_window_tokens)
-                .flatten(),
+            configured_context_window: provider.configured_context_window(model),
         })
     })
     .collect();
     for provider in &snapshot.providers {
-        for model in
-            std::iter::once(&provider.default_model).chain(provider.model_token_limits.0.keys())
+        for model in std::iter::once(&provider.default_model)
+            .chain(provider.model_token_limits.0.keys())
+            .chain(provider.model_context_windows.0.keys())
         {
             if model.trim().is_empty()
                 || targets
@@ -7481,9 +7617,7 @@ fn prefix_model_targets(snapshot: &LlmConfigSnapshot) -> Vec<PrefixModelTarget> 
                 provider_revision: provider.revision,
                 model: model.clone(),
                 consumer: "configured".into(),
-                configured_context_window: (model == &provider.default_model)
-                    .then_some(provider.context_window_tokens)
-                    .flatten(),
+                configured_context_window: provider.configured_context_window(model),
             });
         }
     }

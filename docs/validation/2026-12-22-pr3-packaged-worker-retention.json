@@ -1,0 +1,17 @@
+{
+  "base_head": "683225f5f353b5a44e4e8ebe873e9406eb02e627",
+  "independently_verified_evidence_sha256": "4a86c9cec6260d733f34ef3347fc47a29e28e8f21a41ad1bc821c82f7d590b7c",
+  "source_manifest_sha256": "1c0f10c92ba5eb4ab918c290ed06cc98c91425501541fe7cb5b33936d7ef2836",
+  "source_sha256": {
+    "crates/brassclaw_architecture/CLAUDE.md": "5b70d68f86e4b89eef535f0e682c7a085f4f6417f6e3c32c2f8bcc318bd9a094",
+    "crates/brassclaw_architecture/tests/reborn_dependency_boundaries.rs": "87f1b2d5522086d1fd7ffac5f485c6f33b6294733f863c56b1d069c12d680c4e",
+    "crates/brassclaw_host_runtime/src/native_image.rs": "af819060bce1d901878ed84d53965e7208ed8d82c8ec1792ec78182dbc0e6f94",
+    "crates/brassclaw_host_runtime/src/native_image_retention.rs": "839aa9c5f1b70760d1bc102b36c4988299290759f7105d25c932eabb7bff58bf",
+    "crates/brassclaw_host_runtime/src/native_image_retention_tests.rs": "ec4be21b875cbbeb7eb83d82b23f9533a6d0c8b61707ff68c34afcf88d8efe2b",
+    "crates/brassclaw_reborn_composition/src/global_monty_startup.rs": "c2a512c789995802fbd3ec614acae233774b245bcff8326be8be23631ec5f1ab",
+    "crates/brassclaw_reborn_composition/src/pg_review_admission_source.rs": "77b5ec80b7c7b15719907342b3d2b4ba1099d8d8ac1960adc574a5cf56027a36",
+    "crates/brassclaw_reborn_composition/src/runtime.rs": "3523712efae1a29120e20a5ede1b82c22b766bae693c80d8ed57b4acfd9f5563",
+    "crates/brassclaw_reborn_composition/src/runtime/tests/source_inspection_tests.rs": "8e11f06c3a53eef7d64e02cbfdfde1ab8074d8f8b621b38e773ef37e7240ab95"
+  },
+  "scope": "Actual Linux existing image owner: exact packaged byte retention/restoration, startup-before-definitions persistence and failure, existing same-image review reader. No old-task VM compatibility/dispatch, incompatible upgrade, temporal migration, activation or green advisory claim."
+}

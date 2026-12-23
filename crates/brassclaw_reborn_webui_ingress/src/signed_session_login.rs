@@ -35,14 +35,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{TenantId, UserId};
 use brassclaw_reborn_composition::WebuiAuthenticator;
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use hmac::{Hmac, Mac};
 use parking_lot::RwLock;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use time::SignedDuration;
 use uuid::Uuid;
 
 use crate::auth::{
@@ -216,19 +217,44 @@ impl SessionStore for SignedTokenSessionStore {
         &self,
         tenant_id: TenantId,
         user_id: UserId,
-        lifetime: ChronoDuration,
+        lifetime: SignedDuration,
+    ) -> Result<SecretString, SessionStoreError> {
+        self.create_session_observing(
+            tenant_id,
+            user_id,
+            lifetime,
+            crate::session::observe_session_clock,
+        )
+    }
+
+    async fn lookup(&self, candidate: &str) -> Result<Option<SessionRecord>, SessionStoreError> {
+        self.lookup_observing(candidate, crate::session::observe_session_clock)
+    }
+
+    async fn revoke(&self, candidate: &str) -> Result<(), SessionStoreError> {
+        self.revoke_observing(candidate, crate::session::observe_session_clock)
+    }
+}
+
+impl SignedTokenSessionStore {
+    fn create_session_observing(
+        &self,
+        tenant_id: TenantId,
+        user_id: UserId,
+        lifetime: SignedDuration,
+        observe: impl FnOnce() -> Result<Timestamp, SessionStoreError>,
     ) -> Result<SecretString, SessionStoreError> {
         // A non-positive lifetime would mint a token whose `exp <= iat`;
         // `lookup` then rejects it immediately, so the caller would get
         // `Ok(token)` for an already-dead session. Fail loud instead.
-        if lifetime <= ChronoDuration::zero() {
+        if lifetime <= SignedDuration::ZERO {
             return Err(SessionStoreError::Backend(
                 "session lifetime must be positive".into(),
             ));
         }
-        let now = Utc::now();
+        let now = observe()?;
         let expires_at = now
-            .checked_add_signed(lifetime)
+            .checked_add(lifetime)
             .ok_or_else(|| SessionStoreError::Backend("session lifetime overflow".into()))?;
         let payload = TokenPayload {
             sid: Uuid::new_v4().to_string(),
@@ -244,13 +270,17 @@ impl SessionStore for SignedTokenSessionStore {
         Ok(SecretString::from(format!("{payload_b64}.{signature}")))
     }
 
-    async fn lookup(&self, candidate: &str) -> Result<Option<SessionRecord>, SessionStoreError> {
+    fn lookup_observing(
+        &self,
+        candidate: &str,
+        observe: impl FnOnce() -> Result<Timestamp, SessionStoreError>,
+    ) -> Result<Option<SessionRecord>, SessionStoreError> {
         let Some(payload) = self.verify(candidate) else {
             return Ok(None);
         };
         // RFC 7519 §4.1.4: a token must not be accepted after `exp`; the
         // expiry second itself is still valid.
-        let now = Utc::now().timestamp();
+        let now = observe()?.timestamp();
         if payload.exp < now {
             return Ok(None);
         }
@@ -273,9 +303,9 @@ impl SessionStore for SignedTokenSessionStore {
         }
         let user_id = UserId::new(&payload.user)
             .map_err(|err| SessionStoreError::Backend(format!("token user: {err}")))?;
-        let created_at = DateTime::<Utc>::from_timestamp(payload.iat, 0)
+        let created_at = Timestamp::from_timestamp(payload.iat, 0)
             .ok_or_else(|| SessionStoreError::Backend("token iat out of range".into()))?;
-        let expires_at = DateTime::<Utc>::from_timestamp(payload.exp, 0)
+        let expires_at = Timestamp::from_timestamp(payload.exp, 0)
             .ok_or_else(|| SessionStoreError::Backend("token exp out of range".into()))?;
         Ok(Some(SessionRecord {
             session_id: SessionId::new(payload.sid),
@@ -286,12 +316,16 @@ impl SessionStore for SignedTokenSessionStore {
         }))
     }
 
-    async fn revoke(&self, candidate: &str) -> Result<(), SessionStoreError> {
+    fn revoke_observing(
+        &self,
+        candidate: &str,
+        observe: impl FnOnce() -> Result<Timestamp, SessionStoreError>,
+    ) -> Result<(), SessionStoreError> {
         // Only a validly-signed, not-yet-expired token carries a session
         // id worth denying; a garbage or already-expired bearer has nothing
         // to revoke, so logout is a silent success.
         if let Some(payload) = self.verify(candidate) {
-            let now = Utc::now().timestamp();
+            let now = observe()?.timestamp();
             if payload.exp <= now {
                 return Ok(());
             }
@@ -376,7 +410,7 @@ mod tests {
             .create_session(
                 tenant(),
                 UserId::new("session-user").unwrap(),
-                ChronoDuration::seconds(TEST_SESSION_TTL_SECS),
+                SignedDuration::seconds(TEST_SESSION_TTL_SECS),
             )
             .await
             .unwrap();
@@ -437,7 +471,7 @@ mod tests {
             .create_session(
                 tenant(),
                 UserId::new("operator").expect("user"),
-                ChronoDuration::hours(1),
+                SignedDuration::hours(1),
             )
             .await
             .expect("create");
@@ -457,7 +491,7 @@ mod tests {
             .create_session(
                 tenant(),
                 UserId::new("operator").expect("user"),
-                ChronoDuration::hours(1),
+                SignedDuration::hours(1),
             )
             .await
             .expect("create");
@@ -489,7 +523,7 @@ mod tests {
             .create_session(
                 tenant_a.clone(),
                 UserId::new("alice").expect("user"),
-                ChronoDuration::hours(1),
+                SignedDuration::hours(1),
             )
             .await
             .expect("create");
@@ -509,7 +543,7 @@ mod tests {
     #[tokio::test]
     async fn expired_token_is_rejected() {
         let store = signed_store("operator-secret");
-        let now = Utc::now().timestamp();
+        let now = crate::session::observe_session_clock().unwrap().timestamp();
         let token = signed_raw(
             &store,
             &TokenPayload {
@@ -532,7 +566,7 @@ mod tests {
             .create_session(
                 tenant(),
                 UserId::new("operator").expect("user"),
-                ChronoDuration::hours(1),
+                SignedDuration::hours(1),
             )
             .await
             .expect("create");
@@ -549,7 +583,7 @@ mod tests {
     #[tokio::test]
     async fn create_session_rejects_non_positive_lifetime() {
         let store = signed_store("operator-secret");
-        for lifetime in [ChronoDuration::zero(), ChronoDuration::seconds(-1)] {
+        for lifetime in [SignedDuration::ZERO, SignedDuration::seconds(-1)] {
             let err = store
                 .create_session(tenant(), UserId::new("operator").expect("user"), lifetime)
                 .await
@@ -565,7 +599,7 @@ mod tests {
             .create_session(
                 tenant(),
                 UserId::new("operator").expect("user"),
-                ChronoDuration::MAX,
+                SignedDuration::MAX,
             )
             .await
             .expect_err("a lifetime that overflows the expiry instant must error");
@@ -575,7 +609,7 @@ mod tests {
     #[tokio::test]
     async fn lookup_surfaces_backend_error_on_malformed_tenant() {
         let store = signed_store("operator-secret");
-        let now = Utc::now().timestamp();
+        let now = crate::session::observe_session_clock().unwrap().timestamp();
         let token = signed_raw(
             &store,
             &TokenPayload {
@@ -600,7 +634,7 @@ mod tests {
         // backend inconsistency, not a silent auth miss. A regression that
         // swallowed it into `Ok(None)` (or panicked) must fail here.
         let store = signed_store("operator-secret");
-        let now = Utc::now().timestamp();
+        let now = crate::session::observe_session_clock().unwrap().timestamp();
         let token = signed_raw(
             &store,
             &TokenPayload {
@@ -725,5 +759,47 @@ mod tests {
             OAuthProviderName::new("google").expect("name"),
         ));
         assert!(build_signed_session_login(login_config(vec![provider])).is_some());
+    }
+
+    #[tokio::test]
+    async fn clock_failure_preserves_signed_bearer_and_revocation_state() {
+        let store = signed_store("operator-secret");
+        let user = UserId::new("clock-user").unwrap();
+        let bearer = store
+            .create_session(tenant(), user.clone(), SignedDuration::hours(1))
+            .await
+            .unwrap();
+        let before = store.lookup(bearer.expose_secret()).await.unwrap().unwrap();
+        let revoked = store.revoked.read().clone();
+        let unavailable = || {
+            Err(SessionStoreError::Backend(
+                "controlled clock unavailable".into(),
+            ))
+        };
+        assert!(matches!(
+            store.create_session_observing(tenant(), user, SignedDuration::hours(1), unavailable),
+            Err(SessionStoreError::Backend(_))
+        ));
+        assert!(matches!(
+            store.lookup_observing(bearer.expose_secret(), unavailable),
+            Err(SessionStoreError::Backend(_))
+        ));
+        assert!(matches!(
+            store.revoke_observing(bearer.expose_secret(), unavailable),
+            Err(SessionStoreError::Backend(_))
+        ));
+        assert_eq!(*store.revoked.read(), revoked);
+        assert_eq!(
+            store.lookup(bearer.expose_secret()).await.unwrap(),
+            Some(before)
+        );
+        assert!(
+            store
+                .lookup_observing("invalid-bearer", || panic!(
+                    "invalid signature needs no clock"
+                ))
+                .unwrap()
+                .is_none()
+        );
     }
 }

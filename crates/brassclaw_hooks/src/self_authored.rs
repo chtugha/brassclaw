@@ -25,7 +25,7 @@
 //! #3564. The types here model the run-scoped slice; persistence will land
 //! in a follow-up alongside that channel.
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::error::SanitizedReason;
@@ -146,7 +146,7 @@ impl UserRatificationProof {
 pub struct SelfAuthorshipProvenance {
     pub authored_by_run: TurnRunId,
     pub authored_by_turn: TurnId,
-    pub authored_at: DateTime<Utc>,
+    pub authored_at: Timestamp,
     pub spec_digest: [u8; 32],
     pub user_ratification: Option<UserRatificationProof>,
     pub generation_trace_ref: GenerationTraceRef,
@@ -310,7 +310,10 @@ mod tests {
         SelfAuthorshipProvenance {
             authored_by_run: TurnRunId::new(),
             authored_by_turn: TurnId::new(),
-            authored_at: Utc::now(),
+            authored_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             spec_digest: spec.digest(),
             user_ratification: None,
             generation_trace_ref: GenerationTraceRef::new("trace://run/turn/step".to_string()),

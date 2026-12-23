@@ -226,7 +226,7 @@ pub(crate) mod inner {
         /// diagnostic instead of a raw Postgres "relation does not exist"
         /// error string.
         async fn ensure_table_exists(
-            client: &deadpool_postgres::Client,
+            client: &(impl tokio_postgres::GenericClient + Sync),
             spec: ComponentTableSpec,
         ) -> Result<(), SettingsListingError> {
             let exists_row = client
@@ -273,7 +273,18 @@ pub(crate) mod inner {
             spec: ComponentTableSpec,
         ) -> Result<SettingsListResponse, SettingsListingError> {
             let client = self.pool.get().await?;
-            Self::ensure_table_exists(&client, spec).await?;
+            self.list_with_client(&**client, spec).await
+        }
+
+        /// The same administrative projection inside an owned snapshot.
+        /// Native rollback-only qualification must inspect its actual pending
+        /// row through this consumer, not a second connection or copied SQL.
+        pub(crate) async fn list_with_client(
+            &self,
+            client: &(impl tokio_postgres::GenericClient + Sync),
+            spec: ComponentTableSpec,
+        ) -> Result<SettingsListResponse, SettingsListingError> {
+            Self::ensure_table_exists(client, spec).await?;
 
             // SECURITY: table name, version expression and tier expression are
             // static &'static str literals set in ComponentTableSpec — never
@@ -382,7 +393,18 @@ pub(crate) mod inner {
                 .map_err(|_| SettingsListingError::InvalidId(id.to_string()))?;
 
             let client = self.pool.get().await?;
-            Self::ensure_table_exists(&client, spec).await?;
+            self.get_with_client(&**client, spec, uuid).await
+        }
+
+        /// Full detail from the caller's original transaction, using the same
+        /// tenant/class filters and decoding as the ordinary Settings caller.
+        pub(crate) async fn get_with_client(
+            &self,
+            client: &(impl tokio_postgres::GenericClient + Sync),
+            spec: ComponentTableSpec,
+            uuid: uuid::Uuid,
+        ) -> Result<(i16, serde_json::Value), SettingsListingError> {
+            Self::ensure_table_exists(client, spec).await?;
 
             // SECURITY: the table name is a static &'static str literal set in
             // ComponentTableSpec — never user-supplied input. The id arrives
@@ -423,7 +445,7 @@ pub(crate) mod inner {
                 );
                 SettingsListingError::Query(e.to_string())
             })?
-            .ok_or_else(|| SettingsListingError::NotFound(id.to_string()))?;
+            .ok_or_else(|| SettingsListingError::NotFound(uuid.to_string()))?;
 
             let class_code: i16 = row
                 .try_get("class_code")

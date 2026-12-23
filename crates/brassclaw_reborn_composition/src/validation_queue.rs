@@ -220,8 +220,8 @@ pub struct QueueRow {
     pub review_feedback: Option<String>,
     pub validation_errors: Vec<String>,
     pub proposed_payload: Option<Value>,
-    pub submitted_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub submitted_at: brassclaw_host_api::Timestamp,
+    pub updated_at: brassclaw_host_api::Timestamp,
     /// Legacy audit metadata. `None` is pending; `Some("human")` records the
     /// operator path. Historical `Some("builtin")` values remain readable but
     /// cannot establish v3 controlled-seed provenance or combination approval.
@@ -682,6 +682,52 @@ impl ValidationQueueStore {
             .start()
             .await
             .map_err(map_pg)?;
+        match self
+            .graduate_reviewed_in_transaction(&tx, scope, component_id, q2_actor)
+            .await
+        {
+            Ok(id) => {
+                tx.commit().await.map_err(map_pg)?;
+                Ok(id)
+            }
+            Err(error) => {
+                tx.rollback().await.map_err(map_pg)?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Apply the existing exact legacy graduation in the caller's transaction,
+    /// including the prefix invalidation and immutable graduation receipt.
+    /// This does not commit, create v3 human evidence or issue own approval.
+    /// The trusted review owner must propagate failures and settle its complete
+    /// decision/approval/link transaction; the human marker remains legacy audit.
+    pub(crate) async fn graduate_reviewed_in_transaction(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        scope: &ComponentScope,
+        component_id: Uuid,
+        q2_actor: Option<&str>,
+    ) -> Result<Uuid, ValidationQueueError> {
+        if q2_actor != Some("human") {
+            return Err(ValidationQueueError::InvalidQ2Actor { component_id });
+        }
+        self.capture_reviewed_q2_in_transaction(tx, scope, component_id)
+            .await?
+            .graduate(q2_actor)
+            .await
+    }
+
+    /// Lock and check the same original Q2 candidate for either disposition.
+    /// The non-clone capture borrows this actual transaction and configured
+    /// queue owner; no proof can outlive or be applied on a different exchange.
+    pub(crate) async fn capture_reviewed_q2_in_transaction<'checked, 'connection>(
+        &'checked self,
+        tx: &'checked tokio_postgres::Transaction<'connection>,
+        scope: &'checked ComponentScope,
+        component_id: Uuid,
+    ) -> Result<ReviewedQ2Candidate<'checked, 'connection>, ValidationQueueError> {
+        Self::lock_queue_key(tx, scope, component_id).await?;
         let row = tx
             .query_opt(
                 &format!(
@@ -737,7 +783,7 @@ impl ValidationQueueStore {
             validate_upgrade_payload(i32::from(class_code), component_id, payload)?;
         }
         let current_component =
-            review::component_bytes(&tx, scope, component_id, class_code).await?;
+            review::component_bytes(tx, scope, component_id, class_code).await?;
         let reviewed_component: Option<String> = row.get(5);
         let reviewed_queue: Option<String> = row.get(6);
         if reviewed_component.as_deref() != Some(current_component.as_str())
@@ -746,195 +792,34 @@ impl ValidationQueueStore {
             return Err(ValidationQueueError::ReviewChanged { component_id });
         }
 
-        if matches!(class_code,0|1..=3|13|21..=23) {
-            let original = brassclaw_skills::review_submission_store::queue::read_in_transaction(
-                &tx, queue_id,
-            )
-            .await
-            .map_err(|error| map_original_store(error, component_id))?
-            .ok_or(ValidationQueueError::OriginalReviewUnresolved { component_id })?;
-            Self::verify_original_in_transaction(&tx, queue_id, &original).await?;
+        let original = if matches!(class_code,0|1..=3|13|21..=23) {
+            let original =
+                brassclaw_skills::review_submission_store::queue::read_in_transaction(tx, queue_id)
+                    .await
+                    .map_err(|error| map_original_store(error, component_id))?
+                    .ok_or(ValidationQueueError::OriginalReviewUnresolved { component_id })?;
+            Self::verify_original_in_transaction(tx, queue_id, &original).await?;
             if original.component_bytes() != current_component
                 || original.queue_bytes() != row.get::<_, String>(7)
             {
                 return Err(ValidationQueueError::ReviewChanged { component_id });
             }
-        }
-
-        // Update the component, then delete the locked queue row.
-        // Ordering: UPDATE before DELETE so the graduation trigger (V077)
-        // fires only after the component is already updated — no window where
-        // the queue row is gone but the component change is not yet committed.
-        let updated = if let Some(payload) = proposed_payload {
-            // Upgrade-copy graduation (§0.23.5 / Phase N): apply proposed
-            // payload to the live validated row. Only validated writable fields
-            // are updated; unknown fields/types fail before mutation.
-            apply_upgrade_payload(&tx, table, class_code, component_id, scope, &payload).await?
+            Some(original)
         } else {
-            // New-component graduation: flip pending → validated.
-            let update_sql = format!(
-                "UPDATE {table}
-                 SET validation_status = 'validated', updated_at = now()
-                 WHERE id = $1
-                   AND tenant_id = $2 AND user_id = $3
-                   AND agent_id = $4 AND project_id = $5 AND class_code = $6"
-            );
-            tx.execute(
-                update_sql.as_str(),
-                &[
-                    &component_id,
-                    &scope.tenant_id,
-                    &scope.user_id,
-                    &scope.agent_id,
-                    &scope.project_id,
-                    &class_code,
-                ],
-            )
-            .await
-            .map_err(map_pg)?
+            None
         };
-
-        if updated == 0 {
-            // Component disappeared — ROLLBACK, queue row preserved (FIND-P9-05).
-            tx.rollback().await.map_err(map_pg)?;
-            return Err(ValidationQueueError::ComponentMissing { component_id });
-        }
-
-        // Ordinary Recipe graduation removes its Q1 workflow marker in this same
-        // transaction, before recording the exact resulting component bytes.
-        // A cleanup failure must roll back graduation, not leave an approved
-        // component with missing cleanup evidence or silently bypass Q1.
-        // Validator Recipes intentionally retain this routing tag: Q1 selects
-        // them by validates_class_code plus 05:validator, even after graduation.
-        if class_code == 21 {
-            tx.execute(
-                "UPDATE reborn_recipes
-                 SET consumer_tags=array_remove(consumer_tags, '05:validator')
-                 WHERE id=$1 AND tenant_id=$2 AND user_id=$3 AND agent_id=$4
-                   AND project_id=$5 AND class_code=21 AND validates_class_code IS NULL",
-                &[
-                    &component_id,
-                    &scope.tenant_id,
-                    &scope.user_id,
-                    &scope.agent_id,
-                    &scope.project_id,
-                ],
-            )
-            .await
-            .map_err(map_pg)?;
-        }
-
-        // Capture the actual updated row while its write lock is held. This
-        // immutable legacy receipt is evidence retention, not an exact-version
-        // Skill association approval or permission to invoke a Tool.
-        let component_sql = format!(
-            "SELECT to_jsonb(c)::text FROM {table} c WHERE id=$1
-             AND tenant_id=$2 AND user_id=$3 AND agent_id=$4 AND project_id=$5
-             AND class_code=$6"
-        );
-        let component_bytes: String = tx
-            .query_one(
-                &component_sql,
-                &[
-                    &component_id,
-                    &scope.tenant_id,
-                    &scope.user_id,
-                    &scope.agent_id,
-                    &scope.project_id,
-                    &class_code,
-                ],
-            )
-            .await
-            .map_err(map_pg)?
-            .get(0);
-        tx.execute(
-            "INSERT INTO reborn_component_graduation_receipts
-             (id, component_id, component_class, tenant_id, user_id, agent_id, project_id,
-              queue_id, q2_actor, component_bytes, component_checksum, queue_bytes, queue_checksum)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
-                encode(sha256(convert_to($10::text,'UTF8')),'hex'),$11,
-                encode(sha256(convert_to($11::text,'UTF8')),'hex'))",
-            &[
-                &Uuid::new_v4(),
-                &component_id,
-                &class_code,
-                &scope.tenant_id,
-                &scope.user_id,
-                &scope.agent_id,
-                &scope.project_id,
-                &queue_id,
-                &q2_actor,
-                &component_bytes,
-                &queue_bytes,
-            ],
-        )
-        .await
-        .map_err(map_pg)?;
-
-        // The immutable receipt retains the actor after queue deletion. Keep
-        // the queue stamp coherent too; this row is locked and must still exist.
-        if let Some(actor) = q2_actor {
-            let stamped = tx
-                .execute(
-                    "UPDATE reborn_validation_queue
-                 SET q2_actor = $6
-                 WHERE tenant_id = $1 AND user_id = $2
-                   AND agent_id = $3 AND project_id = $4
-                   AND component_id = $5",
-                    &[
-                        &scope.tenant_id,
-                        &scope.user_id,
-                        &scope.agent_id,
-                        &scope.project_id,
-                        &component_id,
-                        &actor,
-                    ],
-                )
-                .await
-                .map_err(map_pg)?;
-            if stamped != 1 {
-                tx.rollback().await.map_err(map_pg)?;
-                return Err(ValidationQueueError::NotFound { component_id });
-            }
-        }
-
-        let deleted = tx
-            .execute(
-                "DELETE FROM reborn_validation_queue
-                 WHERE tenant_id = $1 AND user_id = $2
-                   AND agent_id = $3 AND project_id = $4
-                   AND component_id = $5",
-                &[
-                    &scope.tenant_id,
-                    &scope.user_id,
-                    &scope.agent_id,
-                    &scope.project_id,
-                    &component_id,
-                ],
-            )
-            .await
-            .map_err(map_pg)?;
-        if deleted == 0 {
-            // Queue row vanished between the read and the tx — ROLLBACK.
-            tx.rollback().await.map_err(map_pg)?;
-            return Err(ValidationQueueError::NotFound { component_id });
-        }
-
-        // The attached prefix store shares this graduation transaction. A
-        // failed invalidation preserves the queue/review and rolls back the
-        // component and receipt; no post-commit failure can invite replay.
-        #[cfg(feature = "postgres")]
-        if let Some(store) = &self.basic_prompt_store {
-            store
-                .mark_stale_in_transaction(&tx, &scope.user_id, &scope.project_id)
-                .await
-                .map_err(|error| ValidationQueueError::Db {
-                    reason: error.to_string(),
-                })?;
-        }
-        tx.commit().await.map_err(map_pg)?;
-
-        Ok(component_id)
+        Ok(ReviewedQ2Candidate {
+            owner: self,
+            tx,
+            scope,
+            component_id,
+            class_code,
+            table,
+            queue_id,
+            queue_bytes,
+            proposed_payload,
+            original,
+        })
     }
 
     /// List queue rows for a scope, optionally filtered by state (WebUI
@@ -1221,8 +1106,14 @@ fn decode_queue_row(row: tokio_postgres::Row) -> Result<QueueRow, ValidationQueu
         review_feedback: row.get(5),
         validation_errors: row.get(6),
         proposed_payload: row.get(7),
-        submitted_at: row.get(8),
-        updated_at: row.get(9),
+        submitted_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(8)
+            .map_err(map_pg)?
+            .0,
+        updated_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(9)
+            .map_err(map_pg)?
+            .0,
         q2_actor: row.get(10),
     })
 }
@@ -1230,6 +1121,243 @@ fn decode_queue_row(row: tokio_postgres::Row) -> Result<QueueRow, ValidationQueu
 // ---------------------------------------------------------------------------
 // Pure helpers (factored for unit testing without a live Postgres)
 // ---------------------------------------------------------------------------
+
+/// Exact mutable projection held under queue-before-component locks. This is
+/// freshness/custody only, not a human decision or immutable own approval.
+pub(crate) struct ReviewedQ2Candidate<'checked, 'connection> {
+    owner: &'checked ValidationQueueStore,
+    tx: &'checked tokio_postgres::Transaction<'connection>,
+    scope: &'checked ComponentScope,
+    component_id: Uuid,
+    class_code: i16,
+    table: &'static str,
+    queue_id: Uuid,
+    queue_bytes: String,
+    proposed_payload: Option<Value>,
+    original: Option<brassclaw_skills::review_submission_store::queue::RetainedQueueReview>,
+}
+impl ReviewedQ2Candidate<'_, '_> {
+    pub(crate) fn require_subject(
+        &self,
+        subject: &brassclaw_skills::review_submission_store::RetainedValidatorSubject,
+    ) -> Result<(), ValidationQueueError> {
+        let original =
+            self.original
+                .as_ref()
+                .ok_or(ValidationQueueError::OriginalReviewUnresolved {
+                    component_id: self.component_id,
+                })?;
+        original
+            .require_subject(subject)
+            .map_err(|error| map_original_store(error, self.component_id))?;
+        if original
+            .candidate()
+            .map_err(|error| map_original_store(error, self.component_id))?
+            != subject.candidate()
+        {
+            return Err(ValidationQueueError::ReviewChanged {
+                component_id: self.component_id,
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn reject(self, feedback: &str) -> Result<QueueRow, ValidationQueueError> {
+        self.owner
+            .reject_in_transaction(self.tx, self.scope, self.component_id, feedback)
+            .await
+    }
+
+    pub(crate) async fn graduate(
+        self,
+        q2_actor: Option<&str>,
+    ) -> Result<Uuid, ValidationQueueError> {
+        let Self {
+            owner,
+            tx,
+            scope,
+            component_id,
+            class_code,
+            table,
+            queue_id,
+            queue_bytes,
+            proposed_payload,
+            original: _,
+        } = self;
+        if q2_actor != Some("human") {
+            return Err(ValidationQueueError::InvalidQ2Actor { component_id });
+        }
+        // Update the component, then delete the locked queue row.
+        // Ordering: UPDATE before DELETE so the graduation trigger (V077)
+        // fires only after the component is already updated — no window where
+        // the queue row is gone but the component change is not yet committed.
+        let updated = if let Some(payload) = proposed_payload {
+            // Upgrade-copy graduation (§0.23.5 / Phase N): apply proposed
+            // payload to the live validated row. Only validated writable fields
+            // are updated; unknown fields/types fail before mutation.
+            apply_upgrade_payload(tx, table, class_code, component_id, scope, &payload).await?
+        } else {
+            // New-component graduation: flip pending → validated.
+            let update_sql = format!(
+                "UPDATE {table}
+                 SET validation_status = 'validated', updated_at = now()
+                 WHERE id = $1
+                   AND tenant_id = $2 AND user_id = $3
+                   AND agent_id = $4 AND project_id = $5 AND class_code = $6"
+            );
+            tx.execute(
+                update_sql.as_str(),
+                &[
+                    &component_id,
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                    &class_code,
+                ],
+            )
+            .await
+            .map_err(map_pg)?
+        };
+
+        if updated == 0 {
+            // Component disappeared — ROLLBACK, queue row preserved (FIND-P9-05).
+            return Err(ValidationQueueError::ComponentMissing { component_id });
+        }
+
+        // Ordinary Recipe graduation removes its Q1 workflow marker in this same
+        // transaction, before recording the exact resulting component bytes.
+        // A cleanup failure must roll back graduation, not leave an approved
+        // component with missing cleanup evidence or silently bypass Q1.
+        // Validator Recipes intentionally retain this routing tag: Q1 selects
+        // them by validates_class_code plus 05:validator, even after graduation.
+        if class_code == 21 {
+            tx.execute(
+                "UPDATE reborn_recipes
+                 SET consumer_tags=array_remove(consumer_tags, '05:validator')
+                 WHERE id=$1 AND tenant_id=$2 AND user_id=$3 AND agent_id=$4
+                   AND project_id=$5 AND class_code=21 AND validates_class_code IS NULL",
+                &[
+                    &component_id,
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                ],
+            )
+            .await
+            .map_err(map_pg)?;
+        }
+
+        // Capture the actual updated row while its write lock is held. This
+        // immutable legacy receipt is evidence retention, not an exact-version
+        // Skill association approval or permission to invoke a Tool.
+        let component_sql = format!(
+            "SELECT to_jsonb(c)::text FROM {table} c WHERE id=$1
+             AND tenant_id=$2 AND user_id=$3 AND agent_id=$4 AND project_id=$5
+             AND class_code=$6"
+        );
+        let component_bytes: String = tx
+            .query_one(
+                &component_sql,
+                &[
+                    &component_id,
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                    &class_code,
+                ],
+            )
+            .await
+            .map_err(map_pg)?
+            .get(0);
+        tx.execute(
+            "INSERT INTO reborn_component_graduation_receipts
+             (id, component_id, component_class, tenant_id, user_id, agent_id, project_id,
+              queue_id, q2_actor, component_bytes, component_checksum, queue_bytes, queue_checksum)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
+                encode(sha256(convert_to($10::text,'UTF8')),'hex'),$11,
+                encode(sha256(convert_to($11::text,'UTF8')),'hex'))",
+            &[
+                &Uuid::new_v4(),
+                &component_id,
+                &class_code,
+                &scope.tenant_id,
+                &scope.user_id,
+                &scope.agent_id,
+                &scope.project_id,
+                &queue_id,
+                &q2_actor,
+                &component_bytes,
+                &queue_bytes,
+            ],
+        )
+        .await
+        .map_err(map_pg)?;
+
+        // The immutable receipt retains the actor after queue deletion. Keep
+        // the queue stamp coherent too; this row is locked and must still exist.
+        if let Some(actor) = q2_actor {
+            let stamped = tx
+                .execute(
+                    "UPDATE reborn_validation_queue
+                 SET q2_actor = $6
+                 WHERE tenant_id = $1 AND user_id = $2
+                   AND agent_id = $3 AND project_id = $4
+                   AND component_id = $5",
+                    &[
+                        &scope.tenant_id,
+                        &scope.user_id,
+                        &scope.agent_id,
+                        &scope.project_id,
+                        &component_id,
+                        &actor,
+                    ],
+                )
+                .await
+                .map_err(map_pg)?;
+            if stamped != 1 {
+                return Err(ValidationQueueError::NotFound { component_id });
+            }
+        }
+
+        let deleted = tx
+            .execute(
+                "DELETE FROM reborn_validation_queue
+                 WHERE tenant_id = $1 AND user_id = $2
+                   AND agent_id = $3 AND project_id = $4
+                   AND component_id = $5",
+                &[
+                    &scope.tenant_id,
+                    &scope.user_id,
+                    &scope.agent_id,
+                    &scope.project_id,
+                    &component_id,
+                ],
+            )
+            .await
+            .map_err(map_pg)?;
+        if deleted == 0 {
+            // Queue row vanished between the read and the tx — ROLLBACK.
+            return Err(ValidationQueueError::NotFound { component_id });
+        }
+
+        // The attached prefix store shares this graduation transaction. A
+        // failed invalidation preserves the queue/review and rolls back the
+        // component and receipt; no post-commit failure can invite replay.
+        #[cfg(feature = "postgres")]
+        if let Some(store) = &owner.basic_prompt_store {
+            store
+                .mark_stale_in_transaction(tx, &scope.user_id, &scope.project_id)
+                .await
+                .map_err(|error| ValidationQueueError::Db {
+                    reason: error.to_string(),
+                })?;
+        }
+        Ok(component_id)
+    }
+}
 
 /// Map a component class code to its target component table — the same map
 /// `fetch_component_by_id` uses (`retrieval_source.rs`). Returns `None` for

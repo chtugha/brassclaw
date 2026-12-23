@@ -31,21 +31,14 @@ use tokio::sync::Mutex;
 /// native invocation scope. It may not open another task or select latest.
 #[async_trait::async_trait]
 pub(crate) trait OriginalCaseOperation: Send + Sync {
-    fn has_uncommitted_evidence(&self) -> bool {
-        false
-    }
+    // Both concrete owners retain actual evidence. Missing custody logic must
+    // be a compilation error, never a default clean/acknowledged result.
+    fn has_uncommitted_evidence(&self) -> bool;
     async fn reconcile_evidence(
         &self,
-    ) -> Result<(), brassclaw_engine::executor::retained_recipe::NativeResultReconciliationError>
-    {
-        Ok(())
-    }
-    async fn dispatch_failure(&self, _phase: &'static str, _facts: serde_json::Value) {}
-    async fn dispatch_host_failure(
-        &self,
-        _error: brassclaw_turns::run_profile::AgentLoopHostError,
-    ) {
-    }
+    ) -> Result<(), brassclaw_engine::executor::retained_recipe::NativeResultReconciliationError>;
+    async fn dispatch_failure(&self, phase: &'static str, facts: serde_json::Value);
+    async fn dispatch_host_failure(&self, error: brassclaw_turns::run_profile::AgentLoopHostError);
 
     fn bind(
         &self,

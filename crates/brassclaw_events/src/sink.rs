@@ -27,6 +27,19 @@ use crate::runtime_event::RuntimeEvent;
 #[async_trait]
 pub trait EventSink: Send + Sync {
     async fn emit(&self, event: RuntimeEvent) -> Result<(), EventError>;
+
+    /// Forward checked construction through the same diagnostic boundary as
+    /// sink failures. Callers retain the existing best-effort outcome policy;
+    /// durable append callers handle construction errors explicitly instead.
+    async fn emit_constructed(
+        &self,
+        event: Result<RuntimeEvent, EventError>,
+    ) -> Result<(), EventError> {
+        match event {
+            Ok(event) => self.emit(event).await,
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// Async audit sink used by control-plane services.

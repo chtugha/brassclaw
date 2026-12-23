@@ -1319,24 +1319,11 @@ fn get_integer(row: &LibSqlRow, idx: usize) -> Result<i64, MigrationError> {
         }),
     }
 }
+#[path = "migration/timestamp.rs"]
+mod timestamp;
+
 fn get_timestamp(row: &LibSqlRow, idx: usize) -> Result<String, MigrationError> {
-    let failure = || MigrationError::Db {
-        reason: format!("invalid legacy timestamp at column {idx}"),
-    };
-    match row.get(idx).and_then(|value| value.as_ref()) {
-        Some(libsql::Value::Integer(millis)) => chrono::DateTime::from_timestamp_millis(*millis)
-            .map(|time| time.to_rfc3339())
-            .ok_or_else(failure),
-        Some(libsql::Value::Text(value)) => {
-            if let Ok(time) = chrono::DateTime::parse_from_rfc3339(value) {
-                return Ok(time.to_rfc3339());
-            }
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f")
-                .map(|time| time.and_utc().to_rfc3339())
-                .map_err(|_| failure())
-        }
-        _ => Err(failure()),
-    }
+    timestamp::get_timestamp(row, idx)
 }
 
 fn get_bool(row: &LibSqlRow, idx: usize) -> Result<bool, MigrationError> {

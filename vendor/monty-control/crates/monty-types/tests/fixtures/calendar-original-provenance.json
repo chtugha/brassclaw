@@ -1,0 +1,99 @@
+{
+  "scope": "Immutable actual previous-library observations captured before the maintained VM calendar cutover. Candidate code never generates these expectations. Historical source and complete producer programme/exit evidence retained in r2456. Does not establish worker/application selection or recovery.",
+  "producer_run": "pr3-vm-calendar-reference-r2456",
+  "producer_probe_sha256": "5e277acff824557bb50d482a008f173e3ac076ec4c1b64786188a66a4c739183",
+  "producer_executable_sha256": "eb60e093e45ddb534acff5a859b3d5e31acd8f2071a5d4157657c24d9fe1eae4",
+  "original_scenario_sha256": {
+    "vendor/monty-control/crates/monty/src/types/timedelta.rs": "e962f600c3540e989d6a129c69a5c0b4850d8e286818aa9e10a165aa849c7468",
+    "vendor/monty-control/crates/monty-types/src/object_calendar_tests.rs": "82475fec83de861d9ccd95eac9ac8891c2ee1f156803068167812939287c16ec",
+    "vendor/monty-control/crates/monty-types/src/os_policy_clock_tests.rs": "80ff74938f8b511dda49f2d0918975fbf8a49aa95a1ff8e2e80398d66071f110"
+  },
+  "original_scenario_archive_sha256": "a408b74709cbc6d59d3a3fc14f4078a98895c7177a63cb1e4d09c2b8d631acfc",
+  "previous_library_artifacts": {
+    "serde": {
+      "sha256": "8280e6966ec8b5a92d4464fada786a43b380b35309b0df50ef64b82c60dfa1da",
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.230",
+      "target": "serde",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    },
+    "serde_json": {
+      "sha256": "cbda1be7479061c00838f0223e36ef29f2c177bd864a59b267786c8cbb7c1181",
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.157",
+      "target": "serde_json",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    },
+    "chrono": {
+      "sha256": "2b8690f171f47336500b59269ba215c47b83e6c3df5a03f84439aff93ae36b7f",
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#chrono@0.4.45",
+      "target": "chrono",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    },
+    "minicbor_serde": {
+      "sha256": "dff7a7b79b88544e4ad1200e631f736107256bc8144d99fa433af2a80a8b45d6",
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#minicbor-serde@0.7.1",
+      "target": "minicbor_serde",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    }
+  },
+  "records": {
+    "duration.jsonl": {
+      "rows": 4278,
+      "uncompressed_sha256": "8c0c67899c9fabcaeab71a024dd03e2118fd50e0d9afec7802ba41e225a48a9a",
+      "gzip_sha256": "c36bb26f54d20cd8e3ae93ad89306c442c1eecc0f55f58ef043851d91fe117dd",
+      "uncompressed_bytes": 923937,
+      "gzip_bytes": 247756
+    },
+    "object-calendar.jsonl": {
+      "rows": 1330560,
+      "uncompressed_sha256": "c3084fa41f002bf11071ff3c791d0d4b723f9f31aa6b50d2d0a7e122f7e4827c",
+      "gzip_sha256": "9f8741e83b443497f2e5df348d8c24874161339edd781d72f5f7f106b4e4feec",
+      "uncompressed_bytes": 112642175,
+      "gzip_bytes": 5467780
+    },
+    "clock.jsonl": {
+      "rows": 5356,
+      "uncompressed_sha256": "16bf0f0fd926cf0e67818f1684789da56961b3f5bb619cd8e463f1025a7fc062",
+      "gzip_sha256": "0efa11b92a696bcdf0737c449b303fd0465f67c1ea55b3db6a1cbf34e1f5ba6f",
+      "uncompressed_bytes": 1143242,
+      "gzip_bytes": 91028
+    },
+    "system-clock.jsonl": {
+      "rows": 6,
+      "uncompressed_sha256": "68b6869add3352ad55ccec97481f8e53fddf8c7d6c261b2b0d66f10f848493d1",
+      "gzip_sha256": "213e7494f177d04c166da57b29793428d11e88b145062abe1f9937f51d36188e",
+      "uncompressed_bytes": 543,
+      "gzip_bytes": 182
+    },
+    "layout.json": {
+      "rows": 1,
+      "uncompressed_sha256": "ac7128377a283ef2e8d314b9ebf7349bff4c04e7b278523bb4289cc58bc97294",
+      "gzip_sha256": "df11f37c883955caeb8138ea45fb7a6355617e8c63a455b26c134f65d80940a0",
+      "uncompressed_bytes": 20,
+      "gzip_bytes": 52
+    }
+  }
+}

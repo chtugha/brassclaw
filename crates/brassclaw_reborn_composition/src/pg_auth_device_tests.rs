@@ -500,7 +500,7 @@ async fn prepare(
 ) -> NativeDeviceLoginAction {
     let scope = scope();
     let id = AuthFlowId::new();
-    let now = Utc::now();
+    let now = crate::clock::observe().unwrap();
     let definition = NativeDeviceLoginDefinition {
         scope: scope.clone(),
         flow_id: id,
@@ -517,7 +517,9 @@ async fn prepare(
             .native_device_destinations(id, scope.resource.invocation_id)
             .unwrap(),
         created_at: now,
-        expires_at: now + chrono::Duration::seconds(seconds),
+        expires_at: now
+            .checked_add(time::SignedDuration::seconds(seconds))
+            .unwrap(),
     };
     auth.prepare_native_device(
         definition,
@@ -543,10 +545,10 @@ async fn wait_until_due(action: &NativeDeviceLoginAction) {
     else {
         panic!("actual known pending response");
     };
-    let remaining = next_poll_at
-        .signed_duration_since(Utc::now())
-        .to_std()
-        .unwrap_or_default();
+    let remaining = std::time::Duration::try_from(
+        next_poll_at.signed_duration_since(crate::clock::observe().unwrap()),
+    )
+    .unwrap_or_default();
     // Actual protocol interval, not a concurrency scheduling guess.
     tokio::time::sleep(remaining).await;
 }
@@ -618,7 +620,10 @@ async fn native_device_http_originals_restart_and_ready_keep_exact_scope_client_
     );
     assert_eq!(
         ready.access_expires_at,
-        ready.request_started_at + chrono::Duration::seconds(3600)
+        ready
+            .request_started_at
+            .checked_add(time::SignedDuration::seconds(3600))
+            .unwrap()
     );
     assert!(ready.request.authorization_code_hash.is_some());
     assert!(ready.request.pkce_verifier_hash.is_some());
@@ -689,7 +694,11 @@ async fn native_device_http_originals_restart_and_ready_keep_exact_scope_client_
     // Controlled publisher clock, derived from the actual original deadline:
     // no rewritten timestamps and no sleep until expiry. Already issued tokens
     // remain publishable; no new issuer action or changed expiry is involved.
-    let late = original.definition.expires_at + chrono::Duration::seconds(1);
+    let late = original
+        .definition
+        .expires_at
+        .checked_add(time::SignedDuration::seconds(1))
+        .unwrap();
     assert!(late < ready.access_expires_at);
     let published = CredentialAccount {
         id: original.definition.account_id,
@@ -1140,20 +1149,24 @@ async fn native_device_host_expiry_and_actual_kernel_denial_never_start_or_renew
     definition.destinations = local
         .native_device_destinations(definition.flow_id, definition.scope.resource.invocation_id)
         .unwrap();
-    definition.created_at = Utc::now();
-    definition.expires_at = definition.created_at + chrono::Duration::milliseconds(50);
+    definition.created_at = crate::clock::observe().unwrap();
+    definition.expires_at = definition
+        .created_at
+        .checked_add(time::SignedDuration::milliseconds(50))
+        .unwrap();
     let original = auth
         .prepare_native_device(definition, "original short host intent".into())
         .await
         .unwrap()
         .original;
     tokio::time::sleep(
-        original
-            .definition
-            .expires_at
-            .signed_duration_since(Utc::now())
-            .to_std()
-            .unwrap_or_default(),
+        std::time::Duration::try_from(
+            original
+                .definition
+                .expires_at
+                .signed_duration_since(crate::clock::observe().unwrap()),
+        )
+        .unwrap_or_default(),
     )
     .await;
     let reopened = service(&rig.pool);
@@ -1167,7 +1180,10 @@ async fn native_device_host_expiry_and_actual_kernel_denial_never_start_or_renew
     assert!(state.action.requests.is_empty());
     assert_eq!(state.flow.expires_at, original.definition.expires_at);
     let mut renewed = original.definition.clone();
-    renewed.expires_at = Utc::now() + chrono::Duration::seconds(60);
+    renewed.expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_add(time::SignedDuration::seconds(60))
+        .unwrap();
     assert_eq!(
         reopened
             .prepare_native_device(renewed, "original short host intent".into())
@@ -1215,8 +1231,11 @@ async fn native_device_host_expiry_and_actual_kernel_denial_never_start_or_renew
     definition.destinations = network
         .native_device_destinations(definition.flow_id, definition.scope.resource.invocation_id)
         .unwrap();
-    definition.created_at = Utc::now();
-    definition.expires_at = definition.created_at + chrono::Duration::seconds(60);
+    definition.created_at = crate::clock::observe().unwrap();
+    definition.expires_at = definition
+        .created_at
+        .checked_add(time::SignedDuration::seconds(60))
+        .unwrap();
     let actual_url = url::Url::parse(&issuer.endpoint).unwrap();
     definition.client.auth_endpoint = format!("https://127.0.0.1:{}", actual_url.port().unwrap());
     let denied = auth

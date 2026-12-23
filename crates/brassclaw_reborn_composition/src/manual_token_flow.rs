@@ -8,7 +8,7 @@ use brassclaw_auth::{
     ManualTokenSetupRequest, NewAuthFlow, SecretSubmitRequest, SecretSubmitResult,
 };
 use brassclaw_filesystem::RootFilesystem;
-use chrono::Utc;
+
 use secrecy::SecretString;
 
 use crate::product_auth_durable::FilesystemAuthProductServices;
@@ -29,6 +29,19 @@ pub trait RebornManualTokenFlowService: Send + Sync {
         &self,
         _identity: ManualTokenSetupIdentity,
         _request: ManualTokenSetupRequest,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
+        Err(AuthProductError::BackendUnavailable)
+    }
+
+    /// Opt in to a previously selected managed installation incarnation. The
+    /// native owner retains and fences that selection before initial metadata
+    /// and fresh private publication. It grants no Auth/Tool authority. Other
+    /// backends cannot silently treat this request as unmanaged setup.
+    async fn request_original_installed_manual_token_flow(
+        &self,
+        _identity: ManualTokenSetupIdentity,
+        _request: ManualTokenSetupRequest,
+        _installation: &brassclaw_extensions::ExtensionInstallation,
     ) -> Result<AuthFlowRecord, AuthProductError> {
         Err(AuthProductError::BackendUnavailable)
     }
@@ -283,7 +296,7 @@ pub(crate) async fn request_manual_token_flow_with(
     interaction_service: &dyn AuthInteractionService,
     request: ManualTokenSetupRequest,
 ) -> Result<AuthChallenge, AuthProductError> {
-    if request.expires_at <= Utc::now() {
+    if request.expires_at <= crate::clock::auth_now()? {
         return Err(AuthProductError::UnknownOrExpiredFlow);
     }
     let flow_scope = request.scope.clone();
@@ -393,7 +406,7 @@ fn validate_manual_setup_record(
     {
         return Err(AuthProductError::BackendConflict);
     }
-    if recorded.expires_at <= Utc::now() {
+    if recorded.expires_at <= crate::clock::auth_now()? {
         return Err(AuthProductError::UnknownOrExpiredFlow);
     }
     Ok(())

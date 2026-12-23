@@ -168,7 +168,7 @@ async fn retained_search(
                         max_resource_ceiling: None,
                     },
                     provenance: brassclaw_trust::TrustProvenance::AdminConfig,
-                    evaluated_at: chrono::Utc::now(),
+                    evaluated_at: crate::clock::observe().unwrap(),
                 },
             ),
         )
@@ -196,7 +196,7 @@ async fn native_global_no_match_memory_retains_task_embedding_before_first_use()
     repo.replace_revision(serde_json::from_value(json!({"id":"task-memory","protocol":"open_ai_completions",
         "default_base_url":format!("http://{address}/v1"),"api_key_required":false,
         "default_model":"task-model","model_env":"BRASSCLAW_TASK_MEMORY_TEST_MODEL",
-        "description":"Task memory transport fixture","request_policy":brassclaw_llm::ProviderRequestPolicy {max_retries:0, ..Default::default()},
+        "description":"Task memory transport fixture","context_window_tokens":200000,"model_token_limits":{"task-model":{"max_prefix_tokens":100000,"max_prompt_tokens":100000}},"request_policy":brassclaw_llm::ProviderRequestPolicy {max_retries:0, ..Default::default()},
         "embedding_models":{"space-a":{"dimension":3,"cache_max_entries":8},"space-b":{"dimension":3,"cache_max_entries":8}}
     })).unwrap(), None).await.unwrap();
     crate::db_config::save_config_changes(
@@ -225,6 +225,13 @@ async fn native_global_no_match_memory_retains_task_embedding_before_first_use()
         .await
         .unwrap(),
     );
+    let qualification = crate::prefix_acceptances::tests::qualify_for_task_provider(
+        rig.pool.clone(),
+        &runtime.thread_scope,
+        "task-memory",
+        "task-model",
+    )
+    .await;
     let root = runtime.global_monty_owner.client().root_identity();
     for (scenario, before, after, expected) in [
         (0, Some("space-a"), Some("space-b"), Some("space-a")),
@@ -295,6 +302,7 @@ async fn native_global_no_match_memory_retains_task_embedding_before_first_use()
         assert_eq!(runtime.global_monty_owner.client().root_identity(), root);
     }
     shutdown_shared_runtime(runtime).await.unwrap();
+    drop(qualification);
     stop.cancel();
     server.await.unwrap();
 }

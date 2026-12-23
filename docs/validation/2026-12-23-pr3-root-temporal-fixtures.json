@@ -1,0 +1,95 @@
+{
+  "status": "scoped local Root result accepted; final-head hosted CI remains separate",
+  "base_context_commit": "0a2db49b20d6888159d6066cca47a7d7e4103f8a",
+  "acceptance": {
+    "scope": "Root selected actual outbound parity and shared harness temporal compatibility reused from r2598, plus fresh strict supported feature union and formatting completed in r2601. Prior resource-limited overall run remains failed. Broader default-mode Root partitions still require final hosted CI. Native production evidence is unchanged.",
+    "result_sha256": "25d6cc52ac973fae1c854cf7baf9124f657978cba817bb332ef4cc5945c86115",
+    "source_sha256": "de4867704faf3399cbd1ce4be0dde6961a4b405a1158212a370b3ac9993182aa",
+    "runner_sha256": "5b173b7794da647278075387a05c9c825e6e0102e3b4a992e6195566267cc0ed",
+    "source_boundary_sha256": "68ecc91bddb9f60de272fc1051a70873f8589653db281b824b225cddf40804c8",
+    "retained_actual_passed": 1,
+    "fresh_test_executions_in_final_strict_run": 0,
+    "failed": 0,
+    "ignored": 0,
+    "unavailable": 0,
+    "programme_sha256": "e4fa079ce4be188fec497170f923276f6133c6d1fae5ac6017525a9f0da847ab",
+    "archive_sha256": "76e503ade276665b858a6ede4d85d435efbdf264afd4241b0feb77f1d0fc4b13",
+    "features": "bedrock,root-llm-provider,brassclaw_host_runtime/test-support",
+    "all_execution_ends_verified": true
+  },
+  "features": "bedrock,root-llm-provider,brassclaw_host_runtime/test-support",
+  "programmes": [
+    {
+      "artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///Volumes/SSDE/brassclaw#1.7.0-rc.7",
+        "manifest_path": "/Volumes/SSDE/brassclaw/Cargo.toml",
+        "target": {
+          "kind": [
+            "test"
+          ],
+          "crate_types": [
+            "bin"
+          ],
+          "name": "reborn_outbound_reply_target_scope_isolation_parity",
+          "src_path": "/Volumes/SSDE/brassclaw/tests/reborn_outbound_reply_target_scope_isolation_parity.rs",
+          "edition": "2024",
+          "doc": false,
+          "doctest": false,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "1",
+          "debuginfo": 1,
+          "debug_assertions": true,
+          "overflow_checks": true,
+          "test": true
+        },
+        "features": [
+          "bedrock",
+          "default",
+          "html-to-markdown",
+          "postgres",
+          "root-llm-provider",
+          "tui"
+        ],
+        "filenames": [
+          "/Users/ollama/brassclaw-target/debug/deps/reborn_outbound_reply_target_scope_isolation_parity-434dc1376e1f99e5"
+        ],
+        "executable": "/Users/ollama/brassclaw-target/debug/deps/reborn_outbound_reply_target_scope_isolation_parity-434dc1376e1f99e5",
+        "fresh": false
+      },
+      "sha256": "e4fa079ce4be188fec497170f923276f6133c6d1fae5ac6017525a9f0da847ab",
+      "archive": "/Volumes/SSDE/brassclaw/target/accepted-evidence/pr3-root-temporal-fixtures-r2598/root-outbound-parity.test-program.gz",
+      "archive_sha256": "76e503ade276665b858a6ede4d85d435efbdf264afd4241b0feb77f1d0fc4b13",
+      "actual_passed": [
+        "reborn_outbound_reply_target_scope_isolation_parity"
+      ],
+      "actual_failed": [],
+      "actual_ignored": {},
+      "unverified_fixture_skip": [],
+      "execution_log": "/Users/ollama/brassclaw-target/validation/pr3-root-temporal-fixtures-r2598/root-outbound-parity-tests.log",
+      "listing_log": "/Users/ollama/brassclaw-target/validation/pr3-root-temporal-fixtures-r2598/root-outbound-parity-list.log"
+    }
+  ],
+  "source_boundary": {
+    "native_acceptance_sha256": "44989d997bdb0b3d9c00c2b687a0e42396f806a54e34bbb3209e40bb7f57ae5f",
+    "only_changed_paths": [
+      "tests/reborn_outbound_reply_target_scope_isolation_parity.rs",
+      "tests/support/reborn/harness.rs",
+      "tests/support/reborn/product_workflow.rs",
+      "tests/support/reborn/test_adapter.rs"
+    ],
+    "scope": "Four active Root integration fixture files; native/Composition production sources and embedded references unchanged. Compile the actual Root parity target/shared helpers with the supported Bedrock/root-provider/Host test-support feature union already built by the native batch; required hosted Root CI still verifies its default mode. Selected ordinary outbound case exercises generated Timestamp; shared helper types/checked lease arithmetic compile. Broader workflows remain required hosted Root partition coverage."
+  },
+  "capacity": {
+    "preflight_extra_bytes": 2147483648,
+    "reason": "Strict-only warm continuation after actual Root build/test completed and most metadata compiled. r2602 preserved all protected identities and released 2.22GB but missed its conservative 3GiB goal. Current 2.56GiB extra is sufficient for remaining metadata; no test/PG/link stage is repeated. Mandatory filesystem floor and 512MiB compile buffer unchanged."
+  },
+  "earlier_failure_preserved": {
+    "r2591": "Actual E0308 at shared harness fallible trust configuration; corrected through existing error converter.",
+    "r2598": "Actual selected test passed; later strict step interrupted at resource buffer. Overall exit1 remains failed.",
+    "r2595": "Preflight resource stop before Cargo; no execution."
+  },
+  "required_hosted_scope": "Actual final-head default Root four partitions and both protected main checks before merge; no local default/all-target Root claim."
+}

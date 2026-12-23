@@ -39,13 +39,18 @@
 //! - accounts:   `scope = "credential-account:<account_id>"`
 //! - sessions:   `scope = "credential-session:<session_id>"`
 
+#[path = "pg_owner_inventory.rs"]
+mod owner_inventory;
+pub use owner_inventory::{
+    SecretCandidate, SecretCandidateCursor, SecretCandidatePage, SecretCandidateQuarantine,
+};
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use brassclaw_host_api::{ResourceScope, SecretHandle, Timestamp};
 use brassclaw_pg::PgPool;
-use chrono::Utc;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -361,7 +366,7 @@ impl PgSecretStore {
                 handle: handle.clone(),
             })?;
         let secret_expires_at = record.value.secret_expires_at();
-        if secret_expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if crate::clock::expired(secret_expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         let record_reference = self.encrypted_record_reference(
@@ -429,11 +434,7 @@ impl PgSecretStore {
             .lease_selected_in_transaction(&transaction, scope, handle, expected)
             .await?;
         transaction.commit().await.map_err(map_pg_error)?;
-        if lease
-            .as_ref()
-            .and_then(|lease| lease.secret_expires_at)
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(lease.as_ref().and_then(|lease| lease.secret_expires_at))? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(lease)
@@ -449,10 +450,7 @@ impl PgSecretStore {
         let selected = self
             .consume_selected_in_transaction(transaction, scope, lease_id)
             .await?;
-        if selected
-            .expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(selected.expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(selected.material)
@@ -506,10 +504,7 @@ impl PgSecretStore {
         if record.value.secret_expires_at() != payload.secret_expires_at {
             return Err(SecretStoreError::LeaseRevoked { lease_id });
         }
-        if payload
-            .secret_expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(payload.secret_expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         let material = record.value.into_runtime_material().ok_or_else(|| {
@@ -660,6 +655,17 @@ impl PgSecretStore {
         let key = secret_scope_str(scope, handle);
         let ciphertext = self.encode_custody(scope, handle, body)?;
         let affected = transaction.execute("INSERT INTO brassclaw_secrets (tenant_id,scope,name,ciphertext,key_version) VALUES ($1,$2,$3,$4,1) ON CONFLICT (tenant_id,scope,name) DO NOTHING", &[&self.tenant_id, &key, &handle.as_str(), &ciphertext]).await.map_err(map_pg_error)?;
+        if affected == 1 {
+            self.record_owner_index_in_transaction(
+                transaction,
+                body.scope(),
+                handle,
+                &key,
+                &ciphertext,
+                1,
+            )
+            .await?;
+        }
         Ok((affected == 1).then(|| {
             body.metadata(
                 handle.clone(),
@@ -750,8 +756,22 @@ impl PgSecretStore {
             crate::identity_closure::ClosureDecision::Write(body) => {
                 if let Some(record) = record {
                     let ciphertext = self.encode_custody(&scope, &handle, &body)?;
-                    transaction.execute("UPDATE brassclaw_secrets SET ciphertext=$4,scope=$5,updated_at=now() WHERE tenant_id=$1 AND scope=$2 AND name=$3",
+                    let changed=transaction.execute("UPDATE brassclaw_secrets SET ciphertext=$4,scope=$5,updated_at=now() WHERE tenant_id=$1 AND scope=$2 AND name=$3",
                         &[&self.tenant_id,&record.key,&handle.as_str(),&ciphertext,&secret_scope_str(&scope,&handle)]).await.map_err(map_pg_error)?;
+                    if changed != 1 {
+                        return Err(SecretStoreError::StoreUnavailable {
+                            reason: "secret identity closure did not persist".into(),
+                        });
+                    }
+                    self.record_owner_index_in_transaction(
+                        transaction,
+                        body.scope(),
+                        &handle,
+                        &secret_scope_str(&scope, &handle),
+                        &ciphertext,
+                        1,
+                    )
+                    .await?;
                     self.custody_in_transaction(transaction, &scope, &handle)
                         .await
                 } else {
@@ -1093,6 +1113,17 @@ impl PgSecretStore {
                 &[&self.tenant_id,&scope_key,&handle.as_str(),&ciphertext],
             ).await,
         }.map_err(map_pg_error)?;
+        if affected == 1 {
+            self.record_owner_index_in_transaction(
+                transaction,
+                &scope,
+                &handle,
+                &scope_key,
+                &ciphertext,
+                1,
+            )
+            .await?;
+        }
         Ok((affected == 1).then_some(SecretMetadata { scope, handle }))
     }
 
@@ -1166,6 +1197,42 @@ impl PgSecretStore {
             &record.ciphertext,
             record.version,
         )))
+    }
+
+    /// Authenticate and fence an encrypted generation until the caller's
+    /// transaction ends. This neither rewrites legacy bytes nor issues a lease;
+    /// the reference is storage integrity metadata, never dispatch authority.
+    pub async fn lock_record_reference_in_transaction(
+        &self,
+        transaction: &tokio_postgres::Transaction<'_>,
+        scope: &ResourceScope,
+        handle: &SecretHandle,
+    ) -> Result<Option<String>, SecretStoreError> {
+        self.lock_secret_records(transaction, &[(scope, handle)])
+            .await?;
+        self.inspect_record_reference_in_transaction(transaction, scope, handle)
+            .await
+    }
+
+    /// Fence a complete trusted native publication's secret identities in the
+    /// same canonical advisory/row order as retained source/target operations.
+    /// Call before taking any individual secret lock in that transaction. The
+    /// returned references follow the input order; they establish only storage
+    /// identity, never Auth provenance, material validity or dispatch authority.
+    pub async fn lock_record_references_in_transaction(
+        &self,
+        transaction: &tokio_postgres::Transaction<'_>,
+        identities: &[(&ResourceScope, &SecretHandle)],
+    ) -> Result<Vec<Option<String>>, SecretStoreError> {
+        self.lock_secret_records(transaction, identities).await?;
+        let mut references = Vec::with_capacity(identities.len());
+        for (scope, handle) in identities {
+            references.push(
+                self.inspect_record_reference_in_transaction(transaction, scope, handle)
+                    .await?,
+            );
+        }
+        Ok(references)
     }
 
     /// Effect-free metadata in the caller's existing transaction. Does not lock,
@@ -1467,10 +1534,24 @@ impl PgSecretStore {
                     reason: "concurrent legacy secret upgrade requires retry".into(),
                 });
             }
-            transaction.execute(
+            let deleted = transaction.execute(
                 "DELETE FROM brassclaw_secrets WHERE tenant_id = $1 AND scope = $2 AND name = $3",
                 &[&self.tenant_id, &legacy, &handle.as_str()],
             ).await.map_err(map_pg_error)?;
+            if deleted != 1 {
+                return Err(SecretStoreError::StoreUnavailable {
+                    reason: "legacy secret upgrade did not retire the selected row".into(),
+                });
+            }
+            self.record_owner_index_in_transaction(
+                transaction,
+                scope,
+                handle,
+                &key,
+                &ciphertext,
+                1,
+            )
+            .await?;
         }
         Ok(Some(plaintext))
     }
@@ -1777,7 +1858,19 @@ impl SecretStore for PgSecretStore {
                 }
                 let retired = (*body).retire(reference);
                 let ciphertext = self.encode_custody(scope, handle, &retired)?;
-                transaction.execute("UPDATE brassclaw_secrets SET ciphertext=$4,updated_at=now() WHERE tenant_id=$1 AND scope=$2 AND name=$3", &[&self.tenant_id, &record.key, &handle.as_str(), &ciphertext]).await.map_err(map_pg_error)?
+                let changed=transaction.execute("UPDATE brassclaw_secrets SET ciphertext=$4,updated_at=now() WHERE tenant_id=$1 AND scope=$2 AND name=$3", &[&self.tenant_id, &record.key, &handle.as_str(), &ciphertext]).await.map_err(map_pg_error)?;
+                if changed == 1 {
+                    self.record_owner_index_in_transaction(
+                        &transaction,
+                        retired.scope(),
+                        handle,
+                        &record.key,
+                        &ciphertext,
+                        1,
+                    )
+                    .await?;
+                }
+                changed
             }
             DecodedSecretValue::Ordinary(material) => {
                 drop(material);
@@ -1830,10 +1923,7 @@ impl SecretStore for PgSecretStore {
             .consume_selected_in_transaction(&transaction, scope, lease_id)
             .await?;
         transaction.commit().await.map_err(map_pg_error)?;
-        if material
-            .expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(material.expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(material.material)
@@ -1911,10 +2001,7 @@ impl SecretStore for PgSecretStore {
                     id: lease_id,
                     scope: payload.scope,
                     handle: payload.handle,
-                    status: if payload
-                        .secret_expires_at
-                        .is_some_and(|expiry| expiry <= Utc::now())
-                    {
+                    status: if crate::clock::expired(payload.secret_expires_at)? {
                         SecretLeaseStatus::Expired
                     } else {
                         SecretLeaseStatus::Active

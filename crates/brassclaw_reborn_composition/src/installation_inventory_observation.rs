@@ -1503,6 +1503,69 @@ fn journal_from_rows(
     })
 }
 
+/// Explicit native fixture creation after ordinary startup has transferred
+/// shipped validation. Call before measuring read-only restoration or reducing
+/// settings; product startup must never run these qualification cases.
+#[cfg(test)]
+pub(crate) async fn prepare_original_installation_fixture(
+    catalogue: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
+    pool: Arc<PgPool>,
+    executor: Arc<crate::global_monty_startup::ControlledExecutorConfiguration>,
+    preparation: brassclaw_monty_host::utility::UtilityLimits,
+) {
+    let original = original_installation_fixture(catalogue, pool, executor, preparation).await;
+    assert!(
+        matches!(original, InstallationSourceObservations::ObservedPositive(ref profiles)
+        if profiles.len() == 2),
+        "explicit native original fixture must cover both profiles"
+    );
+}
+
+#[cfg(test)]
+async fn original_installation_fixture(
+    catalogue: &crate::installed_monty_catalogue::InstalledMontyCatalogue,
+    pool: Arc<PgPool>,
+    executor: Arc<crate::global_monty_startup::ControlledExecutorConfiguration>,
+    preparation: brassclaw_monty_host::utility::UtilityLimits,
+) -> InstallationSourceObservations {
+    let RetainedProgram::Tools(reply) = catalogue.reply.program() else {
+        panic!("actual reply context")
+    };
+    let prepared = crate::source_inspection_components::prepare(catalogue.kernel.as_ref(), reply)
+        .await
+        .unwrap();
+    let mut package = crate::source_inspection_components::retain(
+        pool.clone(),
+        &catalogue.qualification_scope.tenant_id,
+        prepared,
+    )
+    .await
+    .unwrap();
+    package
+        .definitions
+        .extend(
+            crate::builtin_bootstrap::retain_validator_structure_drafts(&pool, package.usage)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+    observe_installation(
+        pool.clone(),
+        catalogue.kernel.clone(),
+        InventoryExecutor {
+            worker: catalogue.worker_image.clone(),
+            configuration: executor,
+            root: catalogue.root_definition.clone(),
+        },
+        package.definitions,
+        reply,
+        preparation,
+        catalogue.resource_store_settings.clone(),
+    )
+    .await
+    .unwrap()
+}
+
 /// Acceptance source for the real boot consumer, including its historical
 /// path. No alternate observer or manufactured successful execution is used.
 #[cfg(test)]
@@ -1519,40 +1582,8 @@ pub(crate) async fn assert_original_installation_readback(
     }
     let before = counts(&pool).await;
     let grants_before = tests::Audit::read(&pool).await.unwrap();
-    let RetainedProgram::Tools(reply) = catalogue.reply.program() else {
-        panic!("actual reply context")
-    };
-    let mut package = crate::source_inspection_components::retain(
-        pool.clone(),
-        catalogue.kernel.as_ref(),
-        &catalogue.qualification_scope.tenant_id,
-        reply,
-    )
-    .await
-    .unwrap();
-    package
-        .definitions
-        .extend(
-            crate::builtin_bootstrap::retain_validator_structure_drafts(&pool, package.usage)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-    let original = observe_installation(
-        pool.clone(),
-        catalogue.kernel.clone(),
-        InventoryExecutor {
-            worker: catalogue.worker_image.clone(),
-            configuration: executor,
-            root: catalogue.root_definition.clone(),
-        },
-        package.definitions,
-        reply,
-        preparation,
-        catalogue.resource_store_settings.clone(),
-    )
-    .await
-    .unwrap();
+    let original =
+        original_installation_fixture(catalogue, pool.clone(), executor, preparation).await;
     let profiles = match &original {
         InstallationSourceObservations::ObservedPositive(p) => p,
         InstallationSourceObservations::Shipped { .. } => {

@@ -4,12 +4,12 @@
 //! workflow facade. It is keyed by tenant + installation + external event fingerprint
 //! so that retried/duplicated webhook deliveries are idempotent.
 
+use brassclaw_host_api::Timestamp;
 use brassclaw_product_adapters::{
     AdapterInstallationId, ExternalActorRef, ExternalEventId, ProductAdapterId, ProductInboundAck,
     ProductInboundPayload, ProductRejectionKind,
 };
 use brassclaw_turns::{LoopGateRef, TurnRunId};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -236,13 +236,13 @@ pub struct ProductInboundAction {
     pub phase: ActionPhase,
     pub dispatch_kind: Option<ActionDispatchKind>,
     pub outcome: Option<ProductInboundAck>,
-    pub received_at: DateTime<Utc>,
-    pub settled_at: Option<DateTime<Utc>>,
+    pub received_at: Timestamp,
+    pub settled_at: Option<Timestamp>,
 }
 
 impl ProductInboundAction {
     /// Create a new action record in the `Received` phase.
-    pub fn begin(fingerprint: ActionFingerprintKey, received_at: DateTime<Utc>) -> Self {
+    pub fn begin(fingerprint: ActionFingerprintKey, received_at: Timestamp) -> Self {
         Self {
             action_id: ProductActionId::new(),
             fingerprint,
@@ -262,18 +262,29 @@ impl ProductInboundAction {
 
     /// Transition to `Settled` phase with a terminal outcome.
     pub fn settle(&mut self, outcome: ProductInboundAck) {
-        self.phase = ActionPhase::Settled;
-        self.outcome = Some(outcome);
-        self.settled_at = Some(Utc::now());
+        self.settle_observed(ActionPhase::Settled, outcome, crate::clock::observe());
     }
 
     /// Mark as a deduplicated replay of a prior settled action.
     pub fn mark_deduplicated(&mut self, prior_outcome: ProductInboundAck) {
-        self.phase = ActionPhase::DeduplicatedReplay;
-        self.outcome = Some(ProductInboundAck::Duplicate {
-            prior: Box::new(prior_outcome),
-        });
-        self.settled_at = Some(Utc::now());
+        self.settle_observed(
+            ActionPhase::DeduplicatedReplay,
+            ProductInboundAck::Duplicate {
+                prior: Box::new(prior_outcome),
+            },
+            crate::clock::observe(),
+        );
+    }
+
+    fn settle_observed(
+        &mut self,
+        phase: ActionPhase,
+        outcome: ProductInboundAck,
+        observed_at: Option<Timestamp>,
+    ) {
+        self.phase = phase;
+        self.outcome = Some(outcome);
+        self.settled_at = observed_at;
     }
 
     /// Whether this action has reached a terminal state.
@@ -303,6 +314,33 @@ mod tests {
     }
 
     #[test]
+    fn terminal_action_keeps_exact_outcome_without_a_new_annotation_date() {
+        let mut action = ProductInboundAction::begin(fingerprint(), Timestamp::UNIX_EPOCH);
+        action.settle_observed(ActionPhase::Settled, ProductInboundAck::NoOp, None);
+        assert!(action.is_terminal());
+        assert_eq!(action.outcome, Some(ProductInboundAck::NoOp));
+        assert!(action.settled_at.is_none());
+        assert_eq!(
+            serde_json::from_str::<ProductInboundAction>(&serde_json::to_string(&action).unwrap())
+                .unwrap(),
+            action
+        );
+        action.settle_observed(
+            ActionPhase::DeduplicatedReplay,
+            ProductInboundAck::Duplicate {
+                prior: Box::new(ProductInboundAck::NoOp),
+            },
+            None,
+        );
+        assert!(action.is_terminal());
+        assert!(matches!(
+            action.outcome,
+            Some(ProductInboundAck::Duplicate { .. })
+        ));
+        assert!(action.settled_at.is_none());
+    }
+
+    #[test]
     fn typed_tokens_reject_empty_oversized_and_control_values() {
         assert!(SourceBindingKey::new("").is_err());
         assert!(ProductCommandName::new("x".repeat(PRODUCT_COMMAND_NAME_MAX_BYTES + 1)).is_err());
@@ -323,7 +361,11 @@ mod tests {
 
     #[test]
     fn inbound_action_tracks_dispatch_settle_and_terminal_state() {
-        let mut action = ProductInboundAction::begin(fingerprint(), Utc::now());
+        let mut action = ProductInboundAction::begin(
+            fingerprint(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
+        );
         assert_eq!(action.phase, ActionPhase::Received);
         assert!(!action.is_terminal());
         assert!(action.dispatch_kind.is_none());
@@ -347,7 +389,11 @@ mod tests {
 
     #[test]
     fn inbound_action_marks_deduplicated_replay_with_prior_outcome() {
-        let mut action = ProductInboundAction::begin(fingerprint(), Utc::now());
+        let mut action = ProductInboundAction::begin(
+            fingerprint(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
+        );
         let prior = ProductInboundAck::Rejected(ProductRejection::permanent(
             ProductRejectionKind::PolicyDenied,
             "already rejected",

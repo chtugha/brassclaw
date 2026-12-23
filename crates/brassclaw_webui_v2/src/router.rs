@@ -594,6 +594,23 @@ pub fn webui_v2_router_with_options(state: WebUiV2State, options: WebUiV2RouteOp
                 post(handlers::reconcile_post_turn_review),
             )
             .route(
+                crate::descriptors::WEBUI_V2_PATTERN_PREPARE_PURE_BEHAVIOR_PLAN,
+                get(handlers::prepare_pure_behavior_plan),
+            )
+            .route(
+                crate::descriptors::WEBUI_V2_PATTERN_SUBMIT_PURE_BEHAVIOR_PLAN,
+                post(handlers::submit_pure_behavior_plan)
+                    .layer(axum::extract::DefaultBodyLimit::disable()),
+            )
+            .route(
+                crate::descriptors::WEBUI_V2_PATTERN_GET_PURE_BEHAVIOR_PLAN,
+                get(handlers::get_pure_behavior_plan),
+            )
+            .route(
+                crate::descriptors::WEBUI_V2_PATTERN_ADMIT_PURE_BEHAVIOR_PLAN_CASES,
+                post(handlers::admit_pure_behavior_plan_cases),
+            )
+            .route(
                 crate::descriptors::WEBUI_V2_PATTERN_SUBMIT_ORIGINAL_PURE_CASE,
                 post(handlers::submit_original_pure_case)
                     .layer(axum::extract::DefaultBodyLimit::disable()),
@@ -614,6 +631,11 @@ pub fn webui_v2_router_with_options(state: WebUiV2State, options: WebUiV2RouteOp
             .route(
                 WEBUI_V2_PATTERN_GET_COMPONENT_REVIEW_SUBMISSION,
                 get(handlers::get_component_review_submission),
+            )
+            .route(
+                crate::descriptors::WEBUI_V2_PATTERN_DECIDE_COMPONENT_REVIEW,
+                post(handlers::decide_component_review)
+                    .layer(axum::extract::DefaultBodyLimit::disable()),
             )
             .route(
                 WEBUI_V2_PATTERN_PREPARE_ASSOCIATION_REVIEW,

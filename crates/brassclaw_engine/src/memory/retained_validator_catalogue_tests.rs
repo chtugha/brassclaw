@@ -31,8 +31,7 @@ use brassclaw_skills::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-#[path = "../../../brassclaw_reborn/tests/common/native_pg.rs"]
-mod native_pg;
+use crate::native_pg;
 
 fn closure(
     roots: &[Uuid],

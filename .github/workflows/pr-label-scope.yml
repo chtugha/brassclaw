@@ -1,29 +1,110 @@
 name: "PR: Scope Labels"
 
+# Same-repository changes can label immediately. Fork PRs use a trusted
+# default-branch workflow_run after the read-only regression workflow starts.
+# Write jobs use trusted base scripts/configuration, never a PR checkout or artifact.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: ["Regression Test Check"]
+    types: [requested]
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
 
 concurrency:
-  group: pr-scope-${{ github.event.pull_request.number }}
+  group: pr-scope-source-${{ github.event.pull_request.number || github.event.workflow_run.id }}
   cancel-in-progress: true
 
 jobs:
-  scope:
+  select:
+    if: >
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.select.outputs.prs }}
     steps:
+      - name: Select current pull requests
+        id: select
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          import json, os, re, subprocess
+          def require(condition):
+              if not condition:
+                  raise ValueError("Invalid label event")
+          repo = os.environ["REPO"]
+          require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo))
+          with open(os.environ["GITHUB_EVENT_PATH"]) as stream:
+              event = json.load(stream)
+          require(event["repository"]["full_name"] == repo)
+          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+              pr = event["pull_request"]
+              require(pr["base"]["repo"]["full_name"] == repo)
+              require(pr["head"]["repo"]["full_name"] == repo)
+              numbers = [event["number"]]
+          else:
+              require(os.environ["GITHUB_EVENT_NAME"] == "workflow_run")
+              run = event["workflow_run"]
+              require(run["event"] == "pull_request")
+              sha = run["head_sha"]
+              require(re.fullmatch(r"[0-9a-f]{40}", sha))
+              pages = json.loads(subprocess.check_output([
+                  "gh", "api", f"repos/{repo}/commits/{sha}/pulls", "--paginate", "--slurp"
+              ], text=True))
+              require(isinstance(pages, list) and all(isinstance(page, list) for page in pages))
+              numbers = sorted({pr["number"] for page in pages for pr in page
+                                if pr["state"] == "open" and pr["head"]["sha"] == sha
+                                and pr["base"]["repo"]["full_name"] == repo})
+          require(all(type(number) is int and number > 0 for number in numbers))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+              stream.write("prs=" + json.dumps(numbers) + "\n")
+
+  scope:
+    needs: select
+    if: needs.select.outputs.prs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    strategy:
+      matrix:
+        pr: ${{ fromJSON(needs.select.outputs.prs) }}
+    concurrency:
+      group: pr-scope-target-${{ matrix.pr }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout trusted base configuration
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
       - name: Ensure DB MIGRATION label exists
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-        run: gh label create "DB MIGRATION" --repo "$REPO" --color C62828 --description "PR adds or modifies PostgreSQL or libSQL migration definitions" --force
-
+        run: |
+          # Read first; preserve existing operator-owned label metadata.
+          labels=$(gh api "repos/$REPO/labels?per_page=100" --paginate --slurp)
+          jq -e 'type == "array" and all(.[]; type == "array" and all(.[]; (.name | type) == "string"))' <<< "$labels" >/dev/null
+          if ! jq -e 'any(.[][]; (.name | ascii_downcase) == "db migration")' <<< "$labels" >/dev/null; then
+            if ! gh label create "DB MIGRATION" --repo "$REPO" --color C62828 --description "PR adds or modifies PostgreSQL or libSQL migration definitions"; then
+              # An unknown create acknowledgement is resolved by readback only.
+              gh api "repos/$REPO/labels/DB%20MIGRATION" --jq '.name | ascii_downcase' | grep -Fx 'db migration'
+            fi
+          fi
       - uses: actions/labeler@8558fd74291d67161a8a78ce36a881fa63b766a9 # v5
         with:
+          pr-number: ${{ matrix.pr }}
           configuration-path: .github/labeler.yml
-          sync-labels: false          # additive only — never remove scope labels
+          sync-labels: false

@@ -1,10 +1,9 @@
 //! Outbound envelope, projection-derived payloads, and projection cursor.
 
 use brassclaw_host_api::{
-    CapabilityId, ExtensionId, InvocationId, ProcessId, RuntimeKind, ThreadId,
+    CapabilityId, ExtensionId, InvocationId, ProcessId, RuntimeKind, ThreadId, Timestamp,
 };
 use brassclaw_turns::{ReplyTargetBindingRef, SanitizedFailure, TurnRunId};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
@@ -186,14 +185,14 @@ impl<'de> Deserialize<'de> for ProjectionCursor {
 pub struct FinalReplyView {
     pub turn_run_id: TurnRunId,
     pub text: String,
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProgressUpdateView {
     pub turn_run_id: TurnRunId,
     pub kind: ProgressKind,
-    pub generated_at: DateTime<Utc>,
+    pub generated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,7 +224,7 @@ pub struct CapabilityActivityView {
     pub process_id: Option<ProcessId>,
     pub output_bytes: Option<u64>,
     pub error_kind: Option<String>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl Serialize for CapabilityActivityView {
@@ -248,7 +247,7 @@ impl Serialize for CapabilityActivityView {
             process_id: &'a Option<ProcessId>,
             output_bytes: Option<u64>,
             error_kind: &'a Option<String>,
-            updated_at: &'a DateTime<Utc>,
+            updated_at: &'a Timestamp,
         }
 
         Wire {
@@ -307,7 +306,7 @@ pub struct CapabilityActivityViewInput {
     pub process_id: Option<ProcessId>,
     pub output_bytes: Option<u64>,
     pub error_kind: Option<String>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl<'de> Deserialize<'de> for CapabilityActivityView {
@@ -328,7 +327,7 @@ impl<'de> Deserialize<'de> for CapabilityActivityView {
             process_id: Option<ProcessId>,
             output_bytes: Option<u64>,
             error_kind: Option<String>,
-            updated_at: DateTime<Utc>,
+            updated_at: Timestamp,
         }
         let wire = Wire::deserialize(deserializer)?;
         Self::new(CapabilityActivityViewInput {
@@ -375,7 +374,7 @@ pub struct CapabilityDisplayPreviewView {
     pub output_bytes: Option<u64>,
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl CapabilityDisplayPreviewView {
@@ -464,7 +463,7 @@ impl Serialize for CapabilityDisplayPreviewView {
             output_bytes: Option<u64>,
             result_ref: &'a Option<String>,
             truncated: bool,
-            updated_at: &'a DateTime<Utc>,
+            updated_at: &'a Timestamp,
         }
 
         Wire {
@@ -506,7 +505,7 @@ pub struct CapabilityDisplayPreviewViewInput {
     pub output_bytes: Option<u64>,
     pub result_ref: Option<String>,
     pub truncated: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 impl<'de> Deserialize<'de> for CapabilityDisplayPreviewView {
@@ -533,7 +532,7 @@ impl<'de> Deserialize<'de> for CapabilityDisplayPreviewView {
             output_bytes: Option<u64>,
             result_ref: Option<String>,
             truncated: bool,
-            updated_at: DateTime<Utc>,
+            updated_at: Timestamp,
         }
         let wire = Wire::deserialize(deserializer)?;
         Self::new(CapabilityDisplayPreviewViewInput {
@@ -612,7 +611,7 @@ pub struct AuthPromptView {
     pub authorization_url: Option<String>,
     /// Challenge expiry. Present when the auth flow has a bounded TTL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1051,7 +1050,10 @@ mod tests {
                     process_id: None,
                     output_bytes: None,
                     error_kind: None,
-                    updated_at: Utc::now(),
+                    updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 })
                 .expect("valid capability activity"),
             )],
@@ -1224,7 +1226,10 @@ mod tests {
         let view = FinalReplyView {
             turn_run_id: TurnRunId::new(),
             text: "hello world".into(),
-            generated_at: Utc::now(),
+            generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         };
         let json = serde_json::to_value(&view).expect("serialize");
         assert_eq!(json["text"], "hello world");
@@ -1244,7 +1249,10 @@ mod tests {
             process_id: None,
             output_bytes: Some(12),
             error_kind: None,
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         })
         .expect("valid activity");
         let json = serde_json::to_value(&view).expect("serialize");
@@ -1287,7 +1295,10 @@ mod tests {
             output_bytes: Some(12),
             result_ref: Some("result:tool-output".to_string()),
             truncated: false,
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         })
         .expect("valid preview");
 
@@ -1315,7 +1326,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": false,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityDisplayPreviewView>(json).is_err());
@@ -1337,7 +1348,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": false,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         let view = serde_json::from_value::<CapabilityDisplayPreviewView>(json)
@@ -1361,7 +1372,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": true,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         let view =
@@ -1389,7 +1400,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": true,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityDisplayPreviewView>(json).is_err());
@@ -1407,7 +1418,7 @@ mod tests {
             "process_id": null,
             "output_bytes": null,
             "error_kind": "/tmp/private-host-path",
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityActivityView>(json).is_err());
@@ -1425,7 +1436,7 @@ mod tests {
             "process_id": null,
             "output_bytes": null,
             "error_kind": "safe/path",
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityActivityView>(json).is_err());
@@ -1452,7 +1463,7 @@ mod tests {
                 "process_id": null,
                 "output_bytes": null,
                 "error_kind": error_kind,
-                "updated_at": Utc::now(),
+                "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
             });
 
             assert!(serde_json::from_value::<CapabilityActivityView>(json).is_err());
@@ -1472,7 +1483,10 @@ mod tests {
             process_id: None,
             output_bytes: None,
             error_kind: Some("/tmp/private-host-path".to_string()),
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         };
 
         assert!(serde_json::to_value(view).is_err());
@@ -1493,7 +1507,7 @@ mod tests {
             "process_id": null,
             "output_bytes": null,
             "error_kind": CAPABILITY_ACTIVITY_UNCLASSIFIED_ERROR_KIND,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         let view = serde_json::from_value::<CapabilityActivityView>(json)

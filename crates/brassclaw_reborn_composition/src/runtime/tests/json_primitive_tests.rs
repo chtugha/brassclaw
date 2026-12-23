@@ -95,7 +95,7 @@ async fn native_json_uses_acknowledged_limits_preserves_data_and_obeys_retained_
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };

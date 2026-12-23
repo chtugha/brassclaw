@@ -349,7 +349,10 @@ mod tests {
         // signature verification, so any well-formed JWT decodes
         // successfully as long as the claims pass audience+issuer
         // validation.
-        let now = chrono::Utc::now().timestamp();
+        let now =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .timestamp();
         let claims = MockIdTokenClaims {
             sub: "google-sub-123",
             email: "alice@example.com",
@@ -403,7 +406,10 @@ mod tests {
         let id_token = make_id_token(
             client_id,
             None,
-            chrono::Utc::now().timestamp() + TEST_JWT_LIFETIME_SECS,
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .timestamp()
+                + TEST_JWT_LIFETIME_SECS,
         );
         let addr = spawn_mock_token_endpoint(id_token).await;
         let endpoint = format!("http://{addr}/token");
@@ -432,7 +438,10 @@ mod tests {
         let id_token = make_id_token(
             client_id,
             Some("attacker.example"),
-            chrono::Utc::now().timestamp() + TEST_JWT_LIFETIME_SECS,
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .timestamp()
+                + TEST_JWT_LIFETIME_SECS,
         );
         let addr = spawn_mock_token_endpoint(id_token).await;
         let endpoint = format!("http://{addr}/token");
@@ -579,7 +588,14 @@ mod tests {
     #[tokio::test]
     async fn exchange_code_rejects_expired_id_token_even_without_signature_validation() {
         let client_id: &'static str = "client-id-123";
-        let id_token = make_id_token(client_id, None, chrono::Utc::now().timestamp() - 60);
+        let id_token = make_id_token(
+            client_id,
+            None,
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .timestamp()
+                - 60,
+        );
         let addr = spawn_mock_token_endpoint(id_token).await;
         let endpoint = format!("http://{addr}/token");
 

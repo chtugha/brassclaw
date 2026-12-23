@@ -94,7 +94,6 @@ use brassclaw_turns::{
     },
     runner::ClaimedTurnRun,
 };
-use chrono::Utc;
 
 // ─── Static turn state store ──────────────────────────────────────────────
 //
@@ -770,7 +769,10 @@ impl Fixture {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),
@@ -832,7 +834,7 @@ fn router_backed_factory(
     let run_context = fixture.context.clone();
     let actor = HookGateActorBinding::new(fixture.actor_id.clone());
     let router: Arc<dyn HookGateRouter> = router;
-    RouterBackedHookGateRefFactory::try_new(router, chrono::Duration::seconds(30), move || {
+    RouterBackedHookGateRefFactory::try_new(router, time::SignedDuration::seconds(30), move || {
         HookGateReservationContext::new(run_context.clone(), actor.clone())
     })
     .expect("router-backed hook gate-ref factory accepts positive ttl")
@@ -930,23 +932,29 @@ async fn event_triggered_hook_matches_runtime_event_kind_subscription() {
     let log = Arc::new(InMemoryDurableEventLog::new());
     let hook_id = HookId::for_builtin("tests::hooks_integration::failed_hook", HookVersion::ONE);
 
-    log.append(RuntimeEvent::hook_decision_emitted(
-        scope.clone(),
-        runtime_capability("hooks.test"),
-        hook_id.to_hex(),
-        "pass",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_decision_emitted(
+            scope.clone(),
+            runtime_capability("hooks.test"),
+            hook_id.to_hex(),
+            "pass",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append non-matching hook event");
-    log.append(RuntimeEvent::hook_failed(
-        scope,
-        runtime_capability("hooks.test"),
-        hook_id.to_hex(),
-        "panic",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope,
+            runtime_capability("hooks.test"),
+            hook_id.to_hex(),
+            "panic",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append matching hook event");
 
@@ -980,24 +988,30 @@ async fn event_triggered_subscription_replays_from_resume_cursor() {
     let log = Arc::new(InMemoryDurableEventLog::new());
     let hook_id = HookId::for_builtin("tests::hooks_integration::resume_hook", HookVersion::ONE);
     let prefix = log
-        .append(RuntimeEvent::hook_decision_emitted(
-            scope.clone(),
-            runtime_capability("hooks.resume"),
-            hook_id.to_hex(),
-            "pass",
-            None,
-        ))
+        .append(
+            RuntimeEvent::hook_decision_emitted(
+                scope.clone(),
+                runtime_capability("hooks.resume"),
+                hook_id.to_hex(),
+                "pass",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append prefix event");
     for _ in 0..3 {
-        log.append(RuntimeEvent::hook_failed(
-            scope.clone(),
-            runtime_capability("hooks.resume"),
-            hook_id.to_hex(),
-            "timeout",
-            "fail_isolated",
-            None,
-        ))
+        log.append(
+            RuntimeEvent::hook_failed(
+                scope.clone(),
+                runtime_capability("hooks.resume"),
+                hook_id.to_hex(),
+                "timeout",
+                "fail_isolated",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append replayed event");
     }
@@ -1076,14 +1090,17 @@ async fn event_subscription_marks_is_replay_true_for_replayed_events() {
     // the gap between the resume cursor (origin) and head-at-startup, so they
     // must replay.
     for _ in 0..2 {
-        log.append(RuntimeEvent::hook_failed(
-            scope.clone(),
-            runtime_capability("hooks.replay"),
-            hook_id.to_hex(),
-            "timeout",
-            "fail_isolated",
-            None,
-        ))
+        log.append(
+            RuntimeEvent::hook_failed(
+                scope.clone(),
+                runtime_capability("hooks.replay"),
+                hook_id.to_hex(),
+                "timeout",
+                "fail_isolated",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append backlog event");
     }
@@ -1115,14 +1132,17 @@ async fn event_subscription_marks_is_replay_true_for_replayed_events() {
 
     // Append a fresh event AFTER the backlog has drained (the subscription has
     // by now reached an empty poll and switched to live). It must be live.
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.replay"),
-        hook_id.to_hex(),
-        "timeout",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.replay"),
+            hook_id.to_hex(),
+            "timeout",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append live event");
 
@@ -1151,14 +1171,17 @@ async fn event_subscription_live_event_before_first_empty_poll_is_live() {
     let hook_id = HookId::for_builtin("tests::hooks_integration::race_live", HookVersion::ONE);
 
     // One backlog event present at subscription start (startup_head = cursor 1).
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.race"),
-        hook_id.to_hex(),
-        "timeout",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.race"),
+            hook_id.to_hex(),
+            "timeout",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append backlog event");
 
@@ -1188,14 +1211,17 @@ async fn event_subscription_live_event_before_first_empty_poll_is_live() {
     // Append a SECOND event immediately after startup. Its cursor (2) is beyond
     // startup_head (1), so it is live even though it may be read before the
     // subscription ever observes an empty poll.
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.race"),
-        hook_id.to_hex(),
-        "timeout",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.race"),
+            hook_id.to_hex(),
+            "timeout",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append live event after startup");
 
@@ -1235,14 +1261,17 @@ async fn event_subscription_event_during_continuous_drain_is_live() {
 
     // Three backlog events present at startup (startup_head = cursor 3).
     for _ in 0..3 {
-        log.append(RuntimeEvent::hook_failed(
-            scope.clone(),
-            runtime_capability("hooks.drain"),
-            hook_id.to_hex(),
-            "timeout",
-            "fail_isolated",
-            None,
-        ))
+        log.append(
+            RuntimeEvent::hook_failed(
+                scope.clone(),
+                runtime_capability("hooks.drain"),
+                hook_id.to_hex(),
+                "timeout",
+                "fail_isolated",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append backlog event");
     }
@@ -1284,14 +1313,17 @@ async fn event_subscription_event_during_continuous_drain_is_live() {
     // While the 3-event backlog is still draining (first dispatch is blocked on
     // the 40ms delay), append a fourth event. Its cursor (4) is beyond
     // startup_head (3) and must be live.
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.drain"),
-        hook_id.to_hex(),
-        "timeout",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.drain"),
+            hook_id.to_hex(),
+            "timeout",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append live event during drain");
 
@@ -1326,22 +1358,28 @@ async fn event_triggered_hook_respects_own_capabilities_scope_filter() {
     let ext_a = brassclaw_host_api::ExtensionId::new("ext-a").expect("valid ext");
     let ext_b = brassclaw_host_api::ExtensionId::new("ext-b").expect("valid ext");
 
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope.clone(),
-        runtime_capability("ext-a.call"),
-        ext_a.clone(),
-        RuntimeKind::FirstParty,
-        16,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            scope.clone(),
+            runtime_capability("ext-a.call"),
+            ext_a.clone(),
+            RuntimeKind::FirstParty,
+            16,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append own-provider event");
-    log.append(RuntimeEvent::dispatch_succeeded(
-        scope,
-        runtime_capability("ext-b.call"),
-        ext_b,
-        RuntimeKind::FirstParty,
-        16,
-    ))
+    log.append(
+        RuntimeEvent::dispatch_succeeded(
+            scope,
+            runtime_capability("ext-b.call"),
+            ext_b,
+            RuntimeKind::FirstParty,
+            16,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append foreign-provider event");
 
@@ -1396,34 +1434,43 @@ async fn event_triggered_own_capabilities_scope_resolves_hook_failed_owner_from_
     let ext_a_source_hook_hex = ext_a_source_hook_id.to_hex();
     let ext_b_source_hook_hex = ext_b_source_hook_id.to_hex();
 
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.ext_a.first"),
-        ext_a_source_hook_hex.clone(),
-        "panic",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.ext_a.first"),
+            ext_a_source_hook_hex.clone(),
+            "panic",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append ext-A hook failure event");
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.ext_b"),
-        ext_b_source_hook_hex.clone(),
-        "panic",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.ext_b"),
+            ext_b_source_hook_hex.clone(),
+            "panic",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append ext-B hook failure event");
-    log.append(RuntimeEvent::hook_failed(
-        scope,
-        runtime_capability("hooks.ext_a.second"),
-        ext_a_source_hook_hex.clone(),
-        "panic",
-        "fail_isolated",
-        None,
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope,
+            runtime_capability("hooks.ext_a.second"),
+            ext_a_source_hook_hex.clone(),
+            "panic",
+            "fail_isolated",
+            None,
+        )
+        .unwrap(),
+    )
     .await
     .expect("append second ext-A hook failure event");
 
@@ -1536,24 +1583,30 @@ async fn event_triggered_own_capabilities_matches_hook_failed_for_registry_owned
     // Two HookFailed events. The ext-B-owned one must be filtered out; the
     // ext-A-owned one must fire the subscription. Ownership comes from the
     // registry binding for each subject hook_id, not from the payload provider.
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.ext_b.failed"),
-        foreign_subject.to_hex(),
-        "panic",
-        "fail_isolated",
-        Some(ext_b.clone()),
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.ext_b.failed"),
+            foreign_subject.to_hex(),
+            "panic",
+            "fail_isolated",
+            Some(ext_b.clone()),
+        )
+        .unwrap(),
+    )
     .await
     .expect("append foreign-owned hook failure event");
-    log.append(RuntimeEvent::hook_failed(
-        scope,
-        runtime_capability("hooks.ext_a.failed"),
-        own_subject.to_hex(),
-        "panic",
-        "fail_isolated",
-        Some(ext_a.clone()),
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope,
+            runtime_capability("hooks.ext_a.failed"),
+            own_subject.to_hex(),
+            "panic",
+            "fail_isolated",
+            Some(ext_a.clone()),
+        )
+        .unwrap(),
+    )
     .await
     .expect("append own-owned hook failure event");
 
@@ -1700,14 +1753,17 @@ async fn event_triggered_self_lifecycle_event_does_not_redispatch() {
     // Event #1: a HookFailed whose `hook_id` is the subscriber's own id and
     // whose `provider` matches its own extension. Without the self-trigger
     // skip, this would dispatch the subscriber and start the storm.
-    log.append(RuntimeEvent::hook_failed(
-        scope.clone(),
-        runtime_capability("hooks.self_failed"),
-        subscriber_hook_id.to_hex(),
-        "panic",
-        "fail_isolated",
-        Some(ext.clone()),
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope.clone(),
+            runtime_capability("hooks.self_failed"),
+            subscriber_hook_id.to_hex(),
+            "panic",
+            "fail_isolated",
+            Some(ext.clone()),
+        )
+        .unwrap(),
+    )
     .await
     .expect("append self-targeted hook failure event");
     // Event #2: a HookFailed about a DIFFERENT hook owned by the same
@@ -1721,14 +1777,17 @@ async fn event_triggered_self_lifecycle_event_does_not_redispatch() {
         &HookLocalId::new("some-other-hook".to_string()).expect("hook local id literal is valid"),
         HookVersion::ONE,
     );
-    log.append(RuntimeEvent::hook_failed(
-        scope,
-        runtime_capability("hooks.other_failed"),
-        other_hook_id.to_hex(),
-        "panic",
-        "fail_isolated",
-        Some(ext.clone()),
-    ))
+    log.append(
+        RuntimeEvent::hook_failed(
+            scope,
+            runtime_capability("hooks.other_failed"),
+            other_hook_id.to_hex(),
+            "panic",
+            "fail_isolated",
+            Some(ext.clone()),
+        )
+        .unwrap(),
+    )
     .await
     .expect("append foreign-hook failure event");
 
@@ -1782,13 +1841,16 @@ async fn event_triggered_replay_gap_emits_subscription_terminated_milestone() {
     let log = Arc::new(InMemoryDurableEventLog::new());
 
     for i in 0..3 {
-        log.append(RuntimeEvent::hook_decision_emitted(
-            scope.clone(),
-            runtime_capability("hooks.gap"),
-            HookId::for_builtin(&format!("tests::gap_{i}"), HookVersion::ONE).to_hex(),
-            "pass",
-            None,
-        ))
+        log.append(
+            RuntimeEvent::hook_decision_emitted(
+                scope.clone(),
+                runtime_capability("hooks.gap"),
+                HookId::for_builtin(&format!("tests::gap_{i}"), HookVersion::ONE).to_hex(),
+                "pass",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append");
     }
@@ -1851,7 +1913,8 @@ async fn event_triggered_sink_is_observer_only_at_caller_boundary() {
         "panic",
         "fail_isolated",
         None,
-    );
+    )
+    .unwrap();
     let seen = SeenLog::new();
     let dispatcher = event_triggered_dispatcher(RuntimeEventKind::HookFailed, Arc::clone(&seen));
 
@@ -1901,14 +1964,17 @@ async fn event_triggered_slow_hook_does_not_block_event_emit_caller() {
 
     let started = Instant::now();
     for _ in 0..10 {
-        sink.emit(RuntimeEvent::hook_failed(
-            scope.clone(),
-            runtime_capability("hooks.slow"),
-            hook_id.to_hex(),
-            "timeout",
-            "fail_isolated",
-            None,
-        ))
+        sink.emit(
+            RuntimeEvent::hook_failed(
+                scope.clone(),
+                runtime_capability("hooks.slow"),
+                hook_id.to_hex(),
+                "timeout",
+                "fail_isolated",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("emit event");
     }
@@ -2483,7 +2549,7 @@ async fn router_backed_gate_ref_factory_sources_context_per_mint_when_reused() {
     let router_for_factory: Arc<dyn HookGateRouter> = router.clone();
     let gate_ref_factory = RouterBackedHookGateRefFactory::try_new(
         router_for_factory,
-        chrono::Duration::seconds(30),
+        time::SignedDuration::seconds(30),
         move || {
             context_source
                 .lock()
@@ -2605,7 +2671,7 @@ async fn router_backed_pause_approval_gate_ref_expires_after_ttl() {
     let actor = HookGateActorBinding::new(fixture.actor_id.clone());
     let factory = RouterBackedHookGateRefFactory::try_new(
         router_for_factory,
-        chrono::Duration::milliseconds(1),
+        time::SignedDuration::milliseconds(1),
         move || HookGateReservationContext::new(run_context.clone(), actor.clone()),
     )
     .expect("positive ttl is accepted");
@@ -2664,7 +2730,7 @@ async fn router_backed_pause_approval_gate_ref_rejects_backdated_resolution_afte
     let actor = HookGateActorBinding::new(fixture.actor_id.clone());
     let factory = RouterBackedHookGateRefFactory::try_new(
         router_for_factory,
-        chrono::Duration::milliseconds(1),
+        time::SignedDuration::milliseconds(1),
         move || HookGateReservationContext::new(run_context.clone(), actor.clone()),
     )
     .expect("positive ttl is accepted");
@@ -2692,7 +2758,7 @@ async fn router_backed_pause_approval_gate_ref_rejects_backdated_resolution_afte
     // serrrfirat HIGH regression: `HookGateResolutionRequest` no longer
     // exposes a caller-controllable `resolved_at`. Time authority lives on
     // the router's own wall clock — see `InMemoryHookGateRouter::resolve_gate`
-    // where `Utc::now()` is read directly. The TTL was 1ms above and we
+    // where `brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp")` is read directly. The TTL was 1ms above and we
     // slept 5ms past reservation, so the router will compute "now is past
     // expires_at" using its own clock; no caller value can override it.
     tokio::time::sleep(Duration::from_millis(5)).await;

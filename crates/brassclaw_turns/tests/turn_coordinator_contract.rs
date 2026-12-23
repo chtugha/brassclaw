@@ -52,7 +52,7 @@ use brassclaw_turns::{
         RecoverExpiredLeasesResponse, TurnRunTransitionPort, TurnRunnerOutcome,
     },
 };
-use chrono::{DateTime, Duration as ChronoDuration, TimeZone, Utc};
+use time::SignedDuration;
 
 async fn apply_test_loop_exit<P>(
     port: &P,
@@ -1065,7 +1065,12 @@ async fn event_publishing_transition_port_publishes_expired_lease_terminal_event
 
     let empty = transition_port
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now() + ChronoDuration::seconds(LEASE_RECOVERY_LOOKAHEAD_SECS),
+            now: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(SignedDuration::seconds(LEASE_RECOVERY_LOOKAHEAD_SECS))
+            .unwrap(),
             scope_filter: None,
         })
         .await
@@ -1108,7 +1113,12 @@ async fn event_publishing_transition_port_publishes_expired_lease_terminal_event
 
     let recovered = transition_port
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now() + ChronoDuration::seconds(LEASE_RECOVERY_LOOKAHEAD_SECS),
+            now: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(SignedDuration::seconds(LEASE_RECOVERY_LOOKAHEAD_SECS))
+            .unwrap(),
             scope_filter: None,
         })
         .await
@@ -1276,7 +1286,9 @@ async fn event_publishing_transition_port_preserves_lease_expired_recovery_reaso
 
     transition_port
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: lease_expires_at + ChronoDuration::milliseconds(1),
+            now: lease_expires_at
+                .checked_add(SignedDuration::milliseconds(1))
+                .unwrap(),
             scope_filter: Some(scope("thread-recovery-sink")),
         })
         .await
@@ -1341,7 +1353,9 @@ async fn event_publishing_transition_port_attempts_all_expired_lease_events_afte
 
     transition_port
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: lease_expires_at + ChronoDuration::milliseconds(1),
+            now: lease_expires_at
+                .checked_add(SignedDuration::milliseconds(1))
+                .unwrap(),
             scope_filter: None,
         })
         .await
@@ -1410,7 +1424,9 @@ async fn event_publishing_transition_port_attempts_all_expired_lease_events_afte
 
     transition_port
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: lease_expires_at + ChronoDuration::milliseconds(1),
+            now: lease_expires_at
+                .checked_add(SignedDuration::milliseconds(1))
+                .unwrap(),
             scope_filter: None,
         })
         .await
@@ -3151,7 +3167,12 @@ async fn model_route_snapshot_persists_across_snapshot_restore_and_recovery() {
 
     let recovered = restored
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now() + ChronoDuration::hours(1),
+            now: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(SignedDuration::hours(1))
+            .unwrap(),
             scope_filter: Some(scope("thread-route")),
         })
         .await
@@ -4367,7 +4388,10 @@ fn capacity_exceeded_idempotency_replay_preserves_resource_and_cap() {
         replay: TurnIdempotencyReplay::Error(TurnIdempotencyErrorReplay::from_error(
             &TurnError::capacity_exceeded(TurnCapacityResource::SpawnTreeDescendants, 3),
         )),
-        created_at: Utc::now(),
+        created_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         expires_at: None,
     };
 
@@ -4810,7 +4834,7 @@ async fn runner_claims_queued_run_with_lease_and_heartbeat_requires_matching_lea
 #[tokio::test]
 async fn cancel_requested_runner_heartbeat_does_not_extend_lease() {
     let limits = InMemoryTurnStateStoreLimits {
-        runner_lease_ttl: ChronoDuration::milliseconds(SHORT_RUNNER_LEASE_TTL_MS),
+        runner_lease_ttl: SignedDuration::milliseconds(SHORT_RUNNER_LEASE_TTL_MS),
         ..InMemoryTurnStateStoreLimits::default()
     };
     let store = Arc::new(InMemoryTurnStateStore::with_limits(limits));
@@ -4859,7 +4883,10 @@ async fn cancel_requested_runner_heartbeat_does_not_extend_lease() {
     std::thread::sleep(Duration::from_millis(60));
     let recovered = store
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now(),
+            now: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             scope_filter: None,
         })
         .await
@@ -4871,7 +4898,7 @@ async fn cancel_requested_runner_heartbeat_does_not_extend_lease() {
 #[tokio::test]
 async fn expired_runner_lease_rejects_heartbeat_and_terminal_completion_before_recovery_sweep() {
     let limits = InMemoryTurnStateStoreLimits {
-        runner_lease_ttl: ChronoDuration::milliseconds(-1),
+        runner_lease_ttl: SignedDuration::milliseconds(-1),
         ..InMemoryTurnStateStoreLimits::default()
     };
     let store = Arc::new(InMemoryTurnStateStore::with_limits(limits));
@@ -4937,7 +4964,7 @@ async fn expired_runner_lease_rejects_heartbeat_and_terminal_completion_before_r
 #[tokio::test]
 async fn expired_runner_lease_rejects_fail_and_runner_side_cancel_before_recovery_sweep() {
     let limits = InMemoryTurnStateStoreLimits {
-        runner_lease_ttl: ChronoDuration::milliseconds(-1),
+        runner_lease_ttl: SignedDuration::milliseconds(-1),
         ..InMemoryTurnStateStoreLimits::default()
     };
     let store = Arc::new(InMemoryTurnStateStore::with_limits(limits));
@@ -5106,7 +5133,9 @@ async fn expired_running_lease_fails_and_releases_thread_lock() {
 
     let not_yet_expired = store
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: lease_expires_at - ChronoDuration::milliseconds(1),
+            now: lease_expires_at
+                .checked_sub(SignedDuration::milliseconds(1))
+                .unwrap(),
             scope_filter: None,
         })
         .await
@@ -5115,7 +5144,9 @@ async fn expired_running_lease_fails_and_releases_thread_lock() {
 
     let recovered = store
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: lease_expires_at + ChronoDuration::milliseconds(1),
+            now: lease_expires_at
+                .checked_add(SignedDuration::milliseconds(1))
+                .unwrap(),
             scope_filter: None,
         })
         .await
@@ -5188,7 +5219,9 @@ async fn expired_cancel_requested_lease_cancels_and_releases_thread_lock() {
 
     let recovered = store
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: lease_expires_at + ChronoDuration::milliseconds(1),
+            now: lease_expires_at
+                .checked_add(SignedDuration::milliseconds(1))
+                .unwrap(),
             scope_filter: None,
         })
         .await
@@ -5243,7 +5276,9 @@ async fn cancel_after_expired_failed_run_reports_already_terminal_and_allows_new
         .unwrap();
     store
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: lease_expires_at + ChronoDuration::milliseconds(1),
+            now: lease_expires_at
+                .checked_add(SignedDuration::milliseconds(1))
+                .unwrap(),
             scope_filter: None,
         })
         .await
@@ -6206,8 +6241,8 @@ fn child_run_request(
     }
 }
 
-fn received_at() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 5, 5, 12, 0, 0).unwrap()
+fn received_at() -> brassclaw_host_api::Timestamp {
+    "2026-05-05T12:00:00Z".parse().unwrap()
 }
 
 fn cancel_request(thread: &str, run_id: TurnRunId, idempotency_key: &str) -> CancelRunRequest {
@@ -8170,7 +8205,7 @@ async fn claimed_child_admission_rechecks_parent_after_profile_wait() {
 async fn claimed_child_admission_rejects_expired_parent_without_mutating_state() {
     let store = Arc::new(InMemoryTurnStateStore::with_limits(
         InMemoryTurnStateStoreLimits {
-            runner_lease_ttl: ChronoDuration::milliseconds(SHORT_RUNNER_LEASE_TTL_MS),
+            runner_lease_ttl: SignedDuration::milliseconds(SHORT_RUNNER_LEASE_TTL_MS),
             ..Default::default()
         },
     ));
@@ -8219,3 +8254,83 @@ async fn claimed_child_admission_rejects_expired_parent_without_mutating_state()
 
 #[path = "turn_coordinator_contract/native_auth_wait.rs"]
 mod native_auth_wait_contract;
+
+#[tokio::test]
+async fn unrepresentable_lease_deadline_preserves_queued_run_and_original_snapshot() {
+    let (coordinator, original) = coordinator();
+    let run_id = accepted_run_id(
+        &coordinator
+            .submit_turn(submit_request("clock-range-claim", "clock-range-claim"))
+            .await
+            .unwrap(),
+    );
+    let snapshot = original.persistence_snapshot();
+    let store = InMemoryTurnStateStore::from_persistence_snapshot(
+        snapshot.clone(),
+        InMemoryTurnStateStoreLimits {
+            runner_lease_ttl: SignedDuration::MAX,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let request = ClaimRunRequest {
+        runner_id: TurnRunnerId::new(),
+        lease_token: TurnLeaseToken::new(),
+        scope_filter: None,
+    };
+    assert!(matches!(
+        store.claim_next_run(request.clone()).await,
+        Err(TurnError::Unavailable { .. })
+    ));
+    assert_eq!(store.persistence_snapshot(), snapshot);
+    // The failed observation/deadline never consumed the queue entry or claim.
+    let recovered = InMemoryTurnStateStore::from_persistence_snapshot(
+        store.persistence_snapshot(),
+        InMemoryTurnStateStoreLimits::default(),
+    )
+    .unwrap();
+    let claimed = recovered.claim_next_run(request).await.unwrap().unwrap();
+    assert_eq!(claimed.state.run_id, run_id);
+    assert_eq!(recovered.persistence_snapshot().runs[0].claim_count, 1);
+}
+
+#[tokio::test]
+async fn unrepresentable_heartbeat_deadline_preserves_original_custody_and_event_cursor() {
+    let (coordinator, original) = coordinator();
+    coordinator
+        .submit_turn(submit_request(
+            "clock-range-heartbeat",
+            "clock-range-heartbeat",
+        ))
+        .await
+        .unwrap();
+    let claimed = original
+        .claim_next_run(ClaimRunRequest {
+            runner_id: TurnRunnerId::new(),
+            lease_token: TurnLeaseToken::new(),
+            scope_filter: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let snapshot = original.persistence_snapshot();
+    let store = InMemoryTurnStateStore::from_persistence_snapshot(
+        snapshot.clone(),
+        InMemoryTurnStateStoreLimits {
+            runner_lease_ttl: SignedDuration::MAX,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        store
+            .heartbeat(HeartbeatRequest {
+                run_id: claimed.state.run_id,
+                runner_id: claimed.runner_id,
+                lease_token: claimed.lease_token,
+            })
+            .await,
+        Err(TurnError::Unavailable { .. })
+    ));
+    assert_eq!(store.persistence_snapshot(), snapshot);
+}

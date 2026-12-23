@@ -24,6 +24,7 @@ impl PgAuthProductServices {
         identity: ManualTokenSetupIdentity,
         scope: &AuthProductScope,
         requested: Option<&ManualTokenSetupRequest>,
+        selected: Option<&manual_installation::SelectedManualInstallation>,
     ) -> Result<Option<AuthFlowRecord>, AuthProductError> {
         let client = self.pool.get().await.map_err(pool_err)?;
         // One statement snapshot cannot observe half of an atomic creation or
@@ -52,6 +53,15 @@ impl PgAuthProductServices {
             serde_json::from_value(pending).map_err(|_| AuthProductError::BackendUnavailable)?;
         let document: StoredAuthFlow =
             serde_json::from_value(flow).map_err(|_| AuthProductError::BackendUnavailable)?;
+        if let Some(original) = &pending.selected_installation {
+            original.verify(scope, pending.requirement_setup.as_deref())?;
+        }
+        if document.manual_installation != pending.selected_installation {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if selected.is_some() && pending.selected_installation.as_ref() != selected {
+            return Err(AuthProductError::BackendConflict);
+        }
         if !scope_matches(scope, &pending.scope) || !scope_matches(scope, &document.flow.scope) {
             return Err(AuthProductError::CrossScopeDenied);
         }
@@ -88,7 +98,7 @@ impl PgAuthProductServices {
         }
         if requested.is_some()
             && document.flow.status == AuthFlowStatus::AwaitingUser
-            && document.flow.expires_at <= Utc::now()
+            && document.flow.expires_at <= crate::clock::auth_now()?
         {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
@@ -100,7 +110,7 @@ impl PgAuthProductServices {
         scope: &AuthProductScope,
         identity: ManualTokenSetupIdentity,
     ) -> Result<Option<AuthFlowRecord>, AuthProductError> {
-        self.read_native_manual_setup_original(identity, scope, None)
+        self.read_native_manual_setup_original(identity, scope, None, None)
             .await
     }
 
@@ -109,13 +119,37 @@ impl PgAuthProductServices {
         identity: ManualTokenSetupIdentity,
         request: ManualTokenSetupRequest,
     ) -> Result<AuthFlowRecord, AuthProductError> {
+        self.request_native_manual_setup_selected(identity, request, None)
+            .await
+    }
+
+    pub(super) async fn request_native_manual_setup_selected(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: ManualTokenSetupRequest,
+        installation: Option<brassclaw_extensions::ExtensionInstallation>,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
+        let selected = installation
+            .as_ref()
+            .map(|installation| {
+                manual_installation::SelectedManualInstallation::from_selection(
+                    &request,
+                    installation,
+                )
+            })
+            .transpose()?;
         if let Some(original) = self
-            .read_native_manual_setup_original(identity, &request.scope, Some(&request))
+            .read_native_manual_setup_original(
+                identity,
+                &request.scope,
+                Some(&request),
+                selected.as_ref(),
+            )
             .await?
         {
             return Ok(original);
         }
-        let created_at = Utc::now();
+        let created_at = crate::clock::auth_now()?;
         let flow = build_original_manual_setup_flow(identity, &request, created_at)?;
         let snapshot = if let Some(binding) = &request.update_binding {
             let account = self
@@ -128,9 +162,11 @@ impl PgAuthProductServices {
         } else {
             None
         };
-        let document = StoredAuthFlow::new(flow.clone(), snapshot.clone())?
+        let mut document = StoredAuthFlow::new(flow.clone(), snapshot.clone())?
             .with_requirement_setup(request.requirement_setup.clone())?;
+        document.manual_installation = selected.clone();
         let pending = StoredManualTokenInteraction {
+            selected_installation: selected.clone(),
             requirement_setup: request.requirement_setup.clone(),
             id: identity.interaction_id,
             setup_flow_id: Some(identity.flow_id),
@@ -149,9 +185,32 @@ impl PgAuthProductServices {
         let interaction_bytes =
             serde_json::to_value(&pending).map_err(|_| AuthProductError::BackendUnavailable)?;
         let write: Result<(), AuthProductError> = async {
-            let mut client = self.pool.get().await.map_err(pool_err)?;
+            // Readback must never borrow a cancelled or unacknowledged
+            // transaction from the pool, including when its only slot is used.
+            let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+                self.pool.get().await.map_err(pool_err)?,
+            );
             let transaction = client.transaction().await.map_err(db_err)?;
-            // Same lock order as publication: flow, interaction, account. Read
+            if let Some(installation) = &installation {
+                // The initial selector may have waited behind a same-generation
+                // manifest migration. Compare the actual locked row before any
+                // new Auth metadata. Original recovery above never reselects.
+                brassclaw_extensions::PgExtensionInstallationStore::new(
+                    self.pool.clone(),
+                    request.scope.resource.tenant_id.as_str(),
+                )
+                .lock_selected_installation_manifest(
+                    &transaction,
+                    &request.scope.resource,
+                    installation,
+                )
+                .await
+                .map_err(|_| AuthProductError::BackendUnavailable)?;
+            } else {
+                self.lock_unselected_manual_interaction(&transaction, &pending)
+                    .await?;
+            }
+            // Same order as publication: installation, flow, interaction, account. Read
             // the candidate account before entering; verify it under lock last.
             let inserted = transaction
                 .execute(
@@ -194,10 +253,12 @@ impl PgAuthProductServices {
                     return Err(AuthProductError::BackendConflict);
                 }
             }
-            if request.expires_at <= Utc::now() {
+            if request.expires_at <= crate::clock::auth_now()? {
                 return Err(AuthProductError::UnknownOrExpiredFlow);
             }
-            transaction.commit().await.map_err(db_err)
+            transaction.commit().await.map_err(db_err)?;
+            client.recycle_after_commit();
+            Ok(())
         }
         .await;
         match write {
@@ -205,10 +266,19 @@ impl PgAuthProductServices {
             Err(write_error) => {
                 // Original conflict/commit loss never starts a replacement or
                 // deletes either record. The winner's first expiry stays fixed.
-                self.read_native_manual_setup_original(identity, &request.scope, Some(&request))
-                    .await?
-                    .ok_or(write_error)
+                self.read_native_manual_setup_original(
+                    identity,
+                    &request.scope,
+                    Some(&request),
+                    selected.as_ref(),
+                )
+                .await?
+                .ok_or(write_error)
             }
         }
     }
 }
+
+#[cfg(test)]
+#[path = "pg_auth_manual_setup_tests.rs"]
+mod tests;

@@ -343,16 +343,13 @@ fn parse_engine_thread_timestamp(
     raw: &str,
     field: &'static str,
     thread_id: &str,
-) -> Option<chrono::DateTime<chrono::Utc>> {
-    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(raw) {
-        return Some(parsed.with_timezone(&chrono::Utc));
+) -> Option<brassclaw_host_api::Timestamp> {
+    if let Ok(parsed) = brassclaw_host_api::Timestamp::parse_rfc3339(raw) {
+        return Some(parsed);
     }
 
-    if let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M") {
-        return Some(chrono::DateTime::from_naive_utc_and_offset(
-            parsed,
-            chrono::Utc,
-        ));
+    if let Some(parsed) = crate::timestamp::parse_legacy_minute(raw) {
+        return Some(parsed);
     }
 
     tracing::debug!(
@@ -443,7 +440,7 @@ async fn handle_event(
                         state.messages.push(ChatMessage {
                             role: MessageRole::User,
                             content: display_content,
-                            timestamp: chrono::Utc::now(),
+                            timestamp: crate::timestamp::observe(),
                             cost_summary: None,
                         });
                         state.scroll_offset = 0;
@@ -494,7 +491,7 @@ async fn handle_event(
                     state.toasts.push(Toast {
                         message,
                         kind,
-                        created_at: chrono::Utc::now(),
+                        created_at: std::time::Instant::now(),
                     });
                 }
                 InputAction::ScrollUp => match state.active_tab {
@@ -660,7 +657,7 @@ async fn handle_event(
                             state.messages.push(ChatMessage {
                                 role: MessageRole::User,
                                 content: display_content,
-                                timestamp: chrono::Utc::now(),
+                                timestamp: crate::timestamp::observe(),
                                 cost_summary: None,
                             });
                             state.scroll_offset = 0;
@@ -715,7 +712,7 @@ async fn handle_event(
                                     state.messages.push(ChatMessage {
                                         role: MessageRole::User,
                                         content: display_content,
-                                        timestamp: chrono::Utc::now(),
+                                        timestamp: crate::timestamp::observe(),
                                         cost_summary: None,
                                     });
                                     state.scroll_offset = 0;
@@ -846,7 +843,7 @@ async fn handle_event(
                         state.toasts.push(Toast {
                             message: format!("Pasted: {}", attachment.label),
                             kind: ToastKind::Info,
-                            created_at: chrono::Utc::now(),
+                            created_at: std::time::Instant::now(),
                         });
                         state.pending_attachments.push(attachment);
                     }
@@ -911,7 +908,7 @@ async fn handle_event(
                             state.toasts.push(Toast {
                                 message: format!("Removed: {}", att.label),
                                 kind: ToastKind::Info,
-                                created_at: chrono::Utc::now(),
+                                created_at: std::time::Instant::now(),
                             });
                         }
                     } else {
@@ -995,7 +992,7 @@ async fn handle_event(
             state.active_tools.push(ToolActivity {
                 call_id,
                 name,
-                started_at: chrono::Utc::now(),
+                started_at: crate::timestamp::observe(),
                 duration_ms: None,
                 status: ToolStatus::Running,
                 detail,
@@ -1016,12 +1013,7 @@ async fn handle_event(
                 .position(|t| tool_activity_matches(t, &name, call_id.as_deref()))
             {
                 let mut tool = state.active_tools.remove(pos);
-                tool.duration_ms = Some(
-                    chrono::Utc::now()
-                        .signed_duration_since(tool.started_at)
-                        .num_milliseconds()
-                        .unsigned_abs(),
-                );
+                tool.duration_ms = crate::timestamp::elapsed_millis(tool.started_at);
                 tool.status = if success {
                     ToolStatus::Success
                 } else {
@@ -1069,7 +1061,7 @@ async fn handle_event(
                     state.messages.push(ChatMessage {
                         role: MessageRole::Assistant,
                         content: chunk,
-                        timestamp: chrono::Utc::now(),
+                        timestamp: crate::timestamp::observe(),
                         cost_summary: None,
                     });
                 }
@@ -1077,7 +1069,7 @@ async fn handle_event(
                 state.messages.push(ChatMessage {
                     role: MessageRole::Assistant,
                     content: chunk,
-                    timestamp: chrono::Utc::now(),
+                    timestamp: crate::timestamp::observe(),
                     cost_summary: None,
                 });
             }
@@ -1111,7 +1103,7 @@ async fn handle_event(
                     state.messages.push(ChatMessage {
                         role: MessageRole::Assistant,
                         content,
-                        timestamp: chrono::Utc::now(),
+                        timestamp: crate::timestamp::observe(),
                         cost_summary: None,
                     });
                 }
@@ -1119,7 +1111,7 @@ async fn handle_event(
                 state.messages.push(ChatMessage {
                     role: MessageRole::Assistant,
                     content,
-                    timestamp: chrono::Utc::now(),
+                    timestamp: crate::timestamp::observe(),
                     cost_summary: None,
                 });
             }
@@ -1136,7 +1128,7 @@ async fn handle_event(
         }
 
         TuiEvent::JobStarted { job_id, title } => {
-            let now = chrono::Utc::now();
+            let now = crate::timestamp::observe();
             state.messages.push(ChatMessage {
                 role: MessageRole::System,
                 content: format!("[job] {title} ({job_id})"),
@@ -1146,7 +1138,7 @@ async fn handle_event(
             state.toasts.push(Toast {
                 message: format!("Job started: {title}"),
                 kind: ToastKind::Info,
-                created_at: now,
+                created_at: std::time::Instant::now(),
             });
             state.jobs.push(JobInfo {
                 id: job_id.clone(),
@@ -1235,12 +1227,12 @@ async fn handle_event(
             state.toasts.push(Toast {
                 message: format!("Auth needed: {extension_name}"),
                 kind: ToastKind::Warning,
-                created_at: chrono::Utc::now(),
+                created_at: std::time::Instant::now(),
             });
             state.messages.push(ChatMessage {
                 role: MessageRole::System,
                 content: msg,
-                timestamp: chrono::Utc::now(),
+                timestamp: crate::timestamp::observe(),
                 cost_summary: None,
             });
         }
@@ -1258,12 +1250,12 @@ async fn handle_event(
                 } else {
                     ToastKind::Error
                 },
-                created_at: chrono::Utc::now(),
+                created_at: std::time::Instant::now(),
             });
             state.messages.push(ChatMessage {
                 role: MessageRole::System,
                 content: format!("{prefix} {extension_name}: {message}"),
-                timestamp: chrono::Utc::now(),
+                timestamp: crate::timestamp::observe(),
                 cost_summary: None,
             });
         }
@@ -1351,7 +1343,7 @@ async fn handle_event(
                 state.toasts.push(Toast {
                     message: "Cost limit reached".to_string(),
                     kind: ToastKind::Error,
-                    created_at: chrono::Utc::now(),
+                    created_at: std::time::Instant::now(),
                 });
             }
             state.cost_guard = Some(CostGuardInfo {
@@ -1456,7 +1448,7 @@ async fn handle_event(
                 state.messages.push(ChatMessage {
                     role,
                     content: msg.content.clone(),
-                    timestamp: msg.timestamp,
+                    timestamp: Some(msg.timestamp),
                     cost_summary: None,
                 });
             }
@@ -1466,7 +1458,7 @@ async fn handle_event(
             state.toasts.push(Toast {
                 message: format!("Resumed conversation ({} messages)", state.messages.len()),
                 kind: ToastKind::Info,
-                created_at: chrono::Utc::now(),
+                created_at: std::time::Instant::now(),
             });
         }
     }
@@ -1569,10 +1561,39 @@ fn parse_model_list_response(content: &str) -> Option<(String, Vec<String>)> {
 }
 
 fn format_detail_timestamp(raw: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(raw)
-        .map(|dt| dt.with_timezone(&chrono::Local))
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S %Z").to_string())
-        .unwrap_or_else(|_| raw.to_string())
+    let formatted = || {
+        let timestamp = brassclaw_host_api::Timestamp::parse_rfc3339(raw).ok()?;
+        let offset = time::UtcOffset::local_offset_at(timestamp.as_utc().into()).ok()?;
+        let local = timestamp.as_utc().checked_to_offset(offset)?;
+        brassclaw_host_api::Timestamp::from_unix_nanos(
+            local
+                .replace_offset(time::UtcOffset::UTC)
+                .unix_timestamp_nanos(),
+        )?;
+        let description =
+            time::format_description::parse_strftime_borrowed("%Y-%m-%d %H:%M:%S").ok()?;
+        let mut label = local.format(&description).ok()?;
+        if timestamp.timestamp_subsec_nanos() >= 1_000_000_000 {
+            let separator = label.rfind(':')?;
+            label.truncate(separator + 1);
+            label.push_str(&format!("{:02}", local.second() + 1));
+        }
+        let seconds = offset.whole_seconds();
+        let sign = if seconds < 0 { '-' } else { '+' };
+        let absolute = seconds.unsigned_abs();
+        let zone = if absolute % 60 == 0 {
+            format!("{sign}{:02}:{:02}", absolute / 3600, absolute / 60 % 60)
+        } else {
+            format!(
+                "{sign}{:02}:{:02}:{:02}",
+                absolute / 3600,
+                absolute / 60 % 60,
+                absolute % 60
+            )
+        };
+        Some(format!("{label} {zone}"))
+    };
+    formatted().unwrap_or_else(|| raw.to_string())
 }
 
 fn format_engine_thread_detail(detail: &crate::event::EngineThreadDetailEntry) -> String {
@@ -1837,7 +1858,7 @@ fn handle_mouse_release(column: u16, row: u16, state: &mut AppState) {
         } else {
             ToastKind::Error
         },
-        created_at: chrono::Utc::now(),
+        created_at: std::time::Instant::now(),
     });
 }
 
@@ -2398,10 +2419,9 @@ fn render_toasts(
     use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget};
 
     // Prune expired toasts (older than 5 seconds)
-    let now = chrono::Utc::now();
     state
         .toasts
-        .retain(|t| now.signed_duration_since(t.created_at).num_seconds() < 5);
+        .retain(|toast| toast.created_at.elapsed() < std::time::Duration::from_secs(5));
 
     if state.toasts.is_empty() {
         return;
@@ -2551,11 +2571,21 @@ fn download_logs(state: &AppState) -> Result<String, String> {
 /// Inner write step, parameterized on output dir so tests can use a tempdir
 /// without racing `BRASSCLAW_HOME` env mutation across threads.
 fn download_logs_to_dir(state: &AppState, dir: &std::path::Path) -> Result<String, String> {
+    download_logs_to_dir_at(state, dir, crate::timestamp::observe())
+}
+
+fn download_logs_to_dir_at(
+    state: &AppState,
+    dir: &std::path::Path,
+    observed: Option<brassclaw_host_api::Timestamp>,
+) -> Result<String, String> {
     use std::io::Write;
 
+    let stamp = observed
+        .map(|value| crate::timestamp::label(Some(value), "%Y%m%dT%H%M%SZ"))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "log export timestamp unavailable".to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let (mut file, path) = open_unique_log_file(dir, &stamp)?;
 
     for entry in state.log_entries.iter() {
@@ -2807,7 +2837,7 @@ mod tests {
         state.messages.push(ChatMessage {
             role: MessageRole::Assistant,
             content: "first reply".to_string(),
-            timestamp: chrono::Utc::now(),
+            timestamp: crate::timestamp::observe(),
             cost_summary: None,
         });
 
@@ -2881,8 +2911,8 @@ mod tests {
                     state: "Running".to_string(),
                     step_count: 3,
                     total_tokens: 800,
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                    updated_at: chrono::Utc::now().to_rfc3339(),
+                    created_at: "2026-04-06T05:56:16Z".to_string(),
+                    updated_at: "2026-04-06T05:56:16Z".to_string(),
                 }],
             },
         )
@@ -2910,15 +2940,15 @@ mod tests {
                     parent_id: None,
                     step_count: 7,
                     total_tokens: 2_048,
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                    updated_at: chrono::Utc::now().to_rfc3339(),
+                    created_at: "2026-04-06T05:56:16Z".to_string(),
+                    updated_at: "2026-04-06T05:56:16Z".to_string(),
                     max_iterations: 24,
                     completed_at: None,
                     total_cost_usd: 0.1234,
                     messages: vec![crate::event::EngineThreadMessageEntry {
                         role: "Assistant".to_string(),
                         content: "Fetching the latest stories.".to_string(),
-                        timestamp: chrono::Utc::now().to_rfc3339(),
+                        timestamp: "2026-04-06T05:56:16Z".to_string(),
                     }],
                 },
             },
@@ -3028,7 +3058,7 @@ mod tests {
 
     #[tokio::test]
     async fn mouse_click_engine_thread_row_requests_detail_modal_data() {
-        let now = chrono::Utc::now();
+        let now = crate::timestamp::observe();
         let mut state = AppState {
             engine_threads: vec![EngineThreadInfo {
                 id: "eng-1".to_string(),
@@ -3037,8 +3067,8 @@ mod tests {
                 status: ThreadStatus::Active,
                 step_count: 5,
                 total_tokens: 4_096,
-                started_at: Some(now - chrono::Duration::minutes(9)),
-                updated_at: Some(now),
+                started_at: now.and_then(|now| now.checked_sub(time::SignedDuration::minutes(9))),
+                updated_at: now,
             }],
             ..Default::default()
         };
@@ -3125,7 +3155,8 @@ mod tests {
                 messages: vec![HistoryMessage {
                     role: "assistant".to_string(),
                     content: "Waiting on approval".to_string(),
-                    timestamp: chrono::Utc::now(),
+                    timestamp: brassclaw_host_api::Timestamp::parse_rfc3339("2026-04-06T05:56:16Z")
+                        .expect("history timestamp"),
                 }],
                 pending_approval: Some(crate::event::HistoryApprovalRequest {
                     request_id: "req-1".to_string(),
@@ -3232,6 +3263,26 @@ mod tests {
     }
 
     #[test]
+    fn thread_timestamp_reader_preserves_original_instants_and_refusals() {
+        #[derive(serde::Deserialize)]
+        struct Original {
+            input: String,
+            result: Option<(i64, u32)>,
+        }
+        // Captured with the previous actual reader, never this implementation.
+        let originals = include_str!("../tests/fixtures/thread-timestamp-original.jsonl");
+        let mut count = 0;
+        for row in originals.lines() {
+            let row: Original = serde_json::from_str(row).unwrap();
+            let actual = parse_engine_thread_timestamp(&row.input, "created_at", "original")
+                .map(|value| (value.timestamp(), value.timestamp_subsec_nanos()));
+            assert_eq!(actual, row.result, "{:?}", row.input);
+            count += 1;
+        }
+        assert_eq!(count, 848);
+    }
+
+    #[test]
     fn parse_engine_thread_timestamp_accepts_rfc3339_and_legacy_format() {
         let rfc3339 =
             parse_engine_thread_timestamp("2026-04-06T05:56:16Z", "created_at", "thread-1");
@@ -3240,17 +3291,15 @@ mod tests {
         assert_eq!(
             rfc3339,
             Some(
-                chrono::DateTime::parse_from_rfc3339("2026-04-06T05:56:16Z")
+                brassclaw_host_api::Timestamp::parse_rfc3339("2026-04-06T05:56:16Z")
                     .expect("valid rfc3339")
-                    .with_timezone(&chrono::Utc)
             )
         );
         assert_eq!(
             legacy,
             Some(
-                chrono::NaiveDateTime::parse_from_str("2026-04-06 05:56", "%Y-%m-%d %H:%M")
-                    .expect("valid legacy timestamp")
-                    .and_utc()
+                brassclaw_host_api::Timestamp::parse_rfc3339("2026-04-06T05:56:00Z")
+                    .expect("valid legacy instant")
             )
         );
     }
@@ -3793,5 +3842,22 @@ mod tests {
             state.recent_tools[0].result_preview.as_deref(),
             Some("preview-2")
         );
+    }
+}
+
+#[cfg(test)]
+mod missing_log_timestamp_tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_log_date_leaves_destination_untouched() {
+        let root = tempfile::tempdir().expect("own test directory");
+        let destination = root.path().join("not-created");
+        let state = AppState::default();
+        assert_eq!(
+            download_logs_to_dir_at(&state, &destination, None),
+            Err("log export timestamp unavailable".to_string()),
+        );
+        assert!(!destination.exists());
     }
 }

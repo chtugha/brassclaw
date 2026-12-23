@@ -323,6 +323,33 @@ a later staged selection. Unknown historical records stay readable; a copied
 account field or raw JSON token never becomes authenticated expiry or authority.
 Technical expiry remains effective independently of discretionary token budgets.
 
+Account status/recovery projections, runtime account selection, its final source
+resolver and captured-task source resolution use Host API's checked wall-clock
+conversion. The Auth convenience status/projection methods return a Result;
+callers with an existing valid observation can use the pure `_at` methods.
+`CredentialAccountObservation` retains one lazy observation for a metadata list
+or selection decision, including an unavailable observation. When a Configured
+account has a finite access deadline and the observation is unavailable, these
+callers return a technical backend failure before returning its secret source;
+they do not reinterpret that failure as missing credentials or request another
+Auth flow. One candidate-list decision retains one observation. Non-expiring
+accounts need no clock for this predicate, and revoked/inactive status keeps
+its precedence. Capture still retains original account/generation metadata
+independently of current eligibility; clock recovery never selects a newer head.
+The Secret owner retains its independent final lease/consume expiry checks.
+
+
+Already-returned refresh, callback, DCR registration and DCR cleanup reply metadata
+can be retained without
+a new wall-clock observation. In that case the existing last genuine
+`updated_at` remains unchanged; no new result date is claimed. Identical replies
+remain read-only and contradictory replies remain conflicts. This narrow result
+retention neither admits another issuer call nor publishes an account or a DCR
+challenge. DCR result retention can precede its separate checked expiry/cleanup
+transition. Publication and decisions that require current expiry still require
+their real checked observation, while the exact returned result remains available
+for reconciliation without repeating issuer effects.
+
 ### Runtime Credential Consumers
 
 Product-auth accounts are the account-selection and recovery authority for
@@ -421,6 +448,26 @@ and returns the original pending or terminal state; it never extends expiry,
 reselects a current account or resurrects cancellation. A mismatched pair fails
 before credential publication. Independent arbitrary lower ports cannot claim
 shared custody: their original-operation defaults remain unavailable.
+
+The opt-in native `request_original_installed_manual_token_flow` operation is
+under qualification. It accepts a server-selected existing `ExtensionInstallation`
+and retains its exact tenant, installation, extension and generation in both
+original metadata records. Initial setup and fresh private/account publication
+take the existing installation store's same-transaction lifecycle fence before
+Auth locks. A missing or mismatched half is a conflict, not unmanaged provenance.
+Already confirmed raw/reference originals retain their historical result after
+removal; they never republish an account or replay an effect. Other backends
+refuse this new managed operation and filesystem readers must not silently
+rewrite its native metadata without a fence. Existing historical/unmanaged
+operations are outside this opt-in claim. The native public Extension manual
+adapter selects this operation for new setup only, using the composed installation
+owner and exact canonical credential declaration. Initial admission additionally
+checks the selected manifest under the same transaction; an upgrade cannot join
+a new requirement to a different installed package. Original recovery precedes
+current package/installation selection. Missing native selection or unsupported
+managed backend refuses without falling back to unpinned setup. OAuth/DCR writers
+and tenant-wide public uninstall remain unconnected and require their own
+connected acceptance. This wiring does not certify those broader paths.
 
 Raw submission still proves the supplied original input. Reference continuation
 accepts no token and requires an actual confirmed original publication and matching
@@ -688,6 +735,32 @@ refresh handle. Recovery lookup errors propagate without replaying the issuer.
 GSuite binds refresh to its active operation, keeps the account's storage scope
 and validates the exact confirmed receipt/snapshot before retrying resource egress.
 
+The native PostgreSQL composition attaches its trusted original owner to that
+same shared account service, including factory consumers. It captures the actual
+refresh source/client/input, prepared request, acknowledged final host request
+and complete issuer return under encrypted originals in the existing journal.
+No database transaction spans issuer I/O. Issued access/rotated refresh/client
+generations, account/action and encrypted publication receipt commit together;
+uncertain commit recovery reads the original without another POST. Request
+invocation scope and the account's retained credential scope remain distinct.
+Only the transient invocation id may differ for that account comparison; tenant,
+user, agent, project, thread, session and product surface remain exact. The saved
+refresh original still verifies the complete request scope, while publication
+retains the exact captured account scope and snapshot.
+The attached backend owner authenticates the refresh-specific account lookup
+against that rule plus the provider and extension grants. Recovery then uses the
+authenticated account's retained location. Ordinary account lookup and recovery
+ports retain their exact scope contract; an owner error never falls back to them.
+Google client succession authenticates its original chain. A DCR ordinary client
+copy requires the exact canonical encrypted callback or refresh publication for
+that token/client generation pair; names and plaintext index entries are only
+candidates. Original retries do not adopt current client configuration. Missing
+HTTP returns remain unconfirmed, malformed returns retain an unknown outcome,
+and removal fences new outputs while keeping already admitted replies attributable.
+Legacy/custom/filesystem refresh keeps its own existing contract. These source
+boundaries require scoped runtime acceptance and do not close private settlement
+or implement the public tenant-wide uninstall hook.
+
 Manual-token secret/account/interaction/flow custody, remaining owned partial-
 artifact cleanup disposition, issuer expiry through final staged injection,
 typed DB-owned dedicated setup/original grant and actual Codex rotating-session
@@ -781,6 +854,56 @@ Rules:
   or silently creating a replacement flow. Deliberate new authorization uses new
   original IDs. Historical metadata lacking private client bytes remains readable
   but cannot dispatch with today's client.
+- Native installed Extension Google setup selects the unique canonical usage
+  and actual installation before first private preparation. Its
+  `oauth-setup-original/2` context retains tenant, installation ID, generation,
+  extension and manifest hash in the exact definition. The existing native
+  Auth/Secret owner writes the encrypted client/PKCE original and complete flow
+  in one transaction under that installation's generation/manifest fence.
+  Original recovery precedes current selection. Historical `/1` contexts keep
+  their exact absent field and original meaning; absence proves no unmanaged
+  provenance. A browser cannot provide installation authority.
+  Managed callback admission and final account/flow publication take the same
+  generation fence before flow/account locks. Returned outcome metadata is
+  recorded before final publication, so removal can block publication without
+  discarding the original or granting a second issuer call. This connected
+  candidate requires its native transaction and public-caller acceptance; it
+  does not establish DCR/non-Google/refresh installation binding, closure of
+  every late issuer material, public irreversible uninstall, browser-retained
+  pre-admission selection or complete guided Auth retry.
+- Native installed Extension DCR setup uses that same captured installation
+  identity in `dcr-registration-preparation/3`. Historical `/1` and `/2`
+  contexts retain their exact shape and meaning. The safe candidate contains
+  no invented encrypted-generation reference. The existing native owner writes
+  the first private preparation and complete flow together, fencing the selected
+  generation and initial manifest. New registration admission takes the same
+  generation fence before the sole durable dispatch claim; unknown claim
+  acknowledgement never permits another registration POST.
+  Returned registration material/outcomes remain retainable after removal.
+  New private PKCE/client outputs, retained aliases and Ready challenge commit
+  together under the installation/flow locks. Callback admission and final
+  account publication use the same selected generation. Completed originals
+  remain readable after removal; selection grants no ownership or permission.
+  Filesystem owners refuse new installed DCR dispatch/publication rather than
+  treating missing support as unmanaged authority. This candidate needs native
+  transaction and caller acceptance. It does not close TurnGate/default setup,
+  other providers/refresh/generic late writers, public irreversible uninstall,
+  browser-retained pre-admission selection or natural guided Auth continuation.
+- The native Google/DCR TurnGate candidate uses the same first-original owners.
+  A new gate requires the complete captured runtime credential declaration;
+  provider, requester and ordered scopes must agree with that declaration and
+  a unique canonical installation usage. Capture the previous requirement
+  selection before private preparation, then lock the selected generation and
+  initial manifest in the existing atomic publication. The actual factory flow
+  manager must match its sealed native owner. Gate expiry still comes from the
+  acknowledged GateDefault policy and the continuation remains TurnGateResume.
+  Recover original flows/private preparations before any current installation
+  or account lookup, including after removal starts. Compare retained usage
+  correlation without backfilling historical absent metadata. Missing usage on
+  a fresh native gate fails closed. This candidate needs native blocked-run and
+  transaction acceptance; it does not establish a natural VM Auth wait/resume,
+  all historical writers, generic refresh, managed filesystem support or public
+  irreversible uninstall. No transaction spans issuer I/O.
 - All routes project only adapter-safe DTOs (`CredentialAccountProjection`,
   `CredentialAccountListPage`, `CredentialRecoveryProjection`,
   `CredentialRefreshReport`, `SecretCleanupReport`). Raw secret handles,

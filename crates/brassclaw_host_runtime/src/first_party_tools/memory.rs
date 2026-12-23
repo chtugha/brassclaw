@@ -18,8 +18,6 @@ use brassclaw_memory::{
     PromptWriteSafetyEventKind, PromptWriteSafetyEventSink, RepositoryMemoryBackend,
     content_bytes_sha256,
 };
-use chrono::Utc;
-use chrono_tz::Tz;
 use serde_json::{Value, json};
 
 use crate::{FirstPartyCapabilityError, FirstPartyCapabilityRequest, FirstPartyCapabilityResult};
@@ -130,7 +128,9 @@ impl PromptWriteSafetyEventSink for AuditPromptWriteSafetyEventSink {
                 PromptWriteSafetyEventKind::Rejected => AuditStage::Denied,
                 _ => AuditStage::After,
             },
-            timestamp: Utc::now(),
+            timestamp: crate::clock::now().ok_or_else(|| {
+                MemoryEventSinkError::new("prompt-write safety audit clock unavailable")
+            })?,
             tenant_id: resource_scope.tenant_id,
             user_id: resource_scope.user_id,
             agent_id: resource_scope.agent_id,
@@ -994,12 +994,14 @@ fn resolve_target_path(target: &str, input: &Value) -> Result<String, FirstParty
         "heartbeat" => Ok(HEARTBEAT_PATH.to_string()),
         "bootstrap" => Ok(BOOTSTRAP_PATH.to_string()),
         "daily_log" => {
-            let timezone = match input.get("timezone").and_then(Value::as_str) {
-                Some(value) => value.parse::<Tz>().map_err(|_| input_error())?,
-                None => Tz::UTC,
-            };
-            let now = Utc::now().with_timezone(&timezone);
-            Ok(format!("daily/{}.md", now.format("%Y-%m-%d")))
+            let timezone = super::time::parse_timezone(
+                input
+                    .get("timezone")
+                    .and_then(Value::as_str)
+                    .unwrap_or("UTC"),
+            )?;
+            let date = super::time::local_date_now(timezone)?;
+            Ok(format!("daily/{date}.md"))
         }
         path => Ok(path.to_string()),
     }

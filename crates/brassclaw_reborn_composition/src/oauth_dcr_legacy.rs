@@ -62,7 +62,7 @@ fn definition(flow: &AuthFlowRecord) -> Result<DcrLegacyOriginal, AuthProductErr
         decoded.requested_scopes().to_vec(),
     )
 }
-fn validate_payload(
+pub(super) fn validate_payload(
     original: &DcrLegacyOriginal,
     payload: &DcrLegacyPayload,
 ) -> Result<(), AuthProductError> {
@@ -112,7 +112,7 @@ impl OAuthDcrProvider {
         }
         Ok(original)
     }
-    async fn read_legacy_selection(
+    pub(super) async fn read_legacy_selection(
         &self,
         scope: &ResourceScope,
         id: AuthFlowId,

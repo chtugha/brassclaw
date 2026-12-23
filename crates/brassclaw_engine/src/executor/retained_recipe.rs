@@ -283,10 +283,40 @@ impl RetainedStepFailure {
     }
 }
 
+/// Bounded private origin of an actually acknowledged export Start. These
+/// fingerprints contain no source or input payload and grant no approval,
+/// continuation or replay authority. Only the runner captures this view.
+#[derive(Clone, Copy)]
+pub struct RetainedStepStartObservation {
+    request: RequestId,
+    context: RecipeContextId,
+    source_checksum: [u8; 32],
+    input_checksum: [u8; 32],
+    aliases_empty: bool,
+}
+impl RetainedStepStartObservation {
+    pub fn request_id(&self) -> RequestId {
+        self.request
+    }
+    pub fn context_id(&self) -> RecipeContextId {
+        self.context
+    }
+    pub fn source_checksum(&self) -> [u8; 32] {
+        self.source_checksum
+    }
+    pub fn input_checksum(&self) -> [u8; 32] {
+        self.input_checksum
+    }
+    pub fn aliases_empty(&self) -> bool {
+        self.aliases_empty
+    }
+}
+
 /// Actual execution observations. Private fields prevent a caller-supplied
 /// success flag from becoming evidence. Fingerprints use typed-value-sha256/1;
 /// full Tool arguments/answers remain in the durable invocation journal.
 pub struct RetainedStepObservation {
+    start: Option<RetainedStepStartObservation>,
     data_limits: ContractLimits,
     input_checksum: [u8; 32],
     arguments_checksum: Option<[u8; 32]>,
@@ -297,6 +327,11 @@ pub struct RetainedStepObservation {
     observation_error: Option<ContractError>,
 }
 impl RetainedStepObservation {
+    /// Original acknowledged invocation, including when a later control resume
+    /// reports the terminal Python exception. Preload supplies no such origin.
+    pub fn start_observation(&self) -> Option<RetainedStepStartObservation> {
+        self.start
+    }
     /// Executor-captured bounds for this exact begun step, independent of later
     /// settings or another step's profile. These are resources, never approval.
     pub fn data_limits(&self) -> ContractLimits {
@@ -620,6 +655,8 @@ impl RetainedRecipeExecution {
         transport: &TransportClient,
         command: RecipeCommand,
     ) -> Result<(), RetainedExecutionError> {
+        let observe_start =
+            self.observe_behavior && matches!(&command, RecipeCommand::Start { .. });
         let ticket = match transport.try_submit(WorkerCommand::Recipe { command }) {
             Ok(ticket) => ticket,
             Err(error) => {
@@ -641,6 +678,42 @@ impl RetainedRecipeExecution {
                 });
             }
         };
+        if observe_start {
+            // Read the submitted bytes from the real actor receipt, not a
+            // reconstructed invocation. A recovery/identity failure leaves the
+            // origin absent; it cannot qualify a later Python stop.
+            if let Ok(WorkerCommand::Recipe {
+                command:
+                    RecipeCommand::Start {
+                        context,
+                        selected,
+                        inputs,
+                    },
+            }) = receipt.original_command()
+                && let Some(observation) = self
+                    .observation_order
+                    .last()
+                    .and_then(|step| self.observations.get_mut(step))
+            {
+                let source_checksum: [u8; 32] = Sha256::digest(selected.source.as_bytes()).into();
+                match typed_value_checksum_with_limits(&inputs, observation.data_limits) {
+                    Ok(input_checksum)
+                        if source_checksum == selected.checksum
+                            && input_checksum == observation.input_checksum =>
+                    {
+                        observation.start = Some(RetainedStepStartObservation {
+                            request: receipt.id,
+                            context,
+                            source_checksum,
+                            input_checksum,
+                            aliases_empty: selected.aliases.is_empty(),
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) => observation.observation_error = Some(error),
+                }
+            }
+        }
         // A worker-reported VM error need not repeat the submitted command in
         // ProcessError. Preserve its actual actor-ledger origin separately;
         // failed command recovery is evidence too, never silently discarded.
@@ -748,6 +821,7 @@ impl RetainedRecipeExecution {
             self.observations.insert(
                 step_id.to_owned(),
                 RetainedStepObservation {
+                    start: None,
                     data_limits,
                     input_checksum,
                     arguments_checksum: None,

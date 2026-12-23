@@ -14,6 +14,7 @@ use std::sync::RwLock;
 
 use brassclaw_host_api::{
     CapabilityId, EffectKind, PackageId, PackageIdentity, RequestedTrustClass, ResourceCeiling,
+    Timestamp,
 };
 
 use crate::clock::{Clock, SystemClock};
@@ -211,7 +212,14 @@ impl TrustPolicy for HostTrustPolicy {
 
 impl HostTrustPolicy {
     fn evaluate_unlocked(&self, input: &TrustPolicyInput) -> Result<TrustDecision, TrustError> {
-        let evaluated_at = self.clock.now();
+        self.evaluate_at(input, self.clock.now()?)
+    }
+
+    fn evaluate_at(
+        &self,
+        input: &TrustPolicyInput,
+        evaluated_at: Timestamp,
+    ) -> Result<TrustDecision, TrustError> {
         for source in &self.sources {
             if let Some(matched) = source.evaluate(input)? {
                 return Ok(TrustDecision {
@@ -267,11 +275,11 @@ impl HostTrustPolicy {
     /// Returns the closure's result.
     ///
     /// Error semantics:
-    /// - **Pre-mutation evaluate failure**: returned before any source is
+    /// - **Clock or pre-mutation evaluate failure**: returned before any source is
     ///   touched. No mutation, no publish.
     /// - **Closure error**: staged mutations are discarded, then the closure
     ///   error is returned. No mutation, no publish.
-    /// - **Post-commit evaluate failure**: surfaced to the caller after the
+    /// - **Post-commit source evaluate failure**: surfaced to the caller after the
     ///   mutation has already happened. This indicates corrupt policy state;
     ///   the policy gate stays held until the error is observed so another
     ///   evaluation cannot race ahead of the failed orchestration.
@@ -295,7 +303,10 @@ impl HostTrustPolicy {
             requested_trust,
             requested_authority: requested_authority.clone(),
         };
-        let prev = self.evaluate_unlocked(&probe)?;
+        // One checked observation precedes every mutation. Sampling again
+        // after commit could interrupt the required synchronous invalidation.
+        let evaluated_at = self.clock.now()?;
+        let prev = self.evaluate_at(&probe, evaluated_at)?;
 
         let mutators = SourceMutators {
             sources: &self.sources,
@@ -304,7 +315,7 @@ impl HostTrustPolicy {
         let result = f(&mutators)?;
         mutators.commit()?;
 
-        let curr = self.evaluate_unlocked(&probe)?;
+        let curr = self.evaluate_at(&probe, evaluated_at)?;
 
         // `TrustChange::new` returns `None` for no-ops and for benign
         // authority-ceiling expansions; it returns `Some` when the trust

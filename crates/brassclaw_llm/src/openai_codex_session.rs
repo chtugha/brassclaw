@@ -12,11 +12,12 @@ const SECS_PER_HOUR: u64 = 3600;
 /// Default session keepalive TTL for the token manager — 15 minutes.
 const SECS_15_MINUTES: u64 = 900;
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use reqwest::Client;
 use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
+use time::SignedDuration;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::config::OpenAiCodexConfig;
@@ -29,8 +30,8 @@ use crate::error::LlmError;
 pub struct OpenAiCodexSession {
     pub(crate) access_token: String,
     pub(crate) refresh_token: String,
-    pub(crate) expires_at: DateTime<Utc>,
-    pub(crate) created_at: DateTime<Utc>,
+    pub(crate) expires_at: Timestamp,
+    pub(crate) created_at: Timestamp,
 }
 
 impl std::fmt::Debug for OpenAiCodexSession {
@@ -107,14 +108,13 @@ where
 
 impl UserCodeResponse {
     /// Get the expiry duration in seconds, from either `expires_in` or `expires_at`.
-    fn expires_in_secs_at(&self, now: DateTime<Utc>) -> Result<u64, LlmError> {
+    fn expires_in_secs_at(&self, now: Timestamp) -> Result<u64, LlmError> {
         if let Some(secs) = self.expires_in {
             return Ok(secs);
         }
         if let Some(ref ts) = self.expires_at {
-            let dt =
-                chrono::DateTime::parse_from_rfc3339(ts).map_err(|_| invalid_oauth_response())?;
-            let remaining = dt.signed_duration_since(now).num_seconds();
+            let dt = Timestamp::parse_rfc3339(ts).map_err(|_| invalid_oauth_response())?;
+            let remaining = dt.signed_duration_since(now).whole_seconds();
             return Ok(remaining.max(0) as u64);
         }
         Ok(SECS_15_MINUTES) // default only when the issuer supplies no expiry
@@ -157,16 +157,10 @@ fn invalid_oauth_response() -> LlmError {
 }
 
 impl TokenResponse {
-    fn into_session(
-        self,
-        previous: Option<(&str, DateTime<Utc>)>,
-    ) -> Result<OpenAiCodexSession, LlmError> {
-        self.into_session_at(previous, Utc::now())
-    }
     fn into_session_at(
         self,
-        previous: Option<(&str, DateTime<Utc>)>,
-        now: DateTime<Utc>,
+        previous: Option<(&str, Timestamp)>,
+        now: Timestamp,
     ) -> Result<OpenAiCodexSession, LlmError> {
         if self.access_token.is_empty()
             || HeaderValue::from_str(&format!("Bearer {}", self.access_token)).is_err()
@@ -180,12 +174,10 @@ impl TokenResponse {
         } else {
             self.expires_in
         };
-        let duration = chrono::Duration::try_seconds(
-            i64::try_from(seconds).map_err(|_| invalid_oauth_response())?,
-        )
-        .ok_or_else(invalid_oauth_response)?;
+        let duration =
+            SignedDuration::seconds(i64::try_from(seconds).map_err(|_| invalid_oauth_response())?);
         let expires_at = now
-            .checked_add_signed(duration)
+            .checked_add(duration)
             .ok_or_else(invalid_oauth_response)?;
         let created_at = previous.map_or(now, |(_, created_at)| created_at);
         let refresh_token = if self.refresh_token.is_empty() {
@@ -251,7 +243,7 @@ impl std::fmt::Debug for CodexDeviceAuthorization {
 pub struct CodexDeviceTokens {
     pub access_token: SecretString,
     pub refresh_token: SecretString,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 impl std::fmt::Debug for CodexDeviceTokens {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -263,7 +255,7 @@ impl std::fmt::Debug for CodexDeviceTokens {
 /// cannot create a fresh expiry. HTTP/body/egress admission belongs to the host.
 pub fn parse_codex_device_start(
     body: &[u8],
-    observed_at: DateTime<Utc>,
+    observed_at: Timestamp,
 ) -> Result<DeviceCodeStart, LlmError> {
     Ok(parse_codex_device_start_with_issuer_expiry(body, observed_at)?.0)
 }
@@ -272,8 +264,8 @@ pub fn parse_codex_device_start(
 /// only the legacy File manager retains the historical 15-minute fallback.
 pub fn parse_codex_device_start_with_issuer_expiry(
     body: &[u8],
-    observed_at: DateTime<Utc>,
-) -> Result<(DeviceCodeStart, Option<DateTime<Utc>>), LlmError> {
+    observed_at: Timestamp,
+) -> Result<(DeviceCodeStart, Option<Timestamp>), LlmError> {
     let device: UserCodeResponse =
         serde_json::from_slice(body).map_err(|_| invalid_oauth_response())?;
     if device.device_auth_id.is_empty() || device.user_code.is_empty() {
@@ -281,21 +273,15 @@ pub fn parse_codex_device_start_with_issuer_expiry(
     }
     let expires_secs = device.expires_in_secs_at(observed_at)?;
     let issuer_expiry = if let Some(seconds) = device.expires_in {
-        let duration = chrono::Duration::try_seconds(
-            i64::try_from(seconds).map_err(|_| invalid_oauth_response())?,
-        )
-        .ok_or_else(invalid_oauth_response)?;
+        let duration =
+            SignedDuration::seconds(i64::try_from(seconds).map_err(|_| invalid_oauth_response())?);
         Some(
             observed_at
-                .checked_add_signed(duration)
+                .checked_add(duration)
                 .ok_or_else(invalid_oauth_response)?,
         )
     } else if let Some(value) = &device.expires_at {
-        Some(
-            chrono::DateTime::parse_from_rfc3339(value)
-                .map_err(|_| invalid_oauth_response())?
-                .with_timezone(&Utc),
-        )
+        Some(Timestamp::parse_rfc3339(value).map_err(|_| invalid_oauth_response())?)
     } else {
         None
     };
@@ -348,7 +334,7 @@ fn host_optional_refresh_token<'de, D: serde::Deserializer<'de>>(
 
 pub fn parse_codex_device_tokens(
     body: &[u8],
-    request_started_at: DateTime<Utc>,
+    request_started_at: Timestamp,
 ) -> Result<CodexDeviceTokens, LlmError> {
     let value: HostTokenResponse =
         serde_json::from_slice(body).map_err(|_| invalid_oauth_response())?;
@@ -378,6 +364,22 @@ pub struct OpenAiCodexSessionManager {
     client: Client,
     session: RwLock<Option<OpenAiCodexSession>>,
     renewal_lock: Mutex<()>,
+}
+
+fn session_needs_refresh(
+    session: Option<&OpenAiCodexSession>,
+    margin_seconds: u64,
+    observation: impl FnOnce() -> Result<Timestamp, LlmError>,
+) -> Result<bool, LlmError> {
+    let Some(session) = session else {
+        return Ok(true);
+    };
+    let remaining =
+        std::time::Duration::try_from(session.expires_at.signed_duration_since(observation()?));
+    Ok(match remaining {
+        Ok(remaining) => remaining <= std::time::Duration::from_secs(margin_seconds),
+        Err(_) => true,
+    })
 }
 
 impl OpenAiCodexSessionManager {
@@ -431,18 +433,13 @@ impl OpenAiCodexSessionManager {
     }
 
     /// Check if the current access token needs refreshing.
-    pub async fn needs_refresh(&self) -> bool {
+    pub async fn needs_refresh(&self) -> Result<bool, LlmError> {
         let guard = self.session.read().await;
-        match guard.as_ref() {
-            None => true,
-            Some(s) => match s.expires_at.signed_duration_since(Utc::now()).to_std() {
-                Ok(remaining) => {
-                    remaining
-                        <= std::time::Duration::from_secs(self.config.token_refresh_margin_secs)
-                }
-                Err(_) => true,
-            },
-        }
+        session_needs_refresh(
+            guard.as_ref(),
+            self.config.token_refresh_margin_secs,
+            || crate::clock::now("openai_codex"),
+        )
     }
 
     /// Get the current access token, refreshing if needed.
@@ -450,7 +447,7 @@ impl OpenAiCodexSessionManager {
     /// If the token is within the refresh margin, silently refreshes first.
     /// If no session exists, returns an AuthFailed error.
     pub async fn get_access_token(&self) -> Result<SecretString, LlmError> {
-        if self.needs_refresh().await {
+        if self.needs_refresh().await? {
             let has_refresh = self
                 .session
                 .read()
@@ -462,9 +459,8 @@ impl OpenAiCodexSessionManager {
                 self.refresh_tokens().await?;
             } else {
                 let guard = self.session.read().await;
-                if let Some(session) = guard
-                    .as_ref()
-                    .filter(|session| session.expires_at > Utc::now())
+                if let Some(session) = guard.as_ref()
+                    && session.expires_at > crate::clock::now("openai_codex")?
                 {
                     return Ok(SecretString::from(session.access_token.clone()));
                 }
@@ -475,12 +471,15 @@ impl OpenAiCodexSessionManager {
         }
 
         let guard = self.session.read().await;
-        guard
-            .as_ref()
-            .map(|s| SecretString::from(s.access_token.clone()))
-            .ok_or_else(|| LlmError::AuthFailed {
-                provider: "openai_codex".to_string(),
-            })
+        let session = guard.as_ref().ok_or_else(|| LlmError::AuthFailed {
+            provider: "openai_codex".into(),
+        })?;
+        if session.expires_at <= crate::clock::now("openai_codex")? {
+            return Err(LlmError::SessionExpired {
+                provider: "openai_codex".into(),
+            });
+        }
+        Ok(SecretString::from(session.access_token.clone()))
     }
 
     /// Ensure we have a valid session. Loads from disk, refreshes, or prompts login.
@@ -503,6 +502,7 @@ impl OpenAiCodexSessionManager {
         // get_access_token distinguishes it from a genuinely expired session.
         match self.get_access_token().await {
             Ok(_) => Ok(()),
+            Err(error @ LlmError::ConfigurationChanged { .. }) => Err(error),
             Err(error) => {
                 tracing::debug!(%error, "Stored authentication unavailable; explicit legacy login required");
                 self.device_code_login().await
@@ -520,6 +520,7 @@ impl OpenAiCodexSessionManager {
     pub async fn initiate_device_code(&self) -> Result<DeviceCodeStart, LlmError> {
         let auth_base = format!("{}/api/accounts", self.config.auth_endpoint);
         let usercode_url = format!("{}/deviceauth/usercode", auth_base);
+        let observed_at = crate::clock::now("openai_codex")?;
         let resp = self
             .client
             .post(&usercode_url)
@@ -549,7 +550,7 @@ impl OpenAiCodexSessionManager {
                 reason: format!("Failed to read device code response: {}", e),
             })?;
         tracing::debug!("Device code response received ({} bytes)", body_text.len());
-        parse_codex_device_start(body_text.as_bytes(), Utc::now())
+        parse_codex_device_start(body_text.as_bytes(), observed_at)
     }
 
     /// Step 2-3 of the device code flow: poll for authorization, then exchange
@@ -659,6 +660,7 @@ impl OpenAiCodexSessionManager {
 
         // Step 4: Exchange authorization code for tokens (form-encoded, per Auth0 spec)
         let token_url = format!("{}/oauth/token", self.config.auth_endpoint);
+        let request_started_at = crate::clock::now("openai_codex")?;
         let resp = self
             .client
             .post(&token_url)
@@ -695,7 +697,7 @@ impl OpenAiCodexSessionManager {
                     reason: "Failed to parse token response".into(),
                 })?;
 
-        token_resp.into_session(None)
+        token_resp.into_session_at(None, request_started_at)
     }
 
     /// Run OpenAI's device code auth flow interactively (CLI).
@@ -739,7 +741,7 @@ impl OpenAiCodexSessionManager {
         let _guard = self.renewal_lock.lock().await;
 
         // Double-check: another task may have refreshed while we waited on the lock
-        if !self.needs_refresh().await {
+        if !self.needs_refresh().await? {
             return Ok(());
         }
 
@@ -755,6 +757,7 @@ impl OpenAiCodexSessionManager {
         };
 
         let token_url = format!("{}/oauth/token", self.config.auth_endpoint);
+        let request_started_at = crate::clock::now("openai_codex")?;
         let resp = self
             .client
             .post(&token_url)
@@ -786,7 +789,8 @@ impl OpenAiCodexSessionManager {
                     reason: "Failed to parse refresh response".into(),
                 })?;
 
-        let session = token_resp.into_session(Some((&refresh_token, created_at)))?;
+        let session =
+            token_resp.into_session_at(Some((&refresh_token, created_at)), request_started_at)?;
 
         self.save_session(&session).await?;
         self.set_session(session).await;
@@ -881,6 +885,43 @@ impl OpenAiCodexSessionManager {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unavailable_refresh_observation_preserves_original_session() {
+        let session = OpenAiCodexSession {
+            access_token: "controlled-clock-access".into(),
+            refresh_token: "controlled-clock-refresh".into(),
+            expires_at: Timestamp::parse_rfc3339("2026-01-01T00:01:00Z").unwrap(),
+            created_at: Timestamp::UNIX_EPOCH,
+        };
+        let before = serde_json::to_value(&session).unwrap();
+        let error = session_needs_refresh(Some(&session), 60, || {
+            Err(LlmError::ConfigurationChanged {
+                provider: "openai_codex".into(),
+            })
+        })
+        .unwrap_err();
+        assert!(matches!(error, LlmError::ConfigurationChanged { .. }));
+        assert!(!crate::retry::is_retryable(&error));
+        assert_eq!(serde_json::to_value(&session).unwrap(), before);
+        assert!(
+            session_needs_refresh(None, 60, || panic!("missing session needs no observation"))
+                .unwrap()
+        );
+        let now = Timestamp::parse_rfc3339("2026-01-01T00:00:00Z").unwrap();
+        assert!(session_needs_refresh(Some(&session), u64::MAX, || Ok(now)).unwrap());
+        assert!(!session_needs_refresh(Some(&session), 59, || Ok(now)).unwrap());
+        assert!(session_needs_refresh(Some(&session), 0, || Ok(session.expires_at)).unwrap());
+        assert!(
+            parse_codex_device_tokens(
+                br#"{"access_token":"controlled-access","expires_in":60}"#,
+                "+262142-12-31T23:59:50Z"
+                    .parse::<brassclaw_host_api::Timestamp>()
+                    .unwrap()
+            )
+            .is_err()
+        );
+    }
+
     use super::*;
     use crate::codex_test_helpers::test_codex_config as test_config;
     use tempfile::tempdir;
@@ -900,8 +941,11 @@ mod tests {
         let session = OpenAiCodexSession {
             access_token: "access_abc".to_string(),
             refresh_token: "refresh_xyz".to_string(),
-            expires_at: chrono::Utc::now() + chrono::Duration::hours(1),
-            created_at: chrono::Utc::now(),
+            expires_at: crate::clock::now("openai_codex")
+                .unwrap()
+                .checked_add(SignedDuration::hours(1))
+                .unwrap(),
+            created_at: crate::clock::now("openai_codex").unwrap(),
         };
         mgr.save_session(&session).await.unwrap();
         mgr.set_session(session).await;
@@ -925,12 +969,15 @@ mod tests {
         let session = OpenAiCodexSession {
             access_token: "access_abc".to_string(),
             refresh_token: "refresh_xyz".to_string(),
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(2),
-            created_at: chrono::Utc::now(),
+            expires_at: crate::clock::now("openai_codex")
+                .unwrap()
+                .checked_add(SignedDuration::minutes(2))
+                .unwrap(),
+            created_at: crate::clock::now("openai_codex").unwrap(),
         };
         mgr.set_session(session).await;
 
-        assert!(mgr.needs_refresh().await);
+        assert!(mgr.needs_refresh().await.unwrap());
     }
 
     #[tokio::test]
@@ -943,12 +990,15 @@ mod tests {
         let session = OpenAiCodexSession {
             access_token: "access_abc".to_string(),
             refresh_token: "refresh_xyz".to_string(),
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(30),
-            created_at: chrono::Utc::now(),
+            expires_at: crate::clock::now("openai_codex")
+                .unwrap()
+                .checked_add(SignedDuration::minutes(30))
+                .unwrap(),
+            created_at: crate::clock::now("openai_codex").unwrap(),
         };
         mgr.set_session(session).await;
 
-        assert!(!mgr.needs_refresh().await);
+        assert!(!mgr.needs_refresh().await.unwrap());
     }
 }
 
@@ -963,7 +1013,7 @@ mod shared_native_protocol_tests {
     #[test]
     fn shared_device_expiry_distinguishes_issuer_origin_and_keeps_legacy_default_only_in_legacy_result()
      {
-        let first = Utc::now();
+        let first = crate::clock::now("openai_codex").unwrap();
         let absent = br#"{"device_auth_id":"device","user_code":"user"}"#;
         let (legacy, issuer) = parse_codex_device_start_with_issuer_expiry(absent, first).unwrap();
         assert!(issuer.is_none());
@@ -971,15 +1021,20 @@ mod shared_native_protocol_tests {
         let body =
             br#"{"device_auth_id":"device","user_code":"user","expires_in":120,"interval":"8"}"#;
         let (parsed, issuer) = parse_codex_device_start_with_issuer_expiry(body, first).unwrap();
-        assert_eq!(issuer, Some(first + chrono::Duration::seconds(120)));
+        assert_eq!(
+            issuer,
+            Some(first.checked_add(SignedDuration::seconds(120)).unwrap())
+        );
         assert_eq!(parsed.interval_secs, 8);
         assert!(!format!("{parsed:?}").contains("user"));
         let tokens=br#"{"access_token":"actual-access","refresh_token":"actual-refresh","expires_in":60,"token_type":"Bearer"}"#;
-        let request_started = first - chrono::Duration::hours(2);
+        let request_started = first.checked_sub(SignedDuration::hours(2)).unwrap();
         let parsed = parse_codex_device_tokens(tokens, request_started).unwrap();
         assert_eq!(
             parsed.expires_at,
-            request_started + chrono::Duration::seconds(60)
+            request_started
+                .checked_add(SignedDuration::seconds(60))
+                .unwrap()
         );
         assert!(!format!("{parsed:?}").contains("actual-access"));
         assert!(
@@ -989,7 +1044,7 @@ mod shared_native_protocol_tests {
     }
     #[test]
     fn host_tokens_require_actual_issuer_lifetime_and_distinguish_refresh_omission() {
-        let start = Utc::now();
+        let start = crate::clock::now("openai_codex").unwrap();
         for body in [
             r#"{"access_token":"access"}"#,
             r#"{"access_token":"access","expires_in":0}"#,
@@ -1003,7 +1058,10 @@ mod shared_native_protocol_tests {
         let tokens =
             parse_codex_device_tokens(br#"{"access_token":"access","expires_in":60}"#, start)
                 .unwrap();
-        assert_eq!(tokens.expires_at, start + chrono::Duration::seconds(60));
+        assert_eq!(
+            tokens.expires_at,
+            start.checked_add(SignedDuration::seconds(60)).unwrap()
+        );
         assert!(tokens.refresh_token.expose_secret().is_empty());
     }
 }

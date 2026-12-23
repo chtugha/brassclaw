@@ -4,26 +4,27 @@ use super::private_material::{DcrPreparationRecord, DcrResponseRecord};
 use super::*;
 use brassclaw_auth::{
     DcrChallengePublication, DcrMaterialReference, DcrRegistrationAdmission,
-    DcrRegistrationChallenge, DcrRegistrationCompletion, DcrRegistrationOriginal,
-    DcrRegistrationOutcome, DcrRegistrationState,
+    DcrRegistrationChallenge, DcrRegistrationCompletion, DcrRegistrationDefinition,
+    DcrRegistrationOriginal, DcrRegistrationOutcome, DcrRegistrationState,
 };
 use brassclaw_secrets::{SecretCustodyMetadata, SecretCustodySource, SecretCustodyState};
 
 #[derive(Clone)]
-pub(super) struct DcrOriginalStart {
+pub(crate) struct DcrOriginalStart {
     /// Complete usage and previous selection captured before the challenge.
-    pub(super) requirement_setup: Option<Box<brassclaw_auth::CredentialRequirementSetup>>,
-    pub(super) scope: AuthProductScope,
-    pub(super) flow_id: AuthFlowId,
-    pub(super) account_label: CredentialAccountLabel,
-    pub(super) provider_scopes: Vec<ProviderScope>,
-    pub(super) continuation: AuthContinuationRef,
-    pub(super) update_binding: Option<CredentialAccountUpdateBinding>,
-    pub(super) deadline: OAuthSetupDeadline,
+    pub(crate) requirement_setup: Option<Box<brassclaw_auth::CredentialRequirementSetup>>,
+    pub(crate) selected_installation: Option<brassclaw_auth::OAuthSetupInstallation>,
+    pub(crate) scope: AuthProductScope,
+    pub(crate) flow_id: AuthFlowId,
+    pub(crate) account_label: CredentialAccountLabel,
+    pub(crate) provider_scopes: Vec<ProviderScope>,
+    pub(crate) continuation: AuthContinuationRef,
+    pub(crate) update_binding: Option<CredentialAccountUpdateBinding>,
+    pub(crate) deadline: OAuthSetupDeadline,
 }
 
 impl DcrOriginalStart {
-    fn verify(
+    pub(crate) fn verify(
         &self,
         original: &DcrRegistrationOriginal,
         provider: &str,
@@ -38,11 +39,21 @@ impl DcrOriginalStart {
             || original.update_binding != self.update_binding
             || !self.deadline.matches_expiry(original.expires_at)
             || original.requirement_setup != self.requirement_setup
+            || self
+                .selected_installation
+                .as_ref()
+                .is_some_and(|selected| original.selected_installation.as_ref() != Some(selected))
         {
             return Err(AuthProductError::BackendConflict);
         }
         Ok(())
     }
+}
+
+pub(crate) struct PreparedDcrRegistration {
+    pub(crate) definition: DcrRegistrationDefinition,
+    pub(crate) handle: SecretHandle,
+    pub(crate) material: SecretString,
 }
 
 fn selected(metadata: SecretCustodyMetadata) -> DcrMaterialReference {
@@ -104,13 +115,64 @@ fn registration_body(
 }
 
 impl OAuthDcrProvider {
+    pub(crate) fn verify_registration_request(
+        &self,
+        request: &DcrOriginalStart,
+        original: &DcrRegistrationOriginal,
+    ) -> Result<(), AuthProductError> {
+        request.verify(original, self.spec.provider_id)
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) async fn start_installed_registration(
+        &self,
+        manager: &Arc<dyn AuthFlowManager>,
+        mut request: DcrOriginalStart,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
+        let owner = self
+            .native_auth_owner
+            .as_ref()
+            .ok_or(AuthProductError::BackendUnavailable)?;
+        let expected_manager: Arc<dyn AuthFlowManager> = owner.clone();
+        if !Arc::ptr_eq(manager, &expected_manager) {
+            return Err(AuthProductError::BackendConflict);
+        }
+        // Historical originals are read before any new installation selection
+        // by the facade. Repeating this lower call cannot overwrite one either.
+        if let Some(existing) = manager
+            .read_dcr_registration(&request.scope, request.flow_id)
+            .await?
+        {
+            self.verify_registration_request(&request, &existing.action.original)?;
+            return self.continue_original_registration(manager, existing).await;
+        }
+        request.selected_installation = Some(
+            crate::pg_auth_product_services::oauth_installation::selection(
+                &request.scope,
+                installation,
+            )?,
+        );
+        let state = owner
+            .prepare_installed_dcr_original(self, &request, installation)
+            .await?;
+        self.continue_original_registration(manager, state).await
+    }
+
     /// First consult the original flow and encrypted preparation. Metadata
     /// discovery and fresh PKCE generation only happen when neither exists.
-    pub(super) async fn start_original_registration(
+    pub(crate) async fn start_original_registration(
         &self,
         manager: &Arc<dyn AuthFlowManager>,
         request: DcrOriginalStart,
     ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
+        #[cfg(feature = "postgres")]
+        if let Some(owner) = &self.native_auth_owner {
+            let expected: Arc<dyn AuthFlowManager> = owner.clone();
+            if !Arc::ptr_eq(manager, &expected) {
+                return Err(AuthProductError::BackendConflict);
+            }
+        }
         request
             .deadline
             .validate_continuation(&request.continuation)?;
@@ -126,7 +188,7 @@ impl OAuthDcrProvider {
             .read_dcr_registration(&request.scope, request.flow_id)
             .await?
         {
-            request.verify(&existing.action.original, self.spec.provider_id)?;
+            self.verify_registration_request(&request, &existing.action.original)?;
             existing
         } else {
             if let Some(flow) = manager.get_flow(&request.scope, request.flow_id).await? {
@@ -148,6 +210,16 @@ impl OAuthDcrProvider {
                     if request.provider_scopes != self.scopes {
                         return Err(AuthProductError::BackendUnavailable);
                     }
+                    #[cfg(feature = "postgres")]
+                    if let Some(owner) = &self.native_auth_owner {
+                        if request.selected_installation.is_some() {
+                            return Err(AuthProductError::BackendUnavailable);
+                        }
+                        let state = owner
+                            .prepare_unselected_dcr_original(self, &request)
+                            .await?;
+                        return self.continue_original_registration(manager, state).await;
+                    }
                     match self.prepare_registration_original(&request).await {
                         Ok(original) => original,
                         Err(error) => match self.read_preparation_original(&request).await? {
@@ -162,7 +234,7 @@ impl OAuthDcrProvider {
         self.continue_original_registration(manager, state).await
     }
 
-    async fn read_preparation_original(
+    pub(crate) async fn read_preparation_original(
         &self,
         request: &DcrOriginalStart,
     ) -> Result<Option<DcrRegistrationOriginal>, AuthProductError> {
@@ -170,12 +242,12 @@ impl OAuthDcrProvider {
             .retained_preparation_original(&request.scope, request.flow_id)
             .await?;
         if let Some(original) = &original {
-            request.verify(original, self.spec.provider_id)?;
+            self.verify_registration_request(request, original)?;
         }
         Ok(original)
     }
 
-    pub(super) async fn retained_preparation_original(
+    pub(crate) async fn retained_preparation_original(
         &self,
         scope: &AuthProductScope,
         flow_id: AuthFlowId,
@@ -197,7 +269,11 @@ impl OAuthDcrProvider {
         };
         if !matches!(
             context["format"].as_str(),
-            Some("dcr-registration-preparation/1" | "dcr-registration-preparation/2")
+            Some(
+                "dcr-registration-preparation/1"
+                    | "dcr-registration-preparation/2"
+                    | "dcr-registration-preparation/3"
+            )
         ) {
             return Err(AuthProductError::BackendConflict);
         }
@@ -233,11 +309,36 @@ impl OAuthDcrProvider {
         &self,
         request: &DcrOriginalStart,
     ) -> Result<DcrRegistrationOriginal, AuthProductError> {
+        if request.selected_installation.is_some() {
+            return Err(AuthProductError::BackendUnavailable);
+        }
+        let prepared = self.prepare_registration_candidate(request).await?;
+        let reference = self
+            .retain_dcr_original(
+                &request.scope.resource,
+                prepared.handle,
+                prepared.material,
+                prepared.definition.preparation_context(),
+            )
+            .await?;
+        prepared.definition.with_preparation(reference)
+    }
+
+    pub(crate) async fn prepare_registration_candidate(
+        &self,
+        request: &DcrOriginalStart,
+    ) -> Result<PreparedDcrRegistration, AuthProductError> {
+        request
+            .deadline
+            .validate_continuation(&request.continuation)?;
+        if request.provider_scopes != self.scopes {
+            return Err(AuthProductError::BackendConflict);
+        }
         let expires_at = request
             .deadline
             .resolve_new(self.primitive_settings.as_ref())
             .await?;
-        if expires_at <= Utc::now() {
+        if expires_at <= crate::clock::auth_now()? {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
 
@@ -259,8 +360,9 @@ impl OAuthDcrProvider {
         let redirect =
             self.callback_redirect_uri(&request.scope, request.flow_id, &request.account_label)?;
         let handle = flow_secret_handle(&self.spec, request.flow_id, "preparation-original")?;
-        let mut original = DcrRegistrationOriginal {
+        let definition = DcrRegistrationDefinition {
             requirement_setup: request.requirement_setup.clone(),
+            selected_installation: request.selected_installation.clone(),
             scope: request.scope.clone(),
             flow_id: request.flow_id,
             provider,
@@ -271,11 +373,8 @@ impl OAuthDcrProvider {
             opaque_state_hash: opaque_state_hash(state.as_str())?,
             pkce_verifier_hash: pkce_verifier_hash(&verifier)?,
             expires_at,
-            preparation: DcrMaterialReference {
-                handle: handle.clone(),
-                reference: "not-yet-written".into(),
-            },
         };
+        definition.validate()?;
         // Raw fields exist only in this encrypted payload, never Debug/errors,
         // safe Auth records, route DTOs or browser persistence.
         let raw = DcrPreparationRecord {
@@ -290,15 +389,11 @@ impl OAuthDcrProvider {
             resource: self.spec.resource.map(str::to_owned),
         }
         .encode()?;
-        original.preparation = self
-            .retain_dcr_original(
-                &request.scope.resource,
-                handle,
-                raw,
-                original.preparation_context(),
-            )
-            .await?;
-        Ok(original)
+        Ok(PreparedDcrRegistration {
+            definition,
+            handle,
+            material: raw,
+        })
     }
 
     pub(super) async fn retain_dcr_original(
@@ -400,7 +495,7 @@ impl OAuthDcrProvider {
     ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
         let original = state.action.original.clone();
         if brassclaw_auth::is_terminal_status(state.flow.status)
-            || state.flow.expires_at <= Utc::now()
+            || state.flow.expires_at <= crate::clock::auth_now()?
         {
             return self.cleanup_original_registration(manager, state).await;
         }
@@ -550,7 +645,7 @@ impl OAuthDcrProvider {
         Ok(state)
     }
 
-    async fn finish_original_registration(
+    pub(super) async fn finish_original_registration(
         &self,
         manager: &Arc<dyn AuthFlowManager>,
         mut state: DcrRegistrationState,
@@ -558,7 +653,7 @@ impl OAuthDcrProvider {
     ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
         let original = state.action.original.clone();
         if brassclaw_auth::is_terminal_status(state.flow.status)
-            || state.flow.expires_at <= Utc::now()
+            || state.flow.expires_at <= crate::clock::auth_now()?
         {
             return self.cleanup_original_registration(manager, state).await;
         }
@@ -621,6 +716,41 @@ impl OAuthDcrProvider {
             redirect_uri: redirect.as_str().into(),
             token_endpoint: preparation.token_endpoint.clone(),
         };
+        let native_publication = original.selected_installation.is_some();
+        #[cfg(feature = "postgres")]
+        let native_publication = native_publication || self.native_auth_owner.is_some();
+        if native_publication {
+            #[cfg(feature = "postgres")]
+            {
+                let owner = self
+                    .native_auth_owner
+                    .as_ref()
+                    .ok_or(AuthProductError::BackendUnavailable)?;
+                let expected: Arc<dyn AuthFlowManager> = owner.clone();
+                if !Arc::ptr_eq(manager, &expected) {
+                    return Err(AuthProductError::BackendConflict);
+                }
+                let published = owner
+                    .publish_installed_dcr_outputs(
+                        &state.action,
+                        authorization_url,
+                        preparation.pkce.clone(),
+                        SecretString::from(
+                            serde_json::to_string(&client)
+                                .map_err(|_| AuthProductError::BackendUnavailable)?,
+                        ),
+                    )
+                    .await?;
+                if brassclaw_auth::is_terminal_status(published.flow.status)
+                    || published.flow.expires_at <= crate::clock::auth_now()?
+                {
+                    return self.cleanup_original_registration(manager, published).await;
+                }
+                return Ok(published.flow);
+            }
+            #[cfg(not(feature = "postgres"))]
+            return Err(AuthProductError::BackendUnavailable);
+        }
         let mut outputs = Vec::new();
         for (usage, raw, source_kind) in [
             ("pkce", preparation.pkce.clone(), "pkce-original"),
@@ -664,7 +794,7 @@ impl OAuthDcrProvider {
             )
             .await?;
         if brassclaw_auth::is_terminal_status(published.flow.status)
-            || published.flow.expires_at <= Utc::now()
+            || published.flow.expires_at <= crate::clock::auth_now()?
         {
             self.cleanup_original_registration(manager, published).await
         } else {

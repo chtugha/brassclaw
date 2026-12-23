@@ -17,7 +17,6 @@ use brassclaw_product_workflow::{
     ProductCommandContext, ProductWorkflowError,
 };
 use brassclaw_reborn_composition::{RebornProviderAdmin, RebornProviderAdminProductCommandService};
-use chrono::Utc;
 
 fn sample_command_envelope(
     event_suffix: &str,
@@ -35,7 +34,8 @@ fn sample_command_envelope(
     let context = TrustedInboundContext::from_verified_evidence(
         adapter_id,
         installation_id,
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &evidence,
     )
     .expect("verified");

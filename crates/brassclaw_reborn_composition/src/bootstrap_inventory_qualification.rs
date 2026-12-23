@@ -580,8 +580,10 @@ impl QualificationRequest<'_> {
         primitives::retain_new_intent(&pool, storage.as_ref(), intent, &intent_bytes).await?;
         // The native primitive is exercised independently, before its binding
         // or associated PythonCode can be considered qualified.
-        let primitive_request = |context, arguments| {
-            RuntimeCapabilityRequest::new(
+        let primitive_request = |context, arguments| -> Result<_, RebornBuildError> {
+            let evaluated_at =
+                crate::clock::observe().ok_or_else(|| invalid("inventory clock unavailable"))?;
+            Ok(RuntimeCapabilityRequest::new(
                 context,
                 primitive.descriptor().id.clone(),
                 ResourceEstimate::default(),
@@ -593,11 +595,11 @@ impl QualificationRequest<'_> {
                         max_resource_ceiling: None,
                     },
                     provenance: TrustProvenance::AdminConfig,
-                    evaluated_at: chrono::Utc::now(),
+                    evaluated_at,
                 },
-            )
+            ))
         };
-        let valid_request = primitive_request(context, json!({"sources":sources}));
+        let valid_request = primitive_request(context, json!({"sources":sources}))?;
         valid_evidence.prepare(&valid_request, None).await?;
         let native_result = admitted
             .host
@@ -626,7 +628,7 @@ impl QualificationRequest<'_> {
         )
         .map_err(invalid)?;
         require_fixture(&native_report, &sources, worker.checksum())?;
-        let invalid_request = primitive_request(invalid_context, json!({"sources":{"":""}}));
+        let invalid_request = primitive_request(invalid_context, json!({"sources":{"":""}}))?;
         invalid_evidence.prepare(&invalid_request, None).await?;
         let invalid_result = admitted
             .host
@@ -651,7 +653,7 @@ impl QualificationRequest<'_> {
         let capacity_request = primitive_request(
             capacity_context,
             capacity_fixture.profile().arguments().clone(),
-        );
+        )?;
         capacity_evidence
             .prepare(
                 &capacity_request,
@@ -680,7 +682,7 @@ impl QualificationRequest<'_> {
                 "inventory capacity fixture has unrelated infrastructure or guard failure",
             ));
         }
-        let denied_request = primitive_request(denied_context, json!({"sources":sources}));
+        let denied_request = primitive_request(denied_context, json!({"sources":sources}))?;
         denied_evidence.prepare(&denied_request, None).await?;
         let denied_result = admitted
             .host

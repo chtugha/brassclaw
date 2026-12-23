@@ -14,11 +14,10 @@ use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use brassclaw_auth::domain::{
-    account_is_authorized_for_requester, prepare_callback_flow,
-    recovery_projection_for_single_account, recovery_projection_for_unconfigured_accounts,
-    update_account_from_request, validate_account_update_target,
-    validate_credential_status_transition, validate_flow_update_binding,
-    validate_manual_token_flow, validate_manual_token_update_binding,
+    account_is_authorized_for_requester, prepare_callback_flow, recovery_projection_from_choice,
+    recovery_projection_from_unconfigured_choices, update_account_from_request,
+    validate_account_update_target, validate_credential_status_transition,
+    validate_flow_update_binding, validate_manual_token_flow, validate_manual_token_update_binding,
     validate_new_credential_account, validate_selection_flow,
 };
 use brassclaw_auth::{
@@ -27,13 +26,13 @@ use brassclaw_auth::{
     AuthProductError, AuthProductScope, AuthProviderId, CredentialAccount,
     CredentialAccountChoiceRequest, CredentialAccountId, CredentialAccountLabel,
     CredentialAccountListPage, CredentialAccountListRequest, CredentialAccountLookupRequest,
-    CredentialAccountMutation, CredentialAccountOwnerScope, CredentialAccountProjection,
-    CredentialAccountRecordSource, CredentialAccountSelectionRequest, CredentialAccountService,
-    CredentialAccountStatus, CredentialAccountUpdateBinding, CredentialOwnership,
-    CredentialRecoveryProjection, CredentialRecoveryReason, CredentialRecoveryRequest,
-    CredentialRefreshReport, CredentialRefreshRequest, CredentialSetupService,
-    ManualTokenSetupIdentity, ManualTokenSetupRequest, NewAuthFlow, NewCredentialAccount,
-    OAuthCallbackClaimRequest, OAuthCallbackFailureInput, OAuthCallbackInput,
+    CredentialAccountMutation, CredentialAccountObservation, CredentialAccountOwnerScope,
+    CredentialAccountProjection, CredentialAccountRecordSource, CredentialAccountSelectionRequest,
+    CredentialAccountService, CredentialAccountStatus, CredentialAccountUpdateBinding,
+    CredentialOwnership, CredentialRecoveryProjection, CredentialRecoveryReason,
+    CredentialRecoveryRequest, CredentialRefreshReport, CredentialRefreshRequest,
+    CredentialSetupService, ManualTokenSetupIdentity, ManualTokenSetupRequest, NewAuthFlow,
+    NewCredentialAccount, OAuthCallbackClaimRequest, OAuthCallbackFailureInput, OAuthCallbackInput,
     ProviderCallbackOutcome, SecretCleanupReport, SecretCleanupRequest, SecretCleanupService,
     SecretSubmitRequest, SecretSubmitResult, TurnGateAuthFlowQuery,
     credential_status_for_completed_flow, flow_matches_turn_gate_query, is_terminal_status,
@@ -41,7 +40,7 @@ use brassclaw_auth::{
 };
 use brassclaw_host_api::SecretHandle;
 use brassclaw_secrets::{PgSecretStore, SecretStore};
-use chrono::Utc;
+
 use secrecy::ExposeSecret as _;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio_postgres::types::ToSql;
@@ -50,6 +49,8 @@ use crate::manual_token_flow::RebornManualTokenFlowService;
 
 type Pool = deadpool_postgres::Pool;
 
+#[path = "pg_auth_account_installation.rs"]
+mod account_installation;
 #[path = "pg_auth_callback.rs"]
 mod callback;
 #[path = "pg_auth_cleanup.rs"]
@@ -68,15 +69,31 @@ pub(crate) mod codex_refresh;
 mod codex_status;
 #[path = "pg_auth_dcr.rs"]
 mod dcr;
+#[path = "pg_auth_dcr_installation.rs"]
+mod dcr_installation;
+#[path = "pg_auth_dcr_local_retirement.rs"]
+mod dcr_local_retirement;
+#[path = "pg_auth_dcr_uninstall.rs"]
+mod dcr_uninstall;
 #[cfg(feature = "root-llm-provider")]
 #[path = "pg_auth_device.rs"]
 mod device;
 #[path = "pg_auth_filesystem_migration.rs"]
 mod filesystem_migration;
+#[path = "pg_auth_http_original.rs"]
+mod http_original;
 #[path = "pg_auth_manual.rs"]
 mod manual;
+#[path = "pg_auth_manual_installation.rs"]
+mod manual_installation;
 #[path = "pg_auth_manual_setup.rs"]
 mod manual_setup;
+#[path = "pg_auth_native_client_retirement.rs"]
+mod native_client_retirement;
+#[path = "pg_auth_native_retirement_pages.rs"]
+mod native_retirement_pages;
+#[path = "pg_auth_oauth_installation.rs"]
+pub(crate) mod oauth_installation;
 #[path = "pg_auth_oauth_setup.rs"]
 mod oauth_setup;
 #[path = "pg_auth_refresh.rs"]
@@ -323,7 +340,7 @@ impl PgAuthProductServices {
                 params.extend(extra_vals.iter());
                 let rev_param_idx = 4 + extra_names.len();
                 let data_expr = if table == "brassclaw_product_auth_accounts" {
-                    "jsonb_set($3::jsonb,'{auth_lifecycle_cleanup}',COALESCE(data->'auth_lifecycle_cleanup','[]'::jsonb),true)"
+                    account_installation::UPDATE_ACCOUNT_DATA
                 } else {
                     "$3"
                 };
@@ -408,6 +425,12 @@ impl PgAuthProductServices {
         account: &CredentialAccount,
         expected_revision: Option<i64>,
     ) -> Result<(), AuthProductError> {
+        if let Some(revision) = expected_revision {
+            return self.write_existing_account(account, revision).await;
+        }
+        if account.ownership == CredentialOwnership::ExtensionOwned {
+            return self.write_new_owned_account(account).await;
+        }
         let tenant_id = account.scope.resource.tenant_id.as_str().to_string();
         let user_id = account.scope.resource.user_id.as_str().to_string();
         let id = account.id.to_string();
@@ -578,24 +601,37 @@ impl PgAuthProductServices {
         Ok(record)
     }
 
-    async fn write_interaction(
+    async fn write_new_manual_interaction(
         &self,
         interaction: &StoredManualTokenInteraction,
-        expected_revision: Option<i64>,
     ) -> Result<(), AuthProductError> {
-        let tenant_id = interaction.scope.resource.tenant_id.as_str().to_string();
-        let user_id = interaction.scope.resource.user_id.as_str().to_string();
-        let id = interaction.id.to_string();
-        let user_id_ref: &str = &user_id;
-        self.put_record(
-            "brassclaw_product_auth_interactions",
-            &tenant_id,
-            &id,
-            &[("user_id", &user_id_ref as &(dyn ToSql + Sync))],
-            interaction,
-            expected_revision,
-        )
-        .await
+        let mut client = crate::pg_transaction_client::TransactionClient::from_client(
+            self.pool.get().await.map_err(pool_err)?,
+        );
+        let transaction = client.transaction().await.map_err(db_err)?;
+        self.lock_unselected_manual_interaction(&transaction, interaction)
+            .await?;
+        let data =
+            serde_json::to_value(interaction).map_err(|_| AuthProductError::BackendUnavailable)?;
+        let inserted = transaction.execute(
+            "INSERT INTO brassclaw_product_auth_interactions (tenant_id,id,user_id,data) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+            &[&interaction.scope.resource.tenant_id.as_str(), &interaction.id.to_string(), &interaction.scope.resource.user_id.as_str(), &data],
+        ).await.map_err(db_err)?;
+        if inserted != 1 {
+            return Err(AuthProductError::BackendConflict);
+        }
+        if let Some(expected) = &interaction.update_account_snapshot {
+            let current = callback::locked_account(&transaction, &interaction.scope, expected.id)
+                .await?
+                .ok_or(AuthProductError::CredentialMissing)?
+                .0;
+            if &current != expected {
+                return Err(AuthProductError::BackendConflict);
+            }
+        }
+        transaction.commit().await.map_err(db_err)?;
+        client.recycle_after_commit();
+        Ok(())
     }
 
     async fn abandon_manual_interaction_owned(
@@ -612,7 +648,7 @@ impl PgAuthProductServices {
         }
         let before =
             serde_json::to_value(&record).map_err(|_| AuthProductError::BackendUnavailable)?;
-        record.canceled_at = Some(Utc::now());
+        record.canceled_at = Some(crate::clock::auth_now()?);
         let after =
             serde_json::to_value(&record).map_err(|_| AuthProductError::BackendUnavailable)?;
         let write: Result<(), AuthProductError> = async {
@@ -666,6 +702,8 @@ fn db_err(_e: tokio_postgres::Error) -> AuthProductError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredManualTokenInteraction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_installation: Option<manual_installation::SelectedManualInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     requirement_setup: Option<Box<brassclaw_auth::CredentialRequirementSetup>>,
     id: AuthInteractionId,
     scope: AuthProductScope,
@@ -689,6 +727,15 @@ struct StoredManualTokenInteraction {
 
 #[async_trait]
 impl AuthFlowManager for PgAuthProductServices {
+    async fn require_dcr_uninstall_cleanup(
+        &self,
+        original: &brassclaw_auth::DcrRegistrationOriginal,
+        removal_id: uuid::Uuid,
+    ) -> Result<brassclaw_auth::DcrRegistrationState, AuthProductError> {
+        self.require_dcr_uninstall_cleanup_owned(original, removal_id)
+            .await
+    }
+
     async fn requirement_setup(
         &self,
         scope: &AuthProductScope,
@@ -815,7 +862,7 @@ impl AuthFlowManager for PgAuthProductServices {
         } else {
             None
         };
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         let record = AuthFlowRecord {
             id: request.id.unwrap_or_default(),
             scope: request.scope,
@@ -906,7 +953,7 @@ impl AuthFlowManager for PgAuthProductServices {
             .ok_or(AuthProductError::UnknownOrExpiredFlow)?;
         let lock = self.lock_for(format!("flow:{flow_id}"));
         let _guard = lock.lock().await;
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         let (mut record, rev) = self
             .read_flow(scope, flow_id)
             .await?
@@ -929,7 +976,7 @@ impl AuthFlowManager for PgAuthProductServices {
             .ok_or(AuthProductError::CredentialMissing)?;
         if !scope_matches(&record.scope, &account.scope)
             || account.provider != record.provider
-            || account.effective_status() != CredentialAccountStatus::Configured
+            || account.effective_status()? != CredentialAccountStatus::Configured
         {
             return Err(AuthProductError::CrossScopeDenied);
         }
@@ -962,7 +1009,7 @@ impl AuthFlowManager for PgAuthProductServices {
         if !is_terminal_status(flow.status) {
             flow.status = AuthFlowStatus::Canceled;
             flow.error = Some(brassclaw_auth::AuthErrorCode::Canceled);
-            flow.updated_at = Utc::now();
+            flow.updated_at = crate::clock::auth_now()?;
             self.write_flow(&flow, Some(revision)).await?;
         }
         Ok(Some(flow))
@@ -1018,7 +1065,7 @@ impl AuthFlowManager for PgAuthProductServices {
                 AuthProductError::FlowAlreadyTerminal
             });
         }
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         document.flow.status = AuthFlowStatus::Canceled;
         document.flow.error = Some(brassclaw_auth::AuthErrorCode::Canceled);
         document.flow.updated_at = now;
@@ -1092,6 +1139,7 @@ impl brassclaw_auth::AuthInteractionService for PgAuthProductServices {
             None
         };
         let interaction = StoredManualTokenInteraction {
+            selected_installation: None,
             requirement_setup: request.requirement_setup,
             id: AuthInteractionId::new(),
             scope: request.scope.clone(),
@@ -1105,7 +1153,7 @@ impl brassclaw_auth::AuthInteractionService for PgAuthProductServices {
             canceled_at: None,
             setup_flow_id: None,
         };
-        self.write_interaction(&interaction, None).await?;
+        self.write_new_manual_interaction(&interaction).await?;
         Ok(AuthChallenge::ManualTokenRequired {
             interaction_id: interaction.id,
             provider: request.provider,
@@ -1145,7 +1193,7 @@ impl CredentialAccountService for PgAuthProductServices {
         request: NewCredentialAccount,
     ) -> Result<CredentialAccount, AuthProductError> {
         validate_new_credential_account(&request)?;
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         let account = CredentialAccount {
             id: CredentialAccountId::new(),
             scope: request.scope,
@@ -1190,6 +1238,7 @@ impl CredentialAccountService for PgAuthProductServices {
         request: CredentialAccountListRequest,
     ) -> Result<CredentialAccountListPage, AuthProductError> {
         request.validate()?;
+        let mut observation = CredentialAccountObservation::default();
         let mut accounts = self
             .accounts_for_scope(&request.scope)
             .await?
@@ -1202,8 +1251,8 @@ impl CredentialAccountService for PgAuthProductServices {
                         request.requester_extension.as_ref(),
                     )
             })
-            .map(|account| account.projection())
-            .collect::<Vec<_>>();
+            .map(|account| observation.projection(&account))
+            .collect::<Result<Vec<_>, _>>()?;
         accounts.sort_by_key(|account| account.id);
         let next_cursor = if accounts.len() > request.limit {
             accounts.truncate(request.limit);
@@ -1234,7 +1283,7 @@ impl CredentialAccountService for PgAuthProductServices {
         }
         validate_credential_status_transition(account.status, status)?;
         account.status = status;
-        account.updated_at = Utc::now();
+        account.updated_at = crate::clock::auth_now()?;
         self.write_account(&account, Some(rev)).await?;
         Ok(account)
     }
@@ -1243,27 +1292,29 @@ impl CredentialAccountService for PgAuthProductServices {
         &self,
         request: CredentialAccountSelectionRequest,
     ) -> Result<CredentialAccountProjection, AuthProductError> {
-        let configured = self
-            .accounts_for_scope(&request.scope)
-            .await?
-            .into_iter()
-            .filter(|account| {
-                account.provider == request.provider
-                    && account.effective_status() == CredentialAccountStatus::Configured
-            })
-            .collect::<Vec<_>>();
+        let accounts = self.accounts_for_scope(&request.scope).await?;
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in &accounts {
+            if account.provider == request.provider
+                && observation.status(account)? == CredentialAccountStatus::Configured
+            {
+                configured.push(account);
+            }
+        }
         if configured.is_empty() {
             return Err(AuthProductError::CredentialMissing);
         }
         let selectable = configured
             .iter()
+            .copied()
             .filter(|account| {
                 account_is_authorized_for_requester(account, request.requester_extension.as_ref())
             })
             .collect::<Vec<_>>();
         match selectable.as_slice() {
             [] => Err(AuthProductError::CrossScopeDenied),
-            [account] => Ok(account.projection()),
+            [account] => observation.projection(account),
             _ => Err(AuthProductError::AccountSelectionRequired),
         }
     }
@@ -1272,13 +1323,13 @@ impl CredentialAccountService for PgAuthProductServices {
         &self,
         request: CredentialRecoveryRequest,
     ) -> Result<CredentialRecoveryProjection, AuthProductError> {
-        let mut accounts = self
-            .accounts_for_scope(&request.scope)
-            .await?
-            .into_iter()
+        let records = self.accounts_for_scope(&request.scope).await?;
+        let mut accounts = records
+            .iter()
             .filter(|account| account.provider == request.provider)
             .collect::<Vec<_>>();
         accounts.sort_by_key(|account| account.id);
+
         if accounts.is_empty() {
             return Ok(CredentialRecoveryProjection::setup_required(
                 request.provider,
@@ -1286,8 +1337,10 @@ impl CredentialAccountService for PgAuthProductServices {
                 Vec::new(),
             ));
         }
+
         let authorized = accounts
             .iter()
+            .copied()
             .filter(|account| {
                 account_is_authorized_for_requester(account, request.requester_extension.as_ref())
             })
@@ -1299,35 +1352,45 @@ impl CredentialAccountService for PgAuthProductServices {
                 Vec::new(),
             ));
         }
-        let configured = authorized
-            .iter()
-            .copied()
-            .filter(|account| account.effective_status() == CredentialAccountStatus::Configured)
-            .collect::<Vec<_>>();
+
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in &authorized {
+            if observation.status(account)? == CredentialAccountStatus::Configured {
+                configured.push(*account);
+            }
+        }
         match configured.as_slice() {
             [account] => {
                 return Ok(CredentialRecoveryProjection::configured(
                     request.provider,
-                    account.projection(),
+                    observation.projection(account)?,
                 ));
             }
             [_, ..] => {
                 return Ok(CredentialRecoveryProjection::account_selection_required(
                     request.provider,
-                    configured.iter().map(|a| a.projection()).collect(),
+                    configured
+                        .iter()
+                        .map(|account| observation.projection(account))
+                        .collect::<Result<Vec<_>, _>>()?,
                 ));
             }
             [] => {}
         }
         if let [account] = authorized.as_slice() {
-            return Ok(recovery_projection_for_single_account(
+            return Ok(recovery_projection_from_choice(
                 request.provider,
-                account,
+                observation.projection(account)?,
             ));
         }
-        Ok(recovery_projection_for_unconfigured_accounts(
+        let choices = authorized
+            .iter()
+            .map(|account| observation.projection(account))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(recovery_projection_from_unconfigured_choices(
             request.provider,
-            &authorized,
+            choices,
         ))
     }
 
@@ -1338,21 +1401,22 @@ impl CredentialAccountService for PgAuthProductServices {
         let account = self
             .read_account(&request.scope, request.account_id)
             .await?
-            .map(|(a, _)| a)
+            .map(|(account, _)| account)
             .ok_or(AuthProductError::CredentialMissing)?;
-        if !brassclaw_auth::scope_matches(&request.scope, &account.scope) {
+        if !scope_matches(&request.scope, &account.scope) {
             return Err(AuthProductError::CrossScopeDenied);
         }
         if account.provider != request.provider {
             return Err(AuthProductError::CredentialMissing);
         }
-        if account.effective_status() != CredentialAccountStatus::Configured {
+        let mut observation = CredentialAccountObservation::default();
+        if observation.status(&account)? != CredentialAccountStatus::Configured {
             return Err(AuthProductError::CredentialMissing);
         }
         if !account_is_authorized_for_requester(&account, request.requester_extension.as_ref()) {
             return Err(AuthProductError::CrossScopeDenied);
         }
-        Ok(account.projection())
+        observation.projection(&account)
     }
 
     async fn refresh_account(
@@ -1514,7 +1578,7 @@ impl CredentialSetupService for PgAuthProductServices {
         if &current != expected {
             return Err(AuthProductError::BackendConflict);
         }
-        update_account_from_request(&mut current, request, Utc::now())?;
+        update_account_from_request(&mut current, request, crate::clock::auth_now()?)?;
         // The revision comes from the same read as the exact snapshot check.
         // An independent writer between read and write is rejected by SQL CAS.
         self.write_account(&current, Some(revision)).await?;
@@ -1538,7 +1602,7 @@ impl CredentialSetupService for PgAuthProductServices {
                     .await?
                     .ok_or(AuthProductError::CredentialMissing)?;
                 validate_account_update_target(&account, &update.account)?;
-                let now = Utc::now();
+                let now = crate::clock::auth_now()?;
                 update_account_from_request(&mut account, update.account, now)?;
                 self.write_account(&account, Some(rev)).await?;
                 Ok(account)
@@ -1611,6 +1675,16 @@ impl RebornManualTokenFlowService for PgAuthProductServices {
         request: ManualTokenSetupRequest,
     ) -> Result<AuthFlowRecord, AuthProductError> {
         self.request_native_manual_setup_original(identity, request)
+            .await
+    }
+
+    async fn request_original_installed_manual_token_flow(
+        &self,
+        identity: ManualTokenSetupIdentity,
+        request: ManualTokenSetupRequest,
+        installation: &brassclaw_extensions::ExtensionInstallation,
+    ) -> Result<AuthFlowRecord, AuthProductError> {
+        self.request_native_manual_setup_selected(identity, request, Some(installation.clone()))
             .await
     }
 

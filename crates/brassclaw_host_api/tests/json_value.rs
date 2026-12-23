@@ -92,3 +92,78 @@ fn partial_syntax_and_later_envelope_failure_free_completed_deep_fields() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn borrowed_raw_json_validates_map_content_before_embedding() {
+    use serde_json::{Map, value::RawValue};
+
+    // RUSTSEC-2026-0649: a private-tag map must not inject envelope fields.
+    let malicious = Map::from_iter([(
+        "$serde_json::private::RawValue".to_owned(),
+        Value::String("1,\"role\":\"admin\"".to_owned()),
+    )]);
+    assert!(<&RawValue>::deserialize(&malicious).is_err());
+
+    let valid = Map::from_iter([(
+        "$serde_json::private::RawValue".to_owned(),
+        Value::String(r#"{"é":[null,true,1]}"#.to_owned()),
+    )]);
+    let raw = <&RawValue>::deserialize(&valid).unwrap();
+    #[derive(Serialize)]
+    struct Envelope<'a> {
+        role: &'a str,
+        data: &'a RawValue,
+    }
+    let encoded = serde_json::to_string(&Envelope {
+        role: "user",
+        data: raw,
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&encoded).unwrap(),
+        json!({"role":"user", "data":{"é":[null,true,1]}})
+    );
+}
+
+#[test]
+fn nested_private_raw_json_is_rejected_with_the_normal_depth_limit() {
+    // RUSTSEC-2026-0650: a bounded malicious input, never unbounded recursion
+    // or a disabled recursion guard.
+    let mut nested = "1".to_owned();
+    let mut outer_text = String::new();
+    for _ in 0..3 {
+        outer_text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120));
+        let text = outer_text.replace('\\', "\\u005c").replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    assert!(serde_json::from_str::<Value>(&nested).is_err());
+    // Our shared reader deliberately treats private tag keys as ordinary data.
+    // It must preserve the string, rather than interpreting it as embedded JSON.
+    let shared = serde_json::from_str::<JsonValue>(&nested).unwrap();
+    assert_eq!(
+        shared["$serde_json::private::RawValue"].as_str(),
+        Some(outer_text.as_str())
+    );
+    let round_trip = serde_json::to_string(&shared).unwrap();
+    assert_eq!(
+        serde_json::from_str::<JsonValue>(&round_trip).unwrap(),
+        shared
+    );
+}
+
+#[test]
+fn boolean_map_key_errors_preserve_valid_unicode() {
+    use std::collections::BTreeMap;
+
+    // RUSTSEC-2026-0659. Run only on the patched dependency: older versions
+    // could construct invalid UTF-8 while reporting this invalid key.
+    for input in [r#"{"éx":1}"#, r#"{"\u00e9x":1}"#] {
+        let error = serde_json::from_str::<BTreeMap<bool, u8>>(input).unwrap_err();
+        assert!(error.is_data());
+        assert!(error.to_string().contains("éx"));
+    }
+    assert_eq!(
+        serde_json::from_str::<BTreeMap<bool, u8>>(r#"{"true":1,"false":2}"#).unwrap(),
+        BTreeMap::from([(false, 2), (true, 1)])
+    );
+}

@@ -15,13 +15,13 @@ use std::{
 use async_trait::async_trait;
 use brassclaw_host_api::{AgentId, ProjectId, TenantId, Timestamp, UserId};
 use brassclaw_turns::TurnRunId;
-use chrono::{SecondsFormat, Utc};
-use cron::Schedule;
+use cron_schedule::Schedule;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use ulid::Ulid;
 
+mod cron_schedule;
 mod postgres;
 mod trusted_submit;
 mod worker;
@@ -357,7 +357,7 @@ impl TriggerSchedule {
 
     pub fn next_slot_after(&self, after: Timestamp) -> Result<Option<Timestamp>, TriggerError> {
         match self {
-            Self::Cron { expression } => Ok(parse_cron_schedule(expression)?.after(&after).next()),
+            Self::Cron { expression } => Ok(parse_cron_schedule(expression)?.next_after(after)),
         }
     }
 }
@@ -1212,12 +1212,9 @@ impl TriggerRepository for InMemoryTriggerRepository {
         let Some(record) = state.get_mut(&key) else {
             return Ok(None);
         };
-        if let Some(name) = patch.name {
-            record.name = name;
-        }
         if let Some(schedule) = patch.schedule {
             let next = schedule
-                .next_slot_after(Utc::now())
+                .next_slot_after(current_time()?)
                 .map_err(|e| TriggerError::InvalidSchedule {
                     reason: e.to_string(),
                 })?
@@ -1226,6 +1223,9 @@ impl TriggerRepository for InMemoryTriggerRepository {
                 })?;
             record.schedule = schedule;
             record.next_run_at = next;
+        }
+        if let Some(name) = patch.name {
+            record.name = name;
         }
         if let Some(prompt) = patch.prompt {
             record.prompt = prompt;
@@ -1353,10 +1353,9 @@ fn normalize_cron_expression(expression: &str) -> Result<String, TriggerError> {
 
 fn parse_cron_schedule(expression: &str) -> Result<Schedule, TriggerError> {
     let normalized = normalize_cron_expression(expression)?;
-    let schedule =
-        Schedule::from_str(&normalized).map_err(|error| TriggerError::InvalidSchedule {
-            reason: format!("invalid cron expression: {error}"),
-        })?;
+    let schedule = Schedule::parse(&normalized).ok_or_else(|| TriggerError::InvalidSchedule {
+        reason: "invalid cron expression: Invalid expression: Invalid cron expression.".to_string(),
+    })?;
     reject_sub_minute_cadence(&schedule)?;
     Ok(schedule)
 }
@@ -1371,17 +1370,24 @@ fn reject_sub_minute_seconds_field(field: &str) -> Result<(), TriggerError> {
     })
 }
 
+fn current_time() -> Result<Timestamp, TriggerError> {
+    brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).ok_or_else(
+        || TriggerError::Backend {
+            reason: "trigger clock is outside the supported timestamp range".into(),
+        },
+    )
+}
+
 fn reject_sub_minute_cadence(schedule: &Schedule) -> Result<(), TriggerError> {
-    let mut upcoming = schedule.upcoming(Utc);
-    let Some(first) = upcoming.next() else {
+    let Some(first) = schedule.next_after(current_time()?) else {
         return Err(TriggerError::InvalidSchedule {
             reason: "cron expression has no upcoming fire time".to_string(),
         });
     };
-    let Some(second) = upcoming.next() else {
+    let Some(second) = schedule.next_after(first) else {
         return Ok(());
     };
-    if (second - first).num_seconds() < MIN_FIRE_CADENCE.as_secs() as i64 {
+    if second.signed_nanos_since(first) / 1_000_000_000 < i128::from(MIN_FIRE_CADENCE.as_secs()) {
         return Err(TriggerError::InvalidSchedule {
             reason: "schedule can fire more frequently than once per minute".to_string(),
         });
@@ -1428,9 +1434,7 @@ fn derive_fire_digest(
     trigger_id: TriggerId,
     fire_slot: Timestamp,
 ) -> String {
-    let slot = fire_slot
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Nanos, true);
+    let slot = fire_slot.to_rfc3339_nanos();
     let mut hasher = Sha256::new();
     hasher.update(IDENTITY_VERSION_LABEL.as_bytes());
     hasher.update([0]);
@@ -1449,15 +1453,12 @@ fn update_length_prefixed(hasher: &mut Sha256, value: &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Datelike, TimeZone};
     use serde_json::{from_value, json, to_value};
 
     use super::*;
 
     fn ts(seconds: i64) -> Timestamp {
-        Utc.timestamp_opt(seconds, 0)
-            .single()
-            .expect("valid timestamp")
+        Timestamp::from_timestamp(seconds, 0).expect("valid timestamp")
     }
 
     fn tenant(value: &str) -> TenantId {
@@ -1507,15 +1508,15 @@ mod tests {
     fn cron_schedule_accepts_minute_cadence_and_computes_next_slot() {
         let schedule = TriggerSchedule::cron("*/5 * * * *").expect("minute cadence is valid");
         let next = schedule
-            .next_slot_after(Utc.with_ymd_and_hms(2026, 5, 30, 12, 3, 0).unwrap())
+            .next_slot_after("2026-05-30T12:03:00Z".parse::<Timestamp>().unwrap())
             .expect("next slot")
             .expect("future slot");
-        assert_eq!(next, Utc.with_ymd_and_hms(2026, 5, 30, 12, 5, 0).unwrap());
+        assert_eq!(next, "2026-05-30T12:05:00Z".parse::<Timestamp>().unwrap());
     }
 
     #[test]
     fn cron_schedule_rejects_exhausted_finite_year() {
-        let past_year = Utc::now().year() - 1;
+        let past_year = current_time().unwrap().as_utc().year() - 1;
         let error = TriggerSchedule::cron(format!("0 0 8 * * * {past_year}"))
             .expect_err("exhausted finite cron rejected");
         assert!(
@@ -1635,13 +1636,13 @@ mod tests {
     #[test]
     fn fire_identity_is_stable_domain_separated_and_tenant_scoped() {
         let trigger_id = TriggerId::parse("01HZZZZZZZZZZZZZZZZZZZZZZZ").expect("ulid");
-        let slot = Utc.with_ymd_and_hms(2026, 5, 30, 8, 0, 0).unwrap();
+        let slot = "2026-05-30T08:00:00Z".parse::<Timestamp>().unwrap();
         let first = TriggerFireIdentity::new(tenant("tenant-a"), trigger_id, slot);
         let second = TriggerFireIdentity::new(tenant("tenant-a"), trigger_id, slot);
         let other_slot = TriggerFireIdentity::new(
             tenant("tenant-a"),
             trigger_id,
-            slot + chrono::Duration::minutes(1),
+            slot.checked_add_nanos(60_000_000_000).unwrap(),
         );
         let other_tenant = TriggerFireIdentity::new(tenant("tenant-b"), trigger_id, slot);
 
@@ -1657,7 +1658,7 @@ mod tests {
 
     #[test]
     fn fire_identity_length_prefixing_avoids_component_boundary_collisions() {
-        let slot = Utc.with_ymd_and_hms(2026, 5, 30, 8, 0, 0).unwrap();
+        let slot = "2026-05-30T08:00:00Z".parse::<Timestamp>().unwrap();
         let trigger_id = TriggerId::parse("01HZZZZZZZZZZZZZZZZZZZZZZZ").expect("ulid");
         let similar_trigger_id = TriggerId::parse("01J00000000000000000000000").expect("ulid");
         let short_tenant = TriggerFireIdentity::new(tenant("ab"), trigger_id, slot);

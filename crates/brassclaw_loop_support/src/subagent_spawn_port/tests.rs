@@ -20,7 +20,6 @@ use brassclaw_turns::{
     TurnStatus,
     run_profile::{CapabilityResultMessage, CapabilitySurfaceVersion},
 };
-use chrono::Utc;
 use serde_json::json;
 
 use super::*;
@@ -1025,7 +1024,7 @@ fn turn_record(run_context: &LoopRunContext, subagent_depth: u32) -> TurnRunReco
         lease_expires_at: None,
         last_heartbeat_at: None,
         claim_count: 0,
-        received_at: Utc::now(),
+        received_at: crate::clock::now().unwrap(),
         parent_run_id: lineage_root,
         subagent_depth,
         spawn_tree_root_run_id: lineage_root,

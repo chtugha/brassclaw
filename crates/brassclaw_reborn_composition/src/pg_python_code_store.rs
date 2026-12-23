@@ -130,12 +130,12 @@ pub(crate) struct PgPythonCode {
     pub(crate) similarity_parent_id: Option<Uuid>,
     pub(crate) replaces_id: Option<Uuid>,
     pub(crate) parent_version: Option<String>,
-    pub(crate) last_audit_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) last_audit_at: Option<brassclaw_host_api::Timestamp>,
     pub(crate) audit_failure_count: i16,
 
     pub(crate) dependency_registry: Option<Value>,
-    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
-    pub(crate) updated_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) created_at: brassclaw_host_api::Timestamp,
+    pub(crate) updated_at: brassclaw_host_api::Timestamp,
     /// C.4.5.2 — component UUIDs the composer inlines for `{{component_name}}`
     /// structural-include placeholders (machine form; mirrors recipe
     /// `StepEntry.include`). Stored as JSONB; decoded to `Vec<Uuid>`.
@@ -214,11 +214,20 @@ fn decode_python_code_row(
         similarity_parent_id: row.get(17),
         replaces_id: row.get(18),
         parent_version: row.get(19),
-        last_audit_at: row.get(20),
+        last_audit_at: row
+            .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(20)
+            .map_err(map_pg)?
+            .map(|at| at.0),
         audit_failure_count: row.get(21),
         dependency_registry: row.get(22),
-        created_at: row.get(23),
-        updated_at: row.get(24),
+        created_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(23)
+            .map_err(map_pg)?
+            .0,
+        updated_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(24)
+            .map_err(map_pg)?
+            .0,
         includes: serde_json::from_value(row.get::<_, Value>(25)).map_err(|e| {
             PgPythonCodeStoreError::Db {
                 reason: format!("includes JSONB malformed: {e}"),
@@ -492,9 +501,12 @@ impl PgPythonCodeStore {
 /// Phase-K-ready queue surface (§0.23.5). The whole module is gated to the
 /// `postgres` feature, so [`ValidationQueueStore`] is in scope here.
 impl PgPythonCodeStore {
-    /// Complete immutable authoring path. Caller retains the original request ID
-    /// and full revision bytes; constructor fields are independently compared by
-    /// the DB binding verifier before either row or subject may commit.
+    /// Complete immutable queued authoring. An unbased first revision creates
+    /// its row; an explicitly based standalone successor of an authored row
+    /// queues the supported upgrade payload while preserving the validated live
+    /// row. Shipped projections retain their installation/override owner. The original
+    /// binding owner checks complete candidate/base projections before commit.
+    /// Caller retains the original request ID and full revision bytes.
     pub(crate) async fn create_and_submit_review(
         &self,
         row: NewPgPythonCode,
@@ -515,7 +527,14 @@ impl PgPythonCodeStore {
             project_id: row.project_id.clone(),
         };
         let id = draft.candidate().uuid;
-        if draft.candidate().class_code != 22 || draft.candidate().version != 1 {
+        let upgrade = draft.base().is_some();
+        if draft.candidate().class_code != 22
+            || if upgrade {
+                draft.is_function_review() || draft.candidate().version <= 1
+            } else {
+                draft.candidate().version != 1
+            }
+        {
             return Err(
                 crate::validation_queue::ValidationQueueError::InvalidPayload { component_id: id }
                     .into(),
@@ -539,10 +558,28 @@ impl PgPythonCodeStore {
             client.recycle_after_commit();
             return Ok(Some((original, false)));
         }
-        Self::insert_on(&*tx, row, false, id).await?;
+        let payload = if upgrade {
+            // These are the existing upgrade owner's writable fields. Every
+            // other projected field and the exact immutable base are checked
+            // by the original binding verifier, rather than silently ignored.
+            Some(serde_json::json!({"name":row.name,"description":row.description,"content":row.content}))
+        } else {
+            Self::insert_on(&*tx, row, false, id).await?;
+            None
+        };
         queue_store
-            .submit_in_transaction(&tx, &scope, id, 22, None)
+            .submit_in_transaction(&tx, &scope, id, 22, payload)
             .await?;
+        if upgrade {
+            // Queue before component before immutable revision-head locks,
+            // matching the existing capture and graduation owners. Identical
+            // original retries return above without testing today's live row.
+            let live = tx.query_opt("SELECT validation_status FROM reborn_python_code WHERE id=$1 AND tenant_id=$2 AND user_id=$3 AND agent_id=$4 AND project_id=$5 AND class_code=22 AND source='authored' AND content_checksum IS NULL FOR UPDATE",
+                &[&id,&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id]).await.map_err(map_pg)?;
+            if live.map(|row| row.get::<_, String>(0)).as_deref() != Some("validated") {
+                return Err(crate::validation_queue::ValidationQueueError::InvalidPayload { component_id: id }.into());
+            }
+        }
         let queue_id:Uuid=tx.query_one("SELECT id FROM reborn_validation_queue WHERE tenant_id=$1 AND user_id=$2 AND agent_id=$3 AND project_id=$4 AND component_id=$5",&[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&id]).await.map_err(map_pg)?.get(0);
         let subject = ValidationQueueStore::submit_original_in_transaction(
             &tx,
@@ -620,11 +657,17 @@ impl PgPythonCodeStore {
                 true,
             ),
         };
+        #[cfg(feature = "skills-db")]
+        if let Some(source) = source {
+            source
+                .complete(subject.id)
+                .await
+                .map_err(|_| PgPythonCodeStoreError::Db {
+                    reason: "original queue committed; Source preparation remains unresolved"
+                        .into(),
+                })?;
+        }
         if created {
-            #[cfg(feature = "skills-db")]
-            if let Some(source) = source {
-                source.notify();
-            }
             #[cfg(feature = "skills-db")]
             queue_store.fire_q1_kick_if_wired(&scope, id, 22);
         }
@@ -636,10 +679,11 @@ impl PgPythonCodeStore {
     /// Returns the new component UUID.
     ///
     /// `proposed_payload` is `None` (new-component submission per §0.23.5).
-    /// The upgrade-copy path for a validated row is separate Phase K/N work.
-    /// This queue entry remains visibly unresolved and cannot acknowledge an
+    /// This constructor does not capture original-bound upgrades. Its queue
+    /// entry remains visibly unresolved and cannot acknowledge an
     /// immutable v3 review submission or approval. Complete review callers use
-    /// [`Self::create_and_submit_review`] with original bytes.
+    /// [`Self::create_and_submit_review`] with original bytes and, for a
+    /// supported standalone successor, an exact base and observed head.
     pub(crate) async fn create_and_submit(
         &self,
         row: NewPgPythonCode,

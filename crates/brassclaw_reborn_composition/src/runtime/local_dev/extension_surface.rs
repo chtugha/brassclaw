@@ -5,7 +5,6 @@ use brassclaw_host_api::{
     NetworkPolicy, NetworkScheme, NetworkTargetPattern, Principal,
 };
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::Utc;
 
 use crate::extension_lifecycle::{ActiveExtensionCapability, RebornLocalExtensionManagementPort};
 use brassclaw_first_party_extensions::{
@@ -65,7 +64,10 @@ impl LocalDevExtensionSurface {
             .collect()
     }
 
-    pub(super) fn provider_trust(&self) -> BTreeMap<ExtensionId, TrustDecision> {
+    pub(super) fn provider_trust(
+        &self,
+        evaluated_at: brassclaw_host_api::Timestamp,
+    ) -> BTreeMap<ExtensionId, TrustDecision> {
         let mut effects_by_provider: BTreeMap<ExtensionId, Vec<EffectKind>> = BTreeMap::new();
         for capability in &self.active_capabilities {
             let effects = effects_by_provider
@@ -90,7 +92,7 @@ impl LocalDevExtensionSurface {
                             max_resource_ceiling: None,
                         },
                         provenance: TrustProvenance::AdminConfig,
-                        evaluated_at: Utc::now(),
+                        evaluated_at,
                     },
                 )
             })

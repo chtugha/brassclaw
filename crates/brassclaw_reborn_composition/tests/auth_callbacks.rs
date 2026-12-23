@@ -18,7 +18,8 @@ use brassclaw_reborn_composition::{
     RebornAuthContinuationDispatcher, RebornOAuthCallbackOutcome, RebornOAuthCallbackRequest,
     RebornOAuthCallbackResponse, RebornProductAuthServices,
 };
-use chrono::{Duration, Utc};
+use time::SignedDuration;
+
 use secrecy::SecretString;
 
 #[derive(Default)]
@@ -374,7 +375,12 @@ async fn create_flow(services: &RebornProductAuthServices, scope: AuthProductSco
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
             },
             continuation: AuthContinuationRef::LifecycleActivation {
                 package_ref: LifecyclePackageRef::new("github-extension").unwrap(),
@@ -382,7 +388,12 @@ async fn create_flow(services: &RebornProductAuthServices, scope: AuthProductSco
             update_binding: None,
             opaque_state_hash: Some(state_hash("state-hash")),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap(),
         })
         .await
         .expect("flow")

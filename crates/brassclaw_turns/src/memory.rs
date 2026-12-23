@@ -7,7 +7,7 @@ use std::{
 };
 
 use brassclaw_host_api::UserId;
-use chrono::{Duration as ChronoDuration, Utc};
+use time::SignedDuration;
 
 use crate::{
     AcceptedMessageRef, AdmissionRejection, AdmissionRejectionReason,
@@ -45,7 +45,7 @@ pub struct InMemoryTurnStateStoreLimits {
     pub max_events: usize,
     pub max_terminal_records: usize,
     pub max_idempotency_records: usize,
-    pub runner_lease_ttl: ChronoDuration,
+    pub runner_lease_ttl: SignedDuration,
 }
 
 impl Default for InMemoryTurnStateStoreLimits {
@@ -54,7 +54,7 @@ impl Default for InMemoryTurnStateStoreLimits {
             max_events: MAX_EVENTS,
             max_terminal_records: MAX_TERMINAL_RECORDS,
             max_idempotency_records: MAX_IDEMPOTENCY_RECORDS,
-            runner_lease_ttl: ChronoDuration::seconds(DEFAULT_RUNNER_LEASE_TTL_SECONDS),
+            runner_lease_ttl: SignedDuration::seconds(DEFAULT_RUNNER_LEASE_TTL_SECONDS),
         }
     }
 }
@@ -459,7 +459,7 @@ impl LoopCheckpointStore for InMemoryTurnStateStore {
             schema_version: request.schema_version,
             kind: request.kind,
             gate_ref: request.gate_ref,
-            created_at: Utc::now(),
+            created_at: crate::clock::now()?,
         };
         let mut inner = self.lock_inner()?;
         inner.loop_checkpoints.insert(checkpoint_id, record.clone());
@@ -746,11 +746,12 @@ impl TurnStateStore for InMemoryTurnStateStore {
             .records
             .get(&request.run_id)
             .is_some_and(|record| record.native_auth_wait.is_some());
+        let now = crate::clock::now()?;
         let result = inner.resume_turn_once(&request);
         inner.remember_resume_idempotency(
             idempotency_key,
             result.clone(),
-            Utc::now(),
+            now,
             native.then_some(&request),
         );
         result
@@ -769,8 +770,9 @@ impl TurnStateStore for InMemoryTurnStateStore {
         if let Some(result) = inner.cancel_idempotency.get(&idempotency_key) {
             return result.clone();
         }
+        let now = crate::clock::now()?;
         let result = inner.request_cancel_once(&request, true);
-        inner.remember_cancel_idempotency(idempotency_key, result.clone(), Utc::now());
+        inner.remember_cancel_idempotency(idempotency_key, result.clone(), now);
         result
     }
 
@@ -832,6 +834,7 @@ impl TurnStateStore for InMemoryTurnStateStore {
         // instead of materializing a whole durable snapshot for each child.
         requests.sort_by_key(|request| request.run_id.as_uuid());
         requests.insert(0, request);
+        let now = crate::clock::now()?;
         let mut candidate = inner.clone();
         let mut responses = Vec::with_capacity(requests.len());
         for request in requests {
@@ -844,7 +847,7 @@ impl TurnStateStore for InMemoryTurnStateStore {
                 Some(result) => result.clone()?,
                 None => {
                     let response = candidate.request_cancel_once(&request, false)?;
-                    candidate.remember_cancel_idempotency(key, Ok(response.clone()), Utc::now());
+                    candidate.remember_cancel_idempotency(key, Ok(response.clone()), now);
                     response
                 }
             };
@@ -1293,7 +1296,12 @@ fn ensure_claimed_child_parent(
             reason: "child admission actor differs from the claimed parent".into(),
         });
     }
-    ensure_active_lease(record, claimed.runner_id, claimed.lease_token, Utc::now())?;
+    ensure_active_lease(
+        record,
+        claimed.runner_id,
+        claimed.lease_token,
+        crate::clock::now()?,
+    )?;
     if record.status != TurnStatus::Running || record.lease_expires_at.is_none() {
         return Err(TurnError::Conflict {
             reason: "child admission requires a running claimed parent".into(),
@@ -1554,15 +1562,16 @@ impl TurnRunTransitionPort for InMemoryTurnStateStore {
         request: ClaimRunRequest,
     ) -> Result<Option<ClaimedTurnRun>, TurnError> {
         let mut inner = self.lock_inner()?;
+        let now = crate::clock::now()?;
+        let lease_expires_at = inner.next_lease_expiry(now)?;
         let Some(run_id) = inner.pop_matching_queued_run(request.scope_filter.as_ref()) else {
             return Ok(None);
         };
         let mut record = inner.take_record(run_id)?;
-        let now = Utc::now();
         record.status = TurnStatus::Running;
         record.runner_id = Some(request.runner_id);
         record.lease_token = Some(request.lease_token);
-        record.lease_expires_at = Some(inner.next_lease_expiry(now));
+        record.lease_expires_at = Some(lease_expires_at);
         record.last_heartbeat_at = Some(now);
         record.claim_count = record.claim_count.saturating_add(1);
         record.event_cursor = inner.next_cursor();
@@ -1582,7 +1591,7 @@ impl TurnRunTransitionPort for InMemoryTurnStateStore {
         let mut inner = self.lock_inner()?;
         let mut record = inner.take_record(request.run_id)?;
         let result = (|| {
-            let now = Utc::now();
+            let now = crate::clock::now()?;
             ensure_active_lease(&record, request.runner_id, request.lease_token, now)?;
             let native_waiting = record
                 .native_auth_wait
@@ -1595,8 +1604,9 @@ impl TurnRunTransitionPort for InMemoryTurnStateStore {
                     to: TurnStatus::Running,
                 });
             }
+            let lease_expires_at = inner.next_lease_expiry(now)?;
             record.last_heartbeat_at = Some(now);
-            record.lease_expires_at = Some(inner.next_lease_expiry(now));
+            record.lease_expires_at = Some(lease_expires_at);
             inner.touch_active_lock(&record, now);
             // Renew custody without invalidating an undelivered auth
             // event. The projection compares its cursor with the current run;
@@ -1626,7 +1636,7 @@ impl TurnRunTransitionPort for InMemoryTurnStateStore {
         let mut inner = self.lock_inner()?;
         let mut record = inner.take_record(request.run_id)?;
         let result = (|| {
-            let now = Utc::now();
+            let now = crate::clock::now()?;
             ensure_active_lease(&record, request.runner_id, request.lease_token, now)?;
             if record.status != TurnStatus::Running {
                 return Err(TurnError::InvalidTransition {
@@ -1671,7 +1681,7 @@ impl TurnRunTransitionPort for InMemoryTurnStateStore {
             if record.scope != request.scope {
                 return Err(TurnError::ScopeNotFound);
             }
-            let now = Utc::now();
+            let now = crate::clock::now()?;
             ensure_active_lease(&record, request.runner_id, request.lease_token, now)?;
             if let Some(original) = &record.native_auth_wait {
                 if original.gate_ref()? == gate {
@@ -1717,7 +1727,7 @@ impl TurnRunTransitionPort for InMemoryTurnStateStore {
         let mut inner = self.lock_inner()?;
         let mut record = inner.take_record(request.run_id)?;
         let result = (|| {
-            let now = Utc::now();
+            let now = crate::clock::now()?;
             ensure_active_lease(&record, request.runner_id, request.lease_token, now)?;
             if record.native_auth_wait.is_some() {
                 return Err(TurnError::Unavailable {
@@ -2103,9 +2113,14 @@ impl Inner {
         EventCursor(self.cursor)
     }
 
-    fn next_lease_expiry(&self, now: crate::TurnTimestamp) -> crate::TurnTimestamp {
-        now.checked_add_signed(self.limits.runner_lease_ttl)
-            .unwrap_or(now)
+    fn next_lease_expiry(
+        &self,
+        now: crate::TurnTimestamp,
+    ) -> Result<crate::TurnTimestamp, TurnError> {
+        now.checked_add(self.limits.runner_lease_ttl)
+            .ok_or_else(|| TurnError::Unavailable {
+                reason: "turn lease deadline is outside the supported timestamp range".into(),
+            })
     }
 
     fn push_event(
@@ -2130,7 +2145,10 @@ impl Inner {
         self.events.push(TurnLifecycleEvent {
             cursor: record.event_cursor,
             scope: record.scope.clone(),
-            occurred_at: Some(Utc::now()),
+            // This event describes a committed transition. Missing metadata is not failure.
+            occurred_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            ),
             owner_user_id: crate::events::lifecycle_owner_user_id(
                 &record.scope,
                 Some(&record.actor.user_id),
@@ -2432,7 +2450,7 @@ impl Inner {
                     reason: "gate resolution reference mismatch".to_string(),
                 });
             }
-            let now = Utc::now();
+            let now = crate::clock::now()?;
             if record.native_auth_wait.is_some() {
                 let wait =
                     record
@@ -2547,7 +2565,7 @@ impl Inner {
                     });
                 }
             };
-            let now = Utc::now();
+            let now = crate::clock::now()?;
             record.status = next_status;
             if record.status.is_terminal() {
                 record.failure = None;
@@ -2589,7 +2607,7 @@ impl Inner {
     ) -> Result<TurnRunState, TurnError> {
         let mut record = self.take_record(run_id)?;
         let result = (|| {
-            ensure_active_lease(&record, runner_id, lease_token, Utc::now())?;
+            ensure_active_lease(&record, runner_id, lease_token, crate::clock::now()?)?;
             if record.status != TurnStatus::CancelRequested {
                 return Err(TurnError::InvalidTransition {
                     from: record.status,
@@ -2625,7 +2643,7 @@ impl Inner {
     ) -> Result<TurnRunState, TurnError> {
         let mut record = self.take_record(run_id)?;
         let result = (|| {
-            ensure_active_lease(&record, runner_id, lease_token, Utc::now())?;
+            ensure_active_lease(&record, runner_id, lease_token, crate::clock::now()?)?;
             if record.status == TurnStatus::CancelRequested || record.status.is_terminal() {
                 return Err(TurnError::InvalidTransition {
                     from: record.status,
@@ -2657,9 +2675,10 @@ impl Inner {
         lease_token: crate::TurnLeaseToken,
         mapping: LoopExitMapping,
     ) -> Result<TurnRunState, TurnError> {
+        let now = crate::clock::now()?;
         let record = self.take_record(run_id)?;
         let result = (|| {
-            if let Err(error) = ensure_active_lease(&record, runner_id, lease_token, Utc::now()) {
+            if let Err(error) = ensure_active_lease(&record, runner_id, lease_token, now) {
                 return AppliedLoopTransition::Rejected {
                     record: Box::new(record),
                     error,
@@ -2678,7 +2697,7 @@ impl Inner {
                     checkpoint_id,
                     state_ref,
                     reason,
-                }) => self.block_claimed_record(record, checkpoint_id, state_ref, reason),
+                }) => self.block_claimed_record(record, checkpoint_id, state_ref, reason, now),
                 LoopExitMapping::RunnerOutcome(TurnRunnerOutcome::Failed { failure }) => {
                     self.fail_claimed_record(record, failure)
                 }
@@ -2777,6 +2796,7 @@ impl Inner {
         checkpoint_id: TurnCheckpointId,
         state_ref: crate::run_profile::LoopCheckpointStateRef,
         reason: BlockedReason,
+        now: crate::TurnTimestamp,
     ) -> AppliedLoopTransition {
         if record.native_auth_wait.is_some() {
             return AppliedLoopTransition::Rejected {
@@ -2796,7 +2816,6 @@ impl Inner {
                 },
             };
         }
-        let now = Utc::now();
         record.status = reason.status();
         record.checkpoint_id = Some(checkpoint_id);
         record.gate_ref = Some(reason.gate_ref().clone());
@@ -2904,9 +2923,10 @@ impl Inner {
         lease_token: crate::TurnLeaseToken,
         failure: SanitizedFailure,
     ) -> Result<TurnRunState, TurnError> {
+        let now = crate::clock::now()?;
         let record = self.take_record(run_id)?;
         let transition = (|| {
-            if let Err(error) = ensure_active_lease(&record, runner_id, lease_token, Utc::now()) {
+            if let Err(error) = ensure_active_lease(&record, runner_id, lease_token, now) {
                 return AppliedLoopTransition::Rejected {
                     record: Box::new(record),
                     error,
@@ -2923,7 +2943,7 @@ impl Inner {
         runner_id: crate::TurnRunnerId,
         lease_token: crate::TurnLeaseToken,
     ) -> Result<TurnRunState, TurnError> {
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let mut record = self.take_record(run_id)?;
         let mut requeue = false;
         let result = (|| {

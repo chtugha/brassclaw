@@ -37,7 +37,21 @@ pub use python_structure::{python_definitions_draft, python_graph_draft, python_
 
 #[path = "validator_python_pure.rs"]
 mod python_pure;
-pub use python_pure::{python_pure_calls_draft, python_pure_structure_drafts};
+pub use python_pure::{
+    python_pure_calls_draft, python_pure_structure_aggregate_id, python_pure_structure_drafts,
+};
+
+#[path = "validator_pure_behavior.rs"]
+mod pure_behavior;
+pub use pure_behavior::{PURE_BEHAVIOR_COMPARISON_SOURCE, pure_behavior_comparison_draft};
+
+#[path = "validator_pure_plan.rs"]
+mod pure_plan;
+pub use pure_plan::{
+    PURE_BEHAVIOR_GUARDED_COMPARISON_SOURCE, PURE_BEHAVIOR_PLAN_SOURCE, PURE_BEHAVIOR_RULE_IDS,
+    pure_behavior_guarded_comparison_draft, pure_behavior_plan_draft,
+    pure_behavior_workflow_drafts, pure_behavior_workflow_id,
+};
 
 pub const AGGREGATE_SOURCE: &str = include_str!("validator_aggregate.py");
 pub const COLLECT_SOURCE: &str = include_str!("validator_collect.py");
@@ -710,10 +724,15 @@ pub fn structural_validator_recipe_drafts(
     // the serialised submission subject JSON) so that
     // RetainedValidatorCoverage::subject_task_inputs finds a step binding for
     // `subject_json` and satisfies its "consume its complete subject input" check.
+    let presence_scope = if class_code == 23 {
+        "Checks name and overview presence; the separate Catalogue structure rule owns the description's stored text contract."
+    } else {
+        "Checks name/description and the class-specific presence markers in its actual body."
+    };
     let pc_description = format!(
         "Shipped shallow structural-checking function for class {class_code} ({class_label}). \
          Receives subject_json as typed string data and inspects the candidate document. \
-         Checks name/description and the class-specific presence markers in its actual body. \
+         {presence_scope} \
          Pure logic with no host calls; returns {{rule_id: structural_presence, ok: bool, errors: list[string]}}. \
          Own-export qualification proves only this checking behavior, never complete candidate-class Q1, \
          semantic agreement, primitive registration, workflow validity or component activation."
@@ -1106,17 +1125,25 @@ mod structural_validator_recipe_tests {
             )
             .unwrap();
             for (index, draft) in drafts.iter().enumerate() {
+                let prior = baseline["drafts"][index].as_str().unwrap();
+                // Catalogue presence now leaves description validation to its
+                // separate structure rule. Only that declared prose changed in
+                // draft 0; keep every other historical constructor byte exact.
+                let expected = if class == 23 && index == 0 {
+                    let old_scope = "Checks name/description and the class-specific presence markers in its actual body.";
+                    assert_eq!(prior.matches(old_scope).count(), 1);
+                    prior.replace(old_scope, "Checks name and overview presence; the separate Catalogue structure rule owns the description's stored text contract.")
+                } else {
+                    prior.to_owned()
+                };
                 if class != 23 || index == 0 || index == 2 {
                     assert_eq!(
                         draft.exact_bytes(),
-                        baseline["drafts"][index].as_str().unwrap(),
+                        expected,
                         "class {class} draft {index} changed unexpectedly"
                     );
                 } else {
-                    assert_ne!(
-                        draft.exact_bytes(),
-                        baseline["drafts"][index].as_str().unwrap()
-                    );
+                    assert_ne!(draft.exact_bytes(), prior);
                 }
             }
         }

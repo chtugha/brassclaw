@@ -10,7 +10,7 @@ use brassclaw_hooks::predicate_state::{
     PredicateStateBackend, ValueKey,
 };
 use brassclaw_host_api::TenantId;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use rust_decimal::Decimal;
 
 // ---------------------------------------------------------------------------
@@ -55,16 +55,20 @@ pub(crate) fn ev(s: &str) -> PredicateEventId {
     PredicateEventId::new(s).expect("event id")
 }
 
-pub(crate) fn base() -> DateTime<Utc> {
-    DateTime::from_timestamp(1_700_000_000, 0).expect("fixed timestamp")
+pub(crate) fn base() -> Timestamp {
+    Timestamp::from_timestamp(1_700_000_000, 0).expect("fixed timestamp")
 }
 
-pub(crate) fn at_secs(secs: i64) -> DateTime<Utc> {
-    base() + chrono::Duration::seconds(secs)
+pub(crate) fn at_secs(secs: i64) -> Timestamp {
+    base()
+        .checked_add(time::SignedDuration::seconds(secs))
+        .expect("fixture time in range")
 }
 
-pub(crate) fn at_millis(ms: i64) -> DateTime<Utc> {
-    base() + chrono::Duration::milliseconds(ms)
+pub(crate) fn at_millis(ms: i64) -> Timestamp {
+    base()
+        .checked_add(time::SignedDuration::milliseconds(ms))
+        .expect("fixture time in range")
 }
 
 pub(crate) fn inv_key(tenant_name: &str, capability: &str) -> InvocationKey {
@@ -94,7 +98,7 @@ pub(crate) async fn step_invocation(
     label: &str,
     key: &InvocationKey,
     event_id: &PredicateEventId,
-    now: DateTime<Utc>,
+    now: Timestamp,
     window: Duration,
 ) {
     let outcome = match backend.record_invocation(key, event_id, now, window).await {
@@ -116,7 +120,7 @@ pub(crate) async fn step_value(
     label: &str,
     key: &ValueKey,
     event_id: &PredicateEventId,
-    now: DateTime<Utc>,
+    now: Timestamp,
     value: Decimal,
     window: Duration,
 ) {

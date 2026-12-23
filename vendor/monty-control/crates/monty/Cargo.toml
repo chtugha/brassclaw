@@ -51,7 +51,7 @@ getrandom = "0.3"
 libm = "0.2"
 # `random.seed(str | bytes)` extends the seed with its SHA-512 digest, as CPython does
 sha2 = { version = "0.10", default-features = false }
-chrono = { workspace = true }
+time = { workspace = true, features = ["formatting", "parsing"] }
 speedate = "0.17.0"
 itertools = "0.14.0"
 jiter = { version = "0.17.0", features = ["num-bigint"] }
@@ -70,6 +70,7 @@ memory-model-checks = []
 test-hooks = ["monty-types/test-hooks"]
 
 [dev-dependencies]
+flate2 = "1"
 monty-types = { workspace = true, features = ["tzdb"] }
 tempfile = "3"
 insta = { workspace = true }

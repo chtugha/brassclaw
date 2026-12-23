@@ -6,7 +6,6 @@ use brassclaw_extensions::{
     ManifestHash, ManifestSource, ManifestV2Error,
 };
 use brassclaw_host_api::{ExtensionId, HostPortCatalog};
-use chrono::Utc;
 
 fn extension_id(value: &str) -> ExtensionId {
     ExtensionId::new(value).unwrap()
@@ -65,7 +64,8 @@ fn installation(hash: &str) -> ExtensionInstallation {
         ExtensionActivationState::Installed,
         ExtensionManifestRef::new(extension_id("acme-tools"), Some(manifest_hash(hash))),
         vec![],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap()
 }
@@ -77,7 +77,8 @@ fn installation_with_manifest_hash(hash: Option<&str>) -> ExtensionInstallation 
         ExtensionActivationState::Installed,
         ExtensionManifestRef::new(extension_id("acme-tools"), hash.map(manifest_hash)),
         vec![],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap()
 }
@@ -106,23 +107,27 @@ fn installed_legacy_top_level_capabilities_are_rejected() {
 async fn upsert_installation_rejects_unknown_manifest() {
     let store = InMemoryExtensionInstallationStore::default();
 
-    let err = store
-        .upsert_installation(
-            ExtensionInstallation::new(
-                installation_id("missing-prod"),
-                extension_id("missing-tools"),
-                ExtensionActivationState::Installed,
-                ExtensionManifestRef::new(
+    let err =
+        store
+            .upsert_installation(
+                ExtensionInstallation::new(
+                    installation_id("missing-prod"),
                     extension_id("missing-tools"),
-                    Some(manifest_hash("sha256:missing")),
-                ),
-                vec![],
-                Utc::now(),
+                    ExtensionActivationState::Installed,
+                    ExtensionManifestRef::new(
+                        extension_id("missing-tools"),
+                        Some(manifest_hash("sha256:missing")),
+                    ),
+                    vec![],
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .await
-        .unwrap_err();
+            .await
+            .unwrap_err();
 
     assert!(matches!(
         err,
@@ -154,13 +159,25 @@ async fn upsert_manifest_rejects_manifest_hash_change_for_existing_installation(
 async fn upsert_manifest_and_installation_replaces_coherent_manifest_hash_pair() {
     let store = InMemoryExtensionInstallationStore::default();
     store.upsert_manifest(manifest("sha256:old")).await.unwrap();
-    store
-        .upsert_installation(installation("sha256:old"))
-        .await
-        .unwrap();
+    let original = installation("sha256:old");
+    store.upsert_installation(original.clone()).await.unwrap();
 
     store
-        .upsert_manifest_and_installation(manifest("sha256:new"), installation("sha256:new"))
+        .upsert_manifest_and_installation(
+            manifest("sha256:new"),
+            original
+                .with_manifest_ref(
+                    ExtensionManifestRef::new(
+                        extension_id("acme-tools"),
+                        Some(manifest_hash("sha256:new")),
+                    ),
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -179,6 +196,7 @@ async fn upsert_manifest_and_installation_replaces_coherent_manifest_hash_pair()
         installation.manifest_ref().manifest_hash(),
         Some(&manifest_hash("sha256:new"))
     );
+    assert_eq!(installation.generation(), original.generation());
 }
 
 #[tokio::test]
@@ -225,7 +243,7 @@ async fn missing_installation_mutations_return_not_found() {
     ));
 
     let health_err = store
-        .update_health(&missing, ExtensionHealthSnapshot::healthy())
+        .update_health(&missing, ExtensionHealthSnapshot::healthy().unwrap())
         .await
         .unwrap_err();
     assert!(matches!(
@@ -274,9 +292,9 @@ fn extension_health_message_redacts_public_renderings() {
     let snapshot = ExtensionHealthSnapshot::new(
         ExtensionHealthStatus::Degraded,
         Some(message),
-        chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc),
+        "2026-01-01T00:00:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap(),
     );
 
     assert_eq!(
@@ -342,9 +360,9 @@ fn extension_installation_identifiers_reject_empty_and_control_chars() {
 
 #[test]
 fn new_installation_uses_updated_at_for_initial_health_timestamp() {
-    let updated_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
+    let updated_at = "2026-01-01T00:00:00Z"
+        .parse::<brassclaw_host_api::Timestamp>()
+        .unwrap();
 
     let installation = ExtensionInstallation::new(
         installation_id("acme-tools-prod"),
@@ -363,13 +381,167 @@ fn new_installation_uses_updated_at_for_initial_health_timestamp() {
 }
 
 #[tokio::test]
+async fn installation_generation_survives_updates_and_rejects_stale_reinstallation() {
+    let store = InMemoryExtensionInstallationStore::default();
+    let original = installation("sha256:abc");
+    let replacement = installation("sha256:abc");
+    assert_ne!(original.generation(), replacement.generation());
+    store.upsert_manifest(manifest("sha256:abc")).await.unwrap();
+    store.upsert_installation(original.clone()).await.unwrap();
+    assert!(
+        store
+            .upsert_installation(replacement.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .upsert_manifest_and_installation(manifest("sha256:abc"), replacement.clone())
+            .await
+            .is_err()
+    );
+    store
+        .set_activation_state(
+            original.installation_id(),
+            ExtensionActivationState::Enabled,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_installation(original.installation_id())
+            .await
+            .unwrap()
+            .unwrap()
+            .generation(),
+        original.generation()
+    );
+    store
+        .delete_installation(original.installation_id())
+        .await
+        .unwrap();
+    store
+        .upsert_manifest_and_installation(manifest("sha256:abc"), replacement.clone())
+        .await
+        .unwrap();
+    assert!(store.upsert_installation(original.clone()).await.is_err());
+    assert_eq!(
+        store
+            .get_installation(replacement.installation_id())
+            .await
+            .unwrap(),
+        Some(replacement.clone())
+    );
+    store
+        .delete_installation(replacement.installation_id())
+        .await
+        .unwrap();
+    assert!(store.upsert_installation(original.clone()).await.is_err());
+    assert!(
+        store
+            .upsert_manifest_and_installation(manifest("sha256:abc"), original)
+            .await
+            .is_err()
+    );
+    // The last incarnation can still be restored by existing lifecycle
+    // compensation, without reviving an earlier removed incarnation.
+    store
+        .upsert_manifest_and_installation(manifest("sha256:abc"), replacement.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .get_installation(replacement.installation_id())
+            .await
+            .unwrap(),
+        Some(replacement)
+    );
+}
+
+#[tokio::test]
+async fn legacy_installation_is_bound_once_by_store_and_nil_generation_is_rejected() {
+    let mut wire = serde_json::to_value(installation("sha256:abc")).unwrap();
+    wire.as_object_mut().unwrap().remove("generation");
+    let legacy: ExtensionInstallation = serde_json::from_value(wire.clone()).unwrap();
+    assert!(legacy.generation().is_none());
+    let store = InMemoryExtensionInstallationStore::default();
+    store.upsert_manifest(manifest("sha256:abc")).await.unwrap();
+    store.upsert_installation(legacy.clone()).await.unwrap();
+    let bound = store
+        .get_installation(legacy.installation_id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(bound.generation().is_some());
+    assert_eq!(
+        store
+            .get_installation(legacy.installation_id())
+            .await
+            .unwrap(),
+        Some(bound.clone())
+    );
+    // An unbound delayed import cannot replace the selected incarnation.
+    assert!(store.upsert_installation(legacy).await.is_err());
+    assert_eq!(
+        serde_json::from_value::<ExtensionInstallation>(serde_json::to_value(&bound).unwrap())
+            .unwrap(),
+        bound
+    );
+    wire["generation"] = serde_json::json!(uuid::Uuid::nil());
+    assert!(serde_json::from_value::<ExtensionInstallation>(wire).is_err());
+}
+
+#[tokio::test]
+async fn unsupported_durable_removal_refuses_without_disabling_or_deleting() {
+    use brassclaw_extensions::{ExtensionRemovalProgress, ExtensionRemovalRequest};
+    use brassclaw_host_api::{InvocationId, ResourceScope, UserId};
+    let store = std::sync::Arc::new(InMemoryExtensionInstallationStore::default());
+    let original = installation("sha256:abc");
+    store.upsert_manifest(manifest("sha256:abc")).await.unwrap();
+    store.upsert_installation(original.clone()).await.unwrap();
+    let scope = ResourceScope::local_default(
+        UserId::new("removal-operator").unwrap(),
+        InvocationId::new(),
+    )
+    .unwrap();
+    assert!(
+        store
+            .claim_removal(ExtensionRemovalRequest {
+                scope: scope.clone(),
+                installation_id: original.installation_id().clone(),
+                generation: original.generation().unwrap(),
+            })
+            .await
+            .is_err()
+    );
+    assert!(
+        store
+            .advance_removal(
+                scope,
+                uuid::Uuid::new_v4(),
+                1,
+                ExtensionRemovalProgress::Finish,
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .get_installation(original.installation_id())
+            .await
+            .unwrap(),
+        Some(original)
+    );
+}
+
+#[tokio::test]
 async fn enabled_installations_sort_by_updated_at_desc_then_id() {
-    let older = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    let newer = chrono::DateTime::parse_from_rfc3339("2026-01-02T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
+    let older = "2026-01-01T00:00:00Z"
+        .parse::<brassclaw_host_api::Timestamp>()
+        .unwrap();
+    let newer = "2026-01-02T00:00:00Z"
+        .parse::<brassclaw_host_api::Timestamp>()
+        .unwrap();
     let store = InMemoryExtensionInstallationStore::default();
     store.upsert_manifest(manifest("sha256:abc")).await.unwrap();
 

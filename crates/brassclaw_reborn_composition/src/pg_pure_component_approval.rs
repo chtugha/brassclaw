@@ -41,28 +41,31 @@
 //! | `behavior` | Legacy (9-field, `association_checksum`) | Trusted pure/workflow-Q2 writer (B1-06 remaining work) | None written |
 //! | `human_q2` | Legacy (9-field, `association_checksum`) | Trusted pure/workflow-Q2 writer (B1-06 remaining work) | None written |
 //!
-//! ## Authored path status — **closed until producers are qualified**
+//! ## Legacy authored `/1` path — closed
 //!
-//! The trusted behavioral and human-Q2 evidence writers for the pure
-//! PythonCode review path are not yet implemented. `persist_behavioral_reviews`
-//! produces evidence for selected Tool usages in a Recipe execution and is not
-//! qualified for standalone class-22 PythonCode review. No qualified authored
-//! pure-behavior or Q2 producer exists that emits evidence bound to a
-//! `reborn_component_review_submissions` subject. `record_pure_component_approval`
-//! therefore rejects all `authored` mode declarations with an explicit error.
-//! This guard is removed when the trusted writers are implemented and their
-//! evidence binding is verifiable end-to-end. Implementing those writers is
-//! remaining B1-06 work; B3-09 owns their presentation and client binding.
+//! `persist_behavioral_reviews` describes selected Tool usages in a Recipe; it
+//! does not qualify standalone class-22 authoring through this legacy closure
+//! format. `record_pure_component_approval` therefore continues rejecting all
+//! `authored` declarations. Do not remove that guard or reinterpret historical
+//! `/1` evidence to implement the distinct own-root successor.
+//!
+//! The explicit `component-own-approval/1` / `standalone-pure/1` successor is
+//! separate: the existing owner records authenticated exact-view human decisions
+//! after complete native Pure Q1. Its shared strict original reader supplies
+//! opaque transaction-bound own-review facts. Neither an HTTP receipt nor a
+//! parsed selection reference constructs those facts. The old `/1` closure/S
+//! guards remain unchanged; B2 compatibility/publication and other review
+//! profiles retain their separate, currently incomplete implementation scope.
 //!
 //! The Q1 subject-binding infrastructure (join of `reborn_validator_q1_runs`
 //! with `reborn_component_review_submissions`, all five authored field checks,
-//! and the component/version identity checks) is implemented in full and will
-//! be activated when the authored path is re-opened.
+//! and the component/version identity checks) retains its historical scope;
+//! it is not the successor's native full-Q1 proof.
 //!
 //! ## Subject binding design for `q1`-kind authored evidence (implemented, inactive)
 //!
-//! When the authored path is re-opened, the Q1 evidence is verified by joining
-//! `reborn_validator_q1_runs` with `reborn_component_review_submissions`:
+//! The retained legacy verifier joins `reborn_validator_q1_runs` with
+//! `reborn_component_review_submissions`:
 //!
 //! - The run row matches all five authored fields
 //!   (`submission_id`, `validator_selection_checksum`, `class_code`,
@@ -100,6 +103,17 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_postgres::IsolationLevel;
 use uuid::Uuid;
+
+#[path = "pure_own_decision.rs"]
+mod own_decision;
+#[path = "pure_own_interface.rs"]
+mod own_interface;
+pub(crate) use own_decision::decide as decide_original_pure;
+pub(crate) use own_decision::inspect as inspect_original_pure_decision;
+pub(crate) use own_decision::inspect_verified as inspect_verified_original_pure_decision;
+pub(crate) use own_decision::resolve_reference as resolve_original_pure_own_reference;
+pub(crate) use own_decision::resolve_references as resolve_original_pure_own_references;
+pub use own_decision::{VerifiedComponentDecision, VerifiedPureOwnApproval};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PureApprovalError {
@@ -489,7 +503,7 @@ async fn record_approval(
                  FROM reborn_validator_q1_runs r
                  JOIN reborn_component_review_submissions s
                    ON s.submission_id = r.submission_id
-                 WHERE r.evidence_id = $1",
+                 WHERE r.evidence_id = $1 AND r.review_phase='original'",
                 &[&q1],
             )
             .await

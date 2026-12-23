@@ -98,11 +98,18 @@ projection update
   conversation key (chat id + optional topic id) plus an optional
   reply-target message id (NOT part of the canonical key).
 - `auth_evidence: ProtocolAuthEvidence`
-- `received_at: DateTime<Utc>`
+- `received_at: Timestamp` (the shared Host API type)
 - `payload: ProductInboundPayload` — UserMessage / Command /
   ApprovalResolution / ScopedApprovalResolution / AuthResolution /
   ProjectionRead / SubscriptionRequest / ControlAction / LinkedThreadAction /
   NoOp.
+
+The native runner checks its host wall-clock observation before stamping the
+trusted context. An unrepresentable reception time returns the sanitized,
+retryable `RunnerError::ClockUnavailable` before workflow submission or an
+immediate protocol ACK, and releases admission. The adapter supplies no trusted
+time. Inbound and outbound timestamp fields reuse the identical Host API type;
+this changes neither their wire representation nor delivery idempotency.
 
 `ProductWorkflow` has three effect-boundary doors:
 

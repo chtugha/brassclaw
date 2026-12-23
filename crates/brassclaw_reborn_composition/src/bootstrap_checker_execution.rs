@@ -124,7 +124,7 @@ impl Context {
                 }
                 // The pinned worker emits MontyException::Display verbatim in
                 // ProcessError.diagnostic. Require its exact terminal exception
-                // line as well as VmFailure::Python and the actual Start frame;
+                // line as well as VmFailure::Python and the actual invocation origin;
                 // a NameError or unrelated Python failure is not this fixture.
                 let actual_final_exception = fact
                     .python_diagnostic
@@ -154,17 +154,6 @@ impl Context {
                 let command: WorkerCommand =
                     serde_json::from_value(strict_json(bytes, REVISION_LIMITS).map_err(invalid)?)
                         .map_err(invalid)?;
-                let WorkerCommand::Recipe {
-                    command:
-                        RecipeCommand::Start {
-                            selected, inputs, ..
-                        },
-                } = command
-                else {
-                    return Err(invalid(
-                        "expected Python failure was not actual export invocation",
-                    ));
-                };
                 let invocation =
                     brassclaw_engine::executor::retained_preload::PreloadDeclaration::parse(
                         program.inputs().instruction().snapshot().revisions()[&expected.component]
@@ -184,22 +173,66 @@ impl Context {
                     )
                     .map_err(invalid)?;
                 let checksum: [u8; 32] = Sha256::digest(invocation.as_bytes()).into();
-                if selected.source != invocation
-                    || selected.checksum != checksum
-                    || !selected.aliases.is_empty()
-                    || program
-                        .inputs()
-                        .bind_step_inputs_with_limits(&fact.id, &inputs, captured)
-                        .map_err(invalid)?
-                        != inputs
-                    || hex::encode(
-                        typed_value_checksum_with_limits(&inputs, captured).map_err(invalid)?,
-                    ) != fact.input_checksum
-                {
-                    return Err(invalid("Python failure belongs to different export/input"));
+                match command {
+                    WorkerCommand::Recipe {
+                        command:
+                            RecipeCommand::Start {
+                                selected, inputs, ..
+                            },
+                    } => {
+                        // Preserve the original immediate-Start evidence and checks.
+                        if fact.python_failure_start.is_some()
+                            || selected.source != invocation
+                            || selected.checksum != checksum
+                            || !selected.aliases.is_empty()
+                            || program
+                                .inputs()
+                                .bind_step_inputs_with_limits(&fact.id, &inputs, captured)
+                                .map_err(invalid)?
+                                != inputs
+                            || hex::encode(
+                                typed_value_checksum_with_limits(&inputs, captured)
+                                    .map_err(invalid)?,
+                            ) != fact.input_checksum
+                        {
+                            return Err(invalid(
+                                "Python failure belongs to different export/input",
+                            ));
+                        }
+                    }
+                    WorkerCommand::Recipe {
+                        command: RecipeCommand::ResumeControl { context, .. },
+                    } => {
+                        // A control yield changes the terminal wire operation,
+                        // not the export being executed. Require the actual
+                        // actor-observed Start in the same child context.
+                        let start = fact.python_failure_start.as_ref().ok_or_else(|| {
+                            invalid("resumed Python failure lacks actual Start origin")
+                        })?;
+                        if start.request.is_nil()
+                            || start.context != context
+                            || start.source_checksum != hex::encode(checksum)
+                            || start.input_checksum != fact.input_checksum
+                            || !start.aliases_empty
+                        {
+                            return Err(invalid(
+                                "Python failure belongs to different export/input",
+                            ));
+                        }
+                        // The complete workflow check below still binds this
+                        // fingerprint to the original typed fixture inputs.
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "expected Python failure was not actual export invocation",
+                        ));
+                    }
                 }
             } else {
-                if fact.python_failure_command.is_some() || fact.python_diagnostic.is_some() {
+                if fact.python_failure_command.is_some()
+                    || fact.python_diagnostic.is_some()
+                    || fact.python_failure_start.is_some()
+                {
                     return Err(invalid("completed checker has failed-command evidence"));
                 }
                 let result = results
@@ -266,7 +299,10 @@ impl Context {
             .as_ref()
             .is_some_and(|profile| profile.is_workflow())
         {
-            pure::catalogue_workflow::require_program(source_program)?;
+            self.profile
+                .as_ref()
+                .ok_or_else(|| invalid("checking workflow profile missing"))?
+                .require_workflow_program(source_program)?;
             let graph = source_program
                 .inputs()
                 .instruction()
@@ -417,7 +453,10 @@ impl Context {
                 .as_ref()
                 .is_some_and(|profile| profile.is_workflow())
             {
-                pure::catalogue_workflow::require_program(program)?;
+                self.profile
+                    .as_ref()
+                    .ok_or_else(|| invalid("checking workflow profile missing"))?
+                    .require_workflow_program(program)?;
             } else {
                 inspected
                     .pure_component(self.claim.root.uuid)
@@ -641,7 +680,7 @@ impl CheckerSource {
                     "checker step is unsettled or has unexpected native dispatch",
                 ));
             }
-            let (command, diagnostic) = if self.suite.python_stop {
+            let (command, diagnostic, start) = if self.suite.python_stop {
                 if fact.failure() != Some(RetainedStepFailure::Process) {
                     return Err(invalid("expected checker stop has unrelated failure"));
                 }
@@ -655,6 +694,23 @@ impl CheckerSource {
                         Some(error.diagnostic.clone().ok_or_else(|| {
                             invalid("checker native Python exception diagnostic absent")
                         })?),
+                        match command.as_ref() {
+                            WorkerCommand::Recipe {
+                                command: RecipeCommand::ResumeControl { .. },
+                            } => {
+                                let start = fact.start_observation().ok_or_else(|| {
+                                    invalid("resumed Python failure lacks actual Start origin")
+                                })?;
+                                Some(PythonFailureStart {
+                                    request: start.request_id().as_uuid(),
+                                    context: start.context_id(),
+                                    source_checksum: hex::encode(start.source_checksum()),
+                                    input_checksum: hex::encode(start.input_checksum()),
+                                    aliases_empty: start.aliases_empty(),
+                                })
+                            }
+                            _ => None,
+                        },
                     ),
                     _ => {
                         return Err(invalid(
@@ -666,7 +722,7 @@ impl CheckerSource {
                 if fact.failure().is_some() || !execution.is_complete() {
                     return Err(invalid("checker did not complete"));
                 }
-                (None, None)
+                (None, None, None)
             };
             steps.push(StepFact {
                 id: id.clone(),
@@ -677,6 +733,7 @@ impl CheckerSource {
                 max_bytes: fact.data_limits().max_bytes,
                 python_failure_command: command,
                 python_diagnostic: diagnostic,
+                python_failure_start: start,
             });
         }
         let observed = Observed {

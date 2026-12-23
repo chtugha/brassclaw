@@ -9,14 +9,14 @@ use async_trait::async_trait;
 use brassclaw_filesystem::{FilesystemError, RootFilesystem, ScopedFilesystem};
 use brassclaw_host_api::{
     AgentId, HostApiError, MountAlias, MountGrant, MountPermissions, MountView, ProjectId,
-    ResourceScope, ScopedPath, TenantId, ThreadId, UserId, VirtualPath,
+    ResourceScope, ScopedPath, TenantId, ThreadId, Timestamp, UserId, VirtualPath,
+    checked_timestamp_from_system_time,
 };
 use brassclaw_product_workflow::{
     ActionFingerprintKey, ActionPhase, ConversationBindingService, IdempotencyDecision,
     IdempotencyLedger, ProductConversationRouteKind, ProductInboundAction, ProductWorkflowError,
     ResolveBindingRequest, ResolvedBinding,
 };
-use chrono::{DateTime, Utc};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -262,7 +262,7 @@ where
     async fn begin_or_replay(
         &self,
         fingerprint: ActionFingerprintKey,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
     ) -> Result<IdempotencyDecision, ProductWorkflowError> {
         let path = ledger_path(&self.scope, &fingerprint)?;
         let _guard = self.lock.lock().await;
@@ -278,7 +278,7 @@ where
         if stored.action.phase == ActionPhase::Settled {
             return Ok(IdempotencyDecision::Replay(stored.action));
         }
-        if stored.is_expired(Utc::now()) {
+        if stored.is_expired(fixture_timestamp()) {
             let action = ProductInboundAction::begin(fingerprint.clone(), received_at);
             let replacement = StoredIdempotencyAction::reserved(action.clone(), self.lease_ttl)?;
             write_json(&self.filesystem, &self.scope, &path, &replacement).await?;
@@ -375,7 +375,7 @@ struct StoredConversationBinding {
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 struct StoredIdempotencyAction {
     action: ProductInboundAction,
-    nonterminal_expires_at: Option<DateTime<Utc>>,
+    nonterminal_expires_at: Option<Timestamp>,
 }
 
 impl StoredIdempotencyAction {
@@ -383,14 +383,19 @@ impl StoredIdempotencyAction {
         action: ProductInboundAction,
         lease_ttl: Duration,
     ) -> Result<Self, ProductWorkflowError> {
-        let ttl = chrono::Duration::from_std(lease_ttl).map_err(|error| {
+        let ttl_nanos = i128::try_from(lease_ttl.as_nanos()).map_err(|error| {
             ProductWorkflowError::Transient {
                 reason: format!("invalid idempotency lease ttl: {error}"),
             }
         })?;
+        let expires_at = fixture_timestamp()
+            .checked_add_nanos(ttl_nanos)
+            .ok_or_else(|| ProductWorkflowError::Transient {
+                reason: "invalid idempotency lease ttl: timestamp overflow".into(),
+            })?;
         Ok(Self {
             action,
-            nonterminal_expires_at: Some(Utc::now() + ttl),
+            nonterminal_expires_at: Some(expires_at),
         })
     }
 
@@ -401,10 +406,15 @@ impl StoredIdempotencyAction {
         }
     }
 
-    fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    fn is_expired(&self, now: Timestamp) -> bool {
         self.nonterminal_expires_at
             .is_some_and(|expires_at| expires_at <= now)
     }
+}
+
+fn fixture_timestamp() -> Timestamp {
+    checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .expect("test wall clock must be supported")
 }
 
 async fn read_json<F, T>(

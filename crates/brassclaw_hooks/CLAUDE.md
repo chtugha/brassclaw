@@ -189,3 +189,15 @@ hook and proves that the inner port still never receives the call on build
 fail-closed deny). `legacy_with_hook_dispatcher_shares_state_across_builds`
 pins the shared-state semantic of the legacy adapter as the explicit
 opt-in baseline.
+
+
+## Temporal predicate state
+
+Predicate timestamps use the canonical Host API Timestamp. The evaluator takes
+one checked wall-clock observation only for a matching stateful predicate. An
+unavailable observation applies the predicate's existing restrictive action
+before any backend mutation. Stateless and unmatched predicates need no clock.
+All backends reuse `predicate_state::window_cutoff`: trim strictly older rows,
+retain exact-boundary rows, and keep the existing overflow-to-now cutoff policy.
+The PostgreSQL backend uses the shared PG Timestamp codec for unchanged
+TIMESTAMPTZ columns; transaction, lock, replay and quota ownership remain there.

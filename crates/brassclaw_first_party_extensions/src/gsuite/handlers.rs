@@ -185,6 +185,57 @@ pub struct GsuiteDispatchRequest<'a> {
     pub runtime_http_egress: Arc<dyn RuntimeHttpEgress>,
 }
 
+/// Execute a canonical Gmail primitive using the kernel's already-staged slot.
+/// This path never resolves a current account, stages a second credential,
+/// refreshes a token or retries an HTTP request. Authentication and the exact
+/// task's source selection belong to the protected host boundary before entry.
+pub async fn dispatch_staged_gmail(
+    request: GsuiteDispatchRequest<'_>,
+) -> Result<GsuiteDispatchResult, GsuiteDispatchError> {
+    let started = Instant::now();
+    let (package, capability) = find_gsuite_capability(request.capability_id.as_str())
+        .filter(|(package, _)| package.extension_id == super::GMAIL_EXTENSION_ID)
+        .ok_or_else(|| GsuiteDispatchError::new(RuntimeDispatchErrorKind::UndeclaredCapability))?;
+    let CapabilityExecution::Single { method, url, body } =
+        capability_execution(capability, request.input)?
+    else {
+        return Err(GsuiteDispatchError::new(
+            RuntimeDispatchErrorKind::UndeclaredCapability,
+        ));
+    };
+    let slot = brassclaw_host_api::SecretHandle::new(package.credential_handle)
+        .map_err(|_| GsuiteDispatchError::new(RuntimeDispatchErrorKind::Backend))?;
+    let response = execute_runtime_http(
+        runtime_request(&request, slot, method, url, body),
+        Arc::clone(&request.runtime_http_egress),
+    )
+    .await?;
+    let usage = ResourceUsage {
+        wall_clock_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
+        network_egress_bytes: response.request_bytes,
+        ..ResourceUsage::default()
+    };
+    if is_google_auth_expired_response(&response) {
+        return Err(GsuiteDispatchError::new(RuntimeDispatchErrorKind::Backend)
+            .with_reason(GsuiteCredentialDispatchReason::BackendAuth)
+            .with_usage(usage));
+    }
+    let output = response_output(&response).map_err(|error| error.with_usage(usage.clone()))?;
+    let output_bytes = serde_json::to_vec(&output)
+        .map_err(|_| {
+            GsuiteDispatchError::new(RuntimeDispatchErrorKind::OutputDecode)
+                .with_usage(usage.clone())
+        })?
+        .len() as u64;
+    Ok(GsuiteDispatchResult {
+        output,
+        usage: ResourceUsage {
+            output_bytes,
+            ..usage
+        },
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GsuiteDispatchResult {
     pub output: Value,

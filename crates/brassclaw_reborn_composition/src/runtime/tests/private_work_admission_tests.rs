@@ -24,6 +24,9 @@ use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[path = "private_work_finish_cancel.rs"]
+mod finish_cancellation_tests;
+
 struct Reservations {
     owner: Arc<OwnedGlobalTaskFactory>,
     originals: Mutex<Vec<Arc<dyn PgPrivateClaimReservation>>>,
@@ -1318,6 +1321,40 @@ async fn private_same_id_capture_race_ready_reconstruction_and_worker_fallback_k
             .unwrap()
             .unwrap(),
     );
+    // A missing delivery owner must refuse before host/VM effects and publish
+    // that refusal to the actual waiter. Keep the original claimed reservation.
+    let waiter = driver
+        .private_completion_waiter(claim.attempt().run_id)
+        .unwrap();
+    let (drive, result) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(driver.drive_private(claim.clone()), waiter.wait())
+    })
+    .await
+    .expect("missing delivery pool must publish its pre-dispatch refusal");
+    let expected = brassclaw_turns::run_profile::AgentLoopDriverError::Failed {
+        reason_kind: "private_delivery_pool_unavailable".into(),
+    };
+    assert_eq!(drive.unwrap_err(), expected);
+    assert_eq!(result.err().expect("waiter must receive refusal"), expected);
+    assert_eq!(fixture.counts(id).await, ("claimed".into(), 1, 1, 0));
+    let invocations: i64 = fixture
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT count(*) FROM brassclaw_monty_tool_invocations WHERE run_id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(invocations, 0);
+    // The failed waiter has left and no execution began. Explicitly stop this
+    // addressed producer, repair its configuration, and retain the same claim.
+    // Never use this sequence to retry an unknown executed attempt.
+    driver.private_attempt_stopped(claim.attempt());
+    let driver = driver.with_admission_pool(fixture.pool.clone());
     let waiter = driver
         .private_completion_waiter(claim.attempt().run_id)
         .unwrap();
@@ -1407,7 +1444,9 @@ async fn private_same_id_capture_race_ready_reconstruction_and_worker_fallback_k
         .unwrap();
     tx.commit().await.unwrap();
     drop(client);
-    let result = tokio::time::timeout(Duration::from_secs(30), waiter.wait())
+    // The fallback claimant executes the same real private Work as drive()
+    // above. Its terminal must have that driver's 60-second watchdog too.
+    let result = tokio::time::timeout(Duration::from_secs(60), waiter.wait())
         .await
         .unwrap()
         .unwrap();
@@ -1883,7 +1922,7 @@ async fn assert_backend_state(
     pool: &PgPool,
     pid: i32,
     in_transaction: bool,
-) -> chrono::DateTime<chrono::Utc> {
+) -> brassclaw_host_api::Timestamp {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let row = pool
@@ -1903,7 +1942,10 @@ async fn assert_backend_state(
                 "idle"
             };
             if row.get::<_, &str>(0) == expected && row.get::<_, bool>(1) == in_transaction {
-                return row.get(2);
+                return row
+                    .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(2)
+                    .unwrap()
+                    .0;
             }
         }
     })
@@ -1911,12 +1953,12 @@ async fn assert_backend_state(
     .expect("actual held backend must remain connected in its real transaction state")
 }
 
-async fn assert_backend_ended(pool: &PgPool, pid: i32, started: chrono::DateTime<chrono::Utc>) {
+async fn assert_backend_ended(pool: &PgPool, pid: i32, started: brassclaw_host_api::Timestamp) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let exists: bool = pool.get().await.unwrap().query_one(
                 "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND backend_start=$2)",
-                &[&pid, &started],
+                &[&pid, &brassclaw_pg::timestamp::PgTimestamp(started)],
             ).await.unwrap().get(0);
             if !exists {
                 break;
@@ -2470,8 +2512,9 @@ async fn private_prefix_producer_held_ack_shutdown_fails_without_fabricated_succ
         .await
         .unwrap();
         assert!(
-            matches!(result, Err(crate::RebornRuntimeError::InvalidArgument { reason })
-            if reason == "global Monty shutdown requires reconciliation")
+            matches!(&result, Err(crate::RebornRuntimeError::InvalidArgument { reason })
+            if reason == "global_monty_shutdown_failed"),
+            "lost owner must remain the exact aggregate shutdown failure: {result:?}"
         );
     }
 }

@@ -76,7 +76,10 @@ fn outbound_envelope(
         ProductOutboundPayload::FinalReply(FinalReplyView {
             turn_run_id: TurnRunId::new(),
             text: text.to_string(),
-            generated_at: chrono::Utc::now(),
+            generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test wall clock must be supported"),
         }),
     )
 }

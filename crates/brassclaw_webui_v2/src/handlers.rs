@@ -1423,6 +1423,26 @@ pub(crate) async fn get_component_review_submission(
     ))
 }
 
+pub(crate) async fn decide_component_review(
+    State(state): State<WebUiV2State>,
+    Extension(caller): Extension<WebUiAuthenticatedCaller>,
+    Path(submission_id): Path<String>,
+    preparation: Option<Extension<brassclaw_host_api::task_preparation::RetainedPreparation>>,
+    PreparedJson(request): PreparedJson<brassclaw_product_workflow::ComponentReviewDecisionRequest>,
+) -> Result<Json<brassclaw_product_workflow::ComponentReviewDecisionReceipt>, WebUiV2HttpError> {
+    Ok(Json(
+        state
+            .services()
+            .decide_component_review(
+                caller,
+                &submission_id,
+                request,
+                preparation.map(|Extension(p)| p),
+            )
+            .await?,
+    ))
+}
+
 pub(crate) async fn prepare_component_deployment(
     State(state): State<WebUiV2State>,
     Extension(caller): Extension<WebUiAuthenticatedCaller>,
@@ -2650,4 +2670,54 @@ pub(crate) async fn post_settings_mcp_server_stop(
 ) -> Result<Json<McpServerActionResponse>, WebUiV2HttpError> {
     let response = state.services().stop_mcp_server(caller).await?;
     Ok(Json(response))
+}
+
+pub(crate) async fn prepare_pure_behavior_plan(
+    State(state): State<WebUiV2State>,
+    Extension(caller): Extension<WebUiAuthenticatedCaller>,
+    Path(id): Path<String>,
+) -> Result<Json<brassclaw_product_workflow::PureBehaviorSourceView>, WebUiV2HttpError> {
+    Ok(Json(
+        state
+            .services()
+            .prepare_pure_behavior_plan(caller, &id)
+            .await?,
+    ))
+}
+
+pub(crate) async fn submit_pure_behavior_plan(
+    State(state): State<WebUiV2State>,
+    Extension(caller): Extension<WebUiAuthenticatedCaller>,
+    preparation: Option<Extension<brassclaw_host_api::task_preparation::RetainedPreparation>>,
+    PreparedJson(request): PreparedJson<brassclaw_product_workflow::SubmitPureBehaviorPlanRequest>,
+) -> Result<Json<brassclaw_product_workflow::PureBehaviorPlanView>, WebUiV2HttpError> {
+    Ok(Json(
+        state
+            .services()
+            .submit_pure_behavior_plan(caller, request, preparation.map(|Extension(p)| p))
+            .await?,
+    ))
+}
+
+pub(crate) async fn get_pure_behavior_plan(
+    State(state): State<WebUiV2State>,
+    Extension(caller): Extension<WebUiAuthenticatedCaller>,
+    Path(id): Path<String>,
+) -> Result<Json<brassclaw_product_workflow::PureBehaviorPlanView>, WebUiV2HttpError> {
+    Ok(Json(
+        state.services().get_pure_behavior_plan(caller, &id).await?,
+    ))
+}
+
+pub(crate) async fn admit_pure_behavior_plan_cases(
+    State(state): State<WebUiV2State>,
+    Extension(caller): Extension<WebUiAuthenticatedCaller>,
+    Path(id): Path<String>,
+) -> Result<Json<brassclaw_product_workflow::PureBehaviorPlanView>, WebUiV2HttpError> {
+    Ok(Json(
+        state
+            .services()
+            .admit_pure_behavior_plan_cases(caller, &id)
+            .await?,
+    ))
 }

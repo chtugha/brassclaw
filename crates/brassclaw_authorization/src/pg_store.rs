@@ -79,6 +79,7 @@ fn lease_to_value(lease: &CapabilityLease) -> Result<Value, CapabilityLeaseError
 pub struct PgCapabilityLeaseStore {
     pool: Arc<PgPool>,
     tenant_id: String,
+    clock: crate::ExpiryClock,
 }
 
 impl PgCapabilityLeaseStore {
@@ -86,6 +87,7 @@ impl PgCapabilityLeaseStore {
         Self {
             pool,
             tenant_id: tenant_id.into(),
+            clock: crate::checked_expiry_time,
         }
     }
 
@@ -311,7 +313,7 @@ impl CapabilityLeaseStore for PgCapabilityLeaseStore {
         // transition_status). Two concurrent claimers will block on the row lock;
         // the second will see the Claimed status and return InactiveLease.
         self.mutate_lease(scope, lease_id, |lease| {
-            ensure_claimable(lease, invocation_fingerprint)?;
+            ensure_claimable(lease, invocation_fingerprint, self.clock)?;
             lease.status = CapabilityLeaseStatus::Claimed;
             Ok(())
         })
@@ -330,7 +332,7 @@ impl CapabilityLeaseStore for PgCapabilityLeaseStore {
         // - for was_claimed leases with remaining invocations: resets to Active
         self.mutate_lease(scope, lease_id, |lease| {
             let was_claimed = lease.status == CapabilityLeaseStatus::Claimed;
-            ensure_consumable(lease)?;
+            ensure_consumable(lease, self.clock)?;
             if lease.invocation_fingerprint.is_some() {
                 if let Some(remaining) = lease.grant.constraints.max_invocations.as_mut() {
                     *remaining = 0;
@@ -382,16 +384,22 @@ impl CapabilityLeaseStore for PgCapabilityLeaseStore {
     }
 
     async fn active_leases_for_context(&self, context: &ExecutionContext) -> Vec<CapabilityLease> {
+        self.try_active_leases_for_context(context)
+            .await
+            .unwrap_or_default()
+    }
+
+    async fn try_active_leases_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<CapabilityLease>, CapabilityLeaseError> {
         if !self.owns_scope(&context.resource_scope) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let user_id = context.user_id.to_string();
-        let client = match self.pool.get().await {
-            Ok(c) => c,
-            Err(_) => return Vec::new(),
-        };
+        let client = self.pool.get().await.map_err(map_pool)?;
         // Expiry filter in WHERE clause (not in partial index predicate — see §4.8 C1 note).
-        let rows = match client
+        let rows = client
             .query(
                 "SELECT \"grant\" FROM brassclaw_capability_leases \
                  WHERE tenant_id = $1 AND user_id = $2 AND status = 'active' \
@@ -399,17 +407,24 @@ impl CapabilityLeaseStore for PgCapabilityLeaseStore {
                 &[&self.tenant_id, &user_id],
             )
             .await
-        {
-            Ok(r) => r,
-            Err(_) => return Vec::new(),
-        };
-        rows.into_iter()
+            .map_err(map_pg)?;
+        let leases = rows
+            .into_iter()
             .filter_map(|r| {
                 let payload: Value = r.get(0);
                 lease_from_value(payload).ok()
             })
             .filter(|lease| crate::same_scope_owner(&lease.scope, &context.resource_scope))
-            .filter(|lease| crate::lease_is_authorizing(lease, context))
-            .collect()
+            .collect();
+        crate::select_authorizing_leases(leases, context, self.clock)
+    }
+
+    async fn try_active_grants_for_context(
+        &self,
+        context: &ExecutionContext,
+    ) -> Result<Vec<crate::CapabilityGrant>, CapabilityLeaseError> {
+        Ok(crate::ambient_grants(
+            self.try_active_leases_for_context(context).await?,
+        ))
     }
 }

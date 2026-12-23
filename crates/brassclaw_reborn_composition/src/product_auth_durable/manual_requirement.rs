@@ -102,7 +102,7 @@ impl<F: RootFilesystem + 'static> FilesystemAuthProductServices<F> {
             // flow. A concurrent successful completion wins its own exact CAS.
             staged.flow.status = AuthFlowStatus::Failed;
             staged.flow.error = Some(brassclaw_auth::AuthErrorCode::AccountSelectionRequired);
-            staged.flow.updated_at = Utc::now();
+            staged.flow.updated_at = crate::clock::auth_now()?;
             if let Err(write_error) = self.write_flow_document(&staged, snapshot.cas()).await {
                 let (after, _) = self
                     .read_flow_document(&staged.flow.scope, staged.flow.id)

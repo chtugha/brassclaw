@@ -931,7 +931,7 @@ fn reply_ref(value: &str) -> ReplyTargetBindingRef {
 }
 
 fn now() -> brassclaw_host_api::Timestamp {
-    chrono::Utc::now()
+    brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap()
 }
 
 async fn put_preference_and_find_virtual_path(

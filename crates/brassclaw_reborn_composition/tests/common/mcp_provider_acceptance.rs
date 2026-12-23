@@ -176,7 +176,9 @@ pub(super) async fn round_trip(runtime: &Arc<crate::runtime::RebornRuntime>, poo
     assert!(!exchange.get::<_, bool>(1));
     assert!(
         exchange
-            .get::<_, Option<chrono::DateTime<chrono::Utc>>>(2)
+            .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(2)
+            .unwrap()
+            .map(|at| at.0)
             .is_some()
     );
     let id: uuid::Uuid = exchange.get(0);

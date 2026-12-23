@@ -36,10 +36,7 @@ impl TuiWidget for HeaderWidget {
             return;
         }
 
-        let elapsed = chrono::Utc::now()
-            .signed_duration_since(state.session_start)
-            .num_seconds()
-            .unsigned_abs();
+        let elapsed = state.session_started.elapsed().as_secs();
         let duration = format_duration(elapsed);
         let tokens = format_tokens(state.total_input_tokens + state.total_output_tokens);
 

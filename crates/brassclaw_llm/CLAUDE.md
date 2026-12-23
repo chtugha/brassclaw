@@ -55,6 +55,23 @@ Multi-provider LLM integration with circuit breaker, retry, failover, and respon
 | `response_body.rs` | Optional model-response byte ceilings with classified overflow and private rejection decoding |
 | `testing/` | `StubLlm`, `StubErrorKind`, `fault_injection` — gated behind the `testing` cargo feature for downstream test harnesses |
 
+## Temporal values and provider observations
+
+Persisted session dates and native device-response parser boundaries use the
+canonical Host API `Timestamp`, retaining their original JSON spellings. Native
+parsers use the supplied first observation; rereading an issuer response cannot
+restart its expiry. Explicit File token exchanges also capture a checked
+observation before dispatch and preserve it through expiry calculation.
+
+An unavailable observation is a technical `ConfigurationChanged` error. It must
+not become an expired session, a new login, or a retryable issuer failure.
+`needs_refresh` is fallible, and final access-token handoff rechecks expiry.
+Gemini retains its signed integer-millisecond wire fields with checked issuer
+arithmetic. Relative Retry-After hints need no clock; date hints use the canonical
+RFC2822 reader and keep the existing missing/invalid-hint backoff policy.
+Optional trace recording preserves the host-local filename format and declines
+its automatic filename when the clock or local civil date is unsupported.
+
 ## Provider Selection
 
 Reborn startup, WebUI and reload select from PostgreSQL provider definitions and

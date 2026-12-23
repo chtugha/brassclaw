@@ -403,10 +403,12 @@ async fn native_pair_bootstrap_qualifies_exact_recipe_and_checks_retained_journa
     rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
         .await;
     let directory = tempfile::tempdir().unwrap();
-    let runtime = Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
-        rig.build_input("pair-bootstrap-owner", directory.path())
-            .with_runtime_policy(local_dev_runtime_policy()),
-    )))
+    let runtime = Box::pin(crate::shipped_validation::qualify_package(
+        build_reborn_runtime(RebornRuntimeInput::from_services(
+            rig.build_input("pair-bootstrap-owner", directory.path())
+                .with_runtime_policy(local_dev_runtime_policy()),
+        )),
+    ))
     .await
     .unwrap();
     let catalogue = &runtime.installed_catalogue;

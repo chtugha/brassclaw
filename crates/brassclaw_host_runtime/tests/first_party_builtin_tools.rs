@@ -72,9 +72,10 @@ use brassclaw_trust::{
     HostTrustPolicy, TrustDecision, TrustProvenance,
 };
 use brassclaw_turns::TurnRunId;
-#[cfg(feature = "test-support")]
-use chrono::{DateTime, Datelike, TimeZone, Utc};
 use serde_json::{Value, json};
+
+#[path = "first_party_builtin_tools/native_gmail.rs"]
+mod native_gmail;
 
 #[tokio::test]
 async fn retained_builtin_handle_still_obeys_each_live_instance_policy_revision() {
@@ -906,11 +907,54 @@ async fn builtin_trigger_create_rejects_sub_minute_schedule_before_persistence()
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
+async fn builtin_trigger_unavailable_clock_refuses_before_repository_mutation() {
+    struct UnavailableClock;
+    impl TriggerManagementClock for UnavailableClock {
+        fn now(
+            &self,
+        ) -> Result<brassclaw_host_api::Timestamp, brassclaw_host_runtime::FirstPartyCapabilityError>
+        {
+            Err(brassclaw_host_runtime::FirstPartyCapabilityError::new(
+                brassclaw_host_api::RuntimeDispatchErrorKind::Backend,
+            ))
+        }
+    }
+    let repository = Arc::new(InMemoryTriggerRepository::default());
+    let runtime =
+        runtime_with_trigger_repository_and_clock(repository.clone(), Arc::new(UnavailableClock));
+    let context = execution_context([TRIGGER_CREATE_CAPABILITY_ID]);
+    let error = invoke_with_context(
+        &runtime,
+        TRIGGER_CREATE_CAPABILITY_ID,
+        json!({
+            "name":"unavailable clock", "prompt":"original prompt", "cron":"0 8 * * *"
+        }),
+        context.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error, RuntimeFailureKind::Backend);
+    assert!(
+        repository
+            .list_triggers(context.resource_scope.tenant_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
 async fn builtin_trigger_create_rejects_schedule_with_no_future_slot_before_persistence() {
     let repository = Arc::new(InMemoryTriggerRepository::default());
-    let future_year = Utc::now().year() + 1;
-    let after_schedule_expires = Utc
-        .with_ymd_and_hms(future_year + 1, 1, 1, 0, 0, 0)
+    let future_year =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp")
+            .as_utc()
+            .year()
+            + 1;
+    let after_schedule_expires = format!("{}-01-01T00:00:00Z", future_year + 1)
+        .parse()
         .unwrap();
     let runtime = runtime_with_trigger_repository_and_clock(
         repository.clone(),
@@ -1937,6 +1981,70 @@ async fn memory_write_daily_log_rejects_invalid_timezone() {
 }
 
 #[tokio::test]
+async fn memory_write_daily_log_uses_named_zone_date_and_keeps_strict_names() {
+    let runtime = runtime_with_filesystem(InMemoryBackend::new());
+    let context = execution_context_with_mounts(
+        [MEMORY_WRITE_CAPABILITY_ID, MEMORY_READ_CAPABILITY_ID],
+        memory_mounts(MountPermissions::read_write_list_delete()),
+    );
+    for (zone, seconds) in [("Etc/GMT-14", 14 * 3600), ("Etc/GMT+12", -12 * 3600)] {
+        let offset = time::UtcOffset::from_whole_seconds(seconds).unwrap();
+        let daily_format =
+            time::format_description::parse_strftime_borrowed("daily/%Y-%m-%d.md").unwrap();
+        let before =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .as_utc()
+                .checked_to_offset(offset)
+                .unwrap()
+                .format(&daily_format)
+                .unwrap();
+        let output = invoke_with_context(
+            &runtime,
+            MEMORY_WRITE_CAPABILITY_ID,
+            json!({
+                "target": "daily_log", "content": "dated entry", "timezone": zone
+            }),
+            context.clone(),
+        )
+        .await
+        .unwrap();
+        let after =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .as_utc()
+                .checked_to_offset(offset)
+                .unwrap()
+                .format(&daily_format)
+                .unwrap();
+        let path = output["path"].as_str().unwrap();
+        assert!(path == before || path == after, "{zone}: {output}");
+        let stored = invoke_with_context(
+            &runtime,
+            MEMORY_READ_CAPABILITY_ID,
+            json!({"path": path}),
+            context.clone(),
+        )
+        .await
+        .unwrap();
+        assert!(stored["content"].as_str().unwrap().contains("dated entry"));
+    }
+    for zone in [" UTC ", "utc", "Factory"] {
+        let error = invoke_with_context(
+            &runtime,
+            MEMORY_WRITE_CAPABILITY_ID,
+            json!({
+                "target": "daily_log", "content": "must not write", "timezone": zone
+            }),
+            context.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, RuntimeFailureKind::InvalidInput, "{zone}");
+    }
+}
+
+#[tokio::test]
 async fn memory_write_rejects_local_filesystem_paths() {
     let runtime = runtime_with_filesystem(InMemoryBackend::new());
     let context = execution_context_with_mounts(
@@ -2579,6 +2687,134 @@ async fn builtin_time_rejects_naive_without_timezone_and_ambiguous_local_time() 
     .await
     .unwrap_err();
     assert_eq!(ambiguous, RuntimeFailureKind::InvalidInput);
+}
+
+#[tokio::test]
+async fn builtin_time_named_zones_preserve_aliases_offsets_and_format_directives() {
+    for (zone, input, expected) in [
+        (
+            "US/Eastern",
+            "2026-01-12T13:00:00Z",
+            "2026-01-12 08:00:00 EST -0500 -05:00 %Z",
+        ),
+        (
+            "America/New_York",
+            "2026-05-12T13:00:00Z",
+            "2026-05-12 09:00:00 EDT -0400 -04:00 %Z",
+        ),
+        (
+            "Asia/Kathmandu",
+            "2026-05-12T13:00:00Z",
+            "2026-05-12 18:45:00 +0545 +0545 +05:45 %Z",
+        ),
+    ] {
+        let output = invoke(
+            TIME_CAPABILITY_ID,
+            json!({
+                "operation": "format", "input": input, "timezone": zone,
+                "format_string": "%Y-%m-%d %H:%M:%S %Z %z %:z %%Z"
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output["formatted"], json!(expected), "{zone}");
+        assert_eq!(output["timezone"], json!(zone));
+    }
+}
+
+#[tokio::test]
+async fn builtin_time_rejects_gaps_folds_and_noncanonical_names() {
+    for (zone, input) in [
+        ("America/New_York", "2026-03-08 02:30:00"),
+        ("America/New_York", "2026-11-01 01:30:00"),
+        ("Europe/Berlin", "2026-03-29 02:30:00"),
+        ("Europe/Berlin", "2026-10-25 02:30:00"),
+        ("Australia/Lord_Howe", "2026-04-05 01:45:00"),
+        ("Pacific/Apia", "2011-12-30 12:00:00"),
+        ("america/new_york", "2026-05-12 13:00:00"),
+        (" Europe/London ", "2026-05-12 13:00:00"),
+        ("Factory", "2026-05-12 13:00:00"),
+    ] {
+        let error = invoke(
+            TIME_CAPABILITY_ID,
+            json!({
+                "operation": "parse", "input": input, "timezone": zone
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, RuntimeFailureKind::InvalidInput, "{zone}: {input}");
+    }
+}
+
+#[tokio::test]
+async fn builtin_time_retains_leap_nanoseconds_and_extended_utc_years() {
+    for (input, expected) in [
+        ("2016-12-31 23:59:60.125", "2016-12-31T23:59:60.125+00:00"),
+        (
+            "+200000-06-01 12:34:56.789",
+            "+200000-06-01T12:34:56.789+00:00",
+        ),
+        (
+            "-200000-06-01 12:34:56.789",
+            "-200000-06-01T12:34:56.789+00:00",
+        ),
+    ] {
+        let output = invoke(
+            TIME_CAPABILITY_ID,
+            json!({
+                "operation": "parse", "input": input, "timezone": "UTC"
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output["iso"], json!(expected));
+    }
+    let output = invoke(
+        TIME_CAPABILITY_ID,
+        json!({
+            "operation": "format", "input": "2016-12-31T23:59:60.125Z",
+            "timezone": "US/Eastern", "format_string": "%Y-%m-%d %H:%M:%S%.f %Z"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output["formatted"], json!("2016-12-31 18:59:60.125 EST"));
+}
+
+#[tokio::test]
+async fn builtin_time_rejects_local_date_overflow_without_poisoning_runtime() {
+    let runtime = runtime();
+    for (input, zone) in [
+        (
+            "+262142-12-31T23:59:59.999999999+00:00".to_string(),
+            "Etc/GMT-14",
+        ),
+        ("-262143-01-01T00:00:00+00:00".to_string(), "Etc/GMT+12"),
+    ] {
+        let error = invoke_with_context(
+            &runtime,
+            TIME_CAPABILITY_ID,
+            json!({
+                "operation": "convert", "input": input, "to_timezone": zone
+            }),
+            execution_context([TIME_CAPABILITY_ID]),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, RuntimeFailureKind::InvalidInput);
+    }
+    let output = invoke_with_context(
+        &runtime,
+        TIME_CAPABILITY_ID,
+        json!({
+            "operation": "convert", "input": "2026-05-12T13:00:00Z", "to_timezone": "UTC"
+        }),
+        execution_context([TIME_CAPABILITY_ID]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(output["output"], json!("2026-05-12T13:00:00+00:00"));
 }
 
 #[tokio::test]
@@ -5340,12 +5576,15 @@ impl TriggerCreateHook for FailingTriggerCreateHook {
 
 #[derive(Debug)]
 #[cfg(feature = "test-support")]
-struct FixedTriggerClock(DateTime<Utc>);
+struct FixedTriggerClock(brassclaw_host_api::Timestamp);
 
 #[cfg(feature = "test-support")]
 impl TriggerManagementClock for FixedTriggerClock {
-    fn now(&self) -> DateTime<Utc> {
-        self.0
+    fn now(
+        &self,
+    ) -> Result<brassclaw_host_api::Timestamp, brassclaw_host_runtime::FirstPartyCapabilityError>
+    {
+        Ok(self.0)
     }
 }
 
@@ -6529,7 +6768,10 @@ fn trust_decision() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: chrono::Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

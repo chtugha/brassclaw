@@ -14,7 +14,7 @@
 //! full LLM reasoning (Tier 2) and — on success — extraction lifts the thread
 //! into a new Recipe + ToolSkill pair.
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::project::ProjectId;
@@ -198,11 +198,11 @@ pub struct Recipe {
     pub validation_status: ValidationStatus,
     pub similarity_parent_id: Option<String>,
     pub skip_similarity: bool,
-    pub last_audit_at: Option<DateTime<Utc>>,
+    pub last_audit_at: Option<Timestamp>,
     pub audit_failure_count: u32,
     pub replaces_id: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 
     // v3 authoring model (Phase A). All `#[serde(default)]` so legacy rows
     // stored as `MemoryDoc.metadata` (StoreBackedRecipeStore path) deserialise
@@ -312,11 +312,11 @@ pub struct ToolSkill {
     pub validation_status: ValidationStatus,
     pub similarity_parent_id: Option<String>,
     pub skip_similarity: bool,
-    pub last_audit_at: Option<DateTime<Utc>>,
+    pub last_audit_at: Option<Timestamp>,
     pub audit_failure_count: u32,
     pub replaces_id: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl ToolSkill {
@@ -367,14 +367,14 @@ pub fn recipe_to_memory_doc(
     recipe: &Recipe,
     project_id: ProjectId,
     content: impl Into<String>,
-) -> crate::types::memory::MemoryDoc {
+) -> Result<crate::types::memory::MemoryDoc, crate::types::error::EngineError> {
     let mut doc = crate::types::memory::MemoryDoc::new(
         project_id,
         recipe.user_id.clone(),
         crate::types::memory::DocType::Recipe,
         format!("recipe:{}", recipe.name),
         content,
-    );
+    )?;
     doc.metadata = recipe
         .to_metadata()
         .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
@@ -384,7 +384,7 @@ pub fn recipe_to_memory_doc(
         .and_then(|s| uuid::Uuid::parse_str(s).ok())
         .map(crate::types::thread::ThreadId);
     doc.tags = vec!["recipe".to_string(), recipe.category.clone()];
-    doc
+    Ok(doc)
 }
 
 /// Convert a `ToolSkill` into a `MemoryDoc` with `DocType::ToolSkill`.
@@ -392,14 +392,14 @@ pub fn tool_skill_to_memory_doc(
     skill: &ToolSkill,
     project_id: ProjectId,
     content: impl Into<String>,
-) -> crate::types::memory::MemoryDoc {
+) -> Result<crate::types::memory::MemoryDoc, crate::types::error::EngineError> {
     let mut doc = crate::types::memory::MemoryDoc::new(
         project_id,
         skill.user_id.clone(),
         crate::types::memory::DocType::ToolSkill,
         format!("skill:{}", skill.name),
         content,
-    );
+    )?;
     doc.metadata = skill
         .to_metadata()
         .unwrap_or_else(|_| serde_json::Value::Object(serde_json::Map::new()));
@@ -409,7 +409,7 @@ pub fn tool_skill_to_memory_doc(
         .and_then(|s| uuid::Uuid::parse_str(s).ok())
         .map(crate::types::thread::ThreadId);
     doc.tags = vec!["tool_skill".to_string(), skill.category.clone()];
-    doc
+    Ok(doc)
 }
 
 /// Errors that can arise while (de)serializing Recipe/ToolSkill payloads.
@@ -469,8 +469,8 @@ mod tests {
             last_audit_at: None,
             audit_failure_count: 0,
             replaces_id: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::clock::now().unwrap(),
+            updated_at: crate::clock::now().unwrap(),
             variants: Vec::new(),
             step_descriptions: serde_json::Value::Null,
             dependency_registry: serde_json::Value::Null,
@@ -558,8 +558,8 @@ mod tests {
             last_audit_at: None,
             audit_failure_count: 0,
             replaces_id: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::clock::now().unwrap(),
+            updated_at: crate::clock::now().unwrap(),
         };
         // Total chars ≈ 100+8+30+0+2=140; estimate = 35.
         let estimate = s.estimated_tokens();

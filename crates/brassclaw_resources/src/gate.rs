@@ -15,8 +15,8 @@
 //! transactional store backed by `ScopedFilesystem` or, for tests, an
 //! in-memory map.
 
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{ResourceScope, UserId};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -53,8 +53,8 @@ impl std::fmt::Display for BudgetGateId {
 pub struct BudgetApprovalGate {
     pub id: BudgetGateId,
     pub needed: ResourceApprovalNeeded,
-    pub opened_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub opened_at: Timestamp,
+    pub expires_at: Timestamp,
     pub status: BudgetGateStatus,
 }
 
@@ -65,14 +65,14 @@ pub enum BudgetGateStatus {
     Approved {
         increased_limit: ResourceLimits,
         by: UserId,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     Cancelled {
         by: UserId,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     Expired {
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
 }
 
@@ -127,12 +127,12 @@ pub trait BudgetGateStore: Send + Sync + std::fmt::Debug {
         scope: &ResourceScope,
         id: BudgetGateId,
         outcome: BudgetGateOutcome,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BudgetApprovalGate, BudgetGateError>;
     fn expire_pending_older_than(
         &self,
         scope: &ResourceScope,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<Vec<BudgetApprovalGate>, BudgetGateError>;
     fn get(
         &self,
@@ -181,7 +181,7 @@ impl BudgetGateStore for InMemoryBudgetGateStore {
         _scope: &ResourceScope,
         id: BudgetGateId,
         outcome: BudgetGateOutcome,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BudgetApprovalGate, BudgetGateError> {
         let mut guard = self.lock();
         let gate = guard.get_mut(&id).ok_or(BudgetGateError::Unknown { id })?;
@@ -205,7 +205,7 @@ impl BudgetGateStore for InMemoryBudgetGateStore {
     fn expire_pending_older_than(
         &self,
         _scope: &ResourceScope,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<Vec<BudgetApprovalGate>, BudgetGateError> {
         let mut guard = self.lock();
         let mut expired = Vec::new();
@@ -267,8 +267,16 @@ mod tests {
         BudgetApprovalGate {
             id: BudgetGateId::new(),
             needed: sample_needed(),
-            opened_at: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::hours(24),
+            opened_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
+            expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(24))
+            .unwrap(),
             status: BudgetGateStatus::Pending,
         }
     }
@@ -297,17 +305,21 @@ mod tests {
             max_usd: Some(Decimal::from(TEST_RESOURCE_LIMIT_AMOUNT)),
             ..ResourceLimits::default()
         };
-        let resolved = store
-            .resolve(
-                &scope,
-                id,
-                BudgetGateOutcome::Approve {
-                    increased_limit: new_limits.clone(),
-                    by: user.clone(),
-                },
-                Utc::now(),
-            )
-            .unwrap();
+        let resolved =
+            store
+                .resolve(
+                    &scope,
+                    id,
+                    BudgetGateOutcome::Approve {
+                        increased_limit: new_limits.clone(),
+                        by: user.clone(),
+                    },
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
         assert!(matches!(
             resolved.status,
             BudgetGateStatus::Approved { ref by, .. } if by == &user
@@ -322,14 +334,18 @@ mod tests {
         let id = gate.id;
         store.open(&scope, gate).unwrap();
         let user = UserId::new("bob").unwrap();
-        let resolved = store
-            .resolve(
-                &scope,
-                id,
-                BudgetGateOutcome::Cancel { by: user.clone() },
-                Utc::now(),
-            )
-            .unwrap();
+        let resolved =
+            store
+                .resolve(
+                    &scope,
+                    id,
+                    BudgetGateOutcome::Cancel { by: user.clone() },
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
         assert!(matches!(
             resolved.status,
             BudgetGateStatus::Cancelled { ref by, .. } if by == &user
@@ -349,17 +365,21 @@ mod tests {
                 &scope,
                 id,
                 BudgetGateOutcome::Cancel { by: user.clone() },
-                Utc::now(),
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap(),
             )
             .unwrap();
-        let err = store
-            .resolve(
-                &scope,
-                id,
-                BudgetGateOutcome::Cancel { by: user },
-                Utc::now(),
-            )
-            .unwrap_err();
+        let err =
+            store
+                .resolve(
+                    &scope,
+                    id,
+                    BudgetGateOutcome::Cancel { by: user },
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap_err();
         assert!(matches!(err, BudgetGateError::AlreadyResolved { .. }));
     }
 
@@ -369,14 +389,18 @@ mod tests {
         let scope = ResourceScope::system();
         let user = UserId::new("alice").unwrap();
         let unknown_id = BudgetGateId::new();
-        let err = store
-            .resolve(
-                &scope,
-                unknown_id,
-                BudgetGateOutcome::Cancel { by: user },
-                Utc::now(),
-            )
-            .unwrap_err();
+        let err =
+            store
+                .resolve(
+                    &scope,
+                    unknown_id,
+                    BudgetGateOutcome::Cancel { by: user },
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap_err();
         assert!(matches!(err, BudgetGateError::Unknown { .. }));
     }
 
@@ -385,10 +409,23 @@ mod tests {
         let store = InMemoryBudgetGateStore::new();
         let scope = ResourceScope::system();
         let mut gate = sample_gate();
-        gate.expires_at = Utc::now() - chrono::Duration::hours(1);
+        gate.expires_at =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .checked_sub(time::SignedDuration::hours(1))
+                .unwrap();
         let id = gate.id;
         store.open(&scope, gate).unwrap();
-        let expired = store.expire_pending_older_than(&scope, Utc::now()).unwrap();
+        let expired =
+            store
+                .expire_pending_older_than(
+                    &scope,
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
         assert_eq!(expired.len(), 1);
         let after = store.get(&scope, id).unwrap().unwrap();
         assert!(matches!(after.status, BudgetGateStatus::Expired { .. }));
@@ -410,7 +447,7 @@ mod tests {
                 BudgetGateOutcome::Cancel {
                     by: UserId::new("alice").unwrap(),
                 },
-                Utc::now(),
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap(),
             )
             .unwrap();
         let pending_list = store.list_pending(&scope).unwrap();

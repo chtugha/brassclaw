@@ -53,7 +53,8 @@ fn trusted_context() -> TrustedInboundContext {
     TrustedInboundContext::from_verified_evidence(
         adapter_id(),
         installation_id(),
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
         &evidence,
     )
     .expect("verified context")
@@ -88,7 +89,9 @@ fn target(suffix: &str) -> ProductOutboundTarget {
 
 #[test]
 fn trusted_context_stamps_inbound_envelope_fields() {
-    let received_at = chrono::Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp");
     let evidence = ProtocolAuthEvidence::test_verified(AuthRequirement::BearerToken, "alice");
     let context = TrustedInboundContext::from_verified_evidence(
         adapter_id(),
@@ -114,7 +117,8 @@ fn failed_auth_evidence_cannot_create_trusted_context() {
         TrustedInboundContext::from_verified_evidence(
             adapter_id(),
             installation_id(),
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test timestamp"),
             &evidence,
         )
         .is_err()
@@ -469,7 +473,10 @@ async fn fake_projection_stream_filters_by_subscription_request() {
         ProductOutboundPayload::FinalReply(brassclaw_product_adapters::FinalReplyView {
             turn_run_id: TurnRunId::new(),
             text: "hi".into(),
-            generated_at: chrono::Utc::now(),
+            generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         }),
     );
     stream.push_for_request(sample_subscription(None), envelope.clone());

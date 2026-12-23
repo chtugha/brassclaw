@@ -254,6 +254,12 @@ impl ProjectionStream for WebuiRuntimeProjectionStream {
             .await?;
         }
 
+        // Model/Tool completion is not the coordinated Turn's terminal ACK.
+        // Keep runtime activity/cursor custody, but let Turn lifecycle events
+        // alone publish status for a Run owned by the Turn coordinator.
+        self.turn_events
+            .remove_coordinated_runtime_statuses(&request.scope, &mut batch.payloads)
+            .await?;
         let turn_after = batch.cursor().turn.clone();
         let turn_drain = self
             .turn_events

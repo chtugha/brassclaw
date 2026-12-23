@@ -280,6 +280,12 @@ impl GlobalMontyDriver {
         #[cfg(test)]
         self.private_test_pause(run, PauseStage::Drive).await;
         let result = async {
+            // Durable delivery is required before any private host can run.
+            // Publish this refusal through the registered producer as well:
+            // returning earlier would strand its existing completion waiters.
+            if self.admission_pool.is_none() {
+                return Err(failed("private_delivery_pool_unavailable"));
+            }
             let host = self.ports.private_host(&claimed)?;
             self.drive_host(host).await
         }

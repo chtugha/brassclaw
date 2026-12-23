@@ -310,7 +310,11 @@ impl Store {
             mode,
             origin,
             created_by: actor,
-            created_at: row.get::<_, chrono::DateTime<chrono::Utc>>(8).to_rfc3339(),
+            created_at: row
+                .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(8)
+                .map_err(|_| Error::Unavailable)?
+                .0
+                .to_rfc3339(),
             request_sha256: row.get(9),
             program_sha256: row.get(10),
             input_sha256: row.get(11),

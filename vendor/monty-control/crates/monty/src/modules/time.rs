@@ -9,10 +9,11 @@
 
 use std::{borrow::Cow, time::Duration};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeDelta, Timelike, format::StrftimeItems};
+use crate::types::{calendar_fields::CalendarFields, calendar_format};
+use ::time::{Date as CivilDate, Month, SignedDuration, Time as CivilTime, UtcDateTime};
 use monty_types::{
-    MontyTimeZone, OsFunctionCall, ProcessTime, ResourceTracker, SandboxTimeZone, SleepError, SleepMode, TimeCaller,
-    local_wall_clock, sleep_duration, unix_seconds,
+    ClockDateTime, MontyTimeZone, OsFunctionCall, ProcessTime, ResourceTracker, SandboxTimeZone, SleepError, SleepMode,
+    TimeCaller, local_wall_clock, sleep_duration, unix_seconds,
 };
 use num_traits::ToPrimitive;
 use smallvec::smallvec;
@@ -28,7 +29,7 @@ use crate::{
     string_builder::StringBuilder,
     types::{
         Module, NamedTuple, PyTrait, date, datetime as datetime_type,
-        datetime::{sandbox_instant, sandbox_local_wall_clock},
+        datetime::{clock_instant, sandbox_instant, sandbox_local_wall_clock},
         str::allocate_string,
         timezone::tzname_string,
         tuple::allocate_tuple,
@@ -101,7 +102,7 @@ pub fn create_module(vm: &mut VM<'_>) -> HeapId {
 /// year. A named zone needs that year from the session clock, so the four are
 /// unset when the clock is `CallHost`: module creation cannot suspend.
 fn set_zone_constants(module: &mut Module, vm: &mut VM<'_>) {
-    let year = vm.env.os_policy.datetime.read().map(|utc| utc.year());
+    let year = vm.env.os_policy.datetime.read().map(ClockDateTime::year);
     let Some(constants) = vm.env.os_policy.timezone.constants(year) else {
         return;
     };
@@ -152,7 +153,9 @@ fn clock(vm: &mut VM<'_>, args: ArgValues, caller: TimeCaller, reading: Option<C
         return Ok(suspend_for_clock(caller, reading));
     };
     match reading {
-        None => Ok(CallResult::Value(Value::Float(unix_seconds(utc)))),
+        None => Ok(CallResult::Value(Value::Float(unix_seconds(
+            clock_instant(utc).ok_or_else(ExcType::timestamp_out_of_range)?,
+        )))),
         Some(reading) => reading.apply(utc, vm).map(CallResult::Value),
     }
 }
@@ -233,7 +236,7 @@ pub(crate) enum ClockReading {
 
 impl ClockReading {
     /// Turns the instant into the value the `time` function returns.
-    fn apply(self, utc: NaiveDateTime, vm: &mut VM<'_>) -> RunResult<Value> {
+    fn apply(self, utc: CalendarFields, vm: &mut VM<'_>) -> RunResult<Value> {
         match self {
             Self::Nanoseconds => epoch_nanoseconds(utc).map(Value::Int),
             Self::Gmtime => Ok(gmtime_value(utc, vm)),
@@ -381,7 +384,7 @@ fn mktime(vm: &mut VM<'_>, args: ArgValues) -> RunResult<CallResult> {
         .env
         .os_policy
         .timezone
-        .utc_from_local(wall?)
+        .utc_from_local(clock_instant(wall?).ok_or_else(ExcType::mktime_out_of_range)?)
         .ok_or_else(ExcType::mktime_out_of_range)?;
     Ok(CallResult::Value(Value::Float(unix_seconds(utc).floor())))
 }
@@ -492,7 +495,7 @@ fn string_arg(value: &Value, name: &str, position: usize, vm: &VM<'_>) -> RunRes
 /// formats them as given: `strftime('%a', (…, tm_wday=0, …))` prints `Mon`
 /// even when the date is a Saturday.
 struct TimeFields {
-    wall: NaiveDateTime,
+    wall: CalendarFields,
     weekday: i64,
     yearday: i64,
     /// -1 when unknown (`strptime`), else 0 or 1.
@@ -504,11 +507,11 @@ struct TimeFields {
 
 impl TimeFields {
     /// Fields for a wall clock in `zone`, deriving the weekday and year day.
-    fn zoned(wall: NaiveDateTime, zone: MontyTimeZone, isdst: i64) -> Self {
+    fn zoned(wall: CalendarFields, zone: MontyTimeZone, isdst: i64) -> Self {
         Self {
             wall,
-            weekday: i64::from(wall.weekday().num_days_from_monday()),
-            yearday: i64::from(wall.ordinal()),
+            weekday: i64::from(wall.fields.weekday().number_days_from_monday()),
+            yearday: i64::from(wall.fields.ordinal()),
             isdst,
             zone: Some(zone),
         }
@@ -521,11 +524,11 @@ impl TimeFields {
     }
 
     /// Fields with no zone, for `strptime` and a bare 9-element tuple.
-    fn naive(wall: NaiveDateTime) -> Self {
+    fn naive(wall: CalendarFields) -> Self {
         Self {
             wall,
-            weekday: i64::from(wall.weekday().num_days_from_monday()),
-            yearday: i64::from(wall.ordinal()),
+            weekday: i64::from(wall.fields.weekday().number_days_from_monday()),
+            yearday: i64::from(wall.fields.ordinal()),
             isdst: -1,
             zone: None,
         }
@@ -539,14 +542,14 @@ impl TimeFields {
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
         let day = DAYS[self.weekday_index()];
-        let month = MONTHS[(self.wall.month0() as usize).min(11)];
+        let month = MONTHS[((u8::from(self.wall.fields.month()) - 1) as usize).min(11)];
         format!(
             "{day} {month} {:2} {:02}:{:02}:{:02} {}",
-            self.wall.day(),
-            self.wall.hour(),
-            self.wall.minute(),
-            self.wall.second(),
-            self.wall.year()
+            self.wall.fields.day(),
+            self.wall.fields.hour(),
+            self.wall.fields.minute(),
+            self.wall.fields.second(),
+            self.wall.fields.year()
         )
     }
 
@@ -562,12 +565,11 @@ impl TimeFields {
         let format = self.rewrite_day_directives(format, &vm.heap.tracker)?;
         let format = date::rewrite_zone_directives(&format, offset, name.as_deref(), &vm.heap.tracker)?;
         let format = date::rewrite_microsecond_directive(&format);
-        let rendered = self.wall.format_with_items(StrftimeItems::new_lenient(&format));
-        date::render_strftime(rendered).ok_or_else(date::invalid_strftime_error)
+        calendar_format::format(self.wall, &format).ok_or_else(date::invalid_strftime_error)
     }
 
     /// Substitutes the directives CPython reads from `tm_wday`/`tm_yday`, which
-    /// chrono would recompute from the date. Shifting the date instead is not an
+    /// the calendar formatter would recompute from the date. Shifting the date instead is not an
     /// option: `%d`, `%m` and `%Y` must still come from the date itself.
     fn rewrite_day_directives<'f>(&self, format: &'f str, tracker: &ResourceTracker) -> RunResult<Cow<'f, str>> {
         const DAYS: [(&str, &str); 7] = [
@@ -634,7 +636,7 @@ impl TimeFields {
 }
 
 /// `time.gmtime(secs)`: the instant broken down in UTC.
-fn gmtime_value(utc: NaiveDateTime, vm: &mut VM<'_>) -> Value {
+fn gmtime_value(utc: CalendarFields, vm: &mut VM<'_>) -> Value {
     let zone = MontyTimeZone {
         offset_seconds: 0,
         name: Some("UTC".to_owned()),
@@ -643,15 +645,19 @@ fn gmtime_value(utc: NaiveDateTime, vm: &mut VM<'_>) -> Value {
 }
 
 /// `time.localtime(secs)`: the instant broken down in the session zone.
-fn localtime_value(utc: NaiveDateTime, vm: &mut VM<'_>) -> RunResult<Value> {
+fn localtime_value(utc: CalendarFields, vm: &mut VM<'_>) -> RunResult<Value> {
     let fields = local_fields(utc, vm)?;
     Ok(struct_time_value(&fields, vm))
 }
 
 /// The session zone's reading of `utc`, with `tm_isdst` set from whether the
 /// zone is on its daylight half at that instant.
-fn local_fields(utc: NaiveDateTime, vm: &VM<'_>) -> RunResult<TimeFields> {
-    let zone = vm.env.os_policy.timezone.at(utc);
+fn local_fields(utc: CalendarFields, vm: &VM<'_>) -> RunResult<TimeFields> {
+    let zone = vm
+        .env
+        .os_policy
+        .timezone
+        .at(clock_instant(utc).ok_or_else(ExcType::timestamp_out_of_range)?);
     let isdst = i64::from(is_daylight(&vm.env.os_policy.timezone, utc, &zone));
     let wall = sandbox_local_wall_clock(vm, utc)?;
     Ok(TimeFields::zoned(wall, zone, isdst))
@@ -659,9 +665,9 @@ fn local_fields(utc: NaiveDateTime, vm: &VM<'_>) -> RunResult<TimeFields> {
 
 /// Whether `zone` is the daylight half of the session zone at `utc`, which is
 /// `tm_isdst`. A fixed zone has one half, so it is never daylight.
-fn is_daylight(sandbox_zone: &SandboxTimeZone, utc: NaiveDateTime, at: &MontyTimeZone) -> bool {
+fn is_daylight(sandbox_zone: &SandboxTimeZone, utc: CalendarFields, at: &MontyTimeZone) -> bool {
     sandbox_zone
-        .constants(Some(utc.year()))
+        .constants(Some(utc.fields.year()))
         .is_some_and(|constants| constants.daylight && at.offset_seconds == constants.daylight_zone.offset_seconds)
 }
 
@@ -699,12 +705,12 @@ fn struct_time_value(fields: &TimeFields, vm: &mut VM<'_>) -> Value {
             .map(|name| EitherStr::Interned(vm.interns.intern_static(name)))
             .collect(),
         vec![
-            Value::Int(i64::from(wall.year())),
-            Value::Int(i64::from(wall.month())),
-            Value::Int(i64::from(wall.day())),
-            Value::Int(i64::from(wall.hour())),
-            Value::Int(i64::from(wall.minute())),
-            Value::Int(i64::from(wall.second())),
+            Value::Int(i64::from(wall.fields.year())),
+            Value::Int(i64::from(u8::from(wall.fields.month()))),
+            Value::Int(i64::from(wall.fields.day())),
+            Value::Int(i64::from(wall.fields.hour())),
+            Value::Int(i64::from(wall.fields.minute())),
+            Value::Int(i64::from(wall.fields.second())),
             Value::Int(fields.weekday),
             Value::Int(fields.yearday),
             Value::Int(fields.isdst),
@@ -735,7 +741,7 @@ fn time_fields(value: &Value, name: &str, vm: &mut VM<'_>) -> RunResult<TimeFiel
         return Err(ExcType::value_error("day of year out of range"));
     }
     let isdst = items[8].clamp(-1, 1);
-    let zone = own_zone.or_else(|| tuple_zone(wall.year(), isdst, vm));
+    let zone = own_zone.or_else(|| tuple_zone(wall.fields.year(), isdst, vm));
     Ok(TimeFields {
         wall,
         weekday: items[6],
@@ -751,7 +757,9 @@ fn time_tuple_parts(value: &Value, name: &str, vm: &VM<'_>) -> RunResult<([i64; 
     let items = match value.read_heap(vm) {
         Some(HeapReadOutput::Tuple(tuple)) => tuple.get(vm.heap).as_slice(),
         Some(HeapReadOutput::NamedTuple(tuple)) => tuple.get(vm.heap).items(),
-        _ => return Err(ExcType::type_error("Tuple or struct_time argument required".to_owned())),
+        _ => {
+            return Err(ExcType::type_error("Tuple or struct_time argument required".to_owned()));
+        }
     };
     if !matches!(items.len(), 9 | 11) {
         return Err(ExcType::illegal_time_tuple(name));
@@ -785,7 +793,7 @@ fn time_tuple_parts(value: &Value, name: &str, vm: &VM<'_>) -> RunResult<([i64; 
 
 /// The wall clock a time tuple's first six fields denote, with CPython's
 /// per-field `ValueError` for one out of range.
-fn naive_from_time_tuple(items: &[i64; 9]) -> RunResult<NaiveDateTime> {
+fn naive_from_time_tuple(items: &[i64; 9]) -> RunResult<CalendarFields> {
     const RANGES: [(&str, i64, i64); 5] = [
         ("month", 1, 12),
         ("day of month", 1, 31),
@@ -808,9 +816,23 @@ fn naive_from_time_tuple(items: &[i64; 9]) -> RunResult<NaiveDateTime> {
     } else {
         (second, 0)
     };
-    NaiveDate::from_ymd_opt(year, month, day)
-        .and_then(|date| date.and_hms_opt(hour, minute, second))
-        .and_then(|wall| wall.checked_add_signed(TimeDelta::seconds(extra)))
+    u8::try_from(month)
+        .ok()
+        .and_then(|month| Month::try_from(month).ok())
+        .and_then(|month| CivilDate::from_calendar_date(year, month, u8::try_from(day).ok()?).ok())
+        .and_then(|date| {
+            Some(UtcDateTime::new(
+                date,
+                CivilTime::from_hms(
+                    u8::try_from(hour).ok()?,
+                    u8::try_from(minute).ok()?,
+                    u8::try_from(second).ok()?,
+                )
+                .ok()?,
+            ))
+        })
+        .and_then(CalendarFields::from_fields)
+        .and_then(|wall| wall.shift(SignedDuration::seconds(extra)))
         .ok_or_else(|| ExcType::value_error("day of month out of range"))
 }
 
@@ -827,7 +849,7 @@ fn tuple_zone(year: i32, isdst: i64, vm: &VM<'_>) -> Option<MontyTimeZone> {
 
 /// The instant an optional `secs` argument denotes; `None` means the caller
 /// passed nothing and the clock must be read instead.
-fn optional_instant(seconds: &Value, vm: &mut VM<'_>) -> RunResult<Option<NaiveDateTime>> {
+fn optional_instant(seconds: &Value, vm: &mut VM<'_>) -> RunResult<Option<CalendarFields>> {
     match seconds {
         Value::None => sandbox_instant(vm),
         value => {
@@ -862,7 +884,7 @@ fn clock_seconds(value: &Value, vm: &mut VM<'_>) -> RunResult<f64> {
 /// Epoch seconds as an instant. The whole seconds floor, as CPython's
 /// `_PyTime_ObjectToTime_t` does for `gmtime(-1.9)`, and the fraction is kept
 /// so the `_ns` clocks see it; the broken-down fields never read it.
-fn instant_from_seconds(seconds: f64) -> RunResult<NaiveDateTime> {
+fn instant_from_seconds(seconds: f64) -> RunResult<CalendarFields> {
     let floored = seconds.floor();
     if floored.is_nan() {
         return Err(ExcType::value_error("Invalid value NaN (not a number)"));
@@ -882,16 +904,18 @@ fn instant_from_seconds(seconds: f64) -> RunResult<NaiveDateTime> {
         reason = "a fraction in 0..1, scaled"
     )]
     let nanos = (((seconds - floored) * 1e9).round() as u32).min(999_999_999);
-    DateTime::from_timestamp(whole, nanos)
-        .map(|utc| utc.naive_utc())
-        .filter(|utc| local_wall_clock(*utc, 0).is_some())
+    CalendarFields::from_timestamp(whole, nanos)
+        .filter(|utc| {
+            clock_instant(*utc)
+                .and_then(|instant| local_wall_clock(instant, 0))
+                .is_some()
+        })
         .ok_or_else(ExcType::timestamp_out_of_range)
 }
 
-/// Nanoseconds since the epoch, for the `_ns` clocks. Chrono's range is about
+/// Nanoseconds since the epoch, for the `_ns` clocks. The retained i64 nanosecond range is about
 /// 1677..2262, narrower than `datetime`'s, so a fixed clock outside it raises.
-fn epoch_nanoseconds(utc: NaiveDateTime) -> RunResult<i64> {
-    utc.and_utc()
-        .timestamp_nanos_opt()
-        .ok_or_else(ExcType::timestamp_out_of_range)
+fn epoch_nanoseconds(utc: CalendarFields) -> RunResult<i64> {
+    let nanos = i128::from(utc.fields.unix_timestamp()) * 1_000_000_000 + i128::from(utc.nanosecond());
+    i64::try_from(nanos).map_err(|_| ExcType::timestamp_out_of_range())
 }

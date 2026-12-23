@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::Utc;
+
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -47,6 +47,8 @@ use crate::{
 
 #[derive(Debug, Error)]
 pub enum ProductLivePlannedRuntimeAdapterError {
+    #[error("provider trust clock unavailable")]
+    ClockUnavailable,
     #[error("product-live planned runtime adapters require a host runtime facade")]
     MissingHostRuntime,
     #[error("product-live model route is invalid: {0}")]
@@ -492,13 +494,13 @@ impl ProductLiveVisibleCapabilityRequestConfig {
         mut self,
         provider: ExtensionId,
         effective_trust: EffectiveTrustClass,
-    ) -> Self {
+    ) -> Result<Self, ProductLivePlannedRuntimeAdapterError> {
         self = self.with_provider_trust_for_effects(
             provider,
             effective_trust,
             vec![EffectKind::DispatchCapability],
-        );
-        self
+        )?;
+        Ok(self)
     }
 
     /// Grants one provider dispatch authority constrained to the supplied allowed effects.
@@ -507,7 +509,9 @@ impl ProductLiveVisibleCapabilityRequestConfig {
         provider: ExtensionId,
         effective_trust: EffectiveTrustClass,
         allowed_effects: Vec<EffectKind>,
-    ) -> Self {
+    ) -> Result<Self, ProductLivePlannedRuntimeAdapterError> {
+        let evaluated_at = crate::clock::observe()
+            .ok_or(ProductLivePlannedRuntimeAdapterError::ClockUnavailable)?;
         self.provider_trust.insert(
             provider,
             TrustDecision {
@@ -517,10 +521,10 @@ impl ProductLiveVisibleCapabilityRequestConfig {
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: Utc::now(),
+                evaluated_at,
             },
         );
-        self
+        Ok(self)
     }
 
     /// Inserts a precomputed trust decision for one capability provider.

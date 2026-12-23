@@ -1,0 +1,189 @@
+{
+  "scope": "Actual published 0695 whole application and original worker; settled readback and awaiting-preparation native Source continuation after orderly application replacement/restart. No automatic crash replay or new-process vtable compatibility.",
+  "original_head": "0695f638b3c5400daa1f2d063a535bd00fbe7f4a",
+  "pair": {
+    "brassclaw": "e2c5ac84727bc04688ad0d10798eab0e7ac89dc2ea6e1daebf257feb1e3362ff",
+    "monty_worker": "857df18fe991237ffdf62d7fdc0a41a7e1ced91c377fc17f2fa4c9b2d3bbe746"
+  },
+  "native_stack_bytes": 16777216,
+  "tokio_worker_threads": 2,
+  "cycles": [
+    {
+      "cycle": 0,
+      "pair": "/var/tmp/bc-original-app-r2566-ddc12zh_/restored",
+      "http_status": 200,
+      "pid": 13107,
+      "worker_pids": [
+        13286
+      ],
+      "state": {
+        "catalogues": 1,
+        "checksums": [
+          "952934d1c58ef2b97442e1d83f0eb605b18a0c92acd4578fa19eaa2f7e4c61e5"
+        ],
+        "native_images": [
+          "e2c5ac84727bc04688ad0d10798eab0e7ac89dc2ea6e1daebf257feb1e3362ff"
+        ],
+        "advisory_locks": 1
+      }
+    },
+    {
+      "cycle": 1,
+      "pair": "/var/tmp/bc-original-app-r2566-ddc12zh_/restored",
+      "http_status": 200,
+      "pid": 13326,
+      "worker_pids": [
+        13505
+      ],
+      "state": {
+        "catalogues": 1,
+        "checksums": [
+          "952934d1c58ef2b97442e1d83f0eb605b18a0c92acd4578fa19eaa2f7e4c61e5"
+        ],
+        "native_images": [
+          "e2c5ac84727bc04688ad0d10798eab0e7ac89dc2ea6e1daebf257feb1e3362ff"
+        ],
+        "advisory_locks": 1
+      }
+    }
+  ],
+  "original_work": [
+    {
+      "status": "awaiting_preparation",
+      "version": 1,
+      "request_sha": "29f3fd6209ddb1179135ecb0c93683fb349ae0ce1e55fa3edb73581329f2d06e",
+      "subject_sha": "e626a6c990552b91c52a3f5e6f5a0fd001f57c97271c576e89fca55a349d4514",
+      "selection_sha": "e476204e200898317e644dd32a6737a8a0a002cb4e0d97ed28ed9c4e63e11d0f",
+      "definition_sha": null,
+      "delivery_sha": null,
+      "confirmation_sha": null,
+      "confirmation": null,
+      "work_count": 1,
+      "admissions": 0,
+      "invocations": null,
+      "approvals": 0
+    },
+    {
+      "status": "settled",
+      "version": 4,
+      "request_sha": "29f3fd6209ddb1179135ecb0c93683fb349ae0ce1e55fa3edb73581329f2d06e",
+      "subject_sha": "e626a6c990552b91c52a3f5e6f5a0fd001f57c97271c576e89fca55a349d4514",
+      "selection_sha": "e476204e200898317e644dd32a6737a8a0a002cb4e0d97ed28ed9c4e63e11d0f",
+      "definition_sha": "38e431aa6d691d428fec60accba4d5e370860a7bd79137e0548e6ba61ad6c2f2",
+      "delivery_sha": "5eb812aad47d225dae0a99a08a8097f759e3592e1e8b1a83dee433852d6b988f",
+      "confirmation_sha": "4c529879826051cf2b3198300c1a655c405d7aea47818aa6b6e64ebdb5c58108",
+      "confirmation": {
+        "scope": "structural-observations-only",
+        "errors": [],
+        "format": "component-review-work-confirmation/1",
+        "run_id": "e6975e0b-0105-4258-b790-8eb0ec0acef3",
+        "work_id": "e6975e0b-0105-4258-b790-8eb0ec0acef3",
+        "human_q2": false,
+        "activation": false,
+        "evidence_id": "118d4f99-f1ba-5593-ac04-16ed51c7e2d5",
+        "q1_qualified": false,
+        "submission_id": "e6975e0b-0105-4258-b790-8eb0ec0acef3",
+        "queue_bindings": [],
+        "checks_succeeded": true,
+        "subject_checksum": "e626a6c990552b91c52a3f5e6f5a0fd001f57c97271c576e89fca55a349d4514",
+        "delivery_checksum": [
+          94,
+          184,
+          18,
+          170,
+          212,
+          125,
+          34,
+          93,
+          174,
+          10,
+          153,
+          160,
+          138,
+          128,
+          151,
+          247,
+          89,
+          227,
+          89,
+          46,
+          30,
+          139,
+          26,
+          131,
+          222,
+          228,
+          51,
+          133,
+          45,
+          107,
+          152,
+          143
+        ],
+        "evidence_checksum": "9eba12bd42ceb9fe9e1b9da8cc48dcf49f52a4fe30df0927534d280575ef658e",
+        "validator_selection_checksum": "15bb51e62a5a86a16fd97ad8fad385deb4b83449e9b45a70aa360128e53652ca"
+      },
+      "work_count": 1,
+      "admissions": 1,
+      "invocations": [
+        {
+          "phase": "answered",
+          "attempt_count": 1,
+          "capability": "builtin.source_inspection"
+        }
+      ],
+      "approvals": 0
+    }
+  ],
+  "http_statuses": [
+    [
+      "POST",
+      503
+    ],
+    [
+      "GET",
+      200
+    ],
+    [
+      "POST",
+      200
+    ]
+  ],
+  "receipts": [
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2568/probe.py",
+      "sha256": "440fce00eda6779f3a89aeb0e0b4022d694a6d81cc45ca69449f55472c84ffad"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2568/runner.py",
+      "sha256": "ac63dcdbbb505e30134930f8e1337ab97e1c9e7ff80c1653b1089116cab1eb1f"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2568/result.json",
+      "sha256": "c2904c40fbbdcf76b0f338f2dcb7faafd31da461364c49e5b97cb404259b5d10"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2566/probe.py",
+      "sha256": "de08060987a328e8d52903bebce17e4e98f59f63bb53e8ab3b891c37c8daf6eb"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2566/runner.py",
+      "sha256": "eff5ec347fe2d85786fc7d67ff5182907fe091bd79cae3b10f365570d609eba1"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2566/result.json",
+      "sha256": "bfdd6babf2cb196aab8c9644a2855491dd809a9462060138df00f555acde6d05"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2568/remote-reports/application-stop-0.json",
+      "sha256": "9b6b9c3b3ec1242a3e28c4e3eeb4b2821ab8475e2d933bc61ce4d58e5b37cadd"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2568/remote-reports/application-stop-2.json",
+      "sha256": "3334b0443d857aa826fdc48483b5f434ca4ed6a9058a301990eebf01abe15854"
+    }
+  ],
+  "dedicated_postgres_stopped": true,
+  "owned_processes_ended": true,
+  "independent_review_passed": true
+}

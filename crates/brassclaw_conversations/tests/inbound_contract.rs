@@ -18,7 +18,6 @@ use brassclaw_turns::{
     RunProfileVersion, SourceBindingRef, SubmitTurnRequest, SubmitTurnResponse, ThreadBusy,
     TurnActor, TurnCoordinator, TurnError, TurnRunId, TurnRunState, TurnScope, TurnStatus,
 };
-use chrono::{TimeZone, Utc};
 
 #[tokio::test]
 async fn paired_actor_without_binding_creates_thread_binding_message_and_submits_turn() {
@@ -1461,7 +1460,9 @@ async fn busy_thread_retry_uses_fresh_submit_key_for_same_accepted_message() {
         .unwrap_err();
     assert!(matches!(err, InboundTurnError::TurnSubmissionFailed { .. }));
 
-    request.received_at = Utc.with_ymd_and_hms(2026, 5, 6, 12, 30, 0).unwrap();
+    request.received_at = "2026-05-06T12:30:00Z"
+        .parse::<brassclaw_host_api::Timestamp>()
+        .unwrap();
     request.requested_run_profile = Some(RunProfileRequest::new("slow-profile").unwrap());
     let retry = inbound.handle_inbound_turn(request).await.unwrap();
 
@@ -1621,7 +1622,9 @@ async fn direct_route_rejects_borrowed_owner_actor_key() {
             external_event_id: ExternalEventId::new("bob-borrowed-key-event").unwrap(),
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:bob-borrowed-key-event").unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 1, 0).unwrap(),
+            received_at: "2026-05-06T12:01:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -1821,7 +1824,9 @@ async fn shared_route_rejects_wrong_adapter_context() {
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:wrong-adapter-accept-event")
                 .unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 1, 0).unwrap(),
+            received_at: "2026-05-06T12:01:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -2257,7 +2262,9 @@ async fn accept_inbound_message_rejects_stale_message_scoped_reply_ref() {
             external_event_id: ExternalEventId::new("stale-reply-ref-next").unwrap(),
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:stale-reply-ref-next").unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 2, 0).unwrap(),
+            received_at: "2026-05-06T12:02:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -2312,7 +2319,9 @@ async fn message_scoped_reply_target_rejects_same_thread_different_actor_route()
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:alice-web-event-message-owner")
                 .unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 1, 0).unwrap(),
+            received_at: "2026-05-06T12:01:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -2415,7 +2424,9 @@ async fn accept_inbound_message_rejects_external_route_mismatch() {
             external_event_id: ExternalEventId::new("route-mismatch-event").unwrap(),
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:route-mismatch-event").unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 1, 0).unwrap(),
+            received_at: "2026-05-06T12:01:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -2461,7 +2472,9 @@ async fn duplicate_accept_rejects_external_route_mismatch() {
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:duplicate-route-mismatch-event")
                 .unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 1, 0).unwrap(),
+            received_at: "2026-05-06T12:01:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -2482,7 +2495,9 @@ async fn duplicate_accept_rejects_external_route_mismatch() {
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:duplicate-route-mismatch-event")
                 .unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 2, 0).unwrap(),
+            received_at: "2026-05-06T12:02:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -2536,7 +2551,9 @@ async fn accept_inbound_message_rejects_mixed_source_and_reply_bindings() {
             external_event_id: ExternalEventId::new("mixed-binding-event").unwrap(),
             route_kind: ConversationRouteKind::Direct,
             content_ref: InboundMessageContentRef::new("content:mixed-binding-event").unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 1, 0).unwrap(),
+            received_at: "2026-05-06T12:01:00Z"
+                .parse::<brassclaw_host_api::Timestamp>()
+                .unwrap(),
             requested_run_profile: None,
         })
         .await
@@ -2672,7 +2689,9 @@ fn inbound_request(
         content_ref: InboundMessageContentRef::new(format!("content:{external_event_id}")).unwrap(),
         requested_agent_id: Some(agent()),
         requested_project_id: Some(project()),
-        received_at: Utc.with_ymd_and_hms(2026, 5, 6, 12, 0, 0).unwrap(),
+        received_at: "2026-05-06T12:00:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap(),
         requested_run_profile: None,
     }
 }

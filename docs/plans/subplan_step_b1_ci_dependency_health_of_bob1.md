@@ -1,6 +1,17 @@
 # B1 integration prerequisite: resolve dependency-health failures
 
-Status: URL repair locally accepted; temporal migration open, 2026-11-29.
+Status: scoped maintained-time/original-generation checks accepted; final-head hosted CI pending, 2026-12-23.
+
+> **Current integration status — 2026-12-23:** The maintained-time source
+> migration, actual previous-worker calendar/dump comparison and explicit original
+> application continuation are implemented and have scoped native evidence below.
+> Native application retention, selected product consumers and Root fixture
+> completion now have scoped acceptance below. Final-head required hosted CI is
+> still pending. Earlier dated open statements describe their historical
+> checkpoints; they do not erase later evidence. Main merge requires those
+> protected checks to pass on the published successor.
+
+
 Required before claiming green CI or completing Bob. Private-preparation acceptance
 and the local CI partition repair preceded this package. Execute the remaining
 steps serially, with the retained-worker dependency below respected. This is real migration
@@ -14,12 +25,19 @@ The representation/library migration itself is not implemented by those tests.
 
 Do not treat the earlier instruction to finish every temporal step before any
 ordinary Bob work as an independent architecture gate. Actual source inspection
-establishes a required existing-owner dependency: `PackagedExecutableImage` in
-`brassclaw_host_runtime/src/native_image.rs` retains only a `TempDir`, while
+established a required existing-owner dependency: `PackagedExecutableImage` in
+`brassclaw_host_runtime/src/native_image.rs` retained only a `TempDir`, while
 `private_task_catalogue` compares restored originals' worker checksums against
 the current image in both preparation readback and original capture. This is
 not durable cross-upgrade selection of the original worker. A new executable
 cannot satisfy the original checksum by being given the same filename.
+
+The [2026-12-22 packaged-file prerequisite](../validation/2026-12-22-pr3-packaged-worker-retention.md)
+now qualifies exact bounded file archiving/restoration, startup-before-definition
+retention/refusal and the actual nonexecuting utility caller on Darwin/Linux.
+It does not qualify old-task/global-VM or native-vtable restoration across an
+application replacement. The existing current-worker checksum refusals remain
+effective; the connected upgrade/continuation gate below is still open.
 
 Continue current-version B1 implementation, then use B2-06 item 5 and B2-07's
 actual restore/continuation path to supply the original native/worker artifact
@@ -94,6 +112,15 @@ inspection is `/private/tmp/brassclaw-temporal-source-review-20261129/`.
   Add a real first-party dispatch regression for UTC and named-zone formatting;
   do not hide the panic with `catch_unwind`, a fabricated result or a new Tool.
 
+The additional relaxed Timestamp JSON baseline is locally accepted on
+2026-12-13: eleven fixed original/canonical pairs and eight rejected strings,
+with actual public-type round trips and strict host-API lint. It captures
+unpadded/whitespace/UTC forms, offset variants, excess fraction handling and an
+offset leap second that a strict RFC 3339 replacement would not preserve.
+See [the exact receipt](../validation/2026-12-13-pr3-relaxed-timestamp-wire.md).
+These examples extend the compatibility baseline; they neither implement the
+maintained representation nor close the advisory or retained-worker gate.
+
 These are implementation prerequisites and findings, not a completed temporal
 replacement or evidence that any successor worker/dump is compatible.
 
@@ -114,6 +141,17 @@ The actual lockfile includes direct workspace temporal consumers plus `cron`
 The initial bounded source inventory identifies 383 matching Rust/manifest files
 under crates/src/tests. Include standalone manifests and the vendored VM too;
 this count is navigation, never a completeness or runtime limit.
+
+Registry/advisory recheck on **2026-12-13**: the [Chrono registry](https://crates.io/api/v1/crates/chrono)
+now lists non-yanked `0.4.46`, released on December 10, with MSRV 1.62. Its
+[active advisory](https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/chrono/RUSTSEC-2026-0543.md)
+still covers every version and lists no patched version. The
+[Chrono-TZ registry](https://crates.io/api/v1/crates/chrono-tz) still lists
+`0.10.4`, and its [active advisory](https://raw.githubusercontent.com/rustsec/advisory-db/main/crates/chrono-tz/RUSTSEC-2026-0555.md)
+also lists no patched version. A Chrono patch bump alone therefore does not close
+this dependency gate. No lockfile update or advisory exemption follows from this
+read-only recheck. Observations are retained in
+`target/validation/pr3-temporal-metadata-recheck-20261213.json`.
 
 ### Investigation checkpoints, not a selected replacement
 
@@ -157,6 +195,65 @@ No replacement library, new date limit or compatibility shim is implemented or
 qualified by this investigation. Complete steps 3–4 before source conversion.
 
 ## Connected implementation steps
+
+### Maintained shared timestamp implementation — in progress, 2026-12-22
+
+Select the already locked `time 0.3.55` with `large-dates` for the neutral
+Host API Timestamp and its calendar backing. Keep the existing Timestamp owner;
+a thin private legacy wire adapter retains actual leap-second fields, AutoSi
+precision, signed extended years and the existing relaxed JSON grammar. The
+maintained calendar handles civil validation and offset arithmetic. This is not
+a general Chrono API facade. Clock acquisition and failure policy stay with each
+producer. The existing PG owner will own SQL adaptation, not Host API.
+
+This shared-boundary conversion is intentionally unaccepted until its frozen
+original wire fixtures and checked clock cases execute. A focused Host API build
+before wider dependent edits is the development policy's critical shared-boundary
+check: establish the maintained representation's historical wire/ordering/clock
+contract before propagating it through SQL and authority consumers. It does not
+establish their compilation, old-task/VM restoration, complete dependency removal
+or a green advisory gate. No partial migration is ready for publication.
+
+
+### Serialization patch selection — 2026-12-13, scoped native checks passed
+
+The PR's `bd64e6f` cargo-deny job
+[151098661752](https://github.com/chtugha/brassclaw/actions/runs/49119884221/job/151098661752)
+also reports serde_json 1.0.151 advisories
+[RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649.html),
+[0650](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and
+[0659](https://rustsec.org/advisories/RUSTSEC-2026-0659.html), plus yanked
+serde/core/derive 1.0.229 and pin-project-lite 0.2.17. Preserve this failure;
+the temporal migration below remains independently required.
+
+Selected published non-yanked patches, verified through crates.io metadata and
+archive checksums before source conversion:
+
+| Package | Version | SHA-256 | MSRV |
+| --- | --- | --- | --- |
+| serde | 1.0.230 | `8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9` | 1.71 |
+| serde_core | 1.0.230 | `10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28` | 1.71 |
+| serde_derive | 1.0.230 | `b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e` | 1.71 |
+| serde_json | 1.0.157 | `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc` | 1.71 |
+| pin-project-lite | 0.2.19 | `f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe` | 1.37 |
+
+These satisfy the workspace MSRV. Keep serde's existing derive and JSON's
+existing production features. The JSON preserve_order feature adds its foldhash
+0.2 dependency; inspect the resolved edge rather than allowing unrelated package
+upgrades. Test-only raw_value exercises rejection of invalid borrowed RawValue
+maps and nested private RawValue input; it does not change runtime admission.
+Also exercise non-ASCII boolean-key errors, existing deep shared JSON cleanup,
+canonical timestamp/wire fixtures and affected architecture boundaries. Never
+execute the undefined-behavior reproducer against the vulnerable old version.
+
+Update the current application lock precisely under the existing Cargo lock;
+inventory independent historical test locks separately and preserve their
+comparison provenance. Local contract execution and immutable remote compilation
+must use the reviewed new graph. Actual rebuilt worker bytes receive a new
+identity; ordinary codec tests do not establish old-worker upgrade restoration.
+The existing retained-worker prerequisite in step 6 remains open. No advisory
+ignore, safety-check change or green-CI/installed-uptake claim follows from this
+selection. Record observed acceptance separately after execution.
 
 1. Preserve the original CI result, job URL, dependency versions and advisory
    texts. Inspect direct declarations, enabled optional features and all reverse
@@ -211,7 +308,7 @@ qualified by this investigation. Complete steps 3–4 before source conversion.
    persistence, auth-expiry, lease/cancellation, resource-period, scheduling/DST,
    event replay, retained-original and Monty/Python datetime cases. Reuse frozen
    old-wire fixtures for before/after semantics. Run affected strict lint and
-   `cargo deny check --all-features` against the current advisory database;
+   `cargo deny --locked --all-features check` against the current advisory database;
    no zero/skipped case or merely direct-dependency removal closes the gate.
    Requalify affected native/component artifacts through the explicit development
    owner before shipping; installed startup continues to transfer exact shipped
@@ -221,3 +318,75 @@ qualified by this investigation. Complete steps 3–4 before source conversion.
    admin/bypass flags or weakened checks. Complete this gate through the
    connected B1-11/B2-06/B2-07/B2-10 sequence above. Preserve
    failures and unaccepted work until then; no claim of green CI in advance.
+
+### Native migration progress — 2026-12-22
+
+The maintained implementation is still the selected `time 0.3.55` with the shared
+Host API timestamp wire boundary and the PostgreSQL owner's binary adapter.
+The following are independently checked native work-package results, with their
+original source, feature, profile, executable and case evidence retained by the
+existing validation owner. Counts overlap, particularly the architecture cases;
+they are not an aggregate test total.
+
+| Accepted work package | Observed scope |
+| --- | --- |
+| HostRuntime Time Tool/daily log, r2400–r2403 | 739 HostRuntime/architecture cases and strict lint; 34,912 frozen original Time Tool observations. Explicit fixed-offset field conversion preserves the original leap-marker representation. No RFC2822 expansion of the Tool grammar. |
+| Traces, r2404 | 134 Traces/architecture cases and strict lint. Confirmed submission, revocation and delivery survive an unavailable optional date; retry arithmetic is checked before mutation. Local stores and mock network fixtures, not a hosted-service qualification. |
+| Engine, r2405–r2410 | 619 distinct Engine/architecture cases and strict all-target/all-feature lint, including real temporary PostgreSQL cursor decoding. Mandatory observations fail technically before lease mutation; nonexpiring validity is lazy. The OS-clock adapter explicitly uses Monty's existing ±23:59:59 offset bounds: the maintained library itself supports a wider range. |
+| Auth returned-result custody, r2408/r2413 | 170 applicable Auth/architecture cases and strict lint. Returned refresh, callback, DCR registration and DCR cleanup metadata can retain the prior genuine date when a new observation is unavailable. Actual empty-204 deletion proof, original dispatch claims and publication requirements remain separate. The cleanup continuation reran its two expanded cases and reused the unchanged 168 cases. |
+
+Engine checks used the actual preserved original packaged worker, whose executable
+identity remained unchanged. This establishes that tested host-caller scope; it
+does not qualify a newly rebuilt worker or general cross-upgrade restoration.
+The shared PostgreSQL test instances were stopped and their process end verified.
+
+Composition's remaining clock producers, SQL readers/writers and product callers
+are still being migrated. Prepared, unapplied changes are not accepted runtime
+support. The vendored interpreter's datetime representation, historical hashes
+and dump compatibility, exact original-worker selection or a supported durable
+drain/reconciliation boundary, remaining dependency edges and final required CI
+are still open. These local results do not close step 6 or the PR merge gate.
+
+
+### Connected migration and original-generation results — 2026-12-23
+
+The existing Host API Timestamp and PostgreSQL codec now use the maintained
+representation through their actual consumers. The [exact legacy SQL import
+acceptance](../validation/2026-12-23-pr3-temporal-import-offset.md) preserves local
+offsets and original wire forms, alongside the actual PostgreSQL microsecond and
+leap behavior. [Connected progress](../validation/2026-12-23-pr3-temporal-connected-progress.md)
+records Workflow, Architecture and relevant strict feature-union checks.
+
+The [actual old/new calendar and worker acceptance](../validation/2026-12-23-pr3-temporal-worker-calendar.md)
+qualifies the real maintained Monty representation, historical hashes, idle and
+suspended dumps and utility transport. Active root/vendor/control dependency
+graphs no longer contain Chrono/Chrono-TZ; cargo-deny passes its four checks without
+an advisory exception. Historical comparison workspaces remain original evidence.
+
+The existing installation owner now retains the actual captured application
+image with its packaged worker before publishing dependent catalogues. Explicit
+whole-generation restoration selects the original application and native handlers
+before newer migrations/runtime access to its database. The [published Linux
+application continuation](../validation/2026-12-23-pr3-original-application-continuation.md)
+verifies genuine committed awaiting-preparation Source work discovered after an
+orderly restart, and same-ID settled readback without replay. It checks the exact
+old application/worker, one global owner and normal process ending. The
+[operator procedure](../operations/retained-application-generations.md) defines
+this supported route and its limits.
+
+These results supply the explicit original-generation route needed by temporal
+step 6. They do not implement a new application's old native vtable, authored
+catalogue-base upgrades, arbitrary suspended server crash checkpoints or replay
+of unknown native effects. B2 retains those broader requirements; its whole
+completion is not asserted here. [Native retention and selected consumers](../validation/2026-12-23-pr3-native-application-and-consumers.md)
+now cover 66 applicable cases (63 retained passes and three fresh corrected
+passes), including real startup corruption refusal and the current embedded
+changelog. Affected six-owner strict checks and formatting pass. TUI/Ingress
+retain their separately scoped unchanged-behavior results; the CLI's actual 22
+trace cases pass. [Root fixture completion](../validation/2026-12-23-pr3-root-temporal-fixtures.md)
+records the actual selected parity pass, shared fixture compilation and completed
+strict supported feature union. These counts overlap other receipts and are not
+an aggregate full-workspace execution. Final-head protected Tests and Code Style,
+including the actual default Root partitions, remain the hosted merge gate on
+PR #3. Their observed results belong to that published commit; no advance CI
+success or broader B2 completion is asserted.

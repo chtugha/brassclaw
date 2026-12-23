@@ -77,3 +77,20 @@ fn actual_oniguruma_c_allocations_obey_the_existing_worker_allocator() {
     assert!(String::from_utf8_lossy(&stopped.stderr).contains("exceeds the memory limit"));
     assert!(stopped.stdout.is_empty());
 }
+
+#[test]
+fn actual_reader_restores_original_calendar_state_and_suspended_continuation() {
+    let result = Command::new(env!("CARGO_BIN_EXE_allocator_probe"))
+        .arg("retained-calendar")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap().trim(),
+        "restored original idle and suspended calendar state"
+    );
+}

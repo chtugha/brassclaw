@@ -44,7 +44,12 @@ impl PgAuthProductServices {
             existing.action.original.verify(&original)?;
             return Ok(existing);
         }
-        if original.expires_at <= Utc::now() {
+        if original.selected_installation.is_some() {
+            // Managed private input and flow commit together. A missing half
+            // cannot be repaired by adopting today's account snapshot.
+            return Err(AuthProductError::BackendConflict);
+        }
+        if original.expires_at <= crate::clock::auth_now()? {
             return self
                 .retire_dcr_preparation_owned(original, brassclaw_auth::DcrCleanupReason::Expired)
                 .await;
@@ -61,7 +66,7 @@ impl PgAuthProductServices {
         } else {
             None
         };
-        let flow = match original.pending_flow(Utc::now()) {
+        let flow = match original.pending_flow(crate::clock::auth_now()?) {
             Ok(flow) => flow,
             Err(AuthProductError::UnknownOrExpiredFlow) => {
                 return self
@@ -109,12 +114,14 @@ impl PgAuthProductServices {
         let (flow, auth_custody) = brassclaw_auth::AuthFlowCustody::retired_dcr_preparation(
             original.clone(),
             reason,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         let document = StoredAuthFlow {
             flow,
             auth_custody,
+            manual_installation: None,
             fs_callback_publication: None,
+            native_callback: None,
         };
         if let Err(error) = self.write_flow_document(&document, None).await {
             return match self
@@ -135,34 +142,22 @@ impl PgAuthProductServices {
         &self,
         original: &DcrRegistrationOriginal,
     ) -> Result<DcrRegistrationAdmission, AuthProductError> {
-        let (mut document, version) = self
+        let (mut document, _) = self
             .read_flow_document(&original.scope, original.flow_id)
             .await?
             .ok_or(AuthProductError::UnknownOrExpiredFlow)?;
         let admission = document.auth_custody.admit_dcr_registration(
             &mut document.flow,
             original,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if matches!(admission, DcrRegistrationAdmission::Original(_)) {
             return Ok(admission);
         }
-        crate::auth_dcr_custody::preparation(self.secret_store.as_ref(), original).await?;
-        if let Err(error) = self.write_flow_document(&document, Some(version)).await {
-            // A committed write with a lost acknowledgement MUST NOT regain
-            // dispatch authority from readback, even when it is our own claim.
-            return match self
-                .read_dcr_original(&original.scope, original.flow_id)
-                .await?
-            {
-                Some(after) => {
-                    after.action.original.verify(original)?;
-                    Ok(DcrRegistrationAdmission::Original(after))
-                }
-                None => Err(error),
-            };
-        }
-        Ok(admission)
+        // Original readback above grants no new issuer dispatch. Every fresh
+        // native PG admission uses the existing transactional owner, including
+        // historical definitions without installation provenance.
+        self.claim_installed_dcr_original(original).await
     }
 
     pub(super) async fn record_dcr_original(
@@ -185,10 +180,16 @@ impl PgAuthProductServices {
             &completion.outcome,
         )
         .await?;
-        let after =
-            document
+        let after = match crate::clock::observe() {
+            Some(now) => {
+                document
+                    .auth_custody
+                    .record_dcr_result(&mut document.flow, completion, now)?
+            }
+            None => document
                 .auth_custody
-                .record_dcr_result(&mut document.flow, completion, Utc::now())?;
+                .retain_dcr_result(&document.flow, completion, None)?,
+        };
         if before.action == after.action {
             return Ok(after);
         }
@@ -219,18 +220,15 @@ impl PgAuthProductServices {
         // Reading an already committed original is independent of a later
         // input retirement. Only a new publication needs live output proofs.
         if before.action.publication == brassclaw_auth::DcrChallengePublication::Pending {
-            crate::auth_dcr_custody::outputs(
-                self.secret_store.as_ref(),
-                &before.action,
-                &challenge,
-            )
-            .await?;
+            return self
+                .publish_unselected_dcr_challenge(original, challenge)
+                .await;
         }
         let after = document.auth_custody.publish_dcr_challenge(
             &mut document.flow,
             original,
             challenge,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if before == after {
             return Ok(after);
@@ -262,7 +260,7 @@ impl PgAuthProductServices {
         let admitted = document.auth_custody.admit_dcr_cleanup(
             &mut document.flow,
             prepared.clone(),
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if matches!(admitted, brassclaw_auth::DcrCleanupAdmission::Original(_)) {
             return Ok(admitted);
@@ -308,10 +306,11 @@ impl PgAuthProductServices {
             &completion,
         )
         .await?;
-        let after =
-            document
-                .auth_custody
-                .record_dcr_cleanup(&document.flow, completion, Utc::now())?;
+        let after = document.auth_custody.record_dcr_cleanup(
+            &document.flow,
+            completion,
+            crate::clock::observe(),
+        )?;
         if before == after {
             return Ok(after);
         }
@@ -344,7 +343,7 @@ impl PgAuthProductServices {
             &mut document.flow,
             original,
             issue,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if before == after {
             return Ok(after);
@@ -383,7 +382,7 @@ impl PgAuthProductServices {
             &document.flow,
             original,
             update.clone(),
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         if before == after {
             return Ok(after);

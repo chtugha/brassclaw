@@ -364,7 +364,7 @@ impl FirstPartyCapabilityRegistry {
     }
 
     /// Observed registration identity, not approval or permission. Missing
-    /// means this entry did not pass the native builtin constructor.
+    /// means this entry did not pass a concrete linked native constructor.
     pub fn native_identity(
         &self,
         capability_id: &CapabilityId,

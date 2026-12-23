@@ -548,6 +548,13 @@ impl SessionThreadService for RebornFilesystemConversationServices {
         self.inner.replay_accepted_inbound_message(lookup).await
     }
 
+    async fn inbound_message_turn_input_ref(
+        &self,
+        message_ref: &brassclaw_turns::AcceptedMessageRef,
+    ) -> Result<brassclaw_turns::AcceptedMessageRef, InboundTurnError> {
+        self.inner.inbound_message_turn_input_ref(message_ref).await
+    }
+
     async fn inbound_message_turn_submission(
         &self,
         message_ref: &brassclaw_turns::AcceptedMessageRef,

@@ -8,6 +8,7 @@
 
 use async_trait::async_trait;
 use brassclaw_event_projections::ProjectionCursor;
+use brassclaw_pg::timestamp::PgTimestamp;
 use brassclaw_turns::TurnScope;
 use deadpool_postgres::Pool;
 
@@ -122,8 +123,8 @@ impl CommunicationPreferenceRepository for PgOutboundStateStore {
             "updated_by": row.try_get::<_, String>("updated_by")
                 .map_err(|_| OutboundError::Backend)?,
             // updated_at stored as TIMESTAMPTZ — format as RFC-3339 for the Timestamp field.
-            "updated_at": row.try_get::<_, chrono::DateTime<chrono::Utc>>("updated_at")
-                .map(|ts| ts.to_rfc3339())
+            "updated_at": row.try_get::<_, PgTimestamp>("updated_at")
+                .map(|ts| ts.0.to_rfc3339())
                 .map_err(|_| OutboundError::Backend)?,
         });
         let record: CommunicationPreferenceRecord =

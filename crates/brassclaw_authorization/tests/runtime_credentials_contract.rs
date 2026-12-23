@@ -1,7 +1,6 @@
 use brassclaw_authorization::*;
 use brassclaw_host_api::*;
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::Utc;
 use serde_json::json;
 
 #[tokio::test]
@@ -363,7 +362,10 @@ fn trust_decision(
             max_resource_ceiling,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
     }
 }
 

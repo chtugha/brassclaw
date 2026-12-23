@@ -45,6 +45,25 @@ export function MessageList({
     setAtBottom(true);
   }, []);
 
+  const onCopy = React.useCallback((event) => {
+    const container = event.currentTarget;
+    const selection = container.ownerDocument.getSelection();
+    if (
+      !event.clipboardData ||
+      !selection ||
+      selection.isCollapsed ||
+      !container.contains(selection.anchorNode) ||
+      !container.contains(selection.focusNode)
+    ) return;
+    // Chat text is copied without rendered HTML (e.g. into spreadsheets).
+    // Leave selections crossing the chat boundary to the browser.
+    const text = selection.toString();
+    if (!text) return;
+    event.clipboardData.clearData();
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
+  }, []);
+
   const grouped = React.useMemo(() => groupMessages(messages), [messages]);
 
   return html`
@@ -52,6 +71,7 @@ export function MessageList({
     <div
       ref=${containerRef}
       onScroll=${onScroll}
+      onCopy=${onCopy}
       className="flex flex-1 overflow-y-auto px-4 py-6 sm:px-5 lg:px-8"
     >
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">

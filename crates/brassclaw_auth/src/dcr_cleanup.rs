@@ -13,6 +13,7 @@ pub enum DcrCleanupReason {
     Canceled,
     Expired,
     Failed,
+    Uninstalled,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +71,17 @@ pub enum DcrCleanupState {
     },
 }
 impl DcrCleanupState {
+    pub(crate) fn reason(&self) -> Option<DcrCleanupReason> {
+        match self {
+            Self::Retained => None,
+            Self::Required { reason, .. }
+            | Self::NotRegistered { reason, .. }
+            | Self::Unavailable { reason, .. } => Some(*reason),
+            Self::Submitted { claim }
+            | Self::Returned { claim, .. }
+            | Self::Unknown { claim, .. } => Some(claim.reason),
+        }
+    }
     /// Confirms the remote obligation only. Local artifact closure/retirement
     /// requires its own authenticated receipt and is not implied here.
     pub fn remote_confirmed(&self) -> bool {
@@ -199,10 +211,12 @@ impl DcrRegistrationState {
             issue,
             http_status,
             error,
-            can_reconcile: matches!(
-                self.flow.status,
-                AuthFlowStatus::Canceled | AuthFlowStatus::Failed | AuthFlowStatus::Expired
-            ) && local != DcrLocalCleanupStatus::Confirmed,
+            can_reconcile: (self.action.uninstall_cleanup.is_some()
+                || matches!(
+                    self.flow.status,
+                    AuthFlowStatus::Canceled | AuthFlowStatus::Failed | AuthFlowStatus::Expired
+                ))
+                && local != DcrLocalCleanupStatus::Confirmed,
         }
     }
 }
@@ -403,11 +417,14 @@ impl AuthFlowCustody {
 
     /// Save the exact response independently of retirement. RFC7592 §2.3 uses
     /// an empty HTTP204 acknowledgement; JSON decoding is not a deletion proof.
+    /// Returned deletion custody does not depend on obtaining a new clock
+    /// observation. None retains the last genuine metadata date and never
+    /// changes whether the actual issuer acknowledgement confirms deletion.
     pub fn record_dcr_cleanup(
         &mut self,
         flow: &AuthFlowRecord,
         completion: DcrCleanupCompletion,
-        now: Timestamp,
+        observed_at: impl Into<Option<Timestamp>>,
     ) -> Result<DcrRegistrationState, AuthProductError> {
         let state = self
             .dcr_original_state(flow, &completion.dispatched.original)?
@@ -448,7 +465,9 @@ impl AuthFlowCustody {
         }
         let mut action = state.action;
         action.cleanup = result;
-        action.updated_at = now;
+        if let Some(observed_at) = observed_at.into() {
+            action.updated_at = observed_at;
+        }
         self.dcr_registration = Some(action.clone());
         Ok(DcrRegistrationState {
             flow: flow.clone(),

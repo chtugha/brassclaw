@@ -22,7 +22,7 @@
 - Dispatch port contracts (`dispatch`) and host-port catalog/grant/view types (`host_port`, incl. `HOST_RUNTIME_HTTP_EGRESS_PORT_ID`).
 - Runtime vocabulary `RuntimeKind`/`TrustClass` (`runtime`) and deployment-mode/profile/effective runtime-policy types (`runtime_policy`).
 - Requested-trust vocabulary and `PackageIdentity` (`trust`).
-- The crate error type `HostApiError` (`error`) and the canonical `Timestamp` alias.
+- The crate error type `HostApiError` (`error`) and the canonical UTC `Timestamp` value/wire adapter.
 - Crate-local public API, tests, and fixtures needed to prove that ownership.
 
 ## Do Not Move In Here

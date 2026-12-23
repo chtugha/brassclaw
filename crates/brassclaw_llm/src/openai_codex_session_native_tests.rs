@@ -1,4 +1,5 @@
 //! Actual SDK HTTP and local persistence boundaries; no live OAuth account.
+#![cfg(test)]
 use super::*;
 use crate::codex_test_helpers::{codex_http_fixture, test_codex_config};
 use serde_json::{Value, json};
@@ -7,8 +8,14 @@ fn old_session() -> OpenAiCodexSession {
     OpenAiCodexSession {
         access_token: "existing-access".into(),
         refresh_token: "existing-refresh".into(),
-        expires_at: Utc::now() + chrono::Duration::hours(1),
-        created_at: Utc::now() - chrono::Duration::days(1),
+        expires_at: crate::clock::now("openai_codex")
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(1))
+            .unwrap(),
+        created_at: crate::clock::now("openai_codex")
+            .unwrap()
+            .checked_sub(time::SignedDuration::days(1))
+            .unwrap(),
     }
 }
 
@@ -86,7 +93,10 @@ async fn native_refresh_keeps_unrotated_refresh_token_and_original_creation() {
     configuration.auth_endpoint = server.endpoint.clone();
     let manager = OpenAiCodexSessionManager::new(configuration).unwrap();
     let mut old = old_session();
-    old.expires_at = Utc::now() - chrono::Duration::seconds(1);
+    old.expires_at = crate::clock::now("openai_codex")
+        .unwrap()
+        .checked_sub(time::SignedDuration::seconds(1))
+        .unwrap();
     let created = old.created_at;
     manager.save_session(&old).await.unwrap();
     manager.set_session(old).await;
@@ -123,7 +133,10 @@ async fn native_bad_expiry_or_response_cannot_replace_session_or_expose_payload(
         configuration.auth_endpoint = server.endpoint.clone();
         let manager = OpenAiCodexSessionManager::new(configuration).unwrap();
         let mut old = old_session();
-        old.expires_at = Utc::now() - chrono::Duration::seconds(1);
+        old.expires_at = crate::clock::now("openai_codex")
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(1))
+            .unwrap();
         manager.save_session(&old).await.unwrap();
         manager.set_session(old).await;
         let original = std::fs::read(&path).unwrap();
@@ -173,7 +186,7 @@ async fn access_only_token_inside_refresh_margin_remains_usable_and_large_margin
     old.refresh_token.clear();
     manager.set_session(old).await;
     assert!(
-        manager.needs_refresh().await,
+        manager.needs_refresh().await.unwrap(),
         "large configured margin cannot wrap into a negative value"
     );
     assert!(
@@ -203,7 +216,10 @@ async fn native_refresh_never_forwards_credentials_to_redirect_target() {
     configuration.auth_endpoint = issuer.endpoint.clone();
     let manager = OpenAiCodexSessionManager::new(configuration).unwrap();
     let mut old = old_session();
-    old.expires_at = Utc::now() - chrono::Duration::seconds(1);
+    old.expires_at = crate::clock::now("openai_codex")
+        .unwrap()
+        .checked_sub(time::SignedDuration::seconds(1))
+        .unwrap();
     manager.set_session(old).await;
     assert!(
         manager

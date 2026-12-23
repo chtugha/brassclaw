@@ -17,7 +17,8 @@ use brassclaw_reborn_composition::{
     RebornAuthContinuationDispatcher, RebornManualTokenError, RebornManualTokenSetupRequest,
     RebornManualTokenSubmitRequest, RebornManualTokenSubmitResponse, RebornProductAuthServices,
 };
-use chrono::{Duration, Utc};
+use time::SignedDuration;
+
 use secrecy::SecretString;
 
 const RAW_TOKEN: &str = "super-secret-manual-token";
@@ -128,7 +129,12 @@ impl AuthInteractionService for UnexpectedChallengeInteractionService {
         Ok(AuthChallenge::OAuthUrl {
             authorization_url: OAuthAuthorizationUrl::new("https://provider.example/oauth")
                 .unwrap(),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap(),
         })
     }
 
@@ -512,13 +518,21 @@ fn setup_request(scope: AuthProductScope) -> RebornManualTokenSetupRequest {
         provider(),
         label(),
         AuthContinuationRef::SetupOnly,
-        Utc::now() + Duration::minutes(5),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap(),
     )
 }
 
 fn expired_setup_request(scope: AuthProductScope) -> RebornManualTokenSetupRequest {
     RebornManualTokenSetupRequest {
-        expires_at: Utc::now() - Duration::seconds(1),
+        expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap()
+        .checked_sub(SignedDuration::seconds(1))
+        .unwrap(),
         ..setup_request(scope)
     }
 }
@@ -823,7 +837,12 @@ async fn manual_token_facade_fences_stale_and_changed_input_and_replays_original
             label: label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() - Duration::seconds(1),
+            expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_sub(SignedDuration::seconds(1))
+            .unwrap(),
         })
         .await
         .unwrap();
@@ -1088,7 +1107,10 @@ async fn original_manual_facade_keeps_identity_expiry_raw_proof_and_reference_di
         .await
         .unwrap();
     let mut retry = request.clone();
-    retry.expires_at += Duration::hours(2);
+    retry.expires_at = retry
+        .expires_at
+        .checked_add(SignedDuration::hours(2))
+        .unwrap();
     assert_eq!(
         facade
             .request_original_manual_token_setup(identity, retry.clone())

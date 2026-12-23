@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 async-trait = "0.1"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 brassclaw_events = { path = "../brassclaw_events" }
 brassclaw_host_api = { path = "../brassclaw_host_api" }
 brassclaw_memory = { path = "../brassclaw_memory" }

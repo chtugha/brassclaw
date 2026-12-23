@@ -10,7 +10,7 @@
 //!   including blocked integrations that belong in `Activatable Integrations`
 //!   rather than on the normal callable surface
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
@@ -386,9 +386,9 @@ pub struct CapabilityLease {
     /// Which actions from the capability are granted.
     pub granted_actions: GrantedActions,
     /// When the lease was granted.
-    pub granted_at: DateTime<Utc>,
+    pub granted_at: Timestamp,
     /// When the lease expires (None = no expiry).
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// Maximum number of action invocations (None = unlimited).
     pub max_uses: Option<u32>,
     /// Remaining invocations (None = unlimited).
@@ -402,21 +402,23 @@ pub struct CapabilityLease {
 
 impl CapabilityLease {
     /// Check whether this lease is currently valid.
-    pub fn is_valid(&self) -> bool {
-        if self.revoked {
-            return false;
+    pub fn is_valid(&self) -> Result<bool, crate::types::error::EngineError> {
+        self.is_valid_observing(crate::clock::observe)
+    }
+
+    pub(crate) fn is_valid_observing(
+        &self,
+        observe: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+    ) -> Result<bool, crate::types::error::EngineError> {
+        if self.revoked || self.uses_remaining == Some(0) {
+            return Ok(false);
         }
-        if let Some(expires_at) = self.expires_at
-            && Utc::now() >= expires_at
-        {
-            return false;
+        match self.expires_at {
+            None => Ok(true),
+            Some(deadline) => observe()
+                .map(|now| now < deadline)
+                .ok_or(crate::types::error::EngineError::ClockUnavailable),
         }
-        if let Some(remaining) = self.uses_remaining
-            && remaining == 0
-        {
-            return false;
-        }
-        true
     }
 
     /// Check whether a specific action is covered by this lease.
@@ -457,7 +459,7 @@ mod tests {
             thread_id: ThreadId::new(),
             capability_name: "test".into(),
             granted_actions: GrantedActions::All,
-            granted_at: Utc::now(),
+            granted_at: crate::clock::now().unwrap(),
             expires_at: None,
             max_uses: None,
             uses_remaining: None,
@@ -469,21 +471,26 @@ mod tests {
     #[test]
     fn valid_lease() {
         let lease = make_lease();
-        assert!(lease.is_valid());
+        assert!(lease.is_valid().unwrap());
     }
 
     #[test]
     fn revoked_lease_is_invalid() {
         let mut lease = make_lease();
         lease.revoked = true;
-        assert!(!lease.is_valid());
+        assert!(!lease.is_valid().unwrap());
     }
 
     #[test]
     fn expired_lease_is_invalid() {
         let mut lease = make_lease();
-        lease.expires_at = Some(Utc::now() - chrono::Duration::seconds(10));
-        assert!(!lease.is_valid());
+        lease.expires_at = Some(
+            crate::clock::now()
+                .unwrap()
+                .checked_sub(time::SignedDuration::seconds(10))
+                .unwrap(),
+        );
+        assert!(!lease.is_valid().unwrap());
     }
 
     #[test]
@@ -491,7 +498,7 @@ mod tests {
         let mut lease = make_lease();
         lease.max_uses = Some(1);
         lease.uses_remaining = Some(0);
-        assert!(!lease.is_valid());
+        assert!(!lease.is_valid().unwrap());
     }
 
     #[test]

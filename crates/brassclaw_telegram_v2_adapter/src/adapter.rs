@@ -609,7 +609,10 @@ mod tests {
                 brassclaw_product_adapters::FinalReplyView {
                     turn_run_id: brassclaw_turns::TurnRunId::new(),
                     text: "hi".into(),
-                    generated_at: chrono::Utc::now(),
+                    generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 },
             ),
             delivery_attempt_id: uuid::Uuid::new_v4(),
@@ -644,7 +647,10 @@ mod tests {
                 brassclaw_product_adapters::ProgressUpdateView {
                     turn_run_id: brassclaw_turns::TurnRunId::new(),
                     kind: brassclaw_product_adapters::ProgressKind::Typing,
-                    generated_at: chrono::Utc::now(),
+                    generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 },
             ),
             delivery_attempt_id: uuid::Uuid::new_v4(),
@@ -684,7 +690,7 @@ mod tests {
                     "process_id": null,
                     "output_bytes": null,
                     "error_kind": null,
-                    "updated_at": chrono::Utc::now(),
+                    "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
                 }))
                 .expect("activity view"),
             ),
@@ -716,7 +722,10 @@ mod tests {
                 brassclaw_product_adapters::FinalReplyView {
                     turn_run_id: brassclaw_turns::TurnRunId::new(),
                     text: "hi".into(),
-                    generated_at: chrono::Utc::now(),
+                    generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 },
             ),
             delivery_attempt_id: uuid::Uuid::new_v4(),
@@ -804,7 +813,10 @@ mod tests {
                 brassclaw_product_adapters::FinalReplyView {
                     turn_run_id: brassclaw_turns::TurnRunId::new(),
                     text: "hi".into(),
-                    generated_at: chrono::Utc::now(),
+                    generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 },
             ),
             delivery_attempt_id: attempt_id,
@@ -854,7 +866,10 @@ mod tests {
                 brassclaw_product_adapters::FinalReplyView {
                     turn_run_id: brassclaw_turns::TurnRunId::new(),
                     text: "hi".into(),
-                    generated_at: chrono::Utc::now(),
+                    generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 },
             ),
             delivery_attempt_id: uuid::Uuid::new_v4(),
@@ -898,7 +913,10 @@ mod tests {
                 brassclaw_product_adapters::FinalReplyView {
                     turn_run_id: brassclaw_turns::TurnRunId::new(),
                     text: "hi".into(),
-                    generated_at: chrono::Utc::now(),
+                    generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 },
             ),
             delivery_attempt_id: uuid::Uuid::new_v4(),
@@ -942,7 +960,10 @@ mod tests {
                 brassclaw_product_adapters::FinalReplyView {
                     turn_run_id: brassclaw_turns::TurnRunId::new(),
                     text: "hi".into(),
-                    generated_at: chrono::Utc::now(),
+                    generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 },
             ),
             delivery_attempt_id: uuid::Uuid::new_v4(),

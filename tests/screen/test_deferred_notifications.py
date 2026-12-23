@@ -351,7 +351,7 @@ class NativeTests(unittest.TestCase):
         self.assertFalse(json.loads(p.stdout)['ready'])
         self.assertEqual(p.stderr,'')
 
-    def screen_start(self,app,exit_code=0,busy=False,use_default_socket=False):
+    def screen_start(self,app,exit_code=0,busy=False,use_default_socket=False,observe_heartbeats=False):
         name = 'native-fixture-'+str(time.time_ns())
         sockdir = self.root/'screen'
         sockdir.mkdir(mode=0o700)
@@ -361,21 +361,56 @@ class NativeTests(unittest.TestCase):
             long_tmp = self.root/('long-temporary-root-'+'x'*60)
             long_tmp.mkdir(mode=0o700)
             env['TMPDIR'] = str(long_tmp)
+        release = self.root/'release-build'
+        command = [sys.executable,'-c',
+                   'import time;time.sleep(.6);print("BUILD_DONE");raise SystemExit('+str(exit_code)+')']
+        if observe_heartbeats:
+            # Keep the actual build alive until the parent observes the helper's
+            # local heartbeats. Fixed wall-clock sleeps race a loaded CI runner.
+            script = """from pathlib import Path
+import sys,time
+release = Path(sys.argv[1])
+deadline = time.monotonic()+10
+while not release.exists():
+    if time.monotonic() >= deadline:
+        raise SystemExit('Fixture did not release the build after local heartbeats')
+    time.sleep(.02)
+print('BUILD_DONE')
+raise SystemExit(int(sys.argv[2]))
+"""
+            command = [sys.executable,'-c',script,str(release),str(exit_code)]
         args = [str(ROOT/'screen-startscript.sh'),'--thread','fixture-thread','--name',name,
                 '--build-path',str(ROOT),'--state-root',str(self.root),'--daemon-socket',app.path,
                 '--notify-timeout','.3','--notify-quiet-seconds','.03','--notify-final-wait-seconds','.5',
-                '--heartbeat-seconds','.1','--',sys.executable,'-c',
-                'import time;time.sleep(.6);print("BUILD_DONE");raise SystemExit('+str(exit_code)+')']
-        p = subprocess.run(args,env=env,capture_output=True,text=True,timeout=5)
-        self.assertEqual(p.returncode,0,p.stderr)
-        launch = json.loads(p.stdout)
-        self.addCleanup(self.screen_end,launch,name,env)
-        if use_default_socket:
-            self.assertEqual(launch['screen_dir'],str((Path('/tmp')/('screen-sockets-'+str(os.getuid()))).resolve()))
-            env['SCREENDIR'] = launch['screen_dir']
-        else:
-            self.assertEqual(launch['screen_dir'],str(sockdir.resolve()))
-        return launch,name,env
+                '--heartbeat-seconds','.1','--',*command]
+        try:
+            p = subprocess.run(args,env=env,capture_output=True,text=True,timeout=5)
+            self.assertEqual(p.returncode,0,p.stderr)
+            launch = json.loads(p.stdout)
+            self.addCleanup(self.screen_end,launch,name,env)
+            if use_default_socket:
+                self.assertEqual(launch['screen_dir'],str((Path('/tmp')/('screen-sockets-'+str(os.getuid()))).resolve()))
+                env['SCREENDIR'] = launch['screen_dir']
+            else:
+                self.assertEqual(launch['screen_dir'],str(sockdir.resolve()))
+            if observe_heartbeats:
+                deadline = time.monotonic()+5
+                while time.monotonic()<deadline:
+                    status = json.loads(Path(launch['status']).read_text())
+                    self.assertEqual(status['state'],'running')
+                    if status['heartbeat_count']>=3:
+                        # Real heartbeat progress must not send chat messages.
+                        self.assertEqual(app.messages,[])
+                        break
+                    time.sleep(.02)
+                else:
+                    self.fail('Owned helper did not persist three local heartbeats')
+            return launch,name,env
+        finally:
+            if observe_heartbeats:
+                # Also release on assertion/start failure so cleanup can observe
+                # the child and Screen end rather than leave a gated process.
+                release.touch()
 
     def screen_end(self,launch,name,env):
         deadline = time.monotonic()+4
@@ -390,7 +425,7 @@ class NativeTests(unittest.TestCase):
 
     def test_real_screen_local_heartbeats_and_one_completion(self):
         app = self.app()
-        launch,name,env = self.screen_start(app)
+        launch,name,env = self.screen_start(app,observe_heartbeats=True)
         status = self.screen_end(launch,name,env)
         self.assertEqual(status['exit_code'],0)
         self.assertTrue(status['notification_accepted'])

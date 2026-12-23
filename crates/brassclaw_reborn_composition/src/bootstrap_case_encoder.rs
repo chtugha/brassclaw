@@ -121,6 +121,7 @@ async fn qualify_inner(
         expected,
         prerequisites: vec![],
         native_inputs: vec![],
+        pure_original: None,
     });
     let contexts = qualify_specs_traced(
         base,

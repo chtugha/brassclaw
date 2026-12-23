@@ -1,0 +1,550 @@
+{
+  "scope": "Scoped ongoing validation; not final PR acceptance or native application upgrade qualification",
+  "records": [
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-workflow-architecture-r2552/result.json",
+      "sha256": "14d62cf5720b7f728d747648d7c89877acd995190f8c82cf2a4abb475caeb5c5",
+      "result": {
+        "head": "0a2db49b20d6888159d6066cca47a7d7e4103f8a",
+        "programmes": [
+          {
+            "artifact": {
+              "reason": "compiler-artifact",
+              "package_id": "path+file:///Volumes/SSDE/brassclaw/crates/brassclaw_product_workflow#0.1.0",
+              "manifest_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_product_workflow/Cargo.toml",
+              "target": {
+                "kind": [
+                  "test"
+                ],
+                "crate_types": [
+                  "bin"
+                ],
+                "name": "planned_agent_loop_harness",
+                "src_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_product_workflow/tests/planned_agent_loop_harness.rs",
+                "edition": "2024",
+                "doc": false,
+                "doctest": false,
+                "test": true
+              },
+              "profile": {
+                "opt_level": "1",
+                "debuginfo": 1,
+                "debug_assertions": true,
+                "overflow_checks": true,
+                "test": true
+              },
+              "features": [
+                "default",
+                "root-llm-provider",
+                "test-support"
+              ],
+              "filenames": [
+                "/Users/ollama/brassclaw-target/debug/deps/planned_agent_loop_harness-78c39f2371e69f9d"
+              ],
+              "executable": "/Users/ollama/brassclaw-target/debug/deps/planned_agent_loop_harness-78c39f2371e69f9d",
+              "fresh": false
+            },
+            "sha256": "81a826452eb7efa5362f0de98b5e0b5a606371dc45b3a64f7254c9adfb76dbe8",
+            "archive": "/Volumes/SSDE/brassclaw/target/accepted-evidence/pr3-temporal-workflow-architecture-r2552/workflow-harness-0.test-program.gz",
+            "archive_sha256": "10dc8fdb435b80d394960738d96a8e7751c2bd6a9d6c5f5fa55f06c56e4067e1",
+            "actual_passed": [
+              "ported_product_live_fixture_uses_shared_harness_for_no_profile_reply",
+              "ported_product_live_fixture_cancels_through_public_turn_path",
+              "product_live_harness_invokes_builtin_echo_through_host_runtime",
+              "product_live_harness_invokes_capability_then_persists_final_reply",
+              "product_live_harness_runs_planned_loop_and_persists_reply"
+            ],
+            "actual_failed": [],
+            "actual_ignored": {},
+            "unverified_fixture_skip": [],
+            "execution_log": "/Users/ollama/brassclaw-target/validation/pr3-temporal-workflow-architecture-r2552/workflow-harness-0-tests.log",
+            "listing_log": "/Users/ollama/brassclaw-target/validation/pr3-temporal-workflow-architecture-r2552/workflow-harness-0-list.log"
+          },
+          {
+            "artifact": {
+              "reason": "compiler-artifact",
+              "package_id": "path+file:///Volumes/SSDE/brassclaw/crates/brassclaw_architecture#0.1.0",
+              "manifest_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_architecture/Cargo.toml",
+              "target": {
+                "kind": [
+                  "test"
+                ],
+                "crate_types": [
+                  "bin"
+                ],
+                "name": "reborn_composition_boundaries",
+                "src_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_architecture/tests/reborn_composition_boundaries.rs",
+                "edition": "2024",
+                "doc": false,
+                "doctest": false,
+                "test": true
+              },
+              "profile": {
+                "opt_level": "1",
+                "debuginfo": 1,
+                "debug_assertions": true,
+                "overflow_checks": true,
+                "test": true
+              },
+              "features": [],
+              "filenames": [
+                "/Users/ollama/brassclaw-target/debug/deps/reborn_composition_boundaries-40748185b105b399"
+              ],
+              "executable": "/Users/ollama/brassclaw-target/debug/deps/reborn_composition_boundaries-40748185b105b399",
+              "fresh": false
+            },
+            "sha256": "1734086bb8968f64e44df146237992460a60b516255445d5126b3adea35d9dc6",
+            "archive": "/Volumes/SSDE/brassclaw/target/accepted-evidence/pr3-temporal-workflow-architecture-r2552/architecture-1.test-program.gz",
+            "archive_sha256": "ea92b1c1838b5f7f4581dcdbff60d7e1734d0d292f6ed63290b5e5e286db1bc9",
+            "actual_passed": [
+              "composition_public_api_is_facade_shaped",
+              "composition_crate_installs_installed_tier_only_through_registrar",
+              "composition_root_is_workspace_member",
+              "no_substrate_crate_depends_on_composition_root"
+            ],
+            "actual_failed": [],
+            "actual_ignored": {},
+            "unverified_fixture_skip": [],
+            "execution_log": "/Users/ollama/brassclaw-target/validation/pr3-temporal-workflow-architecture-r2552/architecture-1-tests.log",
+            "listing_log": "/Users/ollama/brassclaw-target/validation/pr3-temporal-workflow-architecture-r2552/architecture-1-list.log"
+          },
+          {
+            "artifact": {
+              "reason": "compiler-artifact",
+              "package_id": "path+file:///Volumes/SSDE/brassclaw/crates/brassclaw_architecture#0.1.0",
+              "manifest_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_architecture/Cargo.toml",
+              "target": {
+                "kind": [
+                  "test"
+                ],
+                "crate_types": [
+                  "bin"
+                ],
+                "name": "reborn_dependency_boundaries",
+                "src_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_architecture/tests/reborn_dependency_boundaries.rs",
+                "edition": "2024",
+                "doc": false,
+                "doctest": false,
+                "test": true
+              },
+              "profile": {
+                "opt_level": "1",
+                "debuginfo": 1,
+                "debug_assertions": true,
+                "overflow_checks": true,
+                "test": true
+              },
+              "features": [],
+              "filenames": [
+                "/Users/ollama/brassclaw-target/debug/deps/reborn_dependency_boundaries-97d4ef088e479ff5"
+              ],
+              "executable": "/Users/ollama/brassclaw-target/debug/deps/reborn_dependency_boundaries-97d4ef088e479ff5",
+              "fresh": false
+            },
+            "sha256": "a15caada9680b6c5b8e98d6eebfa1d5c2b75953cede629d9b57c07c372ceae5d",
+            "archive": "/Volumes/SSDE/brassclaw/target/accepted-evidence/pr3-temporal-workflow-architecture-r2552/architecture-2.test-program.gz",
+            "archive_sha256": "655a89f510d90a0f969aeb52587687231cfb5b4cf4ee4567dda033a18f1d5fa6",
+            "actual_passed": [
+              "collect_forbidden_reborn_auth_file_uses_allows_reborn_tracing_targets",
+              "collect_forbidden_reborn_auth_file_uses_detects_violation",
+              "collect_forbidden_uses_detects_violation",
+              "collect_forbidden_uses_allows_reborn_tracing_targets",
+              "conversation_trusted_trigger_classifier_stays_out_of_root_exports",
+              "conversation_trusted_trigger_submitter_stays_out_of_root_exports",
+              "native_executable_artifact_boundary_keeps_unrelated_reads_forbidden",
+              "native_memory_counter_boundary_keeps_application_state_reads_forbidden",
+              "conversation_trusted_trigger_submitter_stays_conversation_or_composition_owned",
+              "no_direct_fs_reads_outside_migration_path",
+              "production_scanners_require_a_real_file_test_gate_regardless_of_filename",
+              "provider_library_uses_only_supplied_catalogue_snapshot",
+              "reborn_boot_config_file_layout_is_pinned",
+              "reborn_boundary_rules_active_crates_are_workspace_members",
+              "phase_4_deleted_wasm_and_script_paths",
+              "reborn_cli_binary_crate_stays_separate_from_v1_root",
+              "reborn_host_runtime_services_do_not_expose_lower_substrate_handles",
+              "reborn_internal_crate_keeps_directory_of_modules_lib_rs",
+              "reborn_loop_support_llm_wiring_stays_out_of_root_src",
+              "reborn_crate_dependency_boundaries_hold",
+              "reborn_product_auth_contract_stays_reborn_native",
+              "reborn_runtime_http_egress_has_single_network_boundary",
+              "reborn_turns_public_surface_keeps_runner_api_explicit",
+              "reborn_turns_public_surface_uses_turn_ids_not_runtime_or_process_ids",
+              "reborn_virtual_roots_match_storage_placement_contract",
+              "retired_host_trusted_ingress_token_crate_stays_removed",
+              "reborn_product_api_crates_do_not_bind_http_ingress",
+              "untrusted_ingress_paths_cannot_submit_host_trusted_inbound",
+              "trusted_trigger_submit_request_minting_stays_worker_owned"
+            ],
+            "actual_failed": [],
+            "actual_ignored": {},
+            "unverified_fixture_skip": [],
+            "execution_log": "/Users/ollama/brassclaw-target/validation/pr3-temporal-workflow-architecture-r2552/architecture-2-tests.log",
+            "listing_log": "/Users/ollama/brassclaw-target/validation/pr3-temporal-workflow-architecture-r2552/architecture-2-list.log"
+          }
+        ],
+        "actual_passed": 38,
+        "failed": 0,
+        "ignored": 0,
+        "unverified_fixture_skip": 0,
+        "strict_all_targets_all_features": false,
+        "scope": "Actual Workflow harness and Architecture programmes plus affected strict only. Separate product/vendored worker/final dependency and CI/merge gates remain open."
+      }
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-connected-strict-r2554/result.json",
+      "sha256": "7b8b000cc4293bb7261a48245822471122ea950442545465be68b33b4e0c5ce2",
+      "result": {
+        "claim": "Original connected all-feature/all-target strict package union, including Composition so its skills-db call sites are enabled exactly as required by that graph. Separate r2552 five Workflow and33 Architecture actual results retained, not repeated. The narrower PostgreSQL-only existing warning limitation stays recorded. No hosted CI or original-application recovery claim.",
+        "checks": [
+          {
+            "label": "connected-strict",
+            "args": [
+              "cargo",
+              "clippy",
+              "--offline",
+              "--locked",
+              "-p",
+              "brassclaw_reborn_composition",
+              "-p",
+              "brassclaw_product_workflow",
+              "-p",
+              "brassclaw_product_workflow_storage",
+              "-p",
+              "brassclaw_architecture",
+              "--all-features",
+              "--all-targets",
+              "--message-format=json",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "success": true,
+            "exit_code": 0,
+            "compiler_messages": []
+          }
+        ],
+        "source": "/Users/ollama/brassclaw-target/validation/pr3-temporal-connected-strict-r2554/source.json"
+      }
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-original-application-boot-r2558/result.json",
+      "sha256": "15b0ef9ff39d7e31c12705528ea19b250f0fb546e50408bcfdcf920cb859fe94",
+      "result": {
+        "remote_exit_code": 0,
+        "result": {
+          "scope": "Actual original published0695 ordinary whole-application/global-worker boot and restart prerequisite only. No submitted user/private task, no suspended checkpoint, no general old-task recovery, no new application upgrade acceptance, no main merge waiver.",
+          "base": "/var/tmp/bc-original-app-r2558-jln9ofct",
+          "expected_pair": {
+            "brassclaw": "e2c5ac84727bc04688ad0d10798eab0e7ac89dc2ea6e1daebf257feb1e3362ff",
+            "monty_worker": "857df18fe991237ffdf62d7fdc0a41a7e1ced91c377fc17f2fa4c9b2d3bbe746"
+          },
+          "cycles": [
+            {
+              "cycle": 0,
+              "pair": "/var/tmp/bc-original-app-r2558-jln9ofct/installed",
+              "http_status": 200,
+              "pid": 11881,
+              "worker_pids": [
+                12066
+              ],
+              "state": {
+                "catalogues": 1,
+                "checksums": [
+                  "d8445fc2795d670e0efa620471c757eb431132c29ffc4bb7a0a0c9b0602f9912"
+                ],
+                "native_images": [
+                  "e2c5ac84727bc04688ad0d10798eab0e7ac89dc2ea6e1daebf257feb1e3362ff"
+                ],
+                "advisory_locks": 1
+              }
+            },
+            {
+              "cycle": 1,
+              "pair": "/var/tmp/bc-original-app-r2558-jln9ofct/restored",
+              "http_status": 200,
+              "pid": 12086,
+              "worker_pids": [
+                12268
+              ],
+              "state": {
+                "catalogues": 1,
+                "checksums": [
+                  "d8445fc2795d670e0efa620471c757eb431132c29ffc4bb7a0a0c9b0602f9912"
+                ],
+                "native_images": [
+                  "e2c5ac84727bc04688ad0d10798eab0e7ac89dc2ea6e1daebf257feb1e3362ff"
+                ],
+                "advisory_locks": 1
+              }
+            }
+          ],
+          "failure": null,
+          "postgres_end_confirmed": true,
+          "application_ended": true,
+          "remaining_owned_processes": [],
+          "retained_fixture_for_inspection": true
+        },
+        "base": "/var/tmp/bc-original-app-r2558-jln9ofct",
+        "postmaster_file_present": false,
+        "retained_fixture_for_inspection": true
+      }
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-product-temporal-r2556/tui-0-results.json",
+      "sha256": "eec0c1f1f1b79bb8fc1f6ec455d84009395f9a51d99eaaf16eeea9fe5cf97bc3",
+      "result": {
+        "artifact": {
+          "reason": "compiler-artifact",
+          "package_id": "path+file:///Volumes/SSDE/brassclaw/crates/brassclaw_tui#0.1.0",
+          "manifest_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_tui/Cargo.toml",
+          "target": {
+            "kind": [
+              "lib"
+            ],
+            "crate_types": [
+              "lib"
+            ],
+            "name": "brassclaw_tui",
+            "src_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_tui/src/lib.rs",
+            "edition": "2024",
+            "doc": true,
+            "doctest": true,
+            "test": true
+          },
+          "profile": {
+            "opt_level": "1",
+            "debuginfo": 1,
+            "debug_assertions": true,
+            "overflow_checks": true,
+            "test": true
+          },
+          "features": [
+            "clipboard",
+            "default"
+          ],
+          "filenames": [
+            "/Users/ollama/brassclaw-target/debug/deps/brassclaw_tui-cc76e8e00cceb677"
+          ],
+          "executable": "/Users/ollama/brassclaw-target/debug/deps/brassclaw_tui-cc76e8e00cceb677",
+          "fresh": false
+        },
+        "sha256": "ed6d260f0cef180c09730add904e8fe56595247f949761580d2756f7afe84601",
+        "archive": "/Volumes/SSDE/brassclaw/target/accepted-evidence/pr3-product-temporal-r2556/tui-0.test-program.gz",
+        "archive_sha256": "4434251ac59f13692098b616362d59eaf68a1c5c1cfe4a7b325fad2d59876502",
+        "actual_passed": [
+          "app::missing_log_timestamp_tests::unavailable_log_date_leaves_destination_untouched",
+          "app::tests::conversation_history_restores_pending_approval",
+          "app::tests::ctrl_c_on_empty_input_quits",
+          "app::tests::ctrl_c_clears_non_empty_input_instead_of_quitting",
+          "app::tests::down_arrow_restores_draft_after_history_recall",
+          "app::tests::down_within_recalled_multiline_message_moves_cursor_not_history",
+          "app::tests::download_logs_writes_owner_only_permissions",
+          "app::tests::empty_thread_list_clears_picker",
+          "app::tests::download_logs_does_not_overwrite_on_same_second_collision",
+          "app::tests::encode_rgba_to_png_bad_dimensions",
+          "app::tests::encode_rgba_to_png_zero_size",
+          "app::tests::encode_rgba_to_png_valid",
+          "app::tests::engine_thread_list_updates_sidebar",
+          "app::tests::enter_on_model_picker_submits_selected_model_command",
+          "app::tests::extract_selected_text_preserves_multiline_range",
+          "app::tests::history_recall_places_cursor_on_first_line",
+          "app::tests::job_events_do_not_populate_thread_sidebar",
+          "app::tests::model_response_hydrates_picker_after_first_fetch",
+          "app::tests::mouse_click_approval_option_submits_response",
+          "app::tests::engine_thread_detail_opens_modal",
+          "app::tests::mouse_click_switches_active_tab",
+          "app::tests::mouse_click_thread_picker_row_resumes_thread",
+          "app::tests::mouse_click_engine_thread_row_requests_detail_modal_data",
+          "app::tests::mouse_scroll_moves_thread_picker_selection",
+          "app::tests::mouse_drag_and_release_copies_selected_text",
+          "app::tests::parse_engine_thread_timestamp_accepts_rfc3339_and_legacy_format",
+          "app::tests::parse_engine_thread_timestamp_returns_none_for_invalid_input",
+          "app::tests::parse_model_response_extracts_active_and_available_models",
+          "app::tests::paste_with_cr_line_endings_becomes_multiline_input",
+          "app::tests::pasted_multiline_input_submits_intact",
+          "app::tests::response_appends_after_existing_assistant_message_when_not_streaming",
+          "app::tests::open_unique_log_file_appends_suffix_on_collision",
+          "app::tests::response_tracks_active_thread_id",
+          "app::tests::returning_to_draft_places_cursor_on_first_line",
+          "app::tests::shift_enter_inserts_newline_into_input",
+          "app::tests::slash_model_opens_model_picker_instead_of_command_palette",
+          "app::tests::slash_model_without_available_models_submits_on_enter",
+          "app::tests::slash_palette_model_selection_opens_model_picker_when_models_exist",
+          "app::tests::submit_uses_current_thread_scope",
+          "app::tests::thread_list_only_populates_picker",
+          "app::tests::tool_updates_use_call_id_to_disambiguate_duplicate_names",
+          "app::tests::up_arrow_inside_multiline_draft_keeps_editing_instead_of_history",
+          "app::tests::up_arrow_recalls_latest_history_from_input_bar",
+          "input::tests::approval_mode_n_denies",
+          "input::tests::approval_mode_y_approves",
+          "input::tests::ctrl_b_toggles_sidebar",
+          "app::tests::thread_timestamp_reader_preserves_original_instants_and_refusals",
+          "input::tests::ctrl_c_clears_or_quits",
+          "input::tests::ctrl_e_expands_tool",
+          "input::tests::ctrl_f_toggles_search",
+          "input::tests::ctrl_l_toggles_logs",
+          "input::tests::ctrl_n_history_down",
+          "input::tests::ctrl_p_history_up",
+          "input::tests::ctrl_s_triggers_download_only_in_logs_tab",
+          "input::tests::ctrl_v_clipboard_paste",
+          "input::tests::enter_submits",
+          "input::tests::esc_interrupts",
+          "input::tests::f1_toggles_help",
+          "input::tests::help_esc_closes",
+          "input::tests::help_f1_closes",
+          "input::tests::history_keys_ignored_in_approval_mode",
+          "input::tests::history_keys_ignored_in_palette_mode",
+          "input::tests::log_filter_keys_in_logs_tab",
+          "input::tests::log_filter_keys_not_in_chat_tab",
+          "input::tests::palette_enter_selects",
+          "input::tests::palette_esc_closes",
+          "input::tests::palette_tab_selects",
+          "input::tests::palette_typing_forwards",
+          "input::tests::palette_up_down",
+          "input::tests::search_ctrl_c_clears_or_quits",
+          "input::tests::search_enter_next",
+          "input::tests::search_esc_closes",
+          "input::tests::search_shift_enter_prev",
+          "input::tests::search_typing_forwards",
+          "input::tests::slash_command_detected",
+          "input::tests::thread_picker_ctrl_c_clears_or_quits",
+          "input::tests::thread_picker_enter_selects",
+          "input::tests::thread_picker_esc_closes",
+          "input::tests::thread_picker_jk_navigation",
+          "input::tests::thread_picker_up_down",
+          "input::tests::tool_detail_esc_closes",
+          "input::tests::tool_detail_scroll",
+          "layout::tests::default_layout_is_valid",
+          "layout::tests::layout_serialization_round_trip",
+          "layout::tests::resolve_theme_dark",
+          "layout::tests::resolve_theme_light",
+          "layout::tests::sidebar_width_clamped",
+          "render::tests::format_duration_hours",
+          "render::tests::format_duration_minutes",
+          "render::tests::format_duration_seconds",
+          "render::tests::format_tokens_millions",
+          "render::tests::format_tokens_small",
+          "render::tests::format_tokens_thousands",
+          "render::tests::highlight_comment_line",
+          "render::tests::highlight_empty_line",
+          "render::tests::highlight_hash_comment",
+          "render::tests::highlight_code_block_integration",
+          "render::tests::highlight_inline_comment",
+          "render::tests::highlight_keyword",
+          "render::tests::highlight_number",
+          "render::tests::highlight_preserves_indentation",
+          "render::tests::highlight_python_keywords",
+          "render::tests::highlight_string_literal",
+          "render::tests::md_blockquote",
+          "render::tests::md_bold",
+          "render::tests::md_code_block",
+          "render::tests::md_empty_input",
+          "render::tests::md_heading_h1",
+          "render::tests::md_heading_h2",
+          "render::tests::md_heading_h3",
+          "render::tests::md_horizontal_rule",
+          "render::tests::md_inline_code",
+          "render::tests::md_italic",
+          "render::tests::md_link",
+          "render::tests::md_nested_bold_italic",
+          "render::tests::md_ordered_list",
+          "render::tests::md_paragraph_separation",
+          "render::tests::md_plain_text",
+          "render::tests::md_strikethrough",
+          "render::tests::md_realistic_response",
+          "render::tests::md_unordered_list",
+          "render::tests::md_word_wrap",
+          "render::tests::md_zero_width",
+          "render::tests::truncate_long_string",
+          "render::tests::truncate_short_string",
+          "render::tests::wrap_text_empty",
+          "render::tests::wrap_text_no_wrapping_needed",
+          "render::tests::wrap_text_preserves_consecutive_spaces",
+          "render::tests::wrap_text_wraps_long_line",
+          "render::tests::wrap_text_zero_width",
+          "theme::tests::dark_theme_has_emerald_accent",
+          "theme::tests::light_theme_name",
+          "theme::tests::theme_color_named_round_trips",
+          "theme::tests::theme_color_rgb_round_trips",
+          "widgets::command_palette::tests::filter_empty_matches_all",
+          "theme::tests::theme_serialization_round_trip",
+          "widgets::command_palette::tests::filter_matches_prefix",
+          "widgets::command_palette::tests::filter_matches_resume",
+          "widgets::command_palette::tests::filter_no_match",
+          "widgets::command_palette::tests::move_down_wraps",
+          "widgets::command_palette::tests::move_up_wraps",
+          "widgets::command_palette::tests::open_and_close",
+          "widgets::command_palette::tests::selected_command_returns_name",
+          "widgets::conversation::tests::message_content_survives_unavailable_presentation_date",
+          "widgets::conversation::tests::single_line_user_message_still_renders",
+          "widgets::conversation::tests::user_message_with_newlines_renders_as_multiple_lines",
+          "widgets::input_box::tests::insert_newline_splits_line_at_cursor",
+          "widgets::input_box::tests::insert_text_normalizes_crlf_to_lf",
+          "widgets::input_box::tests::insert_text_normalizes_lone_cr_to_lf",
+          "widgets::input_box::tests::insert_text_preserves_unix_newlines",
+          "widgets::input_box::tests::line_count_defaults_to_one_when_empty",
+          "widgets::logs::tests::short_timestamp_extracts_time",
+          "widgets::logs::tests::short_timestamp_no_t_returns_full",
+          "widgets::logs::tests::short_timestamp_short_after_t",
+          "widgets::model_picker::tests::filter_uses_contains_and_exact_match_selection",
+          "widgets::status_bar::tests::context_bar_clamped_over_1",
+          "widgets::status_bar::tests::context_bar_empty",
+          "widgets::status_bar::tests::context_bar_full",
+          "widgets::status_bar::tests::context_bar_half",
+          "widgets::thread_list::tests::engine_thread_index_at_hits_first_visible_thread_row",
+          "widgets::thread_list::tests::empty_state_shows_all_sections",
+          "widgets::thread_list::tests::engine_thread_index_at_returns_none_when_thread_rows_are_clipped",
+          "widgets::thread_list::tests::engine_thread_shows_type_tag",
+          "widgets::thread_list::tests::failed_job_shows_correct_icon",
+          "widgets::thread_list::tests::format_uptime_exact_hour",
+          "widgets::thread_list::tests::format_uptime_hours",
+          "widgets::thread_list::tests::format_uptime_minutes",
+          "widgets::thread_list::tests::format_uptime_seconds",
+          "widgets::thread_list::tests::job_status_display",
+          "widgets::thread_list::tests::no_system_section_without_data",
+          "widgets::thread_list::tests::renders_all_three_sections",
+          "widgets::thread_list::tests::renders_disabled_routine",
+          "widgets::thread_list::tests::renders_jobs_section",
+          "widgets::thread_list::tests::renders_routines_section",
+          "widgets::thread_list::tests::renders_system_section_with_both",
+          "widgets::thread_list::tests::renders_system_section_with_docker",
+          "widgets::thread_list::tests::renders_system_section_with_secrets",
+          "widgets::thread_list::tests::renders_threads_section",
+          "widgets::thread_list::tests::thread_status_display",
+          "widgets::thread_list::tests::too_small_area_renders_nothing",
+          "widgets::thread_list::tests::zero_height_renders_nothing"
+        ],
+        "actual_failed": [],
+        "actual_ignored": {},
+        "unverified_fixture_skip": [],
+        "execution_log": "/Users/ollama/brassclaw-target/validation/pr3-product-temporal-r2556/tui-0-tests.log",
+        "listing_log": "/Users/ollama/brassclaw-target/validation/pr3-product-temporal-r2556/tui-0-list.log"
+      }
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-incremental-only-capacity-r2560/result.json",
+      "sha256": "712a0a888d848a9f75f58fda1b88753acdf263926053d34155c70442fe468235",
+      "result": {
+        "scope": "Necessary capacity recovery only: exact pre-inventoried disposable incremental compiler caches. Only the two explicitly selected large incremental roots are retired; all final compiled libraries, metadata and actual accepted test programmes remain intact. Other Composition incremental roots are retained. Every final compiled executable/library/metadata output outside incremental remains intact, including current passing programme and worker hashes. Sources, immutable original-image/evidence archives, receipts, databases, profiles and canonical target unchanged. No test or application-recovery claim.",
+        "roots_retired": 2,
+        "headroom_before": 801532313,
+        "headroom_after": 6054730137,
+        "kept_composition_roots": {
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-1060s3o11bf0n": 117784916,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-0fpo708294qky": 123386024,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-1qa3bxmrgnvvp": 123386332,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-3ujs030gghmk9": 118858825,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-3t4klloppwqnw": 123381029,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-2n6k7ua6uarau": 123374542,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-19h7k7ta9pgjp": 123378224,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-2ud13c6vr1row": 117785398,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-2wpvhd2eyongv": 123374997,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-2m4u5o5hg4hzk": 118863661,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-1296vc2bnzsgt": 118277337,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-2bqjcm05zuh7y": 118279720,
+          "/Users/ollama/brassclaw-target/debug/incremental/brassclaw_reborn_composition-0elugjpjc5nn2": 123383905
+        }
+      }
+    }
+  ]
+}

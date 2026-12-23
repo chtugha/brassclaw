@@ -23,6 +23,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, OnceLock, Weak, mpsc};
 
 use brassclaw_filesystem::{
@@ -236,26 +237,26 @@ where
 // ---------------------------------------------------------------------------
 // Async-runtime adapter — the sync `update` API needs to call into the
 // async `ScopedFilesystem`. We run a dedicated current-thread tokio
-// runtime in a worker thread per store and post closures to it via a
-// `mpsc::Sender<AsyncStorageJob>`.
+// runtime in a worker thread per store and queue futures through its
+// async receiver, keeping connection drivers alive between requests.
 //
 // The worker struct is intentionally non-generic over the error type:
-// closures box the future and erase the result, and the receiving
+// Jobs erase the result, and the receiving
 // side just reads `Result<T, E>` over the result channel. This lets a
 // single `AsyncStorageWorker` serve `Result<_, ResourceError>` and
 // `Result<_, BudgetGateError>` callers without duplicate workers per
 // error type.
 // ---------------------------------------------------------------------------
 
-type AsyncStorageJob = Box<dyn FnOnce(&tokio::runtime::Runtime) + Send + 'static>;
+type AsyncStorageJob = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
 struct AsyncStorageWorker {
-    sender: mpsc::Sender<AsyncStorageJob>,
+    sender: tokio::sync::mpsc::UnboundedSender<AsyncStorageJob>,
 }
 
 impl AsyncStorageWorker {
     fn spawn(name: &'static str) -> Result<Self, String> {
-        let (sender, receiver) = mpsc::channel::<AsyncStorageJob>();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<AsyncStorageJob>();
         let (ready_sender, ready_receiver) = mpsc::channel::<Result<(), String>>();
         std::thread::Builder::new()
             .name(name.to_string())
@@ -271,9 +272,15 @@ impl AsyncStorageWorker {
                     }
                 };
                 let _ = ready_sender.send(Ok(()));
-                while let Ok(job) = receiver.recv() {
-                    job(&runtime);
-                }
+                // A pooled PostgreSQL connection can outlive its first job
+                // and be borrowed by another store. Keep its driver running
+                // while this owner waits for the next job, preserving FIFO
+                // execution of the actual snapshot mutations.
+                runtime.block_on(async {
+                    while let Some(job) = receiver.recv().await {
+                        job.await;
+                    }
+                });
             })
             .map_err(|error| error.to_string())?;
         ready_receiver
@@ -291,8 +298,8 @@ impl AsyncStorageWorker {
     {
         let (result_sender, result_receiver) = mpsc::channel();
         self.sender
-            .send(Box::new(move |runtime| {
-                let result = runtime.block_on(build());
+            .send(Box::pin(async move {
+                let result = build().await;
                 let _ = result_sender.send(result);
             }))
             .map_err(|_| E::storage("cas snapshot storage worker stopped".to_string()))?;

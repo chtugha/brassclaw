@@ -47,6 +47,9 @@ impl ProviderMutation {
             "model_token_limits":request.model_token_limits, "has_new_key":key.is_some(),
         });
         // Omission preserves the original proof bytes of pre-CAS requests.
+        if let Some(windows) = &request.model_context_windows {
+            payload["model_context_windows"] = json!(windows);
+        }
         if let Some(reference) = &request.expected_selection_ref {
             payload["expected_selection_ref"] = json!(reference);
         }

@@ -18,7 +18,12 @@ async fn native_expiring_secret_cannot_be_reinterpreted_as_nonexpiring_ciphertex
             owner.clone(),
             handle.clone(),
             "finite protected token".into(),
-            Some(chrono::Utc::now() + chrono::Duration::seconds(60)),
+            Some(
+                crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::seconds(60))
+                    .unwrap(),
+            ),
         )
         .await
         .unwrap();
@@ -82,7 +87,10 @@ async fn native_secret_consume_rechecks_issuer_expiry_after_actual_delayed_delet
     let native = store(&rig.pool, "native-delayed-issuer-expiry");
     let owner = scope();
     let handle = SecretHandle::new("finite-before-delayed-commit").unwrap();
-    let deadline = chrono::Utc::now() + chrono::Duration::seconds(3);
+    let deadline = crate::clock::observe()
+        .unwrap()
+        .checked_add(time::SignedDuration::seconds(3))
+        .unwrap();
     native
         .put_with_expiry(
             owner.clone(),

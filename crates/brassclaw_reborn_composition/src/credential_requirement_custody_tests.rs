@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Shared original-setup checks run through the actual native and FS owners.
 //! This does not establish selection publication or task-family grants.
 use brassclaw_auth::{
@@ -10,7 +11,7 @@ use brassclaw_host_api::{
     RuntimeCredentialRequirement, RuntimeCredentialRequirementSource, RuntimeCredentialTarget,
     SecretHandle,
 };
-use chrono::{Duration, Utc};
+use time::SignedDuration;
 
 use crate::manual_token_flow::RebornManualTokenFlowService;
 
@@ -77,7 +78,10 @@ where
         label: brassclaw_auth::CredentialAccountLabel::new("original requirement").unwrap(),
         continuation: brassclaw_auth::AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap(),
     };
     let identity = ManualTokenSetupIdentity::default();
     let initial = first
@@ -99,7 +103,10 @@ where
         Some(initial.clone())
     );
     let mut retry = request.clone();
-    retry.expires_at += Duration::hours(1);
+    retry.expires_at = retry
+        .expires_at
+        .checked_add(SignedDuration::hours(1))
+        .unwrap();
     assert_eq!(
         reopened
             .request_original_manual_token_flow(identity, retry.clone())
@@ -180,7 +187,10 @@ where
             update_binding: None,
             opaque_state_hash: None,
             pkce_verifier_hash: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -272,14 +282,17 @@ pub(crate) async fn verify_original_flow_selection<T>(
             provider: provider.clone(),
             accounts: accounts
                 .iter()
-                .map(|account| account.projection())
+                .map(|account| account.projection().unwrap())
                 .collect(),
         },
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
         opaque_state_hash: None,
         pkce_verifier_hash: None,
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap(),
     };
     let first = services.create_flow(request(None)).await.unwrap();
     assert!(
@@ -596,7 +609,7 @@ pub(crate) async fn verify_original_flow_selection<T>(
         ));
         missing_request.challenge = AuthChallenge::AccountSelectionRequired {
             provider: provider.clone(),
-            accounts: vec![account.projection()],
+            accounts: vec![account.projection().unwrap()],
         };
         let missing = services.create_flow(missing_request).await.unwrap();
         services

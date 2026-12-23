@@ -346,7 +346,7 @@ async fn reconcile_dynamic_tool_lease(
     use crate::types::step::StepId;
     use std::collections::HashSet;
 
-    let active_leases = leases.active_for_thread(thread.id).await;
+    let active_leases = leases.active_for_thread(thread.id).await?;
     let context = crate::executor::thread_context::thread_execution_context(
         thread,
         StepId::new(),
@@ -435,7 +435,13 @@ async fn reconcile_dynamic_tool_lease(
 fn warn_on_lease_refresh_failure(context: &'static str, error: &crate::types::error::EngineError) {
     static LAST_WARN_TS: AtomicU64 = AtomicU64::new(0);
 
-    let now = chrono::Utc::now().timestamp().max(0) as u64;
+    let now = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(observed) => observed.as_secs(),
+        Err(_) => {
+            debug!(context, error = %error, "dynamic lease refresh failed");
+            return;
+        }
+    };
     let last = LAST_WARN_TS.load(Ordering::Relaxed);
     if now.saturating_sub(last) >= LEASE_REFRESH_WARN_INTERVAL_SECS
         && LAST_WARN_TS
@@ -639,9 +645,9 @@ impl MontySession {
                     } else {
                         monty_to_json(&obj)
                     };
-                    sync_runtime_state(thread, result.get("state"));
+                    let _ = sync_runtime_state(thread, result.get("state"))?;
                     let outcome = parse_outcome(&result);
-                    sync_visible_outcome(thread, &outcome);
+                    sync_visible_outcome(thread, &outcome)?;
                     normalize_pause_outcome(thread, &outcome)?;
                     let tier_zero_outcome = build_tier_zero_outcome(&result, &thread.events);
                     return Ok(OrchestratorYield::Complete(Box::new(OrchestratorResult {
@@ -986,6 +992,13 @@ pub async fn prepare_monty_session(
 
 // ── Host function handlers ──────────────────────────────────
 
+fn temporal_vm_error() -> ExtFunctionResult {
+    ExtFunctionResult::Error(monty_types::MontyException::new(
+        monty_types::ExcType::OSError,
+        Some("temporal observation unavailable".into()),
+    ))
+}
+
 /// Handle `__check_signals__()`.
 fn handle_check_signals(signal_rx: &mut SignalReceiver, thread: &mut Thread) -> ExtFunctionResult {
     match signal_rx.try_recv() {
@@ -993,7 +1006,16 @@ fn handle_check_signals(signal_rx: &mut SignalReceiver, thread: &mut Thread) -> 
             ExtFunctionResult::Return(MontyObject::string("stop"))
         }
         Ok(ThreadSignal::InjectMessage(msg)) => {
-            thread.add_message(msg.clone());
+            match thread.add_message(msg.clone()) {
+                Ok(()) => {}
+                Err(EngineError::ClockUnavailable) => {
+                    // Retain the sender's existing data and observation, without
+                    // inventing an arrival-event date or dropping the injection.
+                    thread.messages.push(msg.clone());
+                    debug!("injected message retained without clock annotation");
+                }
+                Err(_) => return temporal_vm_error(),
+            }
             let result = serde_json::json!({"inject": msg.content});
             ExtFunctionResult::Return(json_to_monty(&result))
         }
@@ -1125,12 +1147,16 @@ fn handle_emit_event(
         }
     };
 
-    let event = ThreadEvent::new(thread.id, kind);
+    let event = match ThreadEvent::new(thread.id, kind) {
+        Ok(event) => event,
+        Err(_) => return temporal_vm_error(),
+    };
+    let observed_at = event.timestamp;
     if let Some(tx) = event_tx {
         let _ = tx.send(event.clone());
     }
     thread.events.push(event);
-    thread.updated_at = chrono::Utc::now();
+    thread.updated_at = observed_at;
 
     ExtFunctionResult::Return(MontyObject::none())
 }
@@ -1170,20 +1196,28 @@ fn handle_post_reply(
             Some("post_reply answer must not be empty".to_owned()),
         ));
     }
-    thread.messages.push(ThreadMessage::assistant(text));
+    let message = match ThreadMessage::assistant(text) {
+        Ok(message) => message,
+        Err(_) => return temporal_vm_error(),
+    };
     let preview: String = text.chars().take(200).collect();
-    let event = ThreadEvent::new(
+    let event = match ThreadEvent::new(
         thread.id,
         EventKind::MessageAdded {
             role: "assistant".to_string(),
             content_preview: preview,
         },
-    );
+    ) {
+        Ok(event) => event,
+        Err(_) => return temporal_vm_error(),
+    };
+    let observed_at = event.timestamp;
+    thread.messages.push(message);
     if let Some(tx) = event_tx {
         let _ = tx.send(event.clone());
     }
     thread.events.push(event);
-    thread.updated_at = chrono::Utc::now();
+    thread.updated_at = observed_at;
     ExtFunctionResult::Return(MontyObject::none())
 }
 
@@ -1202,7 +1236,14 @@ fn handle_save_checkpoint(
         .map(monty_to_json)
         .unwrap_or(serde_json::json!({}));
 
-    sync_runtime_state(thread, Some(&state));
+    let observed_at = match sync_runtime_state(thread, Some(&state)) {
+        Ok(Some(observed_at)) => observed_at,
+        Ok(None) => match crate::clock::now() {
+            Ok(observed_at) => observed_at,
+            Err(_) => return temporal_vm_error(),
+        },
+        Err(_) => return temporal_vm_error(),
+    };
 
     if let Some(metadata) = thread.metadata.as_object_mut() {
         metadata.insert(
@@ -1216,7 +1257,7 @@ fn handle_save_checkpoint(
             }),
         );
     }
-    thread.updated_at = chrono::Utc::now();
+    thread.updated_at = observed_at;
 
     ExtFunctionResult::Return(MontyObject::none())
 }
@@ -1379,7 +1420,12 @@ async fn handle_run_program(
         Ok(result) => {
             for event_kind in &result.events {
                 if let Some(tx) = event_tx {
-                    let _ = tx.send(ThreadEvent::new(thread.id, event_kind.clone()));
+                    match ThreadEvent::new(thread.id, event_kind.clone()) {
+                        Ok(event) => {
+                            let _ = tx.send(event);
+                        }
+                        Err(_) => debug!("execution observer clock unavailable"),
+                    }
                 }
             }
             if let Some(failure) = result.failure {
@@ -2207,9 +2253,13 @@ pub async fn execute_tier_zero_channel(
                 // here, so — unlike the Monty handler — events are NOT pushed
                 // to `thread.events`; the agent-loop owns its own state.
                 for event_kind in &result.events {
-                    let event = ThreadEvent::new(thread.id, event_kind.clone());
                     if let Some(tx) = event_tx {
-                        let _ = tx.send(event);
+                        match ThreadEvent::new(thread.id, event_kind.clone()) {
+                            Ok(event) => {
+                                let _ = tx.send(event);
+                            }
+                            Err(_) => debug!("execution observer clock unavailable"),
+                        }
                     }
                 }
                 if result.failure.is_some() {
@@ -2286,17 +2336,26 @@ fn handle_check_budget(thread: &Thread) -> ExtFunctionResult {
         .map(|max| max.saturating_sub(thread.total_tokens_used))
         .unwrap_or(u64::MAX);
 
-    let time_remaining_ms = thread
-        .config
-        .max_duration
-        .map(|dur| {
-            let elapsed = chrono::Utc::now()
+    let time_remaining_ms = match thread.config.max_duration {
+        None => u64::MAX,
+        Some(duration) => {
+            let observed_at = match crate::clock::now() {
+                Ok(observed_at) => observed_at,
+                Err(_) => return temporal_vm_error(),
+            };
+            let elapsed = observed_at
                 .signed_duration_since(thread.created_at)
-                .num_milliseconds()
-                .max(0) as u64;
-            dur.as_millis() as u64 - elapsed.min(dur.as_millis() as u64)
-        })
-        .unwrap_or(u64::MAX);
+                .whole_milliseconds()
+                .max(0);
+            let elapsed = match u64::try_from(elapsed) {
+                Ok(elapsed) => elapsed,
+                Err(_) => return temporal_vm_error(),
+            };
+            // Preserve this legacy budget surface's existing millisecond wire
+            // representation. No new application duration cap is introduced.
+            (duration.as_millis() as u64).saturating_sub(elapsed)
+        }
+    };
 
     let usd_remaining = thread
         .config
@@ -2385,12 +2444,16 @@ fn handle_log_budget_warning(
         value,
         message,
     };
-    let event = ThreadEvent::new(thread.id, kind);
+    let event = match ThreadEvent::new(thread.id, kind) {
+        Ok(event) => event,
+        Err(_) => return temporal_vm_error(),
+    };
+    let observed_at = event.timestamp;
     if let Some(tx) = event_tx {
         let _ = tx.send(event.clone());
     }
     thread.events.push(event);
-    thread.updated_at = chrono::Utc::now();
+    thread.updated_at = observed_at;
 
     ExtFunctionResult::Return(MontyObject::none())
 }
@@ -2406,10 +2469,16 @@ async fn handle_get_actions(
         reconcile_dynamic_tool_lease(thread, effects, leases, store, &crate::LeasePlanner::new())
             .await
     {
+        if matches!(&e, EngineError::ClockUnavailable) {
+            return temporal_vm_error();
+        }
         warn_on_lease_refresh_failure("get_actions", &e);
     }
 
-    let active_leases = leases.active_for_thread(thread.id).await;
+    let active_leases = match leases.active_for_thread(thread.id).await {
+        Ok(leases) => leases,
+        Err(_) => return temporal_vm_error(),
+    };
     // Read-only path: `available_actions` doesn't pause, so an inert
     // controller is correct. Plumbing the live one here would buy
     // nothing.
@@ -2707,13 +2776,16 @@ async fn handle_validate_component(
         }
     }
 
-    let mut candidate = MemoryDoc::new(
+    let mut candidate = match MemoryDoc::new(
         thread.project_id,
         thread.user_id.clone(),
         doc_type,
         title.clone(),
         content,
-    )
+    ) {
+        Ok(candidate) => candidate,
+        Err(_) => return temporal_vm_error(),
+    }
     .with_tags(vec!["update_candidate".into(), "05:validator".into()]);
     candidate.metadata = serde_json::Value::Object(meta);
 
@@ -2993,8 +3065,12 @@ fn python_json_to_action_calls(value: &serde_json::Value) -> Option<Vec<ActionCa
     }
 }
 
-fn json_to_thread_messages(value: &serde_json::Value) -> Option<Vec<ThreadMessage>> {
-    let arr = value.as_array()?;
+fn json_to_thread_messages(
+    value: &serde_json::Value,
+) -> Result<Option<Vec<ThreadMessage>>, EngineError> {
+    let Some(arr) = value.as_array() else {
+        return Ok(None);
+    };
     let mut messages = Vec::with_capacity(arr.len());
 
     for item in arr {
@@ -3033,26 +3109,30 @@ fn json_to_thread_messages(value: &serde_json::Value) -> Option<Vec<ThreadMessag
             ),
             _ => ThreadMessage::user(content),
         };
-        messages.push(message);
+        messages.push(message?);
     }
 
-    Some(messages)
+    Ok(Some(messages))
 }
 
-fn sync_runtime_state(thread: &mut Thread, state: Option<&serde_json::Value>) {
+fn sync_runtime_state(
+    thread: &mut Thread,
+    state: Option<&serde_json::Value>,
+) -> Result<Option<brassclaw_host_api::Timestamp>, EngineError> {
     let Some(state) = state else {
-        return;
+        return Ok(None);
     };
-    if let Some(messages) = state
-        .get("working_messages")
-        .and_then(json_to_thread_messages)
+    if let Some(value) = state.get("working_messages")
+        && let Some(messages) = json_to_thread_messages(value)?
     {
+        let observed_at = crate::clock::now()?;
         thread.internal_messages = messages;
-        thread.updated_at = chrono::Utc::now();
+        thread.updated_at = observed_at;
+        return Ok(Some(observed_at));
     }
+    Ok(None)
 }
-
-fn sync_visible_outcome(thread: &mut Thread, outcome: &ThreadOutcome) {
+fn sync_visible_outcome(thread: &mut Thread, outcome: &ThreadOutcome) -> Result<(), EngineError> {
     if let ThreadOutcome::Completed {
         response: Some(response),
     } = outcome
@@ -3066,9 +3146,10 @@ fn sync_visible_outcome(thread: &mut Thread, outcome: &ThreadOutcome) {
             })
             .unwrap_or(false);
         if !already_present {
-            thread.add_message(ThreadMessage::assistant(response));
+            thread.add_message(ThreadMessage::assistant(response)?)?;
         }
     }
+    Ok(())
 }
 
 /// Parse the orchestrator's return value into a ThreadOutcome.
@@ -4171,7 +4252,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         thread.transition_to(ThreadState::Running, None).unwrap();
         thread
     }
@@ -4340,7 +4422,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let port = Arc::new(FixedOrchestratorCodePort(BASIC_MODE_PY));
         let session = prepare_monty_session(
             &thread,
@@ -4660,7 +4743,8 @@ mod tests {
             ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         thread.transition_to(ThreadState::Running, None).unwrap();
 
         let outcome = ThreadOutcome::GatePaused {
@@ -4699,7 +4783,7 @@ mod tests {
             granted_actions: crate::types::capability::GrantedActions::Specific(vec![
                 "shell".into(),
             ]),
-            granted_at: chrono::Utc::now(),
+            granted_at: crate::clock::now().unwrap(),
             expires_at: None,
             max_uses: Some(1),
             uses_remaining: Some(1),
@@ -4764,14 +4848,16 @@ mod tests {
             DocType::Skill,
             "skill:admin-installed",
             "shared content",
-        );
+        )
+        .unwrap();
         let alice_skill = MemoryDoc::new(
             project_a,
             "alice",
             DocType::Skill,
             "skill:alice-owned",
             "alice content",
-        );
+        )
+        .unwrap();
         // A non-skill doc in alice's project must not leak into the result.
         let alice_note = MemoryDoc::new(
             project_a,
@@ -4779,7 +4865,8 @@ mod tests {
             DocType::Note,
             "note:scratch",
             "note body",
-        );
+        )
+        .unwrap();
 
         let store: Arc<dyn Store> = Arc::new(crate::tests::InMemoryStore::with_docs(vec![
             shared_skill.clone(),
@@ -4793,7 +4880,8 @@ mod tests {
             project_a,
             "alice",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
 
         let skills = list_skills_from_store(&store, &thread).await;
 
@@ -5202,7 +5290,9 @@ mod tests {
             }
         ]);
 
-        let messages = json_to_thread_messages(&working_messages).expect("must parse");
+        let messages = json_to_thread_messages(&working_messages)
+            .unwrap()
+            .expect("must parse");
         assert_eq!(messages.len(), 3);
 
         // The assistant message MUST have action_calls populated, with
@@ -5264,7 +5354,8 @@ mod tests {
                 action_name: "google_drive_tool".to_string(),
                 parameters: serde_json::json!({"query": "budget"}),
             }],
-        );
+        )
+        .unwrap();
 
         // Serialize through the SAME pattern `build_orchestrator_inputs`
         // uses. This is the exact code path that was broken before the
@@ -5284,7 +5375,9 @@ mod tests {
 
         // Parse back through the same path Python's working_messages
         // takes when it calls __llm_complete__.
-        let parsed = json_to_thread_messages(&serialized).expect("must parse");
+        let parsed = json_to_thread_messages(&serialized)
+            .unwrap()
+            .expect("must parse");
         assert_eq!(parsed.len(), 1);
 
         let assistant = &parsed[0];
@@ -5316,8 +5409,9 @@ mod tests {
                 "parameters": {}
             }],
         }]);
-        let parsed =
-            json_to_thread_messages(&serialized_with_canonical_names).expect("messages parse");
+        let parsed = json_to_thread_messages(&serialized_with_canonical_names)
+            .unwrap()
+            .expect("messages parse");
         // The assistant message should have NO action_calls because the
         // parser rejects canonical field names.
         assert!(
@@ -5342,7 +5436,9 @@ mod tests {
                 "action_calls": null
             }
         ]);
-        let parsed = json_to_thread_messages(&messages).expect("must parse");
+        let parsed = json_to_thread_messages(&messages)
+            .unwrap()
+            .expect("must parse");
         assert_eq!(parsed.len(), 1);
         assert_eq!(
             parsed[0].role,
@@ -5363,7 +5459,9 @@ mod tests {
         let messages = serde_json::json!([
             {"role": "Assistant", "content": "Just text, no tools."}
         ]);
-        let parsed = json_to_thread_messages(&messages).expect("must parse");
+        let parsed = json_to_thread_messages(&messages)
+            .unwrap()
+            .expect("must parse");
         assert_eq!(parsed.len(), 1);
         assert!(parsed[0].action_calls.is_none());
     }
@@ -5380,7 +5478,9 @@ mod tests {
                 "action_calls": []
             }
         ]);
-        let parsed = json_to_thread_messages(&messages).expect("must parse");
+        let parsed = json_to_thread_messages(&messages)
+            .unwrap()
+            .expect("must parse");
         assert_eq!(parsed.len(), 1);
         let calls = parsed[0]
             .action_calls
@@ -5681,7 +5781,8 @@ FINAL(batch_error_count)
             ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         thread.transition_to(ThreadState::Running, None).unwrap();
 
         let state = json_to_monty(&serde_json::json!({}));
@@ -5760,7 +5861,9 @@ FINAL(batch_error_count)
             }
         ]);
 
-        let parsed = json_to_thread_messages(&messages).expect("must parse");
+        let parsed = json_to_thread_messages(&messages)
+            .unwrap()
+            .expect("must parse");
         assert_eq!(parsed.len(), 6);
 
         // Extract call IDs from the assistant message
@@ -5795,7 +5898,8 @@ FINAL(batch_error_count)
             crate::types::project::ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         thread.transition_to(ThreadState::Running, None).unwrap();
         let args = vec![MontyObject::string("budget_warning")];
         let kwargs = vec![
@@ -5828,7 +5932,8 @@ FINAL(batch_error_count)
             crate::types::project::ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         thread.transition_to(ThreadState::Running, None).unwrap();
         let args = vec![MontyObject::string("prompt_over_budget")];
         let kwargs = vec![
@@ -5872,7 +5977,8 @@ FINAL(batch_error_count)
             crate::types::project::ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         thread.transition_to(ThreadState::Running, None).unwrap();
 
         let recipe_id = "11111111-1111-1111-1111-111111111111";
@@ -5966,7 +6072,8 @@ FINAL(batch_error_count)
             crate::types::project::ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let result = serde_json::json!({
             "outcome": "completed",
             "response": "hello",
@@ -5975,13 +6082,16 @@ FINAL(batch_error_count)
                 "success": true
             }
         });
-        let events = vec![ThreadEvent::new(
-            thread.id,
-            EventKind::RecipeTierZeroStarted {
-                recipe_id: "11111111-1111-1111-1111-111111111111".to_string(),
-                recipe_name: "greet-recipe".to_string(),
-            },
-        )];
+        let events = vec![
+            ThreadEvent::new(
+                thread.id,
+                EventKind::RecipeTierZeroStarted {
+                    recipe_id: "11111111-1111-1111-1111-111111111111".to_string(),
+                    recipe_name: "greet-recipe".to_string(),
+                },
+            )
+            .unwrap(),
+        ];
         let outcome = build_tier_zero_outcome(&result, &events).expect("success stamp present");
         assert_eq!(outcome.recipe_id, "11111111-1111-1111-1111-111111111111");
         assert!(
@@ -6002,7 +6112,8 @@ FINAL(batch_error_count)
             crate::types::project::ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let result = serde_json::json!({
             "outcome": "completed",
             "response": "done"
@@ -6014,7 +6125,8 @@ FINAL(batch_error_count)
                     recipe_id: "22222222-2222-2222-2222-222222222222".to_string(),
                     recipe_name: "bad-recipe".to_string(),
                 },
-            ),
+            )
+            .unwrap(),
             ThreadEvent::new(
                 thread.id,
                 EventKind::RecipeTierZeroFailed {
@@ -6022,7 +6134,8 @@ FINAL(batch_error_count)
                     recipe_name: "bad-recipe".to_string(),
                     message: "step raised: boom".to_string(),
                 },
-            ),
+            )
+            .unwrap(),
         ];
         let outcome = build_tier_zero_outcome(&result, &events).expect("failed event present");
         assert_eq!(outcome.recipe_id, "22222222-2222-2222-2222-222222222222");
@@ -6070,7 +6183,8 @@ FINAL(batch_error_count)
             crate::types::project::ProjectId::new(),
             "user",
             crate::types::thread::ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         thread
             .transition_to(crate::types::thread::ThreadState::Running, None)
             .unwrap();
@@ -6111,6 +6225,7 @@ FINAL(batch_error_count)
             "test-user",
             crate::types::thread::ThreadConfig::default(),
         )
+        .unwrap()
     }
 
     #[tokio::test]
@@ -6324,6 +6439,7 @@ FINAL(batch_error_count)
             "user",
             crate::types::thread::ThreadConfig::default(),
         )
+        .unwrap()
     }
 
     /// Call `assemble_prior_knowledge_with_hint` (the H8.2 pub fn that replaced
@@ -6619,6 +6735,7 @@ FINAL(batch_error_count)
             "user",
             crate::types::thread::ThreadConfig::default(),
         )
+        .unwrap()
         .with_tenant_agent("tenant-t", "agent-a");
 
         let _ = phase_f7_assemble(src, &thread).await;

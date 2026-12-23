@@ -274,7 +274,7 @@ impl MockHost {
     pub(super) fn request_cancellation(&self, reason_kind: LoopCancelReasonKind) {
         *self.cancellation.lock().expect("lock") = Some(LoopCancellationSignal {
             reason_kind,
-            requested_at: chrono::Utc::now(),
+            requested_at: std::time::SystemTime::now(),
         });
         self.cancellation_notify.notify_waiters();
     }

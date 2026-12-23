@@ -12,7 +12,6 @@ publish = false
 
 [dependencies]
 brassclaw_host_api = { path = "../brassclaw_host_api", version = "0.1.0" }
-chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 

@@ -9,7 +9,12 @@ fn completed_choice(
     input: &CredentialSelectionInput,
 ) -> Result<(), AuthProductError> {
     let mut flow = document.flow.clone();
-    super::domain::validate_selection_flow(&mut flow, &document.flow.scope, input, Utc::now())?;
+    super::domain::validate_selection_flow(
+        &mut flow,
+        &document.flow.scope,
+        input,
+        crate::clock::auth_now()?,
+    )?;
     if flow.status != AuthFlowStatus::Completed {
         return Err(AuthProductError::BackendConflict);
     }
@@ -90,7 +95,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             if document.auth_custody.requirement_source.is_some() {
                 return Err(AuthProductError::BackendConflict);
             }
-            let now = Utc::now();
+            let now = crate::clock::auth_now()?;
             match super::domain::validate_selection_flow(&mut document.flow, scope, &input, now) {
                 Ok(()) => {}
                 Err(AuthProductError::UnknownOrExpiredFlow) => {

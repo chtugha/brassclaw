@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual encrypted/native owners; this does not execute a Google provider or
 //! qualify the still-unconnected private client/PKCE codec.
 use brassclaw_auth::{
@@ -11,7 +12,8 @@ use brassclaw_auth::{
 };
 use brassclaw_host_api::SecretHandle;
 use brassclaw_secrets::{SecretCustodySource, SecretCustodyState, SecretStore};
-use chrono::{Duration, Utc};
+use time::SignedDuration;
+
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -83,7 +85,7 @@ pub(crate) async fn verify_storage(
     scope: AuthProductScope,
 ) {
     for mode in ["live", "expired", "cancel", "marker", "bound", "legacy"] {
-        let now = Utc::now();
+        let now = crate::clock::observe().unwrap();
         let id = AuthFlowId::new();
         let mut definition = OAuthSetupDefinition {
             scope: scope.clone(),
@@ -95,12 +97,13 @@ pub(crate) async fn verify_storage(
             requirement_setup: None,
             update_binding: None,
             update_account_snapshot: None,
+            selected_installation: None,
             authorization_url: OAuthAuthorizationUrl::new("https://accounts.google.com/authorize")
                 .unwrap(),
             opaque_state_hash: OpaqueStateHash::new("a".repeat(64)).unwrap(),
             pkce_verifier_hash: PkceVerifierHash::new("b".repeat(64)).unwrap(),
             created_at: now,
-            expires_at: now + Duration::minutes(5),
+            expires_at: now.checked_add(SignedDuration::minutes(5)).unwrap(),
         };
         if mode == "bound" {
             let access = SecretHandle::new(format!("setup-account-access-{id}")).unwrap();
@@ -137,7 +140,7 @@ pub(crate) async fn verify_storage(
             definition.update_account_snapshot = Some(account);
         }
         if mode == "expired" {
-            definition.expires_at = now + Duration::seconds(2);
+            definition.expires_at = now.checked_add(SignedDuration::seconds(2)).unwrap();
         }
         let mut original = OAuthSetupOriginal {
             definition,
@@ -244,7 +247,12 @@ pub(crate) async fn verify_storage(
             continue;
         }
         if mode == "expired"
-            && let Ok(remaining) = (original.definition.expires_at - Utc::now()).to_std()
+            && let Ok(remaining) = std::time::Duration::try_from(
+                original
+                    .definition
+                    .expires_at
+                    .signed_duration_since(crate::clock::observe().unwrap()),
+            )
         {
             tokio::time::sleep(remaining).await;
         }

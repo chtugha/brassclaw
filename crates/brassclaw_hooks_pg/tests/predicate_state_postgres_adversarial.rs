@@ -23,7 +23,7 @@ use brassclaw_hooks::predicate_state::{
 };
 use brassclaw_hooks_pg::PostgresPredicateStateBackend;
 use brassclaw_host_api::TenantId;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use deadpool_postgres::Pool;
 use rust_decimal::Decimal;
 
@@ -119,8 +119,8 @@ fn ev(s: &str) -> PredicateEventId {
     PredicateEventId::new(s).expect("valid event id")
 }
 
-fn base() -> DateTime<Utc> {
-    DateTime::from_timestamp(1_700_000_000, 0).unwrap()
+fn base() -> Timestamp {
+    Timestamp::from_timestamp(1_700_000_000, 0).unwrap()
 }
 
 macro_rules! guarded {
@@ -256,7 +256,9 @@ async fn per_key_sample_cap_fails_closed_under_flood() {
 
     // Fill exactly to the cap with distinct in-window ids — all succeed.
     for i in 0..MAX_SAMPLES_PER_KEY {
-        let ts = base() + chrono::Duration::milliseconds(i as i64);
+        let ts = base()
+            .checked_add(time::SignedDuration::milliseconds(i as i64))
+            .expect("fixture time in range");
         let count = backend
             .record_invocation(&key, &ev(&format!("flood-{i}")), ts, window)
             .await
@@ -265,7 +267,11 @@ async fn per_key_sample_cap_fails_closed_under_flood() {
     }
 
     // The next distinct in-window id must fail closed, not silent-evict.
-    let overflow_ts = base() + chrono::Duration::milliseconds(MAX_SAMPLES_PER_KEY as i64);
+    let overflow_ts = base()
+        .checked_add(time::SignedDuration::milliseconds(
+            MAX_SAMPLES_PER_KEY as i64,
+        ))
+        .expect("fixture time in range");
     let result = backend
         .record_invocation(&key, &ev("flood-overflow"), overflow_ts, window)
         .await;
@@ -276,7 +282,11 @@ async fn per_key_sample_cap_fails_closed_under_flood() {
 
     // A replay of an in-window id at the cap dedups to a no-op rather than
     // overflowing — replay refusal survives the cap boundary.
-    let replay_ts = base() + chrono::Duration::milliseconds(MAX_SAMPLES_PER_KEY as i64 + 1);
+    let replay_ts = base()
+        .checked_add(time::SignedDuration::milliseconds(
+            MAX_SAMPLES_PER_KEY as i64 + 1,
+        ))
+        .expect("fixture time in range");
     let replay = backend
         .record_invocation(&key, &ev("flood-0"), replay_ts, window)
         .await
@@ -307,7 +317,9 @@ async fn per_scope_lru_eviction_bounds_distinct_keys() {
     for i in 0..total {
         let backend = Arc::clone(&hs[i % 2]);
         let key = inv_key("lru-tenant", &format!("cap.{i}"));
-        let ts = base() + chrono::Duration::milliseconds(i as i64);
+        let ts = base()
+            .checked_add(time::SignedDuration::milliseconds(i as i64))
+            .expect("fixture time in range");
         handles.push(tokio::spawn(async move {
             backend
                 .record_invocation(&key, &ev(&format!("lru-e{i}")), ts, window)
@@ -389,7 +401,9 @@ async fn scope_lru_eviction_serializes_against_victim_writes_no_deadlock() {
         .expect("seed hot key");
     for i in 0..MAX_KEYS_PER_TENANT {
         let k = inv_key(tenant, &format!("seed.{i}"));
-        let ts = base() + chrono::Duration::seconds(1 + i as i64);
+        let ts = base()
+            .checked_add(time::SignedDuration::seconds(1 + i as i64))
+            .expect("fixture time in range");
         hs[0]
             .record_invocation(&k, &ev(&format!("seed-e{i}")), ts, window)
             .await
@@ -406,7 +420,9 @@ async fn scope_lru_eviction_serializes_against_victim_writes_no_deadlock() {
     for i in 0..FRESH {
         let backend = Arc::clone(&hs[i % 2]);
         let k = inv_key(tenant, &format!("fresh.{i}"));
-        let ts = base() + chrono::Duration::seconds(10_000 + i as i64);
+        let ts = base()
+            .checked_add(time::SignedDuration::seconds(10_000 + i as i64))
+            .expect("fixture time in range");
         handles.push(tokio::spawn(async move {
             // A fresh key may itself be evicted by a later pass; both Ok and
             // a benign overflow are acceptable — what must NOT happen is a
@@ -421,7 +437,9 @@ async fn scope_lru_eviction_serializes_against_victim_writes_no_deadlock() {
         let hot = hot.clone();
         // All hot-key records share one in-window instant region; distinct
         // ids so each is a real insert (subject to the per-key sample cap).
-        let ts = base() + chrono::Duration::seconds(20_000 + i as i64);
+        let ts = base()
+            .checked_add(time::SignedDuration::seconds(20_000 + i as i64))
+            .expect("fixture time in range");
         handles.push(tokio::spawn(async move {
             let _ = backend
                 .record_invocation(&hot, &ev(&format!("hot-e{i}")), ts, window)
@@ -450,12 +468,16 @@ async fn scope_lru_eviction_serializes_against_victim_writes_no_deadlock() {
     // aggregate). Reading the backend first also pins the row set: the replay
     // is a no-op (no insert/delete for the hot key), so the direct count that
     // follows observes exactly the rows the replay aggregated.
-    let read_now = base() + chrono::Duration::seconds(100_000);
+    let read_now = base()
+        .checked_add(time::SignedDuration::seconds(100_000))
+        .expect("fixture time in range");
     let reported = hs[0]
         .record_invocation(&hot, &ev("hot-seed"), read_now, window)
         .await
         .expect("hot read");
-    let cutoff = read_now - chrono::Duration::from_std(window).unwrap();
+    let cutoff = read_now
+        .checked_sub(time::SignedDuration::try_from(window).unwrap())
+        .expect("fixture time in range");
     let pool = build_pool(&url).expect("pool");
     let client = pool.get().await.expect("client");
     let hot_hash = brassclaw_hooks_pg::test_support::invocation_key_hash_bytes(&hot);
@@ -463,7 +485,10 @@ async fn scope_lru_eviction_serializes_against_victim_writes_no_deadlock() {
         .query_one(
             "SELECT COUNT(*)::BIGINT FROM hooks_predicate_invocations \
              WHERE key_hash = $1 AND occurred_at >= $2",
-            &[&&hot_hash[..], &cutoff],
+            &[
+                &&hot_hash[..],
+                &brassclaw_pg::timestamp::PgTimestamp(cutoff),
+            ],
         )
         .await
         .expect("count hot rows")

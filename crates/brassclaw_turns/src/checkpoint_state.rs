@@ -1,7 +1,6 @@
 use std::{collections::HashMap, fmt, sync::Mutex};
 
 use async_trait::async_trait;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -242,7 +241,7 @@ impl CheckpointStateStore for InMemoryCheckpointStateStore {
             schema_version: request.schema_version,
             kind: request.kind,
             payload,
-            created_at: Utc::now(),
+            created_at: crate::clock::now()?,
         };
 
         let mut records = self.records.lock().map_err(|_| TurnError::Unavailable {
@@ -287,7 +286,7 @@ impl LoopCheckpointStore for InMemoryLoopCheckpointStore {
             schema_version: request.schema_version,
             kind: request.kind,
             gate_ref: request.gate_ref,
-            created_at: Utc::now(),
+            created_at: crate::clock::now()?,
         };
         let mut records = self.records.lock().map_err(|_| TurnError::Unavailable {
             reason: "loop checkpoint store lock poisoned".to_string(),

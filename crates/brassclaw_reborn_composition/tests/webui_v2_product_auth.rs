@@ -75,7 +75,7 @@ async fn public_google_route_metadata_cannot_substitute_for_a_host_original_owne
                         "invocation_id":InvocationId::new(),
                         "account_label":"unbacked Google metadata",
                         "scopes":[brassclaw_auth::GOOGLE_CALENDAR_READONLY_SCOPE],
-                        "expires_at":chrono::Utc::now()+chrono::Duration::minutes(5),
+                        "expires_at":brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap().checked_add(time::SignedDuration::minutes(5)).unwrap(),
                     })
                     .to_string(),
                 ))

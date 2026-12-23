@@ -146,7 +146,10 @@ pub(super) async fn claim_with_source(
             reply_target_binding_ref: ReplyTargetBindingRef::new("draft-reply").unwrap(),
             requested_run_profile: None,
             idempotency_key: IdempotencyKey::new(Uuid::new_v4().to_string()).unwrap(),
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,

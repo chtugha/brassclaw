@@ -11,7 +11,7 @@ use brassclaw_filesystem::{
 };
 use brassclaw_host_api::{ResourceScope, ScopedPath};
 use brassclaw_secrets::SecretStore;
-use chrono::Utc;
+
 use serde::{Serialize, de::DeserializeOwned};
 
 use brassclaw_auth::{
@@ -188,6 +188,14 @@ where
         {
             return Err(AuthProductError::CrossScopeDenied);
         }
+        if document
+            .as_ref()
+            .is_some_and(|(document, _)| document.manual_installation.is_some())
+        {
+            // A native managed original cannot be downgraded by an unsupported
+            // filesystem reader which has no atomic installation fence.
+            return Err(AuthProductError::BackendUnavailable);
+        }
         Ok(document)
     }
     async fn read_flow(
@@ -258,7 +266,9 @@ where
             &crate::auth_flow_custody::StoredAuthFlow {
                 flow: flow.clone(),
                 auth_custody: custody,
+                manual_installation: None,
                 fs_callback_publication: None,
+                native_callback: None,
             },
             cas,
         )
@@ -570,6 +580,7 @@ where
         request: CredentialAccountSelectionRequest,
     ) -> Result<CredentialAccount, AuthProductError> {
         let owner = CredentialAccountOwnerScope::from_scope(&request.scope);
+        let mut observation = brassclaw_auth::CredentialAccountObservation::default();
         let mut saw_configured = false;
         let mut selected = None;
         for scope in self.account_scopes_for_owner(&owner).await? {
@@ -579,7 +590,7 @@ where
             {
                 if !owner.matches(&account)
                     || account.provider != request.provider
-                    || account.effective_status() != CredentialAccountStatus::Configured
+                    || observation.status(&account)? != CredentialAccountStatus::Configured
                 {
                     continue;
                 }
@@ -607,7 +618,7 @@ where
         cas: CasExpectation,
     ) -> Result<CredentialAccount, AuthProductError> {
         validate_new_credential_account(&request)?;
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         let account = CredentialAccount {
             id: account_id,
             scope: request.scope,

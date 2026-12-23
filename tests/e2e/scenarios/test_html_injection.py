@@ -1,8 +1,7 @@
-"""Scenario 5: HTML injection defense in chat messages."""
+"""Injection defense through actual transcript publication and React rendering."""
 
-import pytest
-from helpers import SEL
-
+from playwright.async_api import expect
+from helpers import create_v2_thread, send_v2_message, wait_v2_final_reply
 
 XSS_PAYLOAD = (
     'Here is some content: <script>alert("xss")</script> and '
@@ -11,72 +10,49 @@ XSS_PAYLOAD = (
 )
 
 
-async def test_html_injection_sanitized(page):
-    """XSS vectors in assistant messages should be sanitized by renderMarkdown."""
-    # Inject an assistant message with XSS vectors directly via JS.
-    # This tests the sanitization pipeline (renderMarkdown → sanitizeRenderedHtml)
-    # without depending on the full LLM round-trip.
-    await page.evaluate(
-        "content => addMessage('assistant', content)", XSS_PAYLOAD
-    )
+async def _render_host_reply(page, base_url, content):
+    # Publish through the canonical matched Recipe and actual transcript owner,
+    # then load its real history in React. No fabricated DOM/message or SQL row.
+    thread_id = await create_v2_thread(base_url)
+    prompt = f"publish literal reply {content}"
+    run_id = await send_v2_message(base_url, thread_id, prompt)
+    message = await wait_v2_final_reply(base_url, thread_id, prompt, run_id=run_id)
+    assert message["content"] == content, message
+    await page.goto(f"{base_url}/chat/{thread_id}")
+    reply = page.locator("main .markdown-body").last
+    await expect(reply).to_contain_text("Here is some content:")
+    return reply
 
-    assistant_msg = page.locator(SEL["message_assistant"]).last
-    await assistant_msg.wait_for(state="visible", timeout=5000)
 
-    inner_html = await assistant_msg.inner_html()
-
-    # Script tags must be stripped
-    assert "<script>" not in inner_html.lower(), \
-        "Script tags were not sanitized from the response"
-
-    # iframes must be stripped
-    assert "<iframe" not in inner_html.lower(), \
-        "iframe tags were not sanitized from the response"
-
-    # Event handlers must be stripped
-    assert "onerror=" not in inner_html.lower(), \
-        "Event handler attributes were not sanitized"
-
-    # The safe text content should still be present
-    text = await assistant_msg.text_content()
-    assert "content" in text.lower(), \
-        "Safe text was lost during sanitization"
+async def test_html_injection_sanitized(page, brassclaw_server):
+    """The real assistant message keeps safe text and strips executable markup."""
+    reply = await _render_host_reply(page, brassclaw_server, XSS_PAYLOAD)
+    inner = (await reply.inner_html()).lower()
+    for dangerous in ("<script", "<iframe", "onerror=", "javascript:"):
+        assert dangerous not in inner, inner
+    await expect(reply).to_contain_text("end of content.")
 
 
 async def test_user_message_not_html_rendered(page):
-    """User messages should be plain text, never rendered as HTML."""
-    chat_input = page.locator(SEL["chat_input"])
+    """Submitted user content remains literal text in the actual chat view."""
     dangerous_input = '<img src=x onerror="alert(1)">'
-    await chat_input.fill(dangerous_input)
-    await chat_input.press("Enter")
-
-    user_msg = page.locator(SEL["message_user"]).last
-    await user_msg.wait_for(state="visible", timeout=5000)
-
-    # The message should show the raw text, not render an img tag
-    text = await user_msg.text_content()
-    assert "<img" in text, \
-        "User message HTML should be shown as plain text, not stripped"
-
-    # The inner HTML should have the text escaped (< becomes &lt;)
-    inner = await user_msg.inner_html()
-    assert "&lt;img" in inner, \
-        "User message was rendered as HTML instead of plain text"
+    await page.locator("textarea").fill(dangerous_input)
+    await page.locator("textarea").press("Enter")
+    user_message = page.get_by_text(dangerous_input, exact=True)
+    await expect(user_message).to_be_visible()
+    inner = await user_message.inner_html()
+    assert "&lt;img" in inner and "<img" not in inner, inner
 
 
-async def test_no_script_elements_after_injection(page):
-    """Verify that script tags in responses don't create DOM script elements."""
-    await page.evaluate(
-        "content => addMessage('assistant', content)", XSS_PAYLOAD
-    )
+async def test_no_script_elements_after_injection(page, brassclaw_server):
+    """A normally published hostile reply creates neither scripts nor dialogs."""
+    dialogs = []
 
-    assistant_msg = page.locator(SEL["message_assistant"]).last
-    await assistant_msg.wait_for(state="visible", timeout=5000)
+    async def dismiss(dialog):
+        dialogs.append(dialog.message)
+        await dialog.dismiss()
 
-    # Wait a moment for any scripts to potentially execute
-    await page.wait_for_timeout(500)
-
-    # Verify no <script> elements exist in the chat messages
-    script_count = await page.locator("#chat-messages script").count()
-    assert script_count == 0, \
-        f"Found {script_count} unescaped script elements in chat messages"
+    page.on("dialog", dismiss)
+    reply = await _render_host_reply(page, brassclaw_server, XSS_PAYLOAD)
+    await expect(reply.locator("script, iframe, [onerror]")).to_have_count(0)
+    assert dialogs == [], dialogs

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Real retained old/new class-23 workflows. Structural observations confer no approval.
 use super::{observation_exchange, observation_runtime};
 use crate::pg_review_admission_source::{ValidatorReceiptProfile, ValidatorReceiptSubject};

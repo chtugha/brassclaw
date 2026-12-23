@@ -66,7 +66,7 @@ async fn token_sink_rolls_back_access_token_when_refresh_write_fails() {
                 None,
             )
             .unwrap(),
-            chrono::Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .await;
 
@@ -118,7 +118,7 @@ async fn google_exchange_fails_closed_when_response_omits_scope() {
 #[tokio::test]
 async fn issuer_lifetime_uses_pre_request_origin_and_rejects_overflow_before_secret_writes() {
     let duration_overflowing_timestamp =
-        u64::try_from(chrono::Duration::MAX.num_seconds()).unwrap();
+        u64::try_from(time::SignedDuration::MAX.whole_seconds()).unwrap();
     for lifetime in [
         None,
         Some(0),
@@ -145,7 +145,7 @@ async fn issuer_lifetime_uses_pre_request_origin_and_rejects_overflow_before_sec
         )
         .unwrap();
         let context = exchange_context();
-        let before = chrono::Utc::now();
+        let before = crate::clock::observe().unwrap();
         let result = client
             .exchange_callback(
                 context.clone(),
@@ -161,11 +161,18 @@ async fn issuer_lifetime_uses_pre_request_origin_and_rejects_overflow_before_sec
         let result = result.unwrap();
         match lifetime {
             Some(seconds) => {
-                let duration = chrono::Duration::seconds(i64::try_from(seconds).unwrap());
+                let duration = time::SignedDuration::seconds(i64::try_from(seconds).unwrap());
                 let deadline = result.access_expires_at.unwrap();
-                assert!(deadline >= before + duration);
+                assert!(deadline >= before.checked_add(duration).unwrap());
                 assert!(
-                    deadline < egress.response_at.lock().unwrap().unwrap() + duration,
+                    deadline
+                        < egress
+                            .response_at
+                            .lock()
+                            .unwrap()
+                            .unwrap()
+                            .checked_add(duration)
+                            .unwrap(),
                     "a delayed reply must not extend the issuer's lifetime"
                 );
                 if seconds == 0 {
@@ -867,7 +874,7 @@ impl RuntimeHttpEgress for RecordingEgress {
         if !self.response_delay.is_zero() {
             tokio::time::sleep(self.response_delay).await;
         }
-        *self.response_at.lock().unwrap() = Some(chrono::Utc::now());
+        *self.response_at.lock().unwrap() = Some(crate::clock::observe().unwrap());
         Ok(RuntimeHttpEgressResponse {
             status: self.status,
             headers: vec![("content-type".to_string(), "application/json".to_string())],
@@ -1642,7 +1649,10 @@ mod native_refresh_store {
         let resource = sample_scope();
         let access = SecretHandle::new("old-expired-access").unwrap();
         let refresh = SecretHandle::new("old-live-refresh").unwrap();
-        let old_deadline = chrono::Utc::now() - chrono::Duration::seconds(1);
+        let old_deadline = crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(1))
+            .unwrap();
         secrets
             .put_with_expiry(
                 resource.clone(),
@@ -1681,7 +1691,7 @@ mod native_refresh_store {
             .await
             .unwrap();
         assert_eq!(
-            account.projection().status,
+            account.projection().unwrap().status,
             CredentialAccountStatus::Expired
         );
         let egress = Arc::new(RecordingEgress::ok(
@@ -1718,7 +1728,7 @@ mod native_refresh_store {
         assert_eq!(current.access_expires_at, None);
         assert_eq!(current.refresh_secret.as_ref(), Some(&refresh));
         assert_eq!(
-            current.projection().status,
+            current.projection().unwrap().status,
             CredentialAccountStatus::Configured
         );
         let selected = secrets
@@ -2098,7 +2108,10 @@ mod native_refresh_store {
         let pkce_hash = request.pkce_verifier_hash.clone();
         let opaque_hash =
             brassclaw_auth::opaque_state_hash("native-original-callback-state").unwrap();
-        let expires_at = chrono::Utc::now() + chrono::Duration::minutes(5);
+        let expires_at = crate::clock::observe()
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap();
         let flow = backend
             .create_flow(NewAuthFlow {
                 requirement_setup: None,

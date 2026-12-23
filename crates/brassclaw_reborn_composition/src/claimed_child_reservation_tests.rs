@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Real PostgreSQL reservation accounting, including a committed release whose
 //! actual COMMIT acknowledgement is cut by a local byte transport.
 use super::*;
@@ -56,7 +57,7 @@ async fn claimed_parent(
             reply_target_binding_ref: ReplyTargetBindingRef::new("reservation-reply").unwrap(),
             requested_run_profile: None,
             idempotency_key: IdempotencyKey::new("reservation-parent").unwrap(),
-            received_at: chrono::Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,
@@ -124,7 +125,7 @@ async fn native_claimed_child_reservation_survives_lost_commit_ack_without_relea
                     reply_target_binding_ref: ReplyTargetBindingRef::new(name).unwrap(),
                     requested_run_profile: None,
                     idempotency_key: IdempotencyKey::new(name).unwrap(),
-                    received_at: chrono::Utc::now(),
+                    received_at: crate::clock::observe().unwrap(),
                     requested_run_id: Some(TurnRunId::new()),
                     spawn_tree_descendant_cap: 2,
                 },
@@ -274,7 +275,7 @@ async fn native_lost_child_admission_ack_preserves_identity_and_cancels_below_fa
         reply_target_binding_ref: ReplyTargetBindingRef::new("unknown-admission-reply").unwrap(),
         requested_run_profile: None,
         idempotency_key: IdempotencyKey::new("unknown-admission-child").unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: crate::clock::observe().unwrap(),
         requested_run_id: Some(child),
         spawn_tree_descendant_cap: 2,
     };

@@ -68,9 +68,9 @@ mod inner {
         /// `true` when a Q2 graduation has occurred since the last assembly.
         pub is_stale: bool,
         #[cfg(feature = "root-llm-provider")]
-        pub assembled_at: Option<chrono::DateTime<chrono::Utc>>,
+        pub assembled_at: Option<brassclaw_host_api::Timestamp>,
         #[cfg(feature = "root-llm-provider")]
-        pub prewarm_last_at: Option<chrono::DateTime<chrono::Utc>>,
+        pub prewarm_last_at: Option<brassclaw_host_api::Timestamp>,
         /// Wall-clock milliseconds the last bundle assembly took (V083).
         /// `None` for rows written before V083 was applied.
         #[cfg(feature = "root-llm-provider")]
@@ -183,25 +183,30 @@ mod inner {
             let schema_version = row.1;
             let row = row.0;
 
-            Ok(row.map(|r| {
+            row.map(|r| {
                 // bundle_json is a JSONB string value — extract the inner string.
                 let bundle_raw: String = r.get(1);
                 let bundle = extract_jsonb_string(&bundle_raw);
-                BasicPromptEntry {
+                Ok(BasicPromptEntry {
                     bundle,
                     #[cfg(feature = "root-llm-provider")]
                     fingerprint: r.get(2),
                     is_stale: r.get(3),
                     #[cfg(feature = "root-llm-provider")]
-                    assembled_at: r.get(4),
+                    assembled_at: r
+                        .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(4)?
+                        .map(|at| at.0),
                     #[cfg(feature = "root-llm-provider")]
-                    prewarm_last_at: r.get(5),
+                    prewarm_last_at: r
+                        .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(5)?
+                        .map(|at| at.0),
                     #[cfg(feature = "root-llm-provider")]
                     generation_ms: if schema_version >= 1 { r.get(7) } else { None },
                     #[cfg(feature = "root-llm-provider")]
                     generation_id: if schema_version >= 2 { r.get(8) } else { None },
-                }
-            }))
+                })
+            })
+            .transpose()
         }
 
         /// Upsert the assembled bundle for a scope.

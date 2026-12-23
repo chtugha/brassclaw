@@ -40,28 +40,9 @@ if [ "$ALL_EXEMPT" = true ]; then
   exit 0
 fi
 
-# --- 4. Look for test changes in staged .rs files ---
-
-# Fast path: new test attributes or test modules in added lines.
-if git diff --cached -U0 -- '*.rs' | grep -qE '^\+.*(#\[test\]|#\[tokio::test\]|#\[cfg\(test\)\]|mod tests)'; then
-  exit 0
-fi
-
-# Whole-function context: detect edits inside existing test functions.
-# -W shows the full enclosing function, so #[test] appears in context
-# lines when changes are inside a test function.
-if git diff --cached -W -- '*.rs' | awk '
-  /^@@/           { if (has_test && has_add) { found=1; exit } has_test=0; has_add=0 }
-  /^ .*#\[test\]/ || /^ .*#\[tokio::test\]/ || /^ .*#\[cfg\(test\)\]/ || /^ .*mod tests/ { has_test=1 }
-  /^\+.*#\[test\]/ || /^\+.*#\[tokio::test\]/ || /^\+.*#\[cfg\(test\)\]/ || /^\+.*mod tests/ { has_test=1 }
-  /^\+[^+]/       { has_add=1 }
-  END             { if (has_test && has_add) found=1; exit !found }
-'; then
-  exit 0
-fi
-
-# Also check for new/modified files under tests/
-if grep -qE '^tests/' <<< "$STAGED_FILES"; then
+# --- 4. Read actual test scopes from the index, using the same owner as CI ---
+REPO_ROOT=$(git rev-parse --show-toplevel)
+if python3 "$REPO_ROOT/scripts/check_regression_tests.py" --staged; then
   exit 0
 fi
 

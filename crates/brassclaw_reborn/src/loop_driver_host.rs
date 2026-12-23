@@ -3407,25 +3407,31 @@ mod event_subscription_scope_tests {
         let log = InMemoryDurableEventLog::new();
         let cap = CapabilityId::new("bug1.cap").expect("cap");
         // Foreign-project event appended first.
-        log.append(RuntimeEvent::hook_failed(
-            foreign_scope,
-            cap.clone(),
-            "deadbeef",
-            "panic",
-            "fail_isolated",
-            None,
-        ))
+        log.append(
+            RuntimeEvent::hook_failed(
+                foreign_scope,
+                cap.clone(),
+                "deadbeef",
+                "panic",
+                "fail_isolated",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append foreign");
         // Our-project event.
-        log.append(RuntimeEvent::hook_failed(
-            our_scope.clone(),
-            cap,
-            "deadbeef",
-            "panic",
-            "fail_isolated",
-            None,
-        ))
+        log.append(
+            RuntimeEvent::hook_failed(
+                our_scope.clone(),
+                cap,
+                "deadbeef",
+                "panic",
+                "fail_isolated",
+                None,
+            )
+            .unwrap(),
+        )
         .await
         .expect("append ours");
 

@@ -1419,7 +1419,7 @@ async fn native_catalogue_matching_retains_more_than_eight_thousand_templates() 
             );
         }
     }
-    document["variants"][0]["intent_examples"] = json!(["authored reply %"]);
+    document["variants"][0]["intent_examples"] = json!(["authored reply %", "authored reply %"]);
     let mut alternative = document["variants"][0].clone();
     alternative["variant_key"] = json!("alternative");
     alternative["intent_examples"] = json!(["alternative authored reply %"]);
@@ -1467,8 +1467,63 @@ async fn native_catalogue_matching_retains_more_than_eight_thousand_templates() 
         .await
         .unwrap();
     let scope = &catalogue.qualification_scope;
+    // A real retained instruction with duplicate aliases publishes one physical
+    // row, and repeated installation publication preserves operator-owned data.
+    // This fixture rolls back before the unchanged 9000-template activation.
+    let mut selected_refs: Vec<_> = installed
+        .snapshot()
+        .revisions()
+        .values()
+        .filter(|revision| revision.reference().uuid != installed.recipe().uuid)
+        .map(|revision| revision.reference())
+        .collect();
+    selected_refs.push(revised);
+    let snapshot = PgComponentRevisionStore::read_exact_in_transaction(
+        &tx,
+        &[new_id],
+        &selected_refs,
+        brassclaw_skills::revision_store::SnapshotReadLimits::legacy_graph(),
+    )
+    .await
+    .unwrap();
+    let duplicate = brassclaw_engine::memory::retained_instruction::compile_retained_recipe(
+        Arc::new(snapshot),
+        new_id,
+        &installed.variant().variant_key,
+        brassclaw_engine::memory::retained_instruction::WorkflowClass::Deterministic,
+    )
+    .unwrap();
+    use brassclaw_engine::memory::intent_system::seed_retained_recipe_intents_in_transaction;
+    seed_retained_recipe_intents_in_transaction(&tx, scope, &duplicate)
+        .await
+        .unwrap();
+    let seeded = tx
+        .query(
+            "SELECT id FROM reborn_intent_inputs WHERE component_id=$1",
+            &[&new_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(seeded.len(), 1, "duplicate aliases share one conflict key");
+    let seeded_id: Uuid = seeded[0].get(0);
+    tx.execute("UPDATE reborn_intent_inputs SET source='learned_user',score=7,needs_review=true,step_link='operator-link',is_template=false,template_prefix=NULL,template_suffix=NULL WHERE id=$1", &[&seeded_id]).await.unwrap();
+    seed_retained_recipe_intents_in_transaction(&tx, scope, &duplicate)
+        .await
+        .unwrap();
+    let kept = tx.query_one("SELECT source,score,needs_review,step_link,is_template,template_prefix,template_suffix FROM reborn_intent_inputs WHERE id=$1", &[&seeded_id]).await.unwrap();
+    assert_eq!(kept.get::<_, String>(0), "learned_user");
+    assert_eq!(kept.get::<_, i32>(1), 7);
+    assert!(kept.get::<_, bool>(2));
+    assert_eq!(kept.get::<_, String>(3), "operator-link");
+    assert!(!kept.get::<_, bool>(4));
+    assert!(kept.get::<_, Option<String>>(5).is_none());
+    assert!(kept.get::<_, Option<String>>(6).is_none());
     let route = &installed.variant().intent_examples[0];
     tx.execute("INSERT INTO reborn_intent_inputs(tenant_id,user_id,agent_id,project_id,input_text,input_class,component_id,component_class_code,source,needs_review,step_link,is_template,template_prefix,template_suffix) SELECT tenant_id,user_id,agent_id,project_id,input_text,1,component_id,component_class_code,source,needs_review,step_link,is_template,template_prefix,template_suffix FROM reborn_intent_inputs WHERE tenant_id=$1 AND user_id=$2 AND agent_id=$3 AND project_id=$4 AND component_id=$5 AND input_text=$6 AND input_class=2", &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&installed.recipe().uuid,&route]).await.unwrap();
+    // The single physical read also sees unselected links/aliases. Their bad
+    // anchors must not enter this selected variant's unchanged checksum proof.
+    tx.execute("INSERT INTO reborn_intent_inputs(tenant_id,user_id,agent_id,project_id,input_text,input_class,component_id,component_class_code,source,needs_review,step_link,is_template,template_prefix,template_suffix) SELECT tenant_id,user_id,agent_id,project_id,input_text,v.class,component_id,component_class_code,source,needs_review,v.link,false,NULL,NULL FROM reborn_intent_inputs CROSS JOIN (VALUES(3::smallint,'unselected-link'::text),(4::smallint,NULL::text)) v(class,link) WHERE tenant_id=$1 AND user_id=$2 AND agent_id=$3 AND project_id=$4 AND component_id=$5 AND input_text=$6 AND input_class=2", &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&installed.recipe().uuid,&route]).await.unwrap();
+    tx.execute("INSERT INTO reborn_intent_inputs(tenant_id,user_id,agent_id,project_id,input_text,input_class,component_id,component_class_code,source,needs_review,step_link,is_template,template_prefix,template_suffix) SELECT tenant_id,user_id,agent_id,project_id,input_text || ' unselected alias',input_class,component_id,component_class_code,source,needs_review,step_link,false,NULL,NULL FROM reborn_intent_inputs WHERE tenant_id=$1 AND user_id=$2 AND agent_id=$3 AND project_id=$4 AND component_id=$5 AND input_text=$6 AND input_class=2", &[&scope.tenant_id,&scope.user_id,&scope.agent_id,&scope.project_id,&installed.recipe().uuid,&route]).await.unwrap();
     let mut expected = std::collections::BTreeMap::new();
     // The previous checksum document covered every alias, not only the primary
     // public command. Read its complete small packaged set in this same snapshot
@@ -1524,6 +1579,34 @@ async fn native_catalogue_matching_retains_more_than_eight_thousand_templates() 
     let request = json!({"activation_id":Uuid::new_v4(),"expected_generation":initial["generation"],
         "recipes":[{"recipe_id":new_id,"workflow_class":"deterministic","components":refs,"association_approvals":{}}]});
     let (status, receipt) = call(&app, "POST", Some(&request), true).await;
+    if status != StatusCode::OK {
+        // Distinguish a rejected activation from postcommit discovery failure.
+        // These are observations only; never retry publication or turn the
+        // original HTTP failure into success while gathering its diagnostics.
+        let activation = Uuid::parse_str(request["activation_id"].as_str().unwrap()).unwrap();
+        let client = rig.pool.get().await.unwrap();
+        let observed = client.query_one(
+            "SELECT (SELECT count(*) FROM brassclaw_monty_catalogue_activations WHERE activation_id=$1),
+             (SELECT count(*) FROM reborn_intent_inputs WHERE component_id=$2),
+             (SELECT catalogue_id FROM brassclaw_monty_active_catalogue WHERE singleton)",
+            &[&activation, &new_id],
+        ).await;
+        drop(client);
+        let runtime_generation = catalogue.active.read().await.generation;
+        match observed {
+            Ok(row) => eprintln!(
+                "large catalogue activation: committed_records={}, intent_rows={}, stored_generation={:?}, runtime_generation={}",
+                row.get::<_, i64>(0),
+                row.get::<_, i64>(1),
+                row.get::<_, Option<Uuid>>(2),
+                runtime_generation,
+            ),
+            Err(error) => eprintln!(
+                "large catalogue failure-state read failed: {error}; sqlstate={:?}",
+                error.code().map(|code| code.code()),
+            ),
+        }
+    }
     assert_eq!(status, StatusCode::OK, "{receipt}");
     let client = rig.pool.get().await.unwrap();
     assert_eq!(

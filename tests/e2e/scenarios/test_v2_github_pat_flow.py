@@ -44,9 +44,13 @@ from helpers import (
     _start_engine_v2_server,
     api_get,
     api_post,
+    create_v2_thread,
+    send_v2_message,
     stop_process,
     wait_for_pending_auth_gate,
     wait_for_ready,
+    wait_v2_final_reply,
+    wait_v2_run_completed,
 )
 from fixtures.mock_bearer_api import start_mock_bearer_api
 
@@ -201,53 +205,129 @@ class TestGitHubPatFlow:
         resume = gate.get("resume_kind") or {}
         assert "github" in str(resume).lower() or "auth" in str(gate.get("gate_name", "")).lower()
 
-    async def test_manual_token_submit_endpoint_reachable(self, v2_pat_server):
-        """POST /api/reborn/product-auth/manual-token/submit is mounted and returns 200."""
-        r = await api_post(
-            v2_pat_server,
-            "/api/reborn/product-auth/manual-token/submit",
-            json={
-                "provider": "github",
-                "account_label": "GitHub PAT",
-                "token": FAKE_PAT,
-                "run_id": "11111111-1111-1111-1111-111111111111",
-                "gate_ref": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-                "thread_id": "test-thread",
-            },
-            timeout=15,
-        )
-        # Either 200 (gate found) or 404/400 (gate not found for dummy ids) —
-        # both prove the route is mounted. A 404 on the route itself would be
-        # a 404 at the *router* level, not the handler.
-        assert r.status_code in (200, 400, 404, 422), (
-            f"unexpected status {r.status_code}: {r.text[:200]}"
-        )
-        assert r.status_code != 405, "405 means the route is not mounted"
+    async def test_combined_submit_cannot_rebind_setup_only_original(self, brassclaw_server):
+        """Conflicting submit preserves the actual original and publishes no account.
 
-    async def test_pat_never_in_history(self, v2_pat_server):
-        """The raw PAT must never appear in the chat history response."""
-        r = await api_post(v2_pat_server, "/api/chat/thread/new", timeout=15)
-        assert r.status_code == 200
-        thread_id = r.json()["id"]
+        The synthetic gate references deliberately contradict an existing
+        SetupOnly flow. This does not claim successful chat-gate resumption.
+        """
+        from uuid import UUID, uuid4
 
-        await _send_message(v2_pat_server, thread_id, "list github issues in owner/repo")
-        await wait_for_pending_auth_gate(v2_pat_server, thread_id)
+        base = brassclaw_server
+        path = "/api/reborn/product-auth/manual-token"
+        original = {
+            "identity": {"interaction_id": str(uuid4()), "flow_id": str(uuid4())},
+            "invocation_id": str(uuid4()),
+        }
+        setup_request = {
+            **original, "provider": "github", "account_label": "Original custody fixture",
+        }
+        response = await api_post(base, path + "/setup", json=setup_request)
+        assert response.status_code == 200, response.text
+        setup = response.json()
+        assert setup["identity"] == original["identity"]
+        assert setup["invocation_id"] == original["invocation_id"]
+        assert setup["status"] == "awaiting_user"
 
-        # Submit the PAT via the legacy gate resolve endpoint (V1 path).
-        history_r = await api_get(
-            v2_pat_server, f"/api/chat/history?thread_id={thread_id}", timeout=15
-        )
-        gate = history_r.json().get("pending_gate", {})
-        request_id = gate.get("request_id", "")
-        if request_id:
-            await _resolve_auth_gate(v2_pat_server, thread_id, request_id, FAKE_PAT)
+        async def accounts():
+            response = await api_post(base, "/api/reborn/product-auth/accounts/list", json={
+                "invocation_id": original["invocation_id"], "provider": "github", "limit": 100,
+            })
+            assert response.status_code == 200, response.text
+            page = response.json()
+            assert not page.get("next_cursor"), "Fixture account baseline must fit one page"
+            assert FAKE_PAT not in response.text
+            return {account["id"]: account for account in page["accounts"]}
 
-        # Wait a moment then check all history text.
-        await asyncio.sleep(2.0)
-        history_r2 = await api_get(
-            v2_pat_server, f"/api/chat/history?thread_id={thread_id}", timeout=15
-        )
-        history_text = json.dumps(history_r2.json())
+        before = await accounts()
+        response = await api_post(base, path + "/submit", json={
+            **setup_request, "token": FAKE_PAT,
+            "run_id": str(uuid4()), "gate_ref": str(uuid4()),
+        })
+        assert response.status_code == 409, response.text
+        assert response.json()["conflict"] is True
+        assert response.json()["retryable"] is False
+        assert FAKE_PAT not in response.text
+        assert await accounts() == before
+        response = await api_post(base, path + "/setup", json=setup_request)
+        assert response.status_code == 200, response.text
+        assert response.json() == setup, "Conflicting continuation must preserve the whole original"
+
+        response = await api_post(base, path + "/secret-submit", json={**original, "token": FAKE_PAT})
+        assert response.status_code == 200, response.text
+        submitted = response.json()
+        reference = submitted["credential_ref"]
+        assert UUID(reference).int != 0 and reference not in before
+        assert submitted["identity"] == original["identity"]
+        assert submitted["continuation"] == {"type": "setup_only"}
+        assert FAKE_PAT not in response.text
+        response = await api_post(base, path + "/continue", json=original)
+        assert response.status_code == 200, response.text
+        assert response.json() == submitted
+        assert FAKE_PAT not in response.text
+        after = await accounts()
+        assert set(after) == set(before) | {reference}
+        assert {key: after[key] for key in before} == before
+        assert after[reference]["provider"] == "github"
+        assert after[reference]["label"] == setup_request["account_label"]
+        assert after[reference]["status"] == "configured"
+        assert after[reference]["secret_handle_count"] == 1
+
+    async def test_pat_never_in_history(self, brassclaw_server):
+        """Actual thread-bound protected setup never publishes its token to history.
+
+        SetupOnly is separate from the surrounding real chat turns. This case
+        claims no GitHub Recipe, auth-gate resume or provider dispatch.
+        """
+        from uuid import UUID, uuid4
+
+        base = brassclaw_server
+        thread_id = await create_v2_thread(base)
+        before = "History before protected credential setup"
+        before_run = await send_v2_message(base, thread_id, before)
+        await wait_v2_final_reply(base, thread_id, before, run_id=before_run)
+        await wait_v2_run_completed(base, thread_id, before_run)
+
+        # Match the real leak pattern explicitly; the older shared fixture has
+        # an internal underscore that does not satisfy its classic PAT branch.
+        token = "ghp_" + "e2esecret" + "x" * 28
+        assert _GITHUB_PAT_RE.fullmatch(token) is not None
+        original = {
+            "identity": {"interaction_id": str(uuid4()), "flow_id": str(uuid4())},
+            "invocation_id": str(uuid4()),
+            "thread_id": thread_id,
+        }
+        path = "/api/reborn/product-auth/manual-token"
+        response = await api_post(base, path + "/setup", json={
+            **original, "provider": "github", "account_label": "History isolation fixture",
+        })
+        assert response.status_code == 200, response.text
+        assert response.json()["identity"] == original["identity"]
+        response = await api_post(base, path + "/secret-submit", json={**original, "token": token})
+        assert response.status_code == 200, response.text
+        submitted = response.json()
+        assert UUID(submitted["credential_ref"]).int != 0
+        assert submitted["identity"] == original["identity"]
+        assert token not in response.text
+        response = await api_post(base, path + "/continue", json=original)
+        assert response.status_code == 200, response.text
+        assert response.json()["credential_ref"] == submitted["credential_ref"]
+        assert token not in response.text
+
+        after = "History after protected credential setup"
+        after_run = await send_v2_message(base, thread_id, after)
+        await wait_v2_final_reply(base, thread_id, after, run_id=after_run)
+        await wait_v2_run_completed(base, thread_id, after_run)
+        history = await api_get(base, f"/api/webchat/v2/threads/{thread_id}/timeline")
+        assert history.status_code == 200, history.text
+        timeline = history.json()
+        assert timeline["thread"]["thread_id"] == thread_id
+        assert [m["content"] for m in timeline["messages"] if m["kind"] == "user"] == [before, after]
+        for run in (before_run, after_run):
+            assert any(m["kind"] == "assistant" and m["status"] == "finalized"
+                       and m["turn_run_id"] == run for m in timeline["messages"])
+        history_text = json.dumps(timeline)
+        assert token not in history_text
         _assert_no_pat_in_text(history_text, context="chat history JSON")
 
     async def test_mock_api_receives_bearer_after_auth(self, v2_pat_server, mock_bearer):
@@ -278,47 +358,65 @@ class TestGitHubPatFlow:
 
 
 class TestGitHubPatWireShape:
-    """Verify the auth_required SSE wire shape carries the new #4112 fields."""
+    """Current protected setup-only receipt; legacy guided cases remain separate."""
+
+    async def test_invalid_gateway_host_reports_actual_cli_exit(
+        self, brassclaw_binary, mock_llm_server, tmp_path,
+    ):
+        """A rejected CLI argument must preserve its cause without a 60s poll."""
+        async with asyncio.timeout(10):
+            with pytest.raises(pytest.fail.Exception) as failure:
+                async with _start_engine_v2_server(
+                    brassclaw_binary, mock_llm_server=mock_llm_server,
+                    port=_reserve_loopback_port(), home_dir=str(tmp_path),
+                    db_path=str(tmp_path / "unused.db"), user_id="e2e-invalid-host",
+                    label="invalid-host-witness",
+                    env_overrides={"GATEWAY_HOST": "not-an-ip-address"},
+                ):
+                    pytest.fail("The invalid CLI host must never become ready")
+        diagnostic = str(failure.value)
+        assert "invalid-host-witness" in diagnostic
+        assert "Gateway exited before readiness (code=2)" in diagnostic
+        assert "invalid value 'not-an-ip-address'" in diagnostic
+        assert "Complete log:" in diagnostic
+        assert not list(tmp_path.rglob("postmaster.pid"))
 
     async def test_product_auth_manual_token_submit_returns_credential_ref(self, v2_pat_server):
-        """The manual-token submit endpoint returns a credential_ref (not the raw token)."""
-        # Seed a real gate by triggering an auth flow.
-        r = await api_post(v2_pat_server, "/api/chat/thread/new", timeout=15)
-        thread_id = r.json()["id"]
-        await _send_message(v2_pat_server, thread_id, "list github issues in owner/repo")
-        gate = await wait_for_pending_auth_gate(v2_pat_server, thread_id)
+        """Protected current setup-only flow must return a real opaque reference."""
+        from uuid import UUID, uuid4
 
-        auth_url = gate.get("auth_url")
-        gate_ref = gate.get("request_id", "")
-
-        # Skip this assertion if the route isn't wired to the Reborn product-auth path.
-        submit_r = await api_post(
-            v2_pat_server,
-            "/api/reborn/product-auth/manual-token/submit",
-            json={
-                "provider": "github",
-                "account_label": "GitHub PAT",
-                "token": FAKE_PAT,
-                "run_id": gate.get("run_id", "11111111-1111-1111-1111-111111111111"),
-                "gate_ref": gate_ref or "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-            },
-            timeout=15,
-        )
-        if submit_r.status_code == 404:
-            pytest.skip(
-                "Reborn product-auth routes not mounted in this binary "
-                "(need webui-v2-beta feature or Reborn binary)"
-            )
-        if submit_r.status_code in (400, 422):
-            # Route mounted but gate not found (expected for dummy IDs).
-            return
-
-        assert submit_r.status_code == 200, f"unexpected: {submit_r.text[:200]}"
-        body = submit_r.json()
-        assert "credential_ref" in body, f"expected credential_ref in: {body}"
-        # The credential_ref must NOT be the raw PAT.
-        assert body["credential_ref"] != FAKE_PAT
-        assert FAKE_PAT not in json.dumps(body), "raw PAT must not appear in submit response"
+        base = v2_pat_server
+        path = "/api/reborn/product-auth/manual-token"
+        original = {
+            "identity": {"interaction_id": str(uuid4()), "flow_id": str(uuid4())},
+            "invocation_id": str(uuid4()),
+        }
+        response = await api_post(base, path + "/setup", json={
+            **original, "provider": "github", "account_label": "Current GitHub PAT fixture",
+        })
+        assert response.status_code == 200, response.text
+        setup = response.json()
+        assert setup["identity"] == original["identity"]
+        assert setup["invocation_id"] == original["invocation_id"]
+        response = await api_post(base, path + "/secret-submit", json={**original, "token": FAKE_PAT})
+        assert response.status_code == 200, response.text
+        submitted = response.json()
+        reference = submitted["credential_ref"]
+        assert UUID(reference).int != 0
+        assert submitted["identity"] == original["identity"]
+        assert submitted["invocation_id"] == original["invocation_id"]
+        assert FAKE_PAT not in json.dumps(submitted)
+        # Continue with references only. This SetupOnly flow claims no chat
+        # resume, Tool invocation or provider API call.
+        response = await api_post(base, path + "/continue", json=original)
+        assert response.status_code == 200, response.text
+        continued = response.json()
+        assert continued["credential_ref"] == reference
+        assert continued["identity"] == original["identity"]
+        assert FAKE_PAT not in json.dumps(continued)
+        response = await api_post(base, path + "/continue", json={**original, "token": FAKE_PAT})
+        assert response.status_code == 400, "Reference-only continuation must reject raw secret fields"
+        assert FAKE_PAT not in response.text
 
 
 # ---------------------------------------------------------------------------

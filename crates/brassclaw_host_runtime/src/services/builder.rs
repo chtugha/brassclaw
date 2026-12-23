@@ -1,5 +1,41 @@
 use std::any::type_name;
 
+#[cfg(any(test, feature = "test-support"))]
+struct FixtureHttpNetwork<F> {
+    transport: brassclaw_network::ReqwestNetworkTransport,
+    relocate: F,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[async_trait::async_trait]
+impl<F> NetworkHttpEgress for FixtureHttpNetwork<F>
+where
+    F: Fn(
+            &brassclaw_network::NetworkHttpRequest,
+        ) -> Result<(String, Vec<std::net::IpAddr>), brassclaw_network::NetworkHttpError>
+        + Send
+        + Sync,
+{
+    async fn execute(
+        &self,
+        mut request: brassclaw_network::NetworkHttpRequest,
+    ) -> Result<brassclaw_network::NetworkHttpResponse, brassclaw_network::NetworkHttpError> {
+        use brassclaw_network::NetworkHttpTransport;
+        let (url, resolved_ips) = (self.relocate)(&request)?;
+        self.transport
+            .execute(brassclaw_network::NetworkTransportRequest {
+                method: request.method,
+                url,
+                headers: std::mem::take(&mut request.headers),
+                body: std::mem::take(&mut request.body),
+                resolved_ips,
+                response_body_limit: request.response_body_limit,
+                timeout_ms: request.timeout_ms,
+            })
+            .await
+    }
+}
+
 use std::sync::Arc;
 
 #[cfg(feature = "postgres")]
@@ -889,6 +925,40 @@ where
         let control = transport.client_cache_control();
         let mut services = self.try_with_host_http_egress_with_body_store(
             brassclaw_network::PolicyNetworkHttpEgress::new(transport),
+            body_store,
+        )?;
+        services.http_client_cache_control = Some(control);
+        Ok(services)
+    }
+
+    /// Test-only counterpart of the production hardened HTTP attachment above.
+    /// Only destination resolution is supplied by the fixture. The owning
+    /// Reqwest transport executes every request and supplies its actual cache
+    /// control. Private host policy, injection and Secret stores remain shared.
+    /// Controlled issuer locations do not qualify public DNS/TLS routing.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn try_with_hardened_http_fixture_with_body_store<M, T>(
+        self,
+        relocate: M,
+        body_store: Arc<T>,
+    ) -> Result<Self, ProductionWiringReport>
+    where
+        M: Fn(
+                &brassclaw_network::NetworkHttpRequest,
+            )
+                -> Result<(String, Vec<std::net::IpAddr>), brassclaw_network::NetworkHttpError>
+            + Send
+            + Sync
+            + 'static,
+        T: RuntimeHttpBodyStore + 'static,
+    {
+        let transport = brassclaw_network::ReqwestNetworkTransport::default();
+        let control = transport.client_cache_control();
+        let mut services = self.try_with_host_http_egress_with_body_store(
+            FixtureHttpNetwork {
+                transport,
+                relocate,
+            },
             body_store,
         )?;
         services.http_client_cache_control = Some(control);

@@ -74,8 +74,8 @@ where
         Self { inner, event_sink }
     }
 
-    async fn emit_best_effort(&self, event: RuntimeEvent) {
-        let _ = self.event_sink.emit(event).await;
+    async fn emit_best_effort(&self, event: Result<RuntimeEvent, brassclaw_events::EventError>) {
+        let _ = self.event_sink.emit_constructed(event).await;
     }
 }
 

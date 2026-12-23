@@ -33,7 +33,6 @@ use brassclaw_telegram_v2_adapter::{
     GroupTriggerPolicy, TelegramV2Adapter, TelegramV2AdapterConfig,
 };
 use brassclaw_turns::{ReplyTargetBindingRef, TurnActor, TurnRunId, TurnScope};
-use chrono::Utc;
 
 static SYNC_ADAPTER_CAPABILITIES: LazyLock<ProductAdapterCapabilities> =
     LazyLock::new(ProductAdapterCapabilities::empty);
@@ -544,7 +543,10 @@ fn delivery_request(scope: TurnScope) -> brassclaw_outbound::PrepareCommunicatio
         turn_run_id: Some(TurnRunId::new()),
         projection_ref: brassclaw_outbound::ProjectionUpdateRef::new("projection:update:1")
             .expect("valid projection ref"),
-        attempted_at: Utc::now(),
+        attempted_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     }
 }
 
@@ -566,7 +568,10 @@ fn requested_outbound_delivery_request(
         turn_run_id: Some(TurnRunId::new()),
         projection_ref: brassclaw_outbound::ProjectionUpdateRef::new("projection:update:requested")
             .expect("valid projection ref"),
-        attempted_at: Utc::now(),
+        attempted_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     }
 }
 
@@ -588,7 +593,10 @@ fn system_event_delivery_request(
         turn_run_id: Some(TurnRunId::new()),
         projection_ref: brassclaw_outbound::ProjectionUpdateRef::new("projection:update:system")
             .expect("valid projection ref"),
-        attempted_at: Utc::now(),
+        attempted_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     }
 }
 
@@ -606,7 +614,10 @@ fn final_reply_payload() -> ProductOutboundPayload {
     ProductOutboundPayload::FinalReply(FinalReplyView {
         turn_run_id: TurnRunId::new(),
         text: "final reply from product workflow".into(),
-        generated_at: Utc::now(),
+        generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     })
 }
 
@@ -614,7 +625,10 @@ fn progress_payload() -> ProductOutboundPayload {
     ProductOutboundPayload::Progress(ProgressUpdateView {
         turn_run_id: TurnRunId::new(),
         kind: ProgressKind::Typing,
-        generated_at: Utc::now(),
+        generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     })
 }
 
@@ -638,7 +652,10 @@ fn preference_record(scope: &TurnScope) -> CommunicationPreferenceRecord {
         approval_prompt_target: None,
         auth_prompt_target: None,
         default_modality: Some(CommunicationModality::Text),
-        updated_at: Utc::now(),
+        updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         updated_by: UserId::new("pref-updater").expect("valid updater"),
     }
 }

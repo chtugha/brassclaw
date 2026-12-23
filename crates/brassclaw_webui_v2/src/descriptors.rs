@@ -114,11 +114,26 @@ pub const WEBUI_V2_PATTERN_GET_COMPONENT_REVISION_HEAD: &str =
 pub const WEBUI_V2_ROUTE_SUBMIT_COMPONENT_REVIEW: &str = "webui.v2.submit_component_review";
 pub const WEBUI_V2_ROUTE_GET_COMPONENT_REVIEW_SUBMISSION: &str =
     "webui.v2.get_component_review_submission";
+pub const WEBUI_V2_ROUTE_DECIDE_COMPONENT_REVIEW: &str = "webui.v2.decide_component_review";
+pub const WEBUI_V2_PATTERN_DECIDE_COMPONENT_REVIEW: &str =
+    "/api/webchat/v2/component-review-submissions/{submission_id}/decision";
 pub const WEBUI_V2_PATTERN_SUBMIT_COMPONENT_REVIEW: &str =
     "/api/webchat/v2/component-review-submissions";
 pub const WEBUI_V2_PATTERN_GET_COMPONENT_REVIEW_SUBMISSION: &str =
     "/api/webchat/v2/component-review-submissions/{submission_id}";
 pub const WEBUI_V2_ROUTE_SUBMIT_ORIGINAL_PURE_CASE: &str = "webui.v2.submit_original_pure_case";
+pub const WEBUI_V2_ROUTE_PREPARE_PURE_BEHAVIOR_PLAN: &str = "webui.v2.prepare_pure_behavior_plan";
+pub const WEBUI_V2_PATTERN_PREPARE_PURE_BEHAVIOR_PLAN: &str =
+    "/api/webchat/v2/component-review-submissions/{submission_id}/pure-behavior-source";
+pub const WEBUI_V2_ROUTE_SUBMIT_PURE_BEHAVIOR_PLAN: &str = "webui.v2.submit_pure_behavior_plan";
+pub const WEBUI_V2_PATTERN_SUBMIT_PURE_BEHAVIOR_PLAN: &str = "/api/webchat/v2/pure-behavior-plans";
+pub const WEBUI_V2_ROUTE_GET_PURE_BEHAVIOR_PLAN: &str = "webui.v2.get_pure_behavior_plan";
+pub const WEBUI_V2_PATTERN_GET_PURE_BEHAVIOR_PLAN: &str =
+    "/api/webchat/v2/pure-behavior-plans/{plan_id}";
+pub const WEBUI_V2_ROUTE_ADMIT_PURE_BEHAVIOR_PLAN_CASES: &str =
+    "webui.v2.admit_pure_behavior_plan_cases";
+pub const WEBUI_V2_PATTERN_ADMIT_PURE_BEHAVIOR_PLAN_CASES: &str =
+    "/api/webchat/v2/pure-behavior-plans/{plan_id}/admit";
 pub const WEBUI_V2_ROUTE_GET_ORIGINAL_PURE_CASE: &str = "webui.v2.get_original_pure_case";
 pub const WEBUI_V2_PATTERN_SUBMIT_ORIGINAL_PURE_CASE: &str = "/api/webchat/v2/original-pure-cases";
 pub const WEBUI_V2_PATTERN_GET_ORIGINAL_PURE_CASE: &str =
@@ -561,7 +576,12 @@ pub fn webui_v2_routes() -> Vec<IngressRouteDescriptor> {
         submit_component_review_descriptor(),
         submit_original_pure_case_descriptor(),
         get_original_pure_case_descriptor(),
+        prepare_pure_behavior_plan_descriptor(),
+        submit_pure_behavior_plan_descriptor(),
+        get_pure_behavior_plan_descriptor(),
+        admit_pure_behavior_plan_cases_descriptor(),
         get_component_review_submission_descriptor(),
+        decide_component_review_descriptor(),
         get_component_revision_head_descriptor(),
         reject_component_descriptor(),
         send_component_to_revision_descriptor(),
@@ -978,8 +998,13 @@ pub fn is_webui_v2_operator_route_id(route_id: &str) -> bool {
                 | WEBUI_V2_ROUTE_RECORD_REVIEW_DISPOSITION
                 | WEBUI_V2_ROUTE_SUBMIT_ORIGINAL_PURE_CASE
                 | WEBUI_V2_ROUTE_GET_ORIGINAL_PURE_CASE
+                | WEBUI_V2_ROUTE_PREPARE_PURE_BEHAVIOR_PLAN
+                | WEBUI_V2_ROUTE_SUBMIT_PURE_BEHAVIOR_PLAN
+                | WEBUI_V2_ROUTE_GET_PURE_BEHAVIOR_PLAN
+                | WEBUI_V2_ROUTE_ADMIT_PURE_BEHAVIOR_PLAN_CASES
                 | WEBUI_V2_ROUTE_SUBMIT_COMPONENT_REVIEW
                 | WEBUI_V2_ROUTE_GET_COMPONENT_REVIEW_SUBMISSION
+                | WEBUI_V2_ROUTE_DECIDE_COMPONENT_REVIEW
                 | WEBUI_V2_ROUTE_GET_COMPONENT_REVISION_HEAD
         )
 }
@@ -1075,6 +1100,20 @@ fn get_component_review_submission_descriptor() -> IngressRouteDescriptor {
             AuditTraceClass::UserAction,
             AllowedEffectPath::ProjectionOnly,
             StreamingMode::None,
+        ),
+    )
+}
+
+fn decide_component_review_descriptor() -> IngressRouteDescriptor {
+    descriptor(
+        WEBUI_V2_ROUTE_DECIDE_COMPONENT_REVIEW,
+        NetworkMethod::Post,
+        WEBUI_V2_PATTERN_DECIDE_COMPONENT_REVIEW,
+        mutation_policy(
+            BodyLimitPolicy::ComponentPreparation,
+            mutation_rate_limit(),
+            AuditTraceClass::UserAction,
+            AllowedEffectPath::ProductWorkflow,
         ),
     )
 }
@@ -2483,6 +2522,62 @@ fn get_original_pure_case_descriptor() -> IngressRouteDescriptor {
             AuditTraceClass::UserAction,
             AllowedEffectPath::ProjectionOnly,
             StreamingMode::None,
+        ),
+    )
+}
+
+fn prepare_pure_behavior_plan_descriptor() -> IngressRouteDescriptor {
+    descriptor(
+        WEBUI_V2_ROUTE_PREPARE_PURE_BEHAVIOR_PLAN,
+        NetworkMethod::Get,
+        WEBUI_V2_PATTERN_PREPARE_PURE_BEHAVIOR_PLAN,
+        read_policy(
+            read_rate_limit(),
+            AuditTraceClass::UserAction,
+            AllowedEffectPath::ProjectionOnly,
+            StreamingMode::None,
+        ),
+    )
+}
+
+fn submit_pure_behavior_plan_descriptor() -> IngressRouteDescriptor {
+    descriptor(
+        WEBUI_V2_ROUTE_SUBMIT_PURE_BEHAVIOR_PLAN,
+        NetworkMethod::Post,
+        WEBUI_V2_PATTERN_SUBMIT_PURE_BEHAVIOR_PLAN,
+        mutation_policy(
+            BodyLimitPolicy::ComponentPreparation,
+            mutation_rate_limit(),
+            AuditTraceClass::UserAction,
+            AllowedEffectPath::ProductWorkflow,
+        ),
+    )
+}
+
+fn get_pure_behavior_plan_descriptor() -> IngressRouteDescriptor {
+    descriptor(
+        WEBUI_V2_ROUTE_GET_PURE_BEHAVIOR_PLAN,
+        NetworkMethod::Get,
+        WEBUI_V2_PATTERN_GET_PURE_BEHAVIOR_PLAN,
+        read_policy(
+            read_rate_limit(),
+            AuditTraceClass::UserAction,
+            AllowedEffectPath::ProjectionOnly,
+            StreamingMode::None,
+        ),
+    )
+}
+
+fn admit_pure_behavior_plan_cases_descriptor() -> IngressRouteDescriptor {
+    descriptor(
+        WEBUI_V2_ROUTE_ADMIT_PURE_BEHAVIOR_PLAN_CASES,
+        NetworkMethod::Post,
+        WEBUI_V2_PATTERN_ADMIT_PURE_BEHAVIOR_PLAN_CASES,
+        mutation_policy(
+            BodyLimitPolicy::NoBody,
+            mutation_rate_limit(),
+            AuditTraceClass::UserAction,
+            AllowedEffectPath::ProductWorkflow,
         ),
     )
 }

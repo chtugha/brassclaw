@@ -79,6 +79,9 @@ impl OrchestratorFailure {
 /// Top-level engine error.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
+    #[error("engine clock unavailable")]
+    ClockUnavailable,
+
     #[error("thread error: {0}")]
     Thread(#[from] ThreadError),
 

@@ -46,7 +46,6 @@ use brassclaw_turns::{
     },
     runner::ClaimedTurnRun,
 };
-use chrono::Utc;
 
 const RAW_PROMPT_SENTINEL: &str = "RAW_PROMPT_SENTINEL sk-secret /Users/firat/private.txt";
 const RAW_ASSISTANT_SENTINEL: &str = "RAW_ASSISTANT_SENTINEL sk-secret /tmp/assistant.txt";
@@ -736,7 +735,10 @@ impl HostFixture {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),

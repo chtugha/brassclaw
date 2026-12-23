@@ -212,7 +212,7 @@ impl TuiWidget for ThreadListWidget {
         let fixed_cols: usize = 3 + 6 + 8 + 4; // icon + status + uptime + spacing
         let max_name_len = width.saturating_sub(fixed_cols).max(4);
 
-        let now = chrono::Utc::now();
+        let now = crate::timestamp::observe();
 
         // Global empty state hint
         let has_any_data = !state.jobs.is_empty()
@@ -290,11 +290,9 @@ impl TuiWidget for ThreadListWidget {
             let style = self.job_status_style(job.status);
             let icon = job_icon(job.status);
 
-            let uptime_secs = now
-                .signed_duration_since(job.started_at)
-                .num_seconds()
-                .max(0) as u64;
-            let uptime = format_uptime(uptime_secs);
+            let uptime = crate::timestamp::elapsed_seconds(now, job.started_at)
+                .map(format_uptime)
+                .unwrap_or_else(|| "?".to_string());
 
             let name = truncate(&job.title, max_name_len);
             let padded_name = format!("{:<width$}", name, width = max_name_len);
@@ -367,10 +365,8 @@ impl TuiWidget for ThreadListWidget {
 
             let uptime = thread
                 .started_at
-                .map(|started_at| {
-                    let uptime_secs = now.signed_duration_since(started_at).num_seconds().max(0);
-                    format_uptime(uptime_secs as u64)
-                })
+                .and_then(|started_at| crate::timestamp::elapsed_seconds(now, Some(started_at)))
+                .map(format_uptime)
                 .unwrap_or_else(|| "?".to_string());
 
             let tag = thread_type_tag(&thread.thread_type);
@@ -449,13 +445,15 @@ mod tests {
                 id: "j1".to_string(),
                 title: "build-frontend".to_string(),
                 status: JobStatus::Running,
-                started_at: chrono::Utc::now() - chrono::Duration::seconds(180),
+                started_at: crate::timestamp::observe()
+                    .and_then(|now| now.checked_sub(time::SignedDuration::seconds(180))),
             },
             JobInfo {
                 id: "j2".to_string(),
                 title: "daily-sync".to_string(),
                 status: JobStatus::Completed,
-                started_at: chrono::Utc::now() - chrono::Duration::seconds(900),
+                started_at: crate::timestamp::observe()
+                    .and_then(|now| now.checked_sub(time::SignedDuration::seconds(900))),
             },
         ];
         let buf = render_to_buffer(&widget, &state, 50, 12);
@@ -518,8 +516,9 @@ mod tests {
             status: ThreadStatus::Active,
             step_count: 5,
             total_tokens: 1200,
-            started_at: Some(chrono::Utc::now() - chrono::Duration::seconds(120)),
-            updated_at: Some(chrono::Utc::now()),
+            started_at: crate::timestamp::observe()
+                .and_then(|now| now.checked_sub(time::SignedDuration::seconds(120))),
+            updated_at: crate::timestamp::observe(),
         }];
         let buf = render_to_buffer(&widget, &state, 50, 12);
         let text = buffer_text(&buf);
@@ -534,13 +533,13 @@ mod tests {
     fn renders_all_three_sections() {
         let theme = Theme::dark();
         let widget = ThreadListWidget::new(theme);
-        let now = chrono::Utc::now();
+        let now = crate::timestamp::observe();
         let mut state = make_state();
         state.jobs = vec![JobInfo {
             id: "j1".to_string(),
             title: "build".to_string(),
             status: JobStatus::Running,
-            started_at: now - chrono::Duration::seconds(60),
+            started_at: now.and_then(|now| now.checked_sub(time::SignedDuration::seconds(60))),
         }];
         state.routines = vec![RoutineInfo {
             id: "r1".to_string(),
@@ -557,8 +556,8 @@ mod tests {
             status: ThreadStatus::Active,
             step_count: 2,
             total_tokens: 500,
-            started_at: Some(now - chrono::Duration::seconds(30)),
-            updated_at: Some(now),
+            started_at: now.and_then(|now| now.checked_sub(time::SignedDuration::seconds(30))),
+            updated_at: now,
         }];
         let buf = render_to_buffer(&widget, &state, 50, 15);
         let text = buffer_text(&buf);
@@ -589,7 +588,7 @@ mod tests {
             id: "j1".to_string(),
             title: "test".to_string(),
             status: JobStatus::Running,
-            started_at: chrono::Utc::now(),
+            started_at: crate::timestamp::observe(),
         }];
         let buf = render_to_buffer(&widget, &state, 40, 0);
         let text = buffer_text(&buf);
@@ -644,8 +643,8 @@ mod tests {
             status: ThreadStatus::Idle,
             step_count: 0,
             total_tokens: 0,
-            started_at: Some(chrono::Utc::now()),
-            updated_at: Some(chrono::Utc::now()),
+            started_at: crate::timestamp::observe(),
+            updated_at: crate::timestamp::observe(),
         }];
         let buf = render_to_buffer(&widget, &state, 50, 12);
         let text = buffer_text(&buf);
@@ -729,7 +728,8 @@ mod tests {
             id: "j1".to_string(),
             title: "broken".to_string(),
             status: JobStatus::Failed,
-            started_at: chrono::Utc::now() - chrono::Duration::seconds(30),
+            started_at: crate::timestamp::observe()
+                .and_then(|now| now.checked_sub(time::SignedDuration::seconds(30))),
         }];
         let buf = render_to_buffer(&widget, &state, 50, 12);
         let text = buffer_text(&buf);
@@ -747,8 +747,8 @@ mod tests {
             status: ThreadStatus::Active,
             step_count: 4,
             total_tokens: 1_024,
-            started_at: Some(chrono::Utc::now()),
-            updated_at: Some(chrono::Utc::now()),
+            started_at: crate::timestamp::observe(),
+            updated_at: crate::timestamp::observe(),
         }];
 
         let area = Rect::new(0, 0, 40, 12);
@@ -765,8 +765,8 @@ mod tests {
             status: ThreadStatus::Active,
             step_count: 4,
             total_tokens: 1_024,
-            started_at: Some(chrono::Utc::now()),
-            updated_at: Some(chrono::Utc::now()),
+            started_at: crate::timestamp::observe(),
+            updated_at: crate::timestamp::observe(),
         }];
 
         let area = Rect::new(0, 0, 40, 5);

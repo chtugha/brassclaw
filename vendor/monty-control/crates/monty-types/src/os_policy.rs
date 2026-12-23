@@ -2,14 +2,18 @@
 
 use std::{error::Error, fmt, time::Duration};
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike, Utc};
 use jiff::{
     Timestamp, civil,
     tz::{AmbiguousOffset, TimeZone},
 };
 use num_bigint::BigInt;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::time::SystemTime;
+use time::{Date, Month, Time, UtcDateTime};
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use web_time::SystemTime;
 
-use crate::object::MontyTimeZone;
+use crate::{ClockDateTime, object::MontyTimeZone};
 
 /// Policies for clocks, sleeps and initial random state on every execution path.
 /// `CallHost` suspends to the host, or raises `NotImplementedError` without one;
@@ -53,17 +57,17 @@ impl DateTimeSource {
     /// Reads the instant in UTC. Returns `None` for [`CallHost`](Self::CallHost)
     /// or a [`Fixed`](Self::Fixed) instant Python's `datetime` cannot represent.
     #[must_use]
-    pub fn read(self) -> Option<NaiveDateTime> {
+    pub fn read(self) -> Option<ClockDateTime> {
         let utc = match self {
-            Self::System => Utc::now().naive_utc(),
+            Self::System => ClockDateTime::from_system_time(SystemTime::now())?,
             Self::CallHost => return None,
             Self::Fixed {
                 unix_seconds,
                 microsecond,
             } => {
-                // Chrono accepts leap seconds; Python requires microseconds below 1_000_000.
+                // Python requires microseconds below 1_000_000.
                 let nanoseconds = microsecond.checked_mul(1_000).filter(|ns| *ns < 1_000_000_000)?;
-                DateTime::from_timestamp(unix_seconds, nanoseconds)?.naive_utc()
+                ClockDateTime::from_timestamp(unix_seconds, nanoseconds)?
             }
         };
         // Apply datetime's year range to time.time() too.
@@ -124,7 +128,7 @@ impl SandboxTimeZone {
     /// that `astimezone()` attaches and `%Z` prints. A fixed zone's name is
     /// `None` when it was not given one.
     #[must_use]
-    pub fn at(&self, utc: NaiveDateTime) -> MontyTimeZone {
+    pub fn at(&self, utc: ClockDateTime) -> MontyTimeZone {
         match self {
             Self::Fixed { offset_seconds, name } => MontyTimeZone {
                 offset_seconds: *offset_seconds,
@@ -145,7 +149,7 @@ impl SandboxTimeZone {
     /// offset from before it, CPython's `fold=0` reading. `None` only outside the
     /// civil year range, which is wider than `datetime`'s.
     #[must_use]
-    pub fn offset_for_local(&self, local: NaiveDateTime) -> Option<i32> {
+    pub fn offset_for_local(&self, local: ClockDateTime) -> Option<i32> {
         match self {
             Self::Fixed { offset_seconds, .. } => Some(*offset_seconds),
             // The offset rather than the instant: jiff's timestamps stop short of the
@@ -161,7 +165,7 @@ impl SandboxTimeZone {
     /// The UTC instant a naive wall-clock time in this zone denotes, or `None`
     /// outside years 1..=9999.
     #[must_use]
-    pub fn utc_from_local(&self, local: NaiveDateTime) -> Option<NaiveDateTime> {
+    pub fn utc_from_local(&self, local: ClockDateTime) -> Option<ClockDateTime> {
         local_wall_clock(local, self.offset_for_local(local)?.checked_neg()?)
     }
 
@@ -172,13 +176,16 @@ impl SandboxTimeZone {
     pub fn constants(&self, year: Option<i32>) -> Option<ZoneConstants> {
         let (january, july) = match self {
             Self::Fixed { .. } => {
-                let zone = self.at(DateTime::UNIX_EPOCH.naive_utc());
+                let zone = self.at(ClockDateTime::UNIX_EPOCH);
                 (zone.clone(), zone)
             }
             Self::Named(_) => {
                 let year = year?;
-                let at = |month| Some(self.at(NaiveDate::from_ymd_opt(year, month, 1)?.and_time(NaiveTime::MIN)));
-                (at(1)?, at(7)?)
+                let at = |month| {
+                    let date = Date::from_calendar_date(year, month, 1).ok()?;
+                    Some(self.at(ClockDateTime::from_utc(UtcDateTime::new(date, Time::MIDNIGHT))?))
+                };
+                (at(Month::January)?, at(Month::July)?)
             }
         };
         // `time.timezone` is seconds *west* of UTC; standard time is the one
@@ -271,40 +278,29 @@ pub struct ZoneConstants {
 /// day before `datetime`'s do, so that every offset still renders as a civil
 /// datetime. No zone changes offset on 31 December, so the clamp reports the
 /// same offset and name the instant itself would.
-fn timestamp(utc: NaiveDateTime) -> Timestamp {
-    let utc = utc.and_utc();
+fn timestamp(utc: ClockDateTime) -> Timestamp {
     let seconds = utc.timestamp();
-    let nanoseconds = i32::try_from(utc.timestamp_subsec_nanos()).unwrap_or(0);
+    let nanoseconds = i32::try_from(utc.nanosecond()).unwrap_or(0);
     Timestamp::new(seconds, nanoseconds).unwrap_or(if seconds < 0 { Timestamp::MIN } else { Timestamp::MAX })
 }
 
 /// `local` as a jiff civil datetime, `None` outside jiff's year range.
-fn civil_datetime(local: NaiveDateTime) -> Option<civil::DateTime> {
-    civil::DateTime::new(
-        i16::try_from(local.year()).ok()?,
-        i8::try_from(local.month()).ok()?,
-        i8::try_from(local.day()).ok()?,
-        i8::try_from(local.hour()).ok()?,
-        i8::try_from(local.minute()).ok()?,
-        i8::try_from(local.second()).ok()?,
-        i32::try_from(local.nanosecond()).ok()?,
-    )
-    .ok()
+fn civil_datetime(local: ClockDateTime) -> Option<civil::DateTime> {
+    local.civil()
 }
 
 /// The wall clock `offset_seconds` from UTC at `utc`, or `None` outside the
 /// 1..=9999 years Python's `datetime` can hold.
 #[must_use]
-pub fn local_wall_clock(utc: NaiveDateTime, offset_seconds: i32) -> Option<NaiveDateTime> {
-    let shifted = utc.checked_add_signed(TimeDelta::seconds(i64::from(offset_seconds)))?;
+pub fn local_wall_clock(utc: ClockDateTime, offset_seconds: i32) -> Option<ClockDateTime> {
+    let shifted = utc.checked_add_seconds(i64::from(offset_seconds))?;
     (1..=9999).contains(&shifted.year()).then_some(shifted)
 }
 
 /// The instant as `time.time()` reports it: seconds since the Unix epoch.
 #[must_use]
-pub fn unix_seconds(utc: NaiveDateTime) -> f64 {
-    let epoch = utc.and_utc();
-    epoch.timestamp() as f64 + f64::from(epoch.timestamp_subsec_micros()) / 1_000_000.0
+pub fn unix_seconds(utc: ClockDateTime) -> f64 {
+    utc.timestamp() as f64 + f64::from(utc.nanosecond() / 1_000) / 1_000_000.0
 }
 
 /// What the sleep calls do.
@@ -372,3 +368,7 @@ pub enum RandomSeed {
     /// Seeded from the SHA-512-extended bytes, as `seed(bytes)` does.
     Bytes(#[serde(with = "serde_bytes")] Vec<u8>),
 }
+
+#[cfg(test)]
+#[path = "os_policy_clock_tests.rs"]
+mod clock_tests;

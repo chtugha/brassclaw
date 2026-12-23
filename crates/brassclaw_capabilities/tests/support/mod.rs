@@ -10,7 +10,6 @@ use brassclaw_authorization::*;
 use brassclaw_extensions::*;
 use brassclaw_host_api::*;
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::Utc;
 use serde_json::json;
 
 #[derive(Default)]
@@ -242,7 +241,10 @@ pub(crate) fn trust_decision_with_effects(allowed_effects: Vec<EffectKind>) -> T
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

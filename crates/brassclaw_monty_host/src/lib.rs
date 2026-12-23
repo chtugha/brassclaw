@@ -855,6 +855,7 @@ struct ValueBudget {
     nodes: usize,
     bytes: usize,
     failure: VmFailure,
+    capacity_failure: VmFailure,
 }
 impl ValueBudget {
     fn new(bounds: VmBounds, failure: VmFailure) -> Self {
@@ -863,11 +864,12 @@ impl ValueBudget {
             nodes: 0,
             bytes: 0,
             failure,
+            capacity_failure: failure,
         }
     }
     fn node(&mut self, depth: usize) -> Result<(), VmError> {
         if depth > self.bounds.max_value_depth || self.nodes >= self.bounds.max_value_nodes {
-            return Err(VmError::kind(self.failure));
+            return Err(VmError::kind(self.capacity_failure));
         }
         self.nodes += 1;
         Ok(())
@@ -878,7 +880,7 @@ impl ValueBudget {
             .checked_add(bytes)
             .filter(|total| *total <= self.bounds.max_value_bytes)
         else {
-            return Err(VmError::kind(self.failure));
+            return Err(VmError::kind(self.capacity_failure));
         };
         self.bytes = total;
         Ok(())

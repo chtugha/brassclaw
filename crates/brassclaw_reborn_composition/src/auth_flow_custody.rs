@@ -10,7 +10,94 @@ pub(crate) struct StoredAuthFlow {
     #[serde(default, skip_serializing_if = "AuthFlowCustody::is_empty")]
     pub(crate) auth_custody: AuthFlowCustody,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) manual_installation: Option<SelectedManualInstallation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fs_callback_publication: Option<FilesystemCallbackPublication>,
+    /// Native-only private custody metadata. Historical absence is not evidence
+    /// of a captured transport or a no-dispatch disposition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) native_callback: Option<NativeOAuthCallbackCustody>,
+}
+
+/// All raw input/request/response bytes remain encrypted under these exact
+/// original references. This envelope never stores a raw OAuth payload.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NativeOAuthCallbackCustody {
+    pub(crate) format: String,
+    pub(crate) dispatched: OAuthCallbackAction,
+    pub(crate) origin: NativeOAuthCallbackOrigin,
+    pub(crate) input: brassclaw_secrets::SecretCustodySource,
+    pub(crate) preparation: Option<brassclaw_secrets::SecretCustodySource>,
+    pub(crate) refresh_client_target: Option<brassclaw_host_api::SecretHandle>,
+    pub(crate) transport: Option<NativeOAuthCallbackTransport>,
+    pub(crate) response: Option<brassclaw_secrets::SecretCustodySource>,
+    pub(crate) projection: Option<NativeOAuthCallbackProjection>,
+}
+
+/// First actual immutable setup/usage/account context, authenticated jointly
+/// with the raw callback input. Later plaintext flow metadata cannot rebind it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NativeOAuthCallbackOrigin {
+    pub(crate) flow: AuthFlowRecord,
+    pub(crate) oauth_setup: Option<Box<brassclaw_auth::OAuthSetupOriginal>>,
+    pub(crate) dcr_registration: Option<brassclaw_auth::DcrRegistrationAction>,
+    pub(crate) dcr_legacy: Option<brassclaw_auth::DcrLegacySelection>,
+    pub(crate) requirement_setup: Option<Box<brassclaw_auth::CredentialRequirementSetup>>,
+    pub(crate) update_account_snapshot: Option<brassclaw_auth::CredentialAccount>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NativeOAuthCallbackTransport {
+    pub(crate) request: brassclaw_secrets::SecretCustodySource,
+    pub(crate) request_started_at: brassclaw_auth::Timestamp,
+}
+
+/// References are captured in the same native transaction that writes both
+/// selected token generations, their deadlines and the returned Auth outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NativeOAuthCallbackProjection {
+    /// Real encrypted publication capsule, containing the captured issuer reply
+    /// with authenticated outcome/output/account/flow metadata in its context.
+    pub(crate) publication: brassclaw_secrets::SecretCustodySource,
+    /// None records an actual unusable/unknown issuer return with no local
+    /// token publication. It never establishes absence of an issuer effect.
+    pub(crate) outputs: Option<NativeOAuthCallbackOutputs>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NativeOAuthCallbackOutputs {
+    pub(crate) access: brassclaw_secrets::SecretCustodySource,
+    pub(crate) access_expires_at: Option<brassclaw_auth::Timestamp>,
+    pub(crate) refresh: Option<brassclaw_secrets::SecretCustodySource>,
+    pub(crate) refresh_client: Option<brassclaw_secrets::SecretCustodySource>,
+}
+
+impl std::fmt::Debug for NativeOAuthCallbackCustody {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("NativeOAuthCallbackCustody([REDACTED])")
+    }
+}
+impl std::fmt::Debug for NativeOAuthCallbackOrigin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("NativeOAuthCallbackOrigin([REDACTED])")
+    }
+}
+
+/// Internal original metadata using the existing installation owner's IDs.
+/// A missing historical field never establishes unmanaged provenance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SelectedManualInstallation {
+    pub(crate) kind: String,
+    pub(crate) tenant_id: brassclaw_host_api::TenantId,
+    pub(crate) installation_id: brassclaw_extensions::ExtensionInstallationId,
+    pub(crate) generation: brassclaw_extensions::ExtensionInstallationGeneration,
+    pub(crate) extension_id: brassclaw_host_api::ExtensionId,
 }
 
 /// Local CAS-only publication decision. This is never success or another issuer
@@ -71,6 +158,7 @@ impl StoredAuthFlow {
         }
         Ok(Self {
             flow,
+            manual_installation: None,
             auth_custody: AuthFlowCustody {
                 device_login: None,
                 update_account_snapshot: snapshot,
@@ -83,6 +171,7 @@ impl StoredAuthFlow {
                 requirement_source: None,
             },
             fs_callback_publication: None,
+            native_callback: None,
         })
     }
 }

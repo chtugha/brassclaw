@@ -7,7 +7,10 @@ use brassclaw_auth::{
     InMemoryAuthProductServices, OAuthAuthorizationUrl, OpaqueStateHash, PkceVerifierHash,
 };
 use brassclaw_host_api::{InvocationId, ResourceScope, SecretHandle, UserId};
-use chrono::{Duration, Utc};
+#[path = "support/clock.rs"]
+mod clock;
+use clock::observed_now;
+use time::SignedDuration as Duration;
 
 fn reference(handle: &str) -> DcrMaterialReference {
     DcrMaterialReference {
@@ -18,6 +21,7 @@ fn reference(handle: &str) -> DcrMaterialReference {
 fn original() -> DcrRegistrationOriginal {
     DcrRegistrationOriginal {
         requirement_setup: None,
+        selected_installation: None,
         scope: AuthProductScope::new(
             ResourceScope::local_default(UserId::new("dcr-user").unwrap(), InvocationId::new())
                 .unwrap(),
@@ -31,8 +35,139 @@ fn original() -> DcrRegistrationOriginal {
         update_binding: None,
         opaque_state_hash: OpaqueStateHash::new("a".repeat(64)).unwrap(),
         pkce_verifier_hash: PkceVerifierHash::new("b".repeat(64)).unwrap(),
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         preparation: reference("dcr-preparation"),
+    }
+}
+
+fn installed_original() -> DcrRegistrationOriginal {
+    use brassclaw_host_api::{
+        ExtensionId, NetworkScheme, NetworkTargetPattern, RuntimeCredentialAccountProviderId,
+        RuntimeCredentialAccountRequirement, RuntimeCredentialAccountSetup,
+        RuntimeCredentialRequirement, RuntimeCredentialRequirementSource, RuntimeCredentialTarget,
+    };
+    let mut value = original();
+    let extension = ExtensionId::new("notion").unwrap();
+    let requirement = RuntimeCredentialAccountRequirement::new(
+        extension.clone(),
+        RuntimeCredentialRequirement {
+            handle: SecretHandle::new("notion-account").unwrap(),
+            source: RuntimeCredentialRequirementSource::ProductAuthAccount {
+                provider: RuntimeCredentialAccountProviderId::new("notion").unwrap(),
+                setup: RuntimeCredentialAccountSetup::OAuth { scopes: vec![] },
+            },
+            provider_scopes: vec![],
+            audience: NetworkTargetPattern {
+                scheme: Some(NetworkScheme::Https),
+                host_pattern: "mcp.notion.com".into(),
+                port: None,
+            },
+            target: RuntimeCredentialTarget::Header {
+                name: "Authorization".into(),
+                prefix: Some("Bearer ".into()),
+            },
+            required: true,
+        },
+    )
+    .unwrap();
+    value.requirement_setup = Some(Box::new(
+        brassclaw_auth::CredentialRequirementSetup::new(&value.scope, requirement, None).unwrap(),
+    ));
+    value.selected_installation = Some(brassclaw_auth::OAuthSetupInstallation {
+        tenant_id: value.scope.resource.tenant_id.clone(),
+        installation_id: "notion-original".into(),
+        generation: uuid::Uuid::new_v4(),
+        extension_id: extension,
+        manifest_hash: "exact-manifest".into(),
+    });
+    value
+}
+
+#[test]
+fn installed_dcr_definition_preserves_legacy_contexts_without_a_fake_private_reference() {
+    let old = original();
+    let wire = serde_json::to_value(&old).unwrap();
+    assert!(wire.get("selected_installation").is_none());
+    assert_eq!(
+        serde_json::from_value::<DcrRegistrationOriginal>(wire).unwrap(),
+        old
+    );
+    let mut context = serde_json::to_value(&old).unwrap();
+    context.as_object_mut().unwrap().remove("preparation");
+    context["format"] = serde_json::json!("dcr-registration-preparation/1");
+    // Historical None requirement was never part of the encrypted /1 context.
+    context.as_object_mut().unwrap().remove("requirement_setup");
+    assert_eq!(old.preparation_context(), context);
+    let installed = installed_original();
+    let definition = installed.definition();
+    definition.validate().unwrap();
+    assert_eq!(
+        definition.preparation_context()["format"],
+        "dcr-registration-preparation/3"
+    );
+    assert!(
+        definition
+            .preparation_context()
+            .get("preparation")
+            .is_none()
+    );
+    assert_eq!(
+        definition
+            .clone()
+            .with_preparation(installed.preparation.clone())
+            .unwrap(),
+        installed
+    );
+    assert_eq!(
+        definition.pending_flow(observed_now()).unwrap().challenge,
+        None
+    );
+    let mut usage_only = installed.clone();
+    usage_only.selected_installation = None;
+    assert_eq!(
+        usage_only.preparation_context()["format"],
+        "dcr-registration-preparation/2"
+    );
+    let mut old_usage_context = serde_json::to_value(&usage_only).unwrap();
+    old_usage_context
+        .as_object_mut()
+        .unwrap()
+        .remove("preparation");
+    old_usage_context["format"] = serde_json::json!("dcr-registration-preparation/2");
+    assert_eq!(usage_only.preparation_context(), old_usage_context);
+    assert_ne!(
+        usage_only.preparation_context(),
+        installed.preparation_context()
+    );
+    assert!(
+        definition
+            .with_preparation(DcrMaterialReference {
+                handle: installed.preparation.handle,
+                reference: String::new()
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn installed_dcr_original_refuses_cross_scope_usage_and_invalid_installation_metadata() {
+    let first = installed_original();
+    for field in ["tenant", "extension", "generation", "id", "hash", "usage"] {
+        let mut bad = first.clone();
+        let selected = bad.selected_installation.as_mut().unwrap();
+        match field {
+            "tenant" => selected.tenant_id = brassclaw_host_api::TenantId::new("another").unwrap(),
+            "extension" => {
+                selected.extension_id = brassclaw_host_api::ExtensionId::new("another").unwrap()
+            }
+            "generation" => selected.generation = uuid::Uuid::nil(),
+            "id" => selected.installation_id.clear(),
+            "hash" => selected.manifest_hash.clear(),
+            _ => bad.requirement_setup = None,
+        }
+        assert!(bad.verify(&bad).is_err(), "{field}");
+        assert!(bad.pending_flow(observed_now()).is_err(), "{field}");
+        assert_eq!(first.verify(&bad), Err(AuthProductError::BackendConflict));
     }
 }
 fn challenge() -> DcrRegistrationChallenge {
@@ -293,7 +428,10 @@ async fn changed_inputs_or_reply_cannot_replace_the_first_original() {
         .await
         .unwrap();
     let mut changed = original.clone();
-    changed.expires_at += Duration::seconds(1);
+    changed.expires_at = changed
+        .expires_at
+        .checked_add(Duration::seconds(1))
+        .unwrap();
     assert_eq!(
         auth.prepare_dcr_registration(changed).await.unwrap_err(),
         AuthProductError::BackendConflict
@@ -438,9 +576,9 @@ async fn ready_publication_is_idempotent_and_does_not_repeat_registration() {
 
 #[test]
 fn expiry_prevents_first_dispatch_and_suppresses_publication_without_losing_the_response() {
-    let now = Utc::now();
+    let now = observed_now();
     let mut original = original();
-    original.expires_at = now + Duration::seconds(1);
+    original.expires_at = now.checked_add(Duration::seconds(1)).unwrap();
     let mut flow = original.pending_flow(now).unwrap();
     let mut custody = brassclaw_auth::AuthFlowCustody::default();
     custody
@@ -453,14 +591,18 @@ fn expiry_prevents_first_dispatch_and_suppresses_publication_without_losing_the_
         panic!("first claim")
     };
     custody
-        .record_dcr_result(&mut flow, returned(sent.action), now + Duration::seconds(2))
+        .record_dcr_result(
+            &mut flow,
+            returned(sent.action),
+            now.checked_add(Duration::seconds(2)).unwrap(),
+        )
         .unwrap();
     let expired = custody
         .publish_dcr_challenge(
             &mut flow,
             &original,
             challenge(),
-            now + Duration::seconds(2),
+            now.checked_add(Duration::seconds(2)).unwrap(),
         )
         .unwrap();
     assert_eq!(expired.flow.status, AuthFlowStatus::Expired);
@@ -495,79 +637,84 @@ fn cleanup_claims_never_target_a_live_account_and_only_an_empty_204_confirms_del
         AuthFlowCustody, DcrCleanupAdmission, DcrCleanupCompletion, DcrCleanupOutcome,
         DcrCleanupPrepared,
     };
-    for (status, empty_body, confirmed) in [
-        (200, true, false),
-        (204, false, false),
-        (204, true, true),
-        (401, true, false),
-    ] {
-        let now = Utc::now();
-        let original = original();
-        let mut flow = original.pending_flow(now).unwrap();
-        let mut custody = AuthFlowCustody::default();
-        custody
-            .attach_dcr_original(&flow, original.clone())
-            .unwrap();
-        let DcrRegistrationAdmission::Dispatch(registration) = custody
-            .admit_dcr_registration(&mut flow, &original, now)
-            .unwrap()
-        else {
-            panic!("initial registration claim")
-        };
-        custody
-            .record_dcr_result(&mut flow, returned(registration.action), now)
-            .unwrap();
-        custody
-            .publish_dcr_challenge(&mut flow, &original, challenge(), now)
-            .unwrap();
-        let prepared = DcrCleanupPrepared {
-            original: original.clone(),
-            registration_response: reference("dcr-response"),
-            management: reference("dcr-management"),
-        };
-        assert!(
+    for unavailable in [false, true] {
+        for (status, empty_body, confirmed) in [
+            (200, true, false),
+            (204, false, false),
+            (204, true, true),
+            (401, true, false),
+        ] {
+            let now = observed_now();
+            let original = original();
+            let mut flow = original.pending_flow(now).unwrap();
+            let mut custody = AuthFlowCustody::default();
             custody
-                .admit_dcr_cleanup(&mut flow, prepared.clone(), now)
-                .is_err(),
-            "active authorization stays in use"
-        );
-        // The concrete owner's actual cancellation and CAS are separate native
-        // acceptance requirements; this test checks pure transition decisions.
-        flow.status = AuthFlowStatus::Canceled;
-        custody.require_dcr_cleanup(&mut flow, now).unwrap();
-        let DcrCleanupAdmission::Dispatch(dispatched) = custody
-            .admit_dcr_cleanup(&mut flow, prepared.clone(), now)
-            .unwrap()
-        else {
-            panic!("first cleanup claim")
-        };
-        let claim = dispatched.action.cleanup.claim().unwrap().clone();
-        assert!(matches!(
+                .attach_dcr_original(&flow, original.clone())
+                .unwrap();
+            let DcrRegistrationAdmission::Dispatch(registration) = custody
+                .admit_dcr_registration(&mut flow, &original, now)
+                .unwrap()
+            else {
+                panic!("initial registration claim")
+            };
             custody
+                .record_dcr_result(&mut flow, returned(registration.action), now)
+                .unwrap();
+            custody
+                .publish_dcr_challenge(&mut flow, &original, challenge(), now)
+                .unwrap();
+            let prepared = DcrCleanupPrepared {
+                original: original.clone(),
+                registration_response: reference("dcr-response"),
+                management: reference("dcr-management"),
+            };
+            assert!(
+                custody
+                    .admit_dcr_cleanup(&mut flow, prepared.clone(), now)
+                    .is_err(),
+                "active authorization stays in use"
+            );
+            // The concrete owner's actual cancellation and CAS are separate native
+            // acceptance requirements; this test checks pure transition decisions.
+            flow.status = AuthFlowStatus::Canceled;
+            custody.require_dcr_cleanup(&mut flow, now).unwrap();
+            let DcrCleanupAdmission::Dispatch(dispatched) = custody
                 .admit_dcr_cleanup(&mut flow, prepared.clone(), now)
-                .unwrap(),
-            DcrCleanupAdmission::Original(_)
-        ));
-        let completion = DcrCleanupCompletion {
-            dispatched: claim,
-            outcome: DcrCleanupOutcome::Returned {
-                status,
-                empty_body,
-                response: reference("dcr-cleanup-response"),
-            },
-        };
-        let recorded = custody
-            .record_dcr_cleanup(&flow, completion.clone(), now)
-            .unwrap();
-        assert_eq!(recorded.action.cleanup.remote_confirmed(), confirmed);
-        assert_eq!(
-            custody.record_dcr_cleanup(&flow, completion, now).unwrap(),
-            recorded
-        );
-        assert!(matches!(
-            custody.admit_dcr_cleanup(&mut flow, prepared, now).unwrap(),
-            DcrCleanupAdmission::Original(_)
-        ));
+                .unwrap()
+            else {
+                panic!("first cleanup claim")
+            };
+            let claim = dispatched.action.cleanup.claim().unwrap().clone();
+            assert!(matches!(
+                custody
+                    .admit_dcr_cleanup(&mut flow, prepared.clone(), now)
+                    .unwrap(),
+                DcrCleanupAdmission::Original(_)
+            ));
+            let completion = DcrCleanupCompletion {
+                dispatched: claim,
+                outcome: DcrCleanupOutcome::Returned {
+                    status,
+                    empty_body,
+                    response: reference("dcr-cleanup-response"),
+                },
+            };
+            let observed_at =
+                (!unavailable).then(|| now.checked_add(Duration::seconds(1)).unwrap());
+            let recorded = custody
+                .record_dcr_cleanup(&flow, completion.clone(), observed_at)
+                .unwrap();
+            assert_eq!(recorded.action.updated_at, observed_at.unwrap_or(now));
+            assert_eq!(recorded.action.cleanup.remote_confirmed(), confirmed);
+            assert_eq!(
+                custody.record_dcr_cleanup(&flow, completion, now).unwrap(),
+                recorded
+            );
+            assert!(matches!(
+                custody.admit_dcr_cleanup(&mut flow, prepared, now).unwrap(),
+                DcrCleanupAdmission::Original(_)
+            ));
+        }
     }
 }
 
@@ -577,7 +724,7 @@ fn unknown_cleanup_is_retained_and_a_completed_account_keeps_its_registration() 
         AuthFlowCustody, CredentialAccountId, DcrCleanupAdmission, DcrCleanupCompletion,
         DcrCleanupOutcome, DcrCleanupPrepared, DcrCleanupState,
     };
-    let now = Utc::now();
+    let now = observed_now();
     let original = original();
     let mut flow = original.pending_flow(now).unwrap();
     let mut custody = AuthFlowCustody::default();
@@ -629,9 +776,10 @@ fn unknown_cleanup_is_retained_and_a_completed_account_keeps_its_registration() 
                     brassclaw_auth::AuthErrorCode::BackendUnavailable,
                 ),
             },
-            now,
+            None,
         )
         .unwrap();
+    assert_eq!(recorded.action.updated_at, now);
     assert!(!recorded.action.cleanup.remote_confirmed());
     assert!(matches!(
         recorded.action.cleanup,
@@ -687,7 +835,7 @@ fn dcr_usage_custody_is_pinned_and_absent_legacy_context_keeps_its_shape() {
         original.preparation_context()["format"],
         "dcr-registration-preparation/2"
     );
-    let flow = original.pending_flow(Utc::now()).unwrap();
+    let flow = original.pending_flow(observed_now()).unwrap();
     let mut custody = brassclaw_auth::AuthFlowCustody::default();
     custody
         .attach_dcr_original(&flow, original.clone())
@@ -733,15 +881,16 @@ fn terminal_preparation_preserves_bound_identity_without_creating_dispatch_autho
         AuthErrorCode, AuthFlowCustody, CredentialAccountId, CredentialAccountUpdateBinding,
         CredentialOwnership, DcrCleanupReason, DcrCleanupState,
     };
-    let now = Utc::now();
+    let now = observed_now();
     for reason in [DcrCleanupReason::Canceled, DcrCleanupReason::Expired] {
         let mut original = original();
         original.expires_at = now
-            + if reason == DcrCleanupReason::Expired {
+            .checked_add(if reason == DcrCleanupReason::Expired {
                 Duration::seconds(-1)
             } else {
                 Duration::minutes(5)
-            };
+            })
+            .unwrap();
         original.update_binding = Some(CredentialAccountUpdateBinding {
             account_id: CredentialAccountId::new(),
             ownership: CredentialOwnership::UserReusable,
@@ -800,7 +949,7 @@ fn terminal_preparation_preserves_bound_identity_without_creating_dispatch_autho
     }
     assert_eq!(
         original()
-            .pending_flow(now + Duration::hours(1))
+            .pending_flow(now.checked_add(Duration::hours(1)).unwrap())
             .unwrap_err(),
         AuthProductError::UnknownOrExpiredFlow
     );
@@ -855,4 +1004,52 @@ async fn canceled_preparation_is_idempotent_without_reading_a_missing_update_acc
         auth.claim_dcr_registration(&first).await.unwrap_err(),
         AuthProductError::Canceled
     );
+}
+
+#[test]
+fn returned_dcr_reply_is_retained_before_a_new_expiry_observation() {
+    let now = observed_now();
+    let original = original();
+    let mut flow = original.pending_flow(now).unwrap();
+    let mut custody = brassclaw_auth::AuthFlowCustody::default();
+    custody
+        .attach_dcr_original(&flow, original.clone())
+        .unwrap();
+    let DcrRegistrationAdmission::Dispatch(sent) = custody
+        .admit_dcr_registration(&mut flow, &original, now)
+        .unwrap()
+    else {
+        panic!("initial dispatch")
+    };
+    let previous_date = sent.action.updated_at;
+    let completion = returned(sent.action);
+    let before_flow = serde_json::to_value(&flow).unwrap();
+    let retained = custody
+        .retain_dcr_result(&flow, completion.clone(), None)
+        .unwrap();
+    assert!(matches!(
+        retained.action.outcome,
+        DcrRegistrationOutcome::Returned { .. }
+    ));
+    assert_eq!(retained.action.updated_at, previous_date);
+    assert_eq!(
+        retained.action.publication,
+        DcrChallengePublication::Pending
+    );
+    assert_eq!(serde_json::to_value(&flow).unwrap(), before_flow);
+    let stored = serde_json::to_value(&custody).unwrap();
+    custody.retain_dcr_result(&flow, completion, None).unwrap();
+    assert_eq!(serde_json::to_value(&custody).unwrap(), stored);
+    let expired = custody
+        .publish_dcr_challenge(&mut flow, &original, challenge(), original.expires_at)
+        .unwrap();
+    assert_eq!(expired.flow.status, AuthFlowStatus::Expired);
+    assert_eq!(
+        expired.action.publication,
+        DcrChallengePublication::Suppressed
+    );
+    assert!(matches!(
+        expired.action.outcome,
+        DcrRegistrationOutcome::Returned { .. }
+    ));
 }

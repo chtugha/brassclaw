@@ -105,7 +105,7 @@ fn trace_queue_envelope_fixture(
         schema_version: TRACE_CONTRIBUTION_SCHEMA_VERSION.to_string(),
         trace_id: Uuid::new_v4(),
         submission_id: Uuid::new_v4(),
-        created_at: chrono::Utc::now(),
+        created_at: observe_trace_clock().unwrap(),
         brassclaw: BrassclawTraceMetadata {
             version: env!("CARGO_PKG_VERSION").to_string(),
             engine_version: None,
@@ -509,7 +509,7 @@ fn local_credit_summary_includes_delayed_ledger_totals() {
         endpoint: Some("https://trace.example/internal/v1/traces".to_string()),
         status: LocalSubmissionStatus::Submitted,
         server_status: Some("accepted".to_string()),
-        submitted_at: Some(chrono::Utc::now()),
+        submitted_at: Some(observe_trace_clock().unwrap()),
         revoked_at: None,
         privacy_risk: "low".to_string(),
         redaction_counts: BTreeMap::new(),
@@ -524,7 +524,7 @@ fn local_credit_summary_includes_delayed_ledger_totals() {
                 kind: TraceCreditEventKind::Accepted,
                 points_delta: 1.0,
                 reason: "Accepted".to_string(),
-                created_at: chrono::Utc::now(),
+                created_at: observe_trace_clock().unwrap(),
             },
             TraceCreditEvent {
                 event_id: Uuid::new_v4(),
@@ -533,7 +533,7 @@ fn local_credit_summary_includes_delayed_ledger_totals() {
                 kind: TraceCreditEventKind::UsedForTrainingOrRanking,
                 points_delta: 1.25,
                 reason: "Process evaluation utility.".to_string(),
-                created_at: chrono::Utc::now(),
+                created_at: observe_trace_clock().unwrap(),
             },
         ],
         last_credit_notice_at: None,
@@ -550,7 +550,7 @@ fn cli_credit_sync_resets_notice_when_explanation_changes_without_credit_delta()
     let submission_id =
         Uuid::parse_str("018f2b7b-0c11-72fd-95c4-1f9f98feac11").expect("valid uuid");
     let trace_id = Uuid::parse_str("018f2b7b-0c11-72fd-95c4-1f9f98feac12").expect("valid uuid");
-    let now = chrono::Utc::now();
+    let now = observe_trace_clock().unwrap();
     let mut records = vec![LocalSubmissionRecord {
         submission_id,
         trace_id,
@@ -770,4 +770,73 @@ fn queue_status_diagnostics_reports_invite_code_configured() {
         !diagnostics.upload_token_invite_code_configured,
         "absent invite code must report configured=false"
     );
+}
+
+#[test]
+fn acknowledged_trace_receipt_survives_unavailable_optional_clock() {
+    let envelope = trace_queue_envelope_fixture(false, false);
+    let receipt = TraceSubmissionReceipt {
+        status: "accepted".into(),
+        credit_points_pending: Some(2.5),
+        credit_points_final: Some(3.0),
+        explanation: vec!["actual retained acknowledgement".into()],
+    };
+    let record =
+        submitted_local_record(&envelope, "https://trace.example/v1/traces", receipt, None);
+    assert_eq!(record.status, LocalSubmissionStatus::Submitted);
+    assert_eq!(record.submission_id, envelope.submission_id);
+    assert_eq!(record.server_status.as_deref(), Some("accepted"));
+    assert_eq!(record.credit_points_pending, 2.5);
+    assert_eq!(record.credit_points_final, Some(3.0));
+    assert_eq!(
+        record.credit_explanation,
+        ["actual retained acknowledgement"]
+    );
+    assert!(record.submitted_at.is_none());
+    assert!(record.credit_events.is_empty());
+    let restored: LocalSubmissionRecord =
+        serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
+    assert_eq!(restored.status, LocalSubmissionStatus::Submitted);
+    assert_eq!(restored.server_status, record.server_status);
+    assert!(restored.submitted_at.is_none());
+}
+
+#[test]
+fn returned_trace_status_survives_unavailable_optional_clock() {
+    let envelope = trace_queue_envelope_fixture(false, false);
+    let receipt = TraceSubmissionReceipt {
+        status: "accepted".into(),
+        credit_points_pending: Some(1.0),
+        credit_points_final: None,
+        explanation: vec![],
+    };
+    let genuine = observe_trace_clock().unwrap();
+    let mut records = vec![submitted_local_record(
+        &envelope,
+        "https://trace.example/v1/traces",
+        receipt,
+        Some(genuine),
+    )];
+    let prior_events = records[0].credit_events.clone();
+    let update = TraceSubmissionStatusUpdate {
+        submission_id: envelope.submission_id,
+        trace_id: envelope.trace_id,
+        status: "revoked".into(),
+        credit_points_pending: 0.0,
+        credit_points_final: Some(2.0),
+        credit_points_ledger: 1.0,
+        credit_points_total: Some(2.0),
+        explanation: vec!["retained status".into()],
+        delayed_credit_explanations: vec![],
+    };
+    assert_eq!(
+        apply_cli_submission_status_updates_to_records(&mut records, &[update], None),
+        1
+    );
+    assert_eq!(records[0].status, LocalSubmissionStatus::Revoked);
+    assert_eq!(records[0].submitted_at, Some(genuine));
+    assert!(records[0].revoked_at.is_none());
+    assert_eq!(records[0].credit_points_final, Some(2.0));
+    assert_eq!(records[0].credit_events, prior_events);
+    assert_eq!(records[0].credit_explanation, ["retained status"]);
 }
