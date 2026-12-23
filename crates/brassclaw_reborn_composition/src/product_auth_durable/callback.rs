@@ -144,10 +144,12 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
                 .await?
                 .map(|(account, _)| account),
         };
-        let admission =
-            document
-                .auth_custody
-                .admit(&mut document.flow, current.as_ref(), prepared, Utc::now());
+        let admission = document.auth_custody.admit(
+            &mut document.flow,
+            current.as_ref(),
+            prepared,
+            crate::clock::auth_now()?,
+        );
         let admission = match admission {
             Ok(admission) => admission,
             Err(error @ AuthProductError::UnknownOrExpiredFlow) => {
@@ -187,7 +189,8 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             .ok_or(AuthProductError::UnknownOrExpiredFlow)?;
         let before = state(&document, &reference)?;
         let mut action = before.action.clone();
-        action.record_result(completion, Utc::now())?;
+        let observed_at = crate::clock::observe();
+        action.record_result(completion, observed_at)?;
         if action == before.action {
             return Ok(before);
         }
@@ -197,7 +200,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         document.auth_custody.oauth_callback = Some(action.clone());
         if !is_terminal_status(document.flow.status) {
             document.flow.status = brassclaw_auth::AuthFlowStatus::Completing;
-            document.flow.updated_at = action.updated_at;
+            if let Some(observed_at) = observed_at {
+                document.flow.updated_at = observed_at;
+            }
         }
         if let Err(error) = self.write_flow_document(&document, version.cas()).await {
             let after = self
@@ -275,7 +280,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             let account = final_action.publish(
                 &mut final_flow,
                 current.as_ref().map(|(doc, _)| &doc.account),
-                Utc::now(),
+                crate::clock::auth_now()?,
             )?;
             if account.is_none() {
                 document.flow = final_flow;
@@ -375,7 +380,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
                     .as_mut()
                     .ok_or(AuthProductError::BackendConflict)?;
                 action.publication = OAuthCallbackPublication::Superseded;
-                action.updated_at = Utc::now();
+                action.updated_at = crate::clock::auth_now()?;
                 document.flow.status = brassclaw_auth::AuthFlowStatus::Failed;
                 document.flow.error = Some(brassclaw_auth::AuthErrorCode::FlowAlreadyTerminal);
                 document.flow.updated_at = action.updated_at;
@@ -433,7 +438,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             document.flow = decision.final_flow;
             document.flow.status = brassclaw_auth::AuthFlowStatus::Failed;
             document.flow.error = Some(brassclaw_auth::AuthErrorCode::AccountSelectionRequired);
-            document.flow.updated_at = Utc::now();
+            document.flow.updated_at = crate::clock::auth_now()?;
             document.auth_custody.oauth_callback = Some(decision.action);
             document.fs_callback_publication = None;
             return self
@@ -465,7 +470,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             // Even elapsed TTL or a denial cannot rewrite that chosen decision.
             return Err(AuthProductError::BackendConflict);
         }
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         match brassclaw_auth::domain::prepare_callback_flow(&mut document.flow, scope, hash, now) {
             Ok(()) => {}
             Err(error @ AuthProductError::UnknownOrExpiredFlow) => {
@@ -513,7 +518,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
                     scope,
                     OAuthCallbackCompletion {
                         dispatched,
-                        outcome: OAuthCallbackOutcome::Returned(exchange),
+                        outcome: OAuthCallbackOutcome::Returned(*exchange),
                     },
                 )
                 .await?;

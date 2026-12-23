@@ -85,7 +85,6 @@ pyo3 = "0.29.2"
 pyo3-async-runtimes = "0.29.0"
 pyo3-build-config = { version = "0.29.2", features = ["resolve-config"] }
 # others
-chrono = { version = "0.4", features = ["serde"] }
 time = { version = "=0.3.55", features = ["large-dates"] }
 # The zone rules for `SandboxTimeZone::Named`; database features are enabled per binary.
 jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }

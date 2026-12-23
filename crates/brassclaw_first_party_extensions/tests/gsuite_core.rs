@@ -553,8 +553,8 @@ impl brassclaw_auth::CredentialAccountService for AccountSwitchingAuthService {
         let state = self.state.lock().expect("auth state");
         Ok(CredentialAccountListPage {
             accounts: vec![
-                state.initial_account.projection(),
-                state.alternate_account.projection(),
+                state.initial_account.projection().unwrap(),
+                state.alternate_account.projection().unwrap(),
             ],
             next_cursor: None,
         })
@@ -585,9 +585,9 @@ impl brassclaw_auth::CredentialAccountService for AccountSwitchingAuthService {
         let mut state = self.state.lock().expect("auth state");
         state.select_unique_calls += 1;
         Ok(if state.select_unique_calls == 1 {
-            state.initial_account.projection()
+            state.initial_account.projection().unwrap()
         } else {
-            state.alternate_account.projection()
+            state.alternate_account.projection().unwrap()
         })
     }
 
@@ -598,7 +598,7 @@ impl brassclaw_auth::CredentialAccountService for AccountSwitchingAuthService {
         let state = self.state.lock().expect("auth state");
         Ok(CredentialRecoveryProjection::configured(
             google_provider_id().unwrap(),
-            state.initial_account.projection(),
+            state.initial_account.projection().unwrap(),
         ))
     }
 
@@ -632,10 +632,10 @@ impl brassclaw_auth::CredentialAccountService for AccountSwitchingAuthService {
                 error: None,
                 published_account_ref: Some(account.snapshot_ref()?),
             }),
-            account: account.projection(),
+            account: account.projection().unwrap(),
             recovery: CredentialRecoveryProjection::configured(
                 google_provider_id().unwrap(),
-                account.projection(),
+                account.projection().unwrap(),
             ),
             refreshed: true,
         };

@@ -686,19 +686,22 @@ async fn native_oauth_wait_review(check_removing: bool) {
                     flow_id,
                     opaque_state_hash: callback.opaque_state_hash.clone(),
                     outcome: ProviderCallbackOutcome::Authorized {
-                        exchange: OAuthProviderExchange {
+                        exchange: Box::new(OAuthProviderExchange {
                             provider: callback.provider.clone(),
                             account_label: callback.account_label.clone(),
                             authorization_code_hash: callback.authorization_code_hash.clone(),
                             pkce_verifier_hash: callback.pkce_verifier_hash.clone(),
                             access_secret: access.clone(),
                             access_expires_at: Some(
-                                chrono::Utc::now() + chrono::Duration::hours(1),
+                                crate::clock::observe()
+                                    .unwrap()
+                                    .checked_add(time::SignedDuration::hours(1))
+                                    .unwrap(),
                             ),
                             refresh_secret: None,
                             scopes: callback.requested_scopes.clone(),
                             account_id: None,
-                        },
+                        }),
                     },
                 },
             )

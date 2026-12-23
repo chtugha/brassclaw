@@ -101,7 +101,7 @@ impl PgAuthProductServices {
         let write: Result<(), AuthProductError> = async {
             let mut client = crate::pg_transaction_client::TransactionClient::from_client(self.pool.get().await.map_err(pool_err)?);
             let transaction = client.transaction().await.map_err(db_err)?;
-            let pending = StoredAuthFlow::new(definition.pending_flow(Utc::now())?, snapshot.clone())?;
+            let pending = StoredAuthFlow::new(definition.pending_flow(crate::clock::auth_now()?)?, snapshot.clone())?;
             match installation {
                 Some(installation) => PgExtensionInstallationStore::new(self.pool.clone(), request.scope.resource.tenant_id.as_str())
                     .lock_selected_installation_manifest(&transaction, &request.scope.resource, installation)
@@ -133,7 +133,7 @@ impl PgAuthProductServices {
                     return Err(AuthProductError::BackendConflict);
                 }
             }
-            if definition.expires_at <= Utc::now() { return Err(AuthProductError::UnknownOrExpiredFlow); }
+            if definition.expires_at <= crate::clock::auth_now()? { return Err(AuthProductError::UnknownOrExpiredFlow); }
             let context = definition.preparation_context();
             let proof = self.secret_store.put_original_in_transaction(
                 &transaction, request.scope.resource.clone(), candidate.handle.clone(), candidate.material, context.clone(),
@@ -193,7 +193,7 @@ impl PgAuthProductServices {
             let admission = document.auth_custody.admit_dcr_registration(
                 &mut document.flow,
                 original,
-                Utc::now(),
+                crate::clock::auth_now()?,
             )?;
             if matches!(admission, DcrRegistrationAdmission::Original(_)) {
                 return Ok(admission);
@@ -292,7 +292,7 @@ impl PgAuthProductServices {
             }
             if &current.action != offered
                 || brassclaw_auth::is_terminal_status(current.flow.status)
-                || current.flow.expires_at <= Utc::now()
+                || current.flow.expires_at <= crate::clock::auth_now()?
                 || current.action.publication != DcrChallengePublication::Pending
             {
                 return Err(AuthProductError::BackendConflict);
@@ -359,7 +359,7 @@ impl PgAuthProductServices {
                     pkce,
                     client: client_reference,
                 },
-                Utc::now(),
+                crate::clock::auth_now()?,
             )?;
             callback::save_flow(&transaction, &document, revision).await?;
             transaction.commit().await.map_err(db_err)?;
@@ -460,7 +460,7 @@ impl PgAuthProductServices {
                 &mut document.flow,
                 original,
                 challenge.clone(),
-                Utc::now(),
+                crate::clock::auth_now()?,
             )?;
             if after == before {
                 return Ok(after);

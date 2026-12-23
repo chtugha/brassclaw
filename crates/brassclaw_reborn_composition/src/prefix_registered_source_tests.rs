@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Closed candidate execution against real Monty, kernel HTTP and PostgreSQL.
 //! This is not ordinary job admission, durable invocation accounting or approval.
 use brassclaw_engine::{
@@ -111,7 +112,7 @@ impl RetainedToolPort for NativePort {
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         );
         match self.runtimes[binding.capability_id()]

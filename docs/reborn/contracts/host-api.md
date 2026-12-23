@@ -41,7 +41,7 @@ The first implementation PR should create this crate before implementing `brassc
 - `serde`
 - `serde_json`
 - `uuid`
-- `chrono` or `time`
+- `time` for the canonical Timestamp backing and checked signed durations
 - `rust_decimal`
 - `thiserror`
 - optionally `schemars` if JSON schema generation is useful
@@ -118,19 +118,36 @@ Money should use decimal strings or `rust_decimal::Decimal`, never `f64`, for le
 
 Time should use an explicit wrapper/type alias consistently:
 
-```rust
-pub type Timestamp = chrono::DateTime<chrono::Utc>;
-```
-
-If the implementation prefers `time::OffsetDateTime`, choose it once in PR 1 and use it everywhere in `brassclaw_host_api`.
+`Timestamp` is the canonical UTC value backed by `time::UtcDateTime`, with a
+private leap-second marker for historical values which the backing calendar
+cannot represent directly. Its existing wire contract remains UTC `Z`, AutoSi
+fractions, signed extended years in -262143..=262142, actual leap-second fields
+and the established relaxed input grammar. This is a thin wire/value adapter,
+not a second calendar, timezone service or Chrono-compatible general API.
+PostgreSQL codecs belong to the existing persistence owner.
+The explicit `from_local_timestamp_fields` constructor interprets civil fields
+with a validated fixed offset, without a clock or timezone lookup. Historical
+second-resolution offsets preserve the original oversized subsecond marker even
+when its UTC base second differs from 59; this field conversion is distinct from
+elapsed-duration arithmetic. The ordinary Unix-field constructor remains strict.
+The explicit `parse_rfc2822` wire reader retains the established provider/time-Tool
+text grammar, including obsolete year/zone forms, trailing comments and exact
+leap-second markers. It validates civil fields and UTC arithmetic through `time`;
+it does not acquire a clock or add a general calendar compatibility facade.
 
 `checked_timestamp_from_system_time` validates a producer-supplied `SystemTime`
 as `Option<Timestamp>`, preserving negative fractional epochs and rejecting
 unrepresentable observations without clamping, panicking or reading a clock.
 Clock acquisition and failure policy stay with each producer: Trust refuses
 evaluation before mutation, Approval audit remains best-effort, and the Memory
-audit adapter returns its existing sink error. The alias and wire format above
-are unchanged.
+audit adapter returns its existing sink error. Those producer policies and the
+historical wire format remain unchanged. The backing-type migration is in
+progress; shared-boundary evidence alone does not qualify every consumer or
+worker/continuation upgrade.
+
+The run-local `LoopCancellationSignal` is not serialized and retains its raw
+`SystemTime` observation. Cancellation publication and wakeup must remain
+available even when that observation is outside the civil-calendar range.
 
 ---
 

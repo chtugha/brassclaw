@@ -323,8 +323,12 @@ a later staged selection. Unknown historical records stay readable; a copied
 account field or raw JSON token never becomes authenticated expiry or authority.
 Technical expiry remains effective independently of discretionary token budgets.
 
-Runtime account selection, its final source resolver and captured-task source
-resolution use Host API's checked wall-clock conversion. When a Configured
+Account status/recovery projections, runtime account selection, its final source
+resolver and captured-task source resolution use Host API's checked wall-clock
+conversion. The Auth convenience status/projection methods return a Result;
+callers with an existing valid observation can use the pure `_at` methods.
+`CredentialAccountObservation` retains one lazy observation for a metadata list
+or selection decision, including an unavailable observation. When a Configured
 account has a finite access deadline and the observation is unavailable, these
 callers return a technical backend failure before returning its secret source;
 they do not reinterpret that failure as missing credentials or request another
@@ -333,6 +337,18 @@ accounts need no clock for this predicate, and revoked/inactive status keeps
 its precedence. Capture still retains original account/generation metadata
 independently of current eligibility; clock recovery never selects a newer head.
 The Secret owner retains its independent final lease/consume expiry checks.
+
+
+Already-returned refresh, callback, DCR registration and DCR cleanup reply metadata
+can be retained without
+a new wall-clock observation. In that case the existing last genuine
+`updated_at` remains unchanged; no new result date is claimed. Identical replies
+remain read-only and contradictory replies remain conflicts. This narrow result
+retention neither admits another issuer call nor publishes an account or a DCR
+challenge. DCR result retention can precede its separate checked expiry/cleanup
+transition. Publication and decisions that require current expiry still require
+their real checked observation, while the exact returned result remains available
+for reconciliation without repeating issuer effects.
 
 ### Runtime Credential Consumers
 

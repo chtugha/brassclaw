@@ -257,7 +257,7 @@ async fn native_pg_preview_retry_preserves_original_and_rejects_conflicting_retu
             output_bytes: None,
             result_ref: Some("result:preview-original".into()),
             truncated: false,
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .unwrap(),
     };
@@ -283,7 +283,11 @@ async fn native_pg_preview_retry_preserves_original_and_rejects_conflicting_retu
     );
     let restarted = PgSessionThreadService::new(rig.pool.clone(), scope.tenant_id.as_str());
     let mut changed_time = original.clone();
-    changed_time.preview.updated_at += chrono::Duration::seconds(1);
+    changed_time.preview.updated_at = changed_time
+        .preview
+        .updated_at
+        .checked_add(time::SignedDuration::seconds(1))
+        .unwrap();
     let mut changed_payload = original.clone();
     changed_payload.preview.output_preview = Some("foreign result".into());
     let mut changed_run = original.clone();

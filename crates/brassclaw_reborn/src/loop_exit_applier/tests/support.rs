@@ -82,7 +82,10 @@ pub(super) fn running_run_state(
         resolved_run_profile_id: brassclaw_turns::RunProfileId::default_profile(),
         resolved_run_profile_version: RunProfileVersion::new(1),
         resolved_model_route: None,
-        received_at: chrono::Utc::now(),
+        received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
         checkpoint_id: None,
         gate_ref: None,
         credential_requirements: Vec::new(),
@@ -258,7 +261,10 @@ pub(super) fn loop_checkpoint_record_with_gate(
         schema_version: claimed.resolved_run_profile.checkpoint_schema_version,
         kind,
         gate_ref,
-        created_at: chrono::Utc::now(),
+        created_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 
@@ -310,7 +316,10 @@ pub(super) fn claimed_run() -> ClaimedTurnRun {
             resolved_run_profile_id: brassclaw_turns::RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),
@@ -566,7 +575,10 @@ fn state_for_mapping(
         resolved_run_profile_id: brassclaw_turns::RunProfileId::default_profile(),
         resolved_run_profile_version: RunProfileVersion::new(1),
         resolved_model_route: None,
-        received_at: chrono::Utc::now(),
+        received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
         checkpoint_id: None,
         gate_ref,
         credential_requirements: Vec::new(),

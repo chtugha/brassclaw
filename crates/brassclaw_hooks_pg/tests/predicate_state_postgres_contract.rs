@@ -101,14 +101,14 @@ macro_rules! pg_contract {
         // serialize tests that share a fixed-key table across separate
         // per-test runtimes; a tokio Mutex would be runtime-bound.
         #[allow(clippy::await_holding_lock)]
-        async fn $name() {
+        async fn $name() -> Result<(), &'static str> {
             let Some(url) = db_url() else {
                 eprintln!(
                     "skipping postgres predicate contract `{}`: \
                      BRASSCLAW_HOOKS_POSTGRES_URL / DATABASE_URL not set",
                     stringify!($name)
                 );
-                return;
+                return Ok(());
             };
             // Serialize across tests' separate runtimes. Recover from a
             // poisoned lock (a panicking test still released the table via
@@ -120,7 +120,7 @@ macro_rules! pg_contract {
                 // clone over the same isolated (truncated) table.
                 PgBackendHandle(backend.clone())
             })
-            .await;
+            .await
         }
     };
 }
@@ -137,7 +137,7 @@ impl brassclaw_hooks::predicate_state::PredicateStateBackend for PgBackendHandle
         &self,
         key: &brassclaw_hooks::predicate_state::InvocationKey,
         event_id: &brassclaw_hooks::predicate_state::PredicateEventId,
-        now: chrono::DateTime<chrono::Utc>,
+        now: brassclaw_host_api::Timestamp,
         window: std::time::Duration,
     ) -> Result<u32, brassclaw_hooks::predicate_state::PredicateBackendError> {
         self.0.record_invocation(key, event_id, now, window).await
@@ -147,7 +147,7 @@ impl brassclaw_hooks::predicate_state::PredicateStateBackend for PgBackendHandle
         &self,
         key: &brassclaw_hooks::predicate_state::ValueKey,
         event_id: &brassclaw_hooks::predicate_state::PredicateEventId,
-        now: chrono::DateTime<chrono::Utc>,
+        now: brassclaw_host_api::Timestamp,
         value: rust_decimal::Decimal,
         window: std::time::Duration,
     ) -> Result<rust_decimal::Decimal, brassclaw_hooks::predicate_state::PredicateBackendError>
@@ -161,7 +161,7 @@ impl brassclaw_hooks::predicate_state::PredicateStateBackend for PgBackendHandle
 
     async fn evict_older_than(
         &self,
-        cutoff: chrono::DateTime<chrono::Utc>,
+        cutoff: brassclaw_host_api::Timestamp,
     ) -> Result<u64, brassclaw_hooks::predicate_state::PredicateBackendError> {
         self.0.evict_older_than(cutoff).await
     }

@@ -216,7 +216,6 @@ fn validate_output_kind(value: Option<&str>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use brassclaw_host_api::{CapabilityId, InvocationId};
-    use chrono::Utc;
 
     use crate::{
         CapabilityDisplayPreviewEnvelope, CapabilityDisplayPreviewEnvelopeInput,
@@ -304,7 +303,10 @@ mod tests {
             output_bytes: Some(5),
             result_ref: Some("result:demo".to_string()),
             truncated: false,
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("controlled test observation is representable"),
         }
     }
 }

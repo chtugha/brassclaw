@@ -1,15 +1,73 @@
 //! Durable copies of exact packaged executables, owned by the existing image
 //! primitive. The installation owner supplies a private host directory; neither
 //! a model nor a catalogue pathname selects executable bytes through this API.
-use super::{NativeImageError, PackagedExecutableImage, hash_file, stage_packaged};
+use super::{
+    NativeExecutableImage, NativeImageError, PackagedExecutableImage, hash_file, stage_packaged,
+};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
+impl NativeExecutableImage {
+    /// Retain the actual loaded application's captured descriptor. The saved
+    /// bytes are an original-generation prerequisite, never a handler that a
+    /// different running application can substitute under this checksum.
+    pub async fn retain_at(
+        self: &std::sync::Arc<Self>,
+        directory: &Path,
+        max_bytes: u64,
+    ) -> Result<(), NativeImageError> {
+        valid_capacity(max_bytes)?;
+        if self.size() > max_bytes {
+            return Err(NativeImageError::Capacity);
+        }
+        let image = self.clone();
+        let directory = directory.to_owned();
+        tokio::task::spawn_blocking(move || {
+            // File::try_clone shares its seek offset with the captured handle.
+            // Hold the existing verifier mutex for the complete bounded copy.
+            let mut captured = image
+                .artifact
+                .lock()
+                .map_err(|_| NativeImageError::Storage)?;
+            captured
+                .seek(SeekFrom::Start(0))
+                .map_err(|_| NativeImageError::Storage)?;
+            let (actual, size) = hash_file(&mut captured, max_bytes)?;
+            if actual != image.checksum() || size != image.size() {
+                return Err(NativeImageError::Integrity);
+            }
+            captured
+                .seek(SeekFrom::Start(0))
+                .map_err(|_| NativeImageError::Storage)?;
+            let input = captured
+                .try_clone()
+                .map_err(|_| NativeImageError::Storage)?;
+            retain_file(input, &directory, image.checksum(), max_bytes)
+        })
+        .await
+        .map_err(|_| NativeImageError::Verification)?
+    }
+}
+
 impl PackagedExecutableImage {
+    /// Archive the running native companion in this installation-bound store.
+    /// A worker without an installation archive cannot authorize another root.
+    pub async fn retain_native_companion(
+        &self,
+        image: &std::sync::Arc<NativeExecutableImage>,
+        max_bytes: u64,
+    ) -> Result<(), NativeImageError> {
+        let directory = self
+            .retention_directory
+            .get()
+            .ok_or(NativeImageError::Identity)?;
+        image.retain_at(directory, max_bytes).await
+    }
+
     /// Retain these exact bytes before publishing definitions that name them.
     /// Existing content is verified, never replaced. Success confirms storage
     /// identity only; it grants no execution, approval or ABI compatibility.
@@ -92,12 +150,14 @@ fn private_directory(directory: &Path) -> Result<(), NativeImageError> {
     if !directory.is_absolute() {
         return Err(NativeImageError::Identity);
     }
-    let mut builder = std::fs::DirBuilder::new();
+    let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = builder;
         builder.mode(0o700);
-    }
+        builder
+    };
     match builder.create(directory) {
         Ok(()) => sync_directory(directory.parent().ok_or(NativeImageError::Identity)?)?,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -140,6 +200,16 @@ fn retain_packaged(
     expected: [u8; 32],
     max_bytes: u64,
 ) -> Result<(), NativeImageError> {
+    let input = File::open(source).map_err(|_| NativeImageError::Storage)?;
+    retain_file(input, directory, expected, max_bytes)
+}
+
+fn retain_file(
+    mut input: File,
+    directory: &Path,
+    expected: [u8; 32],
+    max_bytes: u64,
+) -> Result<(), NativeImageError> {
     private_directory(directory)?;
     let destination: PathBuf = directory.join(hex::encode(expected));
     match std::fs::symlink_metadata(&destination) {
@@ -150,7 +220,6 @@ fn retain_packaged(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(NativeImageError::Storage),
     }
-    let mut input = File::open(source).map_err(|_| NativeImageError::Storage)?;
     let metadata = input.metadata().map_err(|_| NativeImageError::Storage)?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > max_bytes {
         return Err(NativeImageError::Capacity);

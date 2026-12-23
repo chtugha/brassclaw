@@ -28,7 +28,7 @@ use brassclaw_turns::{
     ResumeTurnRequest, SanitizedCancelReason, SubmitTurnRequest, SubmitTurnResponse, TurnActor,
     TurnCoordinator, TurnError, TurnRunId, TurnScope, TurnStatus,
 };
-use chrono::Utc;
+
 use secrecy::SecretString;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use uuid::Uuid;
@@ -2883,14 +2883,25 @@ impl RebornServicesApi for RebornServices {
         let source_binding_id = webui_source_binding_id(&scope, &actor);
         let external_event_id = client_action_id.as_str().to_string();
 
-        let handoff = if let Some((replay, replay_source_binding_id)) = replay_webui_send_message(
-            &*self.thread_service,
-            &thread_scope,
-            &scope,
-            &actor,
-            &external_event_id,
-        )
-        .await?
+        let observe_received_at = || {
+            crate::clock::observe().ok_or_else(|| {
+                RebornServicesError::from_status_kind(
+                    RebornServicesErrorCode::Unavailable,
+                    RebornServicesErrorKind::ServiceUnavailable,
+                    503,
+                    true,
+                )
+            })
+        };
+        let (handoff, received_at) = if let Some((replay, replay_source_binding_id)) =
+            replay_webui_send_message(
+                &*self.thread_service,
+                &thread_scope,
+                &scope,
+                &actor,
+                &external_event_id,
+            )
+            .await?
         {
             if replay.thread_id != scope.thread_id {
                 return Err(RebornServicesError::from_status_kind(
@@ -2919,17 +2930,23 @@ impl RebornServicesApi for RebornServices {
                         event_cursor: state.event_cursor,
                     });
                 }
-                MessageStatus::Accepted | MessageStatus::DeferredBusy => AcceptedWebUiMessage {
-                    thread_id: replay.thread_id,
-                    message_id: replay.message_id,
-                    actor_id: actor.user_id.as_str().to_string(),
-                    source_binding_id: replay
-                        .source_binding_id
-                        .unwrap_or_else(|| replay_source_binding_id.clone()),
-                    reply_target_binding_id: replay
-                        .reply_target_binding_id
-                        .unwrap_or(replay_source_binding_id),
-                },
+                MessageStatus::Accepted | MessageStatus::DeferredBusy => {
+                    let received_at = observe_received_at()?;
+                    (
+                        AcceptedWebUiMessage {
+                            thread_id: replay.thread_id,
+                            message_id: replay.message_id,
+                            actor_id: actor.user_id.as_str().to_string(),
+                            source_binding_id: replay
+                                .source_binding_id
+                                .unwrap_or_else(|| replay_source_binding_id.clone()),
+                            reply_target_binding_id: replay
+                                .reply_target_binding_id
+                                .unwrap_or(replay_source_binding_id),
+                        },
+                        received_at,
+                    )
+                }
                 _ => {
                     return Err(RebornServicesError::from_status(
                         RebornServicesErrorCode::Conflict,
@@ -2939,6 +2956,7 @@ impl RebornServicesApi for RebornServices {
                 }
             }
         } else {
+            let received_at = observe_received_at()?;
             let accepted = self
                 .thread_service
                 .accept_inbound_message(AcceptInboundMessageRequest {
@@ -2952,13 +2970,16 @@ impl RebornServicesApi for RebornServices {
                 })
                 .await
                 .map_err(map_thread_error)?;
-            AcceptedWebUiMessage {
-                thread_id: accepted.thread_id,
-                message_id: accepted.message_id,
-                actor_id: actor.user_id.as_str().to_string(),
-                source_binding_id: source_binding_id.clone(),
-                reply_target_binding_id: source_binding_id.clone(),
-            }
+            (
+                AcceptedWebUiMessage {
+                    thread_id: accepted.thread_id,
+                    message_id: accepted.message_id,
+                    actor_id: actor.user_id.as_str().to_string(),
+                    source_binding_id: source_binding_id.clone(),
+                    reply_target_binding_id: source_binding_id.clone(),
+                },
+                received_at,
+            )
         };
 
         let accepted_message_ref = accepted_message_ref(handoff.message_id.to_string())?;
@@ -2976,7 +2997,7 @@ impl RebornServicesApi for RebornServices {
             reply_target_binding_ref,
             requested_run_profile: None,
             idempotency_key: client_action_id.clone(),
-            received_at: Utc::now(),
+            received_at,
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,

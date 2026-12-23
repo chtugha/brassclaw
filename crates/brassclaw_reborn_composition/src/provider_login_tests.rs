@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual provider service, encrypted PostgreSQL, public HTTP callback, live SDK
 //! and COMMIT acknowledgement loss. Controlled HTTP replies are not model quality.
 use super::*;
@@ -83,7 +84,7 @@ pub(super) async fn fixture(pool: Arc<brassclaw_pg::PgPool>, tenant: &str) -> Fi
     let session_path = directory.path().join("legacy-session.json");
     let original_file = serde_json::to_vec(&brassclaw_llm::session::SessionData {
         session_token: "legacy-file-token".into(),
-        created_at: chrono::Utc::now(),
+        created_at: crate::clock::observe().unwrap(),
         auth_provider: Some("legacy".into()),
     })
     .unwrap();

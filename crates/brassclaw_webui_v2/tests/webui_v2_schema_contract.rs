@@ -11,7 +11,6 @@ use brassclaw_turns::{
     TurnStatus,
 };
 use brassclaw_webui_v2::{WebChatV2Event, WebChatV2EventFrame};
-use chrono::Utc;
 use serde_json::Value;
 
 fn cursor() -> ProjectionCursor {
@@ -26,7 +25,7 @@ fn progress(kind: ProgressKind) -> ProgressUpdateView {
     ProgressUpdateView {
         turn_run_id: run_id(),
         kind,
-        generated_at: Utc::now(),
+        generated_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
     }
 }
 
@@ -42,7 +41,7 @@ fn capability_activity() -> CapabilityActivityView {
         process_id: None,
         output_bytes: None,
         error_kind: None,
-        updated_at: Utc::now(),
+        updated_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
     }
 }
 
@@ -63,7 +62,7 @@ fn capability_display_preview() -> CapabilityDisplayPreviewView {
         output_bytes: Some(12),
         result_ref: Some("result:tool-output".to_string()),
         truncated: false,
-        updated_at: Utc::now(),
+        updated_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
     }
 }
 
@@ -71,7 +70,7 @@ fn final_reply() -> FinalReplyView {
     FinalReplyView {
         turn_run_id: run_id(),
         text: "done".to_string(),
-        generated_at: Utc::now(),
+        generated_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
     }
 }
 
@@ -129,7 +128,7 @@ fn failed_run_state() -> RebornGetRunStateResponse {
         accepted_message_ref: AcceptedMessageRef::new("msg:failed").expect("message ref"),
         resolved_run_profile_id: RunProfileId::default_profile().as_str().to_string(),
         resolved_run_profile_version: RunProfileVersion::new(1).as_u64(),
-        received_at: Utc::now(),
+        received_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
         checkpoint_id: None,
         gate_ref: None,
         failure: Some(SanitizedFailure::new("model_unavailable").expect("sanitized failure")),

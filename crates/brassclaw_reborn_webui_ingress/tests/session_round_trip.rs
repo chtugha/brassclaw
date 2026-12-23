@@ -53,10 +53,10 @@ use brassclaw_reborn_webui_ingress::{
     OAuthUserProfile, SessionAuthenticator, SessionStore, webui_v2_auth_router,
 };
 use brassclaw_threads::{SessionThreadRecord, ThreadScope};
-use chrono::Duration as ChronoDuration;
 use http_body_util::BodyExt;
 use parking_lot::Mutex as PlMutex;
 use serde::Deserialize;
+use time::SignedDuration;
 use tower::ServiceExt;
 
 const TENANT: &str = "tenant-a";
@@ -346,7 +346,7 @@ fn build_app() -> (axum::Router, Arc<StubServices>, Arc<InMemorySessionStore>) {
             vec![StubProvider::new(alice_profile()) as Arc<dyn OAuthProvider>],
             "https://gateway.example",
         )
-        .with_session_lifetime(ChronoDuration::hours(1)),
+        .with_session_lifetime(SignedDuration::hours(1)),
     );
 
     let services = Arc::new(StubServices::default());

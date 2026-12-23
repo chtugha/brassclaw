@@ -48,7 +48,8 @@ pub(crate) struct AppState {
     pub model: String,
 
     /// Session start time.
-    pub session_start: chrono::DateTime<chrono::Utc>,
+    pub session_start: Option<brassclaw_host_api::Timestamp>,
+    pub session_started: std::time::Instant,
 
     /// Cumulative input tokens this session.
     pub total_input_tokens: u64,
@@ -222,7 +223,8 @@ impl Default for AppState {
         Self {
             version: String::new(),
             model: String::new(),
-            session_start: chrono::Utc::now(),
+            session_start: crate::timestamp::observe(),
+            session_started: std::time::Instant::now(),
             total_input_tokens: 0,
             total_output_tokens: 0,
             total_cost_usd: "$0.00".to_string(),
@@ -317,7 +319,7 @@ pub(crate) struct TextSelection {
 pub(crate) struct ChatMessage {
     pub role: MessageRole,
     pub content: String,
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: Option<brassclaw_host_api::Timestamp>,
     /// Per-turn cost summary (if available).
     pub cost_summary: Option<TurnCostSummary>,
 }
@@ -343,7 +345,7 @@ pub(crate) enum MessageRole {
 pub(crate) struct ToolActivity {
     pub call_id: Option<String>,
     pub name: String,
-    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub started_at: Option<brassclaw_host_api::Timestamp>,
     pub duration_ms: Option<u64>,
     pub status: ToolStatus,
     /// Short contextual summary (e.g., URL, path, query).
@@ -387,7 +389,7 @@ pub(crate) struct JobInfo {
     pub id: String,
     pub title: String,
     pub status: JobStatus,
-    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub started_at: Option<brassclaw_host_api::Timestamp>,
 }
 
 /// A routine tracked in the sidebar.
@@ -437,7 +439,7 @@ pub(crate) struct ThreadInfo {
     /// Richer status indicator.
     pub status: ThreadStatus,
     /// When the thread was created / started.
-    pub started_at: chrono::DateTime<chrono::Utc>,
+    pub started_at: Option<brassclaw_host_api::Timestamp>,
 }
 
 /// Engine v2 thread information for the activity sidebar.
@@ -450,8 +452,8 @@ pub(crate) struct EngineThreadInfo {
     pub status: ThreadStatus,
     pub step_count: usize,
     pub total_tokens: u64,
-    pub started_at: Option<chrono::DateTime<chrono::Utc>>,
-    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub started_at: Option<brassclaw_host_api::Timestamp>,
+    pub updated_at: Option<brassclaw_host_api::Timestamp>,
 }
 
 /// Context pressure status for the status bar.
@@ -567,7 +569,7 @@ pub(crate) struct Toast {
     /// Visual style of the toast.
     pub kind: ToastKind,
     /// When the toast was created (for auto-dismiss).
-    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: std::time::Instant,
 }
 
 /// Visual style for notification toasts.

@@ -64,7 +64,7 @@ async fn native_standalone_oauth_lifetimes_use_live_policy_without_retiming_exac
             "provider":"github", "authorization_url":"https://provider.example/oauth",
             "opaque_state":format!("standalone-state-{suffix}"),
             "pkce_verifier":format!("standalone-pkce-{suffix}"),
-            "expires_at":(Utc::now()+ChronoDuration::seconds(60)).to_rfc3339()
+            "expires_at":(crate::clock::observe().unwrap().checked_add(SignedDuration::seconds(60)).unwrap()).to_rfc3339()
         });
         axum::http::Request::builder()
             .method("POST")
@@ -83,15 +83,23 @@ async fn native_standalone_oauth_lifetimes_use_live_policy_without_retiming_exac
             .status(),
         axum::http::StatusCode::OK
     );
-    let expiry = Utc::now() + ChronoDuration::seconds(60);
+    let expiry = crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::seconds(60))
+        .unwrap();
     auth.validate_standalone_oauth_expiry(expiry).await.unwrap();
     assert!(
-        auth.validate_standalone_oauth_expiry(Utc::now() + ChronoDuration::seconds(72))
-            .await
-            .is_err()
+        auth.validate_standalone_oauth_expiry(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(72))
+                .unwrap()
+        )
+        .await
+        .is_err()
     );
     assert!(
-        auth.validate_standalone_oauth_expiry(Utc::now())
+        auth.validate_standalone_oauth_expiry(crate::clock::observe().unwrap())
             .await
             .is_err()
     );
@@ -435,18 +443,39 @@ async fn native_manual_setup_lifetimes_follow_acknowledged_settings_and_keep_ori
     }
     let route_request = serde_json::json!({"identity":ManualTokenSetupIdentity::default(),
         "invocation_id":InvocationId::new(),"provider":"route-lifetime","account_label":"route lifetime"});
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let route_first = post_setup(&app, &route_request).await;
-    let route_expiry: chrono::DateTime<Utc> =
+    let route_expiry: brassclaw_host_api::Timestamp =
         serde_json::from_value(route_first["expires_at"].clone()).unwrap();
-    assert!(route_expiry >= before + chrono::Duration::seconds(30));
-    assert!(route_expiry <= Utc::now() + chrono::Duration::seconds(30));
+    assert!(
+        route_expiry
+            >= before
+                .checked_add(time::SignedDuration::seconds(30))
+                .unwrap()
+    );
+    assert!(
+        route_expiry
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::seconds(30))
+                .unwrap()
+    );
     let identity = ManualTokenSetupIdentity::default();
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let expiry = auth.manual_token_setup_expiry().await.unwrap();
-    let after = Utc::now();
-    assert!(expiry >= before + chrono::Duration::seconds(30));
-    assert!(expiry <= after + chrono::Duration::seconds(30));
+    let after = crate::clock::observe().unwrap();
+    assert!(
+        expiry
+            >= before
+                .checked_add(time::SignedDuration::seconds(30))
+                .unwrap()
+    );
+    assert!(
+        expiry
+            <= after
+                .checked_add(time::SignedDuration::seconds(30))
+                .unwrap()
+    );
     let request = crate::RebornManualTokenSetupRequest::new(
         scope.clone(),
         AuthProviderId::new("manual-lifetime-provider").unwrap(),
@@ -462,7 +491,10 @@ async fn native_manual_setup_lifetimes_follow_acknowledged_settings_and_keep_ori
 
     let concurrent_id = ManualTokenSetupIdentity::default();
     let mut another_candidate = request.clone();
-    another_candidate.expires_at += chrono::Duration::seconds(5);
+    another_candidate.expires_at = another_candidate
+        .expires_at
+        .checked_add(time::SignedDuration::seconds(5))
+        .unwrap();
     let (a, b) = tokio::join!(
         auth.request_original_manual_token_setup(concurrent_id, request.clone()),
         auth.request_original_manual_token_setup(concurrent_id, another_candidate)
@@ -524,13 +556,24 @@ async fn native_manual_setup_lifetimes_follow_acknowledged_settings_and_keep_ori
         identity: ManualTokenSetupIdentity::default(),
         target: ExtensionCredentialTarget::New {},
     };
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let extension_first = adapter
         .prepare_manual_token(extension.clone())
         .await
         .unwrap();
-    assert!(extension_first.expires_at >= before + chrono::Duration::seconds(45));
-    assert!(extension_first.expires_at <= Utc::now() + chrono::Duration::seconds(45));
+    assert!(
+        extension_first.expires_at
+            >= before
+                .checked_add(time::SignedDuration::seconds(45))
+                .unwrap()
+    );
+    assert!(
+        extension_first.expires_at
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::seconds(45))
+                .unwrap()
+    );
 
     limits.manual_token_setup_ttl_secs = 1;
     limits.extension_manual_token_setup_ttl_secs = u32::MAX;
@@ -585,10 +628,21 @@ async fn native_manual_setup_lifetimes_follow_acknowledged_settings_and_keep_ori
     );
     let mut new_extension = extension;
     new_extension.identity = ManualTokenSetupIdentity::default();
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let large = adapter.prepare_manual_token(new_extension).await.unwrap();
-    assert!(large.expires_at >= before + chrono::Duration::seconds(i64::from(u32::MAX)));
-    assert!(large.expires_at <= Utc::now() + chrono::Duration::seconds(i64::from(u32::MAX)));
+    assert!(
+        large.expires_at
+            >= before
+                .checked_add(time::SignedDuration::seconds(i64::from(u32::MAX)))
+                .unwrap()
+    );
+    assert!(
+        large.expires_at
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::seconds(i64::from(u32::MAX)))
+                .unwrap()
+    );
     let short_identity = ManualTokenSetupIdentity::default();
     retry.expires_at = auth.manual_token_setup_expiry().await.unwrap();
     let short = auth
@@ -597,9 +651,13 @@ async fn native_manual_setup_lifetimes_follow_acknowledged_settings_and_keep_ori
         .unwrap();
     assert!(short.challenge.expires_at < expiry);
     tokio::time::sleep(
-        (short.challenge.expires_at - Utc::now())
-            .to_std()
-            .unwrap_or_default()
+        std::time::Duration::try_from(
+            short
+                .challenge
+                .expires_at
+                .signed_duration_since(crate::clock::observe().unwrap()),
+        )
+        .unwrap_or_default()
             + Duration::from_millis(25),
     )
     .await;
@@ -886,7 +944,12 @@ async fn native_dcr_http_limits_refresh_between_requests_and_do_not_spend_unboun
         provider_scopes: vec![],
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        deadline: OAuthSetupDeadline::Exact(Utc::now() + ChronoDuration::seconds(300)),
+        deadline: OAuthSetupDeadline::Exact(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(300))
+                .unwrap(),
+        ),
     };
     // The original is accepted under a real acknowledged cache policy. Stop
     // its real flow insert once, then verify unavailable HTTP settings cannot
@@ -1182,7 +1245,10 @@ async fn native_dcr_gate_recovers_preparation_after_flow_insert_failure_without_
                             continuation: AuthContinuationRef::SetupOnly,
                             update_binding: None,
                             deadline: OAuthSetupDeadline::Exact(
-                                Utc::now() + ChronoDuration::seconds(120),
+                                crate::clock::observe()
+                                    .unwrap()
+                                    .checked_add(SignedDuration::seconds(120))
+                                    .unwrap(),
                             ),
                         },
                     )
@@ -1430,15 +1496,24 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
         selected_installation: None,
         deadline: OAuthSetupDeadline::GateDefault,
     };
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let (a, b) = tokio::join!(
         google.prepare_setup_original(google_request.clone()),
         google.prepare_setup_original(google_request.clone())
     );
     let google_original = a.unwrap();
     google_original.verify(&b.unwrap()).unwrap();
-    assert!(google_original.definition.expires_at >= before + ChronoDuration::seconds(30));
-    assert!(google_original.definition.expires_at <= Utc::now() + ChronoDuration::seconds(30));
+    assert!(
+        google_original.definition.expires_at
+            >= before.checked_add(SignedDuration::seconds(30)).unwrap()
+    );
+    assert!(
+        google_original.definition.expires_at
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(30))
+                .unwrap()
+    );
     let published = google
         .restore_setup_original(&manager, google_original.clone(), None)
         .await
@@ -1492,7 +1567,7 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
         update_binding: None,
         deadline: OAuthSetupDeadline::GateDefault,
     };
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let rejected = reject_flow_insert(rig.pool.as_ref(), dcr_request.flow_id, async {
         let (a, b) = tokio::join!(
             dcr.start_original_registration(&manager, dcr_request.clone()),
@@ -1509,8 +1584,14 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
         .await
         .unwrap()
         .unwrap();
-    assert!(dcr_original.expires_at >= before + ChronoDuration::seconds(30));
-    assert!(dcr_original.expires_at <= Utc::now() + ChronoDuration::seconds(30));
+    assert!(dcr_original.expires_at >= before.checked_add(SignedDuration::seconds(30)).unwrap());
+    assert!(
+        dcr_original.expires_at
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(30))
+                .unwrap()
+    );
     assert!(egress.observations.lock().unwrap().is_empty());
 
     limits.turn_gate_oauth_setup_ttl_secs = 1;
@@ -1581,14 +1662,22 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
             .unwrap()
             .is_none()
     );
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let reduced_google_request = next_google.clone();
     let reduced = google
         .prepare_setup_original(next_google.clone())
         .await
         .unwrap();
-    assert!(reduced.definition.expires_at >= before + ChronoDuration::seconds(1));
-    assert!(reduced.definition.expires_at <= Utc::now() + ChronoDuration::seconds(1));
+    assert!(
+        reduced.definition.expires_at >= before.checked_add(SignedDuration::seconds(1)).unwrap()
+    );
+    assert!(
+        reduced.definition.expires_at
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(1))
+                .unwrap()
+    );
     let mut next_dcr = dcr_request.clone();
     next_dcr.flow_id = AuthFlowId::new();
     assert_eq!(
@@ -1605,7 +1694,7 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
             .unwrap()
             .is_none()
     );
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let reduced_outcome = reject_flow_insert(rig.pool.as_ref(), next_dcr.flow_id, async {
         match dcr
             .start_original_registration(&manager, next_dcr.clone())
@@ -1643,8 +1732,14 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
             .unwrap()
             .unwrap(),
     };
-    assert!(reduced_dcr.expires_at >= before + ChronoDuration::seconds(1));
-    assert!(reduced_dcr.expires_at <= Utc::now() + ChronoDuration::seconds(1));
+    assert!(reduced_dcr.expires_at >= before.checked_add(SignedDuration::seconds(1)).unwrap());
+    assert!(
+        reduced_dcr.expires_at
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(1))
+                .unwrap()
+    );
 
     // Host default mode is never an escape from exact standalone input checks.
     let mut invalid_google = google_request.clone();
@@ -1687,11 +1782,20 @@ async fn native_gate_oauth_lifetimes_keep_concurrent_originals_and_observe_ackno
         serde_json::json!({"expected_revision":second_revision.revision,"execution_limits":limits})
     ).unwrap()).await.unwrap();
     next_google.flow_id = AuthFlowId::new();
-    let before = Utc::now();
+    let before = crate::clock::observe().unwrap();
     let maximum = google.prepare_setup_original(next_google).await.unwrap();
-    assert!(maximum.definition.expires_at >= before + ChronoDuration::seconds(i64::from(u32::MAX)));
     assert!(
-        maximum.definition.expires_at <= Utc::now() + ChronoDuration::seconds(i64::from(u32::MAX))
+        maximum.definition.expires_at
+            >= before
+                .checked_add(SignedDuration::seconds(i64::from(u32::MAX)))
+                .unwrap()
+    );
+    assert!(
+        maximum.definition.expires_at
+            <= crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(i64::from(u32::MAX)))
+                .unwrap()
     );
     tokio::time::sleep(Duration::from_millis(1100)).await;
     // An expired original keeps its deadline after the large live increase.

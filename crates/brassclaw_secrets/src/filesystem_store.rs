@@ -56,10 +56,10 @@ use brassclaw_filesystem::{
 use brassclaw_host_api::{
     AgentId, HostApiError, ProjectId, ResourceScope, ScopedPath, SecretHandle, ThreadId, Timestamp,
 };
-use chrono::{Duration, Utc};
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use time::SignedDuration;
 
 use crate::{
     CredentialAccount, CredentialAccountId, CredentialAccountStatus, CredentialAccountStore,
@@ -236,7 +236,7 @@ where
 {
     filesystem: Arc<ScopedFilesystem<F>>,
     crypto: Arc<SecretsCrypto>,
-    lease_ttl: Duration,
+    lease_ttl: SignedDuration,
 }
 
 impl<F> FilesystemSecretStore<F>
@@ -247,14 +247,14 @@ where
         Self {
             filesystem,
             crypto,
-            lease_ttl: Duration::seconds(DEFAULT_SECRET_LEASE_TTL_SECONDS),
+            lease_ttl: SignedDuration::seconds(DEFAULT_SECRET_LEASE_TTL_SECONDS),
         }
     }
 
     pub fn with_lease_ttl(
         filesystem: Arc<ScopedFilesystem<F>>,
         crypto: Arc<SecretsCrypto>,
-        lease_ttl: Duration,
+        lease_ttl: SignedDuration,
     ) -> Self {
         Self {
             filesystem,
@@ -287,7 +287,7 @@ where
             return Ok(None);
         }
         if let Some(expires_at) = stored.expires_at
-            && expires_at <= Utc::now()
+            && expires_at <= crate::clock::now()?
         {
             return Err(SecretStoreError::SecretExpired);
         }
@@ -297,17 +297,14 @@ where
             handle: handle.clone(),
             lease_id,
             status: SecretLeaseStatus::Active,
-            lease_expires_at: Utc::now() + self.lease_ttl,
+            lease_expires_at: crate::clock::lease_deadline(crate::clock::now()?, self.lease_ttl)?,
             secret_expires_at: stored.expires_at,
             secret_record_reference: Some(selected_reference),
             selection_proof: None,
         };
         self.seal_lease_selection(&mut lease)?;
         self.write_lease(&lease).await?;
-        if lease
-            .secret_expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(lease.secret_expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(Some(Self::lease_to_public(&lease)))
@@ -466,7 +463,7 @@ where
             body,
         )
         .map_err(secret_error_to_store_error)?;
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         Ok(StoredSecret {
             scope,
             handle,
@@ -717,7 +714,7 @@ where
         let encrypted = value
             .encrypt(&self.crypto, &aad)
             .map_err(secret_error_to_store_error)?;
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let stored = StoredSecret {
             scope: scope.clone(),
             handle: handle.clone(),
@@ -801,7 +798,7 @@ where
             .crypto
             .encrypt(material.expose_secret().as_bytes(), &aad)
             .map_err(secret_error_to_store_error)?;
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let stored = StoredSecret {
             scope: scope.clone(),
             handle: handle.clone(),
@@ -1050,7 +1047,7 @@ where
                     return Ok(CasDecision::Settle(Err(unknown_lease(scope, lease_id))));
                 }
                 self.verify_lease_selection(&lease)?;
-                match Self::effective_status(&lease, Utc::now()) {
+                match Self::effective_status(&lease, crate::clock::now()?) {
                     SecretLeaseStatus::Consumed => {
                         Ok(CasDecision::Settle(Err(SecretStoreError::LeaseConsumed {
                             lease_id,
@@ -1100,10 +1097,7 @@ where
                                 lease_id,
                             })));
                         }
-                        if lease
-                            .secret_expires_at
-                            .is_some_and(|expiry| expiry <= Utc::now())
-                        {
+                        if crate::clock::expired(lease.secret_expires_at)? {
                             return Ok(CasDecision::Settle(Err(SecretStoreError::LeaseExpired {
                                 lease_id,
                             })));
@@ -1128,7 +1122,7 @@ where
         .await?;
         // A delayed backend acknowledgement must not return expired material.
         // The consumed original stays consumed; expiry never authorizes replay.
-        if secret_expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if crate::clock::expired(secret_expires_at)? {
             return Err(SecretStoreError::LeaseExpired { lease_id });
         }
         Ok(material)
@@ -1175,7 +1169,7 @@ where
                         // Promote a stale Active lease to Expired before
                         // revoking, mirroring the in-memory adapter's
                         // `expire_stale_active_leases` step.
-                        lease.status = if Self::effective_status(&lease, Utc::now())
+                        lease.status = if Self::effective_status(&lease, crate::clock::now()?)
                             == SecretLeaseStatus::Expired
                         {
                             SecretLeaseStatus::Expired
@@ -1217,7 +1211,7 @@ where
             Err(error) if is_not_found(&error) => return Ok(Vec::new()),
             Err(error) => return Err(fs_to_secret_store_error(error)),
         };
-        let now = Utc::now();
+        let now = crate::clock::now()?;
         let mut leases = Vec::new();
         for entry in entries {
             if !entry.name.ends_with(".json") {
@@ -2147,7 +2141,6 @@ mod tests {
         MountView, NetworkMethod, ProjectId, ResourceScope, SecretHandle, TenantId, ThreadId,
         UserId, VirtualPath,
     };
-    use chrono::Utc;
     use secrecy::ExposeSecret;
     use serde_json::json;
 
@@ -2194,6 +2187,40 @@ mod tests {
         build_scoped_fs(backend, "/secrets/tenants/test/users/test/secrets")
     }
 
+    #[tokio::test]
+    async fn unrepresentable_lease_deadline_preserves_original_and_creates_no_filesystem_lease() {
+        let backend = Arc::new(InMemoryBackend::default());
+        let filesystem = default_scoped_fs(backend);
+        let store = FilesystemSecretStore::with_lease_ttl(
+            filesystem.clone(),
+            test_crypto(),
+            time::SignedDuration::MAX,
+        );
+        let scope = sample_scope("clock-range", "clock-range");
+        let handle = SecretHandle::new("clock-range").unwrap();
+        store
+            .put(scope.clone(), handle.clone(), "bounded test value".into())
+            .await
+            .unwrap();
+        let original = store.record_reference(&scope, &handle).await.unwrap();
+        assert!(matches!(
+            store.lease_once(&scope, &handle).await,
+            Err(SecretStoreError::StoreUnavailable { .. })
+        ));
+        assert!(store.leases_for_scope(&scope).await.unwrap().is_empty());
+        assert_eq!(
+            store.record_reference(&scope, &handle).await.unwrap(),
+            original
+        );
+        let current = FilesystemSecretStore::new(filesystem, test_crypto());
+        let lease = current.lease_once(&scope, &handle).await.unwrap();
+        current.consume(&scope, lease.id).await.unwrap();
+        assert!(matches!(
+            current.consume(&scope, lease.id).await,
+            Err(SecretStoreError::LeaseConsumed { .. })
+        ));
+    }
+
     fn sample_scope(tenant: &str, user: &str) -> ResourceScope {
         ResourceScope {
             tenant_id: TenantId::new(tenant).unwrap(),
@@ -2225,7 +2252,10 @@ mod tests {
                 methods: vec![NetworkMethod::Get],
             }],
             redacted_metadata: RedactedJson::new(json!({"last_four": "1234"})),
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
         }
     }
 
@@ -2466,8 +2496,15 @@ mod tests {
                 "handle" => value["handle"] = serde_json::json!(other),
                 "status" => value["status"] = serde_json::json!("consumed"),
                 "expiry" => {
-                    value["lease_expires_at"] =
-                        serde_json::json!((Utc::now() + Duration::hours(12)).to_rfc3339())
+                    value["lease_expires_at"] = serde_json::json!(
+                        (brassclaw_host_api::checked_timestamp_from_system_time(
+                            std::time::SystemTime::now()
+                        )
+                        .unwrap()
+                        .checked_add_nanos(43200000000000)
+                        .unwrap())
+                        .to_rfc3339()
+                    )
                 }
                 "proof" => {
                     assert!(
@@ -2747,7 +2784,14 @@ mod tests {
                 account_id: account_id.clone(),
                 method: NetworkMethod::Get,
                 url: "https://api.example.com/v1/models".to_string(),
-                expires_at: Some(Utc::now() + chrono::Duration::seconds(60)),
+                expires_at: Some(
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap()
+                    .checked_add_nanos(60000000000)
+                    .unwrap(),
+                ),
                 max_uses: Some(2),
             })
             .unwrap();
@@ -2761,21 +2805,29 @@ mod tests {
             .expect("session persisted");
         assert_eq!(fetched_session.account_id(), &account_id);
         broker
-            .validate_session(&scope, correlation, Utc::now())
+            .validate_session(&scope, correlation, brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .await
             .unwrap();
         broker
-            .consume_session_use(&scope, correlation, Utc::now())
+            .consume_session_use(&scope, correlation, brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .await
             .unwrap();
         broker
-            .consume_session_use(&scope, correlation, Utc::now())
+            .consume_session_use(&scope, correlation, brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .await
             .unwrap();
-        let limit_error = broker
-            .consume_session_use(&scope, correlation, Utc::now())
-            .await
-            .unwrap_err();
+        let limit_error =
+            broker
+                .consume_session_use(
+                    &scope,
+                    correlation,
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap_err();
         assert!(limit_error.is_use_limit_exceeded());
     }
 
@@ -3151,7 +3203,14 @@ mod tests {
                 account_id: account_id.clone(),
                 method: NetworkMethod::Get,
                 url: "https://api.example.com/v1/models".to_string(),
-                expires_at: Some(Utc::now() + chrono::Duration::seconds(60)),
+                expires_at: Some(
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap()
+                    .checked_add_nanos(60000000000)
+                    .unwrap(),
+                ),
                 max_uses: Some(3),
             })
             .unwrap();
@@ -3171,7 +3230,7 @@ mod tests {
         let racing_broker = FilesystemCredentialBroker::new(racing_scoped, test_crypto());
 
         racing_broker
-            .consume_session_use(&scope, correlation, Utc::now())
+            .consume_session_use(&scope, correlation, brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .await
             .unwrap();
         assert!(
@@ -3184,17 +3243,25 @@ mod tests {
         // must fail with the use-limit error — proving the retry actually
         // wrote the incremented counter rather than dropping it.
         racing_broker
-            .consume_session_use(&scope, correlation, Utc::now())
+            .consume_session_use(&scope, correlation, brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .await
             .unwrap();
         racing_broker
-            .consume_session_use(&scope, correlation, Utc::now())
+            .consume_session_use(&scope, correlation, brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap())
             .await
             .unwrap();
-        let exceeded = racing_broker
-            .consume_session_use(&scope, correlation, Utc::now())
-            .await
-            .unwrap_err();
+        let exceeded =
+            racing_broker
+                .consume_session_use(
+                    &scope,
+                    correlation,
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap_err();
         assert!(exceeded.is_use_limit_exceeded());
     }
 
@@ -3317,7 +3384,14 @@ mod tests {
                 account_id: account_id.clone(),
                 method: NetworkMethod::Get,
                 url: "https://api.example.com/v1/models".to_string(),
-                expires_at: Some(Utc::now() + chrono::Duration::seconds(60)),
+                expires_at: Some(
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap()
+                    .checked_add_nanos(60000000000)
+                    .unwrap(),
+                ),
                 max_uses: Some(5),
             })
             .unwrap();
@@ -3336,10 +3410,18 @@ mod tests {
         let racing_scoped = default_scoped_fs(StdArc::clone(&racing));
         let racing_broker = FilesystemCredentialBroker::new(racing_scoped, test_crypto());
 
-        let error = racing_broker
-            .consume_session_use(&scope, correlation, Utc::now())
-            .await
-            .unwrap_err();
+        let error =
+            racing_broker
+                .consume_session_use(
+                    &scope,
+                    correlation,
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap_err();
         match error {
             CredentialBrokerError::BrokerUnavailable { reason } => assert_eq!(
                 reason, "credential session use retry limit exceeded",
@@ -3737,7 +3819,12 @@ mod tests {
         changed.scope.invocation_id = InvocationId::new();
         cases.push(changed);
         let mut changed = parsed.clone();
-        changed.expires_at = Some(Utc::now() + Duration::seconds(60));
+        changed.expires_at = Some(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .checked_add_nanos(60000000000)
+                .unwrap(),
+        );
         cases.push(changed);
         let mut changed = parsed;
         changed.encrypted_value[0] ^= 1;
@@ -3826,7 +3913,11 @@ mod tests {
         let store = FilesystemSecretStore::new(filesystem.clone(), test_crypto());
         let scope = sample_scope("tenant-a", "user-a");
         let handle = SecretHandle::new("authenticated-issuer-deadline").unwrap();
-        let deadline = Utc::now() + Duration::seconds(60);
+        let deadline =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .checked_add_nanos(60000000000)
+                .unwrap();
         store
             .put_with_expiry(
                 scope.clone(),
@@ -3845,7 +3936,7 @@ mod tests {
         changed.expires_at = None;
         cases.push(changed);
         let mut changed = parsed.clone();
-        changed.expires_at = Some(deadline + Duration::seconds(60));
+        changed.expires_at = Some(deadline.checked_add_nanos(60000000000).unwrap());
         cases.push(changed);
         let mut changed = parsed.clone();
         changed.custody_format = None;

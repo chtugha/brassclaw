@@ -43,7 +43,7 @@ use brassclaw_triggers::{
     TriggerSourceKind, TriggerState,
 };
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::Utc;
+
 use serde_json::{Value, json};
 use tokio::sync::Mutex as TokioMutex;
 
@@ -231,7 +231,10 @@ fn trigger_management_trust_decision() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::AdminConfig,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     }
 }
 
@@ -301,13 +304,21 @@ async fn trigger_poller_drives_trusted_ingress_for_due_scheduled_trigger() {
         completion_policy: TriggerCompletionPolicy::CompleteAfterFirstFire,
         prompt: TRIGGER_PROMPT.to_string(),
         state: TriggerState::Scheduled,
-        next_run_at: Utc::now() - chrono::Duration::seconds(120),
+        next_run_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap()
+        .checked_sub(time::SignedDuration::seconds(120))
+        .unwrap(),
         last_run_at: None,
         last_fired_slot: None,
         last_status: None,
         active_fire_slot: None,
         active_run_ref: None,
-        created_at: Utc::now(),
+        created_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
 
     repo.upsert_trigger(record.clone())
@@ -463,7 +474,11 @@ async fn builtin_trigger_create_pairs_creator_and_poller_submits_turn() {
     assert_eq!(record.name, "trigger-e2e-created-by-tool");
 
     let original_next_run_at = record.next_run_at;
-    record.next_run_at = Utc::now() - chrono::Duration::seconds(120);
+    record.next_run_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(120))
+            .unwrap();
     repo.upsert_trigger(record.clone())
         .await
         .expect("make created trigger due");
@@ -620,13 +635,21 @@ async fn trigger_poller_does_not_fire_trigger_with_future_next_run_at() {
         completion_policy: TriggerCompletionPolicy::CompleteAfterFirstFire,
         prompt: TRIGGER_PROMPT.to_string(),
         state: TriggerState::Scheduled,
-        next_run_at: Utc::now() + chrono::Duration::seconds(3600),
+        next_run_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap()
+        .checked_add(time::SignedDuration::seconds(3600))
+        .unwrap(),
         last_run_at: None,
         last_fired_slot: None,
         last_status: None,
         active_fire_slot: None,
         active_run_ref: None,
-        created_at: Utc::now(),
+        created_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
 
     repo.upsert_trigger(record.clone())
@@ -730,13 +753,21 @@ async fn trigger_poller_does_not_submit_turn_for_unpaired_actor() {
         completion_policy: TriggerCompletionPolicy::CompleteAfterFirstFire,
         prompt: TRIGGER_PROMPT.to_string(),
         state: TriggerState::Scheduled,
-        next_run_at: Utc::now() - chrono::Duration::seconds(120),
+        next_run_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap()
+        .checked_sub(time::SignedDuration::seconds(120))
+        .unwrap(),
         last_run_at: None,
         last_fired_slot: None,
         last_status: None,
         active_fire_slot: None,
         active_run_ref: None,
-        created_at: Utc::now(),
+        created_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
 
     repo.upsert_trigger(record.clone())
@@ -828,7 +859,11 @@ async fn trigger_poller_fires_recurring_trigger_and_leaves_it_scheduled() {
         .await
         .expect("pair external actor for trigger creator");
 
-    let original_next_run_at = Utc::now() - chrono::Duration::seconds(120);
+    let original_next_run_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(120))
+            .unwrap();
 
     let record = TriggerRecord {
         trigger_id,
@@ -849,7 +884,10 @@ async fn trigger_poller_fires_recurring_trigger_and_leaves_it_scheduled() {
         last_status: None,
         active_fire_slot: None,
         active_run_ref: None,
-        created_at: Utc::now(),
+        created_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
 
     repo.upsert_trigger(record.clone())

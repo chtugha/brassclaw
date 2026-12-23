@@ -109,7 +109,7 @@ async fn native_claimed_child_admission_retains_lineage_and_rejects_stale_parent
             reply_target_binding_ref: ReplyTargetBindingRef::new("reply:claimed-child").unwrap(),
             requested_run_profile: None,
             idempotency_key: IdempotencyKey::new("claimed-parent-submit").unwrap(),
-            received_at: chrono::Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,
@@ -149,7 +149,7 @@ async fn native_claimed_child_admission_retains_lineage_and_rejects_stale_parent
         reply_target_binding_ref: ReplyTargetBindingRef::new("reply:claimed-child").unwrap(),
         requested_run_profile: None,
         idempotency_key: IdempotencyKey::new("claimed-child-submit").unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: crate::clock::observe().unwrap(),
         requested_run_id: Some(child_run),
         spawn_tree_descendant_cap: 3,
     };

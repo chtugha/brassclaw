@@ -1,0 +1,15 @@
+{
+  "original_head": "0a2db49b20d6888159d6066cca47a7d7e4103f8a",
+  "scope": "Actual unchanged original builtin.time dispatch functions and exact typed input-error constructor. Synthetic parse/format/convert/diff inputs; no clock/provider. Frozen original observations, not generated from replacement implementation. Same actual TZ-rs/ValidTimezone profile.",
+  "original_calendar": "chrono 0.4.45",
+  "timezone_resolver": "tz-rs 0.7.3",
+  "original_source_sha256": "357695af03eb64eb32eaa1ca7a379ce4f7d6c6d59c9d61800160aa6123e93e27",
+  "original_oracle_sha256": "91cf11dd5534443e854b9a234e6af9cda8de0a765c864f21b9d6025ee98988c2",
+  "original_vector_parts_sha256": [
+    "3d2f21ff91401ccc17af7c53950964d605b0915cbdc5aa53ada8100d4580c310",
+    "2c372ae006e931aaee9f7105b2e8c55580875fe93ce6b0ee8eb3e40c156687ed"
+  ],
+  "distinct_inputs": 34912,
+  "vectors_uncompressed_sha256": "d51e04067dbdae7d857a5a6434c7d043362d5512132672bd7a69fa118215bf71",
+  "vectors_gzip_sha256": "03f8a75377572e0c573e8b92d518751a4ec13b63a8f3d3bf9c647e93f6b8411c"
+}

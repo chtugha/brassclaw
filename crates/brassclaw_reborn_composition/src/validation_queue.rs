@@ -220,8 +220,8 @@ pub struct QueueRow {
     pub review_feedback: Option<String>,
     pub validation_errors: Vec<String>,
     pub proposed_payload: Option<Value>,
-    pub submitted_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub submitted_at: brassclaw_host_api::Timestamp,
+    pub updated_at: brassclaw_host_api::Timestamp,
     /// Legacy audit metadata. `None` is pending; `Some("human")` records the
     /// operator path. Historical `Some("builtin")` values remain readable but
     /// cannot establish v3 controlled-seed provenance or combination approval.
@@ -1106,8 +1106,14 @@ fn decode_queue_row(row: tokio_postgres::Row) -> Result<QueueRow, ValidationQueu
         review_feedback: row.get(5),
         validation_errors: row.get(6),
         proposed_payload: row.get(7),
-        submitted_at: row.get(8),
-        updated_at: row.get(9),
+        submitted_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(8)
+            .map_err(map_pg)?
+            .0,
+        updated_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(9)
+            .map_err(map_pg)?
+            .0,
         q2_actor: row.get(10),
     })
 }

@@ -103,13 +103,13 @@ impl TuiWidget for ConversationWidget {
             .iter()
             .rev()
             .find(|m| m.role == MessageRole::Assistant)
-            .map(|m| m.timestamp);
+            .and_then(|m| m.timestamp);
 
         let turn_recent: Vec<&ToolActivity> = state
             .recent_tools
             .iter()
             .filter(|t| match last_assistant_ts {
-                Some(ts) => t.started_at > ts,
+                Some(ts) => t.started_at.is_none_or(|started| started > ts),
                 None => true,
             })
             .collect();
@@ -388,7 +388,7 @@ impl ConversationWidget {
                     lines.push(Line::from(""));
                 }
 
-                let time_str = message.timestamp.format("%H:%M").to_string();
+                let time_str = crate::timestamp::label(message.timestamp, "%H:%M");
                 let mut content_lines = message.content.lines();
                 let first_line = content_lines.next().unwrap_or("").to_string();
                 lines.push(Line::from(vec![
@@ -406,7 +406,7 @@ impl ConversationWidget {
                 lines
             }
             MessageRole::Assistant => {
-                let time_str = message.timestamp.format("%H:%M").to_string();
+                let time_str = crate::timestamp::label(message.timestamp, "%H:%M");
                 let turn_label = " brassclaw ";
                 let time_label = format!(" {time_str} ");
                 let sep_left_len = 2usize;
@@ -448,7 +448,7 @@ impl ConversationWidget {
                 lines
             }
             MessageRole::System => {
-                let time_str = message.timestamp.format("%H:%M").to_string();
+                let time_str = crate::timestamp::label(message.timestamp, "%H:%M");
                 let mut lines = Vec::new();
                 for (index, line) in wrap_text(
                     &message.content,
@@ -523,11 +523,9 @@ impl ConversationWidget {
 
         // Duration text
         let duration_text = if is_active {
-            let elapsed = chrono::Utc::now()
-                .signed_duration_since(tool.started_at)
-                .num_milliseconds()
-                .unsigned_abs();
-            format_tool_duration(elapsed)
+            crate::timestamp::elapsed_millis(tool.started_at)
+                .map(format_tool_duration)
+                .unwrap_or_default()
         } else {
             tool.duration_ms
                 .map(format_tool_duration)
@@ -652,7 +650,7 @@ impl ConversationWidget {
         ]));
 
         // Session ID
-        let session_id = state.session_start.format("%Y%m%d_%H%M%S").to_string();
+        let session_id = crate::timestamp::label(state.session_start, "%Y%m%d_%H%M%S");
         left_lines.push(Line::from(vec![
             Span::styled("  Session: ".to_string(), self.theme.dim_style()),
             Span::styled(session_id, self.theme.dim_style()),
@@ -843,7 +841,7 @@ impl ConversationWidget {
             Span::styled(context_label, self.theme.dim_style()),
         ]));
 
-        let time_str = state.session_start.format("%H:%M UTC").to_string();
+        let time_str = crate::timestamp::label(state.session_start, "%H:%M UTC");
         all_lines.push(Line::from(Span::styled(
             format!("  Session started {time_str}"),
             self.theme.dim_style(),
@@ -920,8 +918,34 @@ mod tests {
         ChatMessage {
             role: MessageRole::User,
             content: content.to_string(),
-            timestamp: chrono::Utc::now(),
+            timestamp: crate::timestamp::observe(),
             cost_summary: None,
+        }
+    }
+
+    #[test]
+    fn message_content_survives_unavailable_presentation_date() {
+        let widget = ConversationWidget::new(Theme::dark());
+        for role in [
+            MessageRole::User,
+            MessageRole::Assistant,
+            MessageRole::System,
+        ] {
+            let message = ChatMessage {
+                role,
+                content: "confirmed content".to_string(),
+                timestamp: None,
+                cost_summary: None,
+            };
+            let rendered = widget
+                .render_message_lines(&message, 80, true)
+                .iter()
+                .map(span_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(rendered.contains("confirmed content"));
+            assert!(!rendered.contains("00:00"));
+            assert!(!rendered.contains("1970"));
         }
     }
 

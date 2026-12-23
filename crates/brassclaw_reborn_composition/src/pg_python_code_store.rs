@@ -130,12 +130,12 @@ pub(crate) struct PgPythonCode {
     pub(crate) similarity_parent_id: Option<Uuid>,
     pub(crate) replaces_id: Option<Uuid>,
     pub(crate) parent_version: Option<String>,
-    pub(crate) last_audit_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) last_audit_at: Option<brassclaw_host_api::Timestamp>,
     pub(crate) audit_failure_count: i16,
 
     pub(crate) dependency_registry: Option<Value>,
-    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
-    pub(crate) updated_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) created_at: brassclaw_host_api::Timestamp,
+    pub(crate) updated_at: brassclaw_host_api::Timestamp,
     /// C.4.5.2 — component UUIDs the composer inlines for `{{component_name}}`
     /// structural-include placeholders (machine form; mirrors recipe
     /// `StepEntry.include`). Stored as JSONB; decoded to `Vec<Uuid>`.
@@ -214,11 +214,20 @@ fn decode_python_code_row(
         similarity_parent_id: row.get(17),
         replaces_id: row.get(18),
         parent_version: row.get(19),
-        last_audit_at: row.get(20),
+        last_audit_at: row
+            .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(20)
+            .map_err(map_pg)?
+            .map(|at| at.0),
         audit_failure_count: row.get(21),
         dependency_registry: row.get(22),
-        created_at: row.get(23),
-        updated_at: row.get(24),
+        created_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(23)
+            .map_err(map_pg)?
+            .0,
+        updated_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(24)
+            .map_err(map_pg)?
+            .0,
         includes: serde_json::from_value(row.get::<_, Value>(25)).map_err(|e| {
             PgPythonCodeStoreError::Db {
                 reason: format!("includes JSONB malformed: {e}"),

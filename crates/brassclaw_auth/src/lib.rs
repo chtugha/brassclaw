@@ -17,6 +17,7 @@ pub use device::{
     NativeDeviceTransportOriginal,
 };
 mod cleanup;
+mod clock;
 mod credential;
 mod dcr;
 mod dcr_cleanup;
@@ -61,9 +62,9 @@ pub use cleanup::{
 pub use credential::{
     CredentialAccount, CredentialAccountChoiceRequest, CredentialAccountListPage,
     CredentialAccountListRequest, CredentialAccountLookupRequest, CredentialAccountMutation,
-    CredentialAccountOwnerScope, CredentialAccountProjection, CredentialAccountRecordSource,
-    CredentialAccountSelectionRequest, CredentialAccountService, CredentialAccountStatus,
-    CredentialAccountUpdate, CredentialOwnership, CredentialRecoveryKind,
+    CredentialAccountObservation, CredentialAccountOwnerScope, CredentialAccountProjection,
+    CredentialAccountRecordSource, CredentialAccountSelectionRequest, CredentialAccountService,
+    CredentialAccountStatus, CredentialAccountUpdate, CredentialOwnership, CredentialRecoveryKind,
     CredentialRecoveryProjection, CredentialRecoveryReason, CredentialRecoveryRequest,
     CredentialRecoveryState, CredentialRefreshOriginalOwner, CredentialRefreshReport,
     CredentialRefreshRequest, CredentialSetupService, NewCredentialAccount,
@@ -130,7 +131,7 @@ pub use provider::{
 pub use scope::{AuthProductScope, AuthSurface};
 
 /// Canonical timestamp type for auth product contracts.
-pub type Timestamp = chrono::DateTime<chrono::Utc>;
+pub type Timestamp = brassclaw_host_api::Timestamp;
 
 fn validate_public_text(
     value: impl Into<String>,

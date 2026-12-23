@@ -18,9 +18,12 @@
 //!   → InterceptorStore::save()
 //! ```
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::{Timestamp, checked_timestamp_from_system_time};
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 use uuid::Uuid;
+
+use crate::InterceptorError;
 
 /// Stable identifier for a `ForensicPacket` within the interceptor store.
 /// Carried alongside the prompt as it travels to the Kohai provider so the
@@ -194,7 +197,7 @@ pub struct ForensicPacket {
     pub run_id: String,
     pub iteration: u32,
     /// Timestamp when the prompt was captured (after PromptStage).
-    pub captured_at: DateTime<Utc>,
+    pub captured_at: Timestamp,
     /// The assembled prompt and its structural breakdown.
     pub prompt: CapturedPrompt,
     /// Exact host-boundary JSON snapshots, distinct from the legacy text view.
@@ -210,7 +213,7 @@ pub struct ForensicPacket {
     /// Sempai review outcome — present only when status is `SempaiReviewed`.
     pub sempai_review: Option<SempaiReviewOutcome>,
     /// Timestamp when the Kohai response was received.
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
 }
 
 /// Evidence of one host-managed model operation, not raw provider wire bytes,
@@ -242,20 +245,40 @@ pub struct KohaiUsage {
 impl ForensicPacket {
     /// Create a new packet from a captured prompt.  Status is
     /// `AwaitingKohai` — the Kohai response has not yet been received.
-    pub fn new(run_id: impl Into<String>, iteration: u32, prompt: CapturedPrompt) -> Self {
-        Self {
+    /// An unrepresentable capture clock fails before a packet or provider
+    /// operation is started; no replacement instant is manufactured.
+    pub fn new(
+        run_id: impl Into<String>,
+        iteration: u32,
+        prompt: CapturedPrompt,
+    ) -> Result<Self, InterceptorError> {
+        Self::new_observing(run_id, iteration, prompt, SystemTime::now())
+    }
+
+    fn new_observing(
+        run_id: impl Into<String>,
+        iteration: u32,
+        prompt: CapturedPrompt,
+        observation: SystemTime,
+    ) -> Result<Self, InterceptorError> {
+        let captured_at = checked_timestamp_from_system_time(observation).ok_or_else(|| {
+            InterceptorError::Internal {
+                reason: "capture timestamp unavailable".into(),
+            }
+        })?;
+        Ok(Self {
             id: PacketId::new(),
             status: PacketStatus::AwaitingKohai,
             run_id: run_id.into(),
             iteration,
-            captured_at: Utc::now(),
+            captured_at,
             prompt,
             model_exchange: None,
             kohai_response: None,
             kohai_usage: None,
             sempai_review: None,
             completed_at: None,
-        }
+        })
     }
 
     /// Attach the Kohai response and mark the packet as `Complete`
@@ -268,8 +291,7 @@ impl ForensicPacket {
         self.kohai_response = Some(response_text.into());
         self.kohai_usage = usage;
         self.status = PacketStatus::Complete;
-        self.completed_at = Some(Utc::now());
-        self
+        self.with_completion_observation(SystemTime::now())
     }
 
     /// Attach the Kohai response to an already-Sempai-reviewed packet,
@@ -286,8 +308,7 @@ impl ForensicPacket {
         self.kohai_response = Some(response_text.into());
         self.kohai_usage = usage;
         // Status stays `SempaiReviewed` — do NOT overwrite it.
-        self.completed_at = Some(Utc::now());
-        self
+        self.with_completion_observation(SystemTime::now())
     }
 
     /// Attach both the Kohai response and the Sempai review outcome,
@@ -302,7 +323,14 @@ impl ForensicPacket {
         self.kohai_usage = usage;
         self.sempai_review = Some(review);
         self.status = PacketStatus::SempaiReviewed;
-        self.completed_at = Some(Utc::now());
+        self.with_completion_observation(SystemTime::now())
+    }
+
+    // Completion follows a provider effect. Preserve its response, usage and
+    // status even if the optional timestamp cannot be represented. Clear any
+    // earlier review timestamp rather than mislabel it as this completion.
+    fn with_completion_observation(mut self, observation: SystemTime) -> Self {
+        self.completed_at = checked_timestamp_from_system_time(observation);
         self
     }
 }
@@ -345,7 +373,7 @@ mod tests {
 
     #[test]
     fn new_packet_awaiting_kohai() {
-        let packet = ForensicPacket::new("run-1", 0, make_prompt());
+        let packet = ForensicPacket::new("run-1", 0, make_prompt()).unwrap();
         assert_eq!(packet.status, PacketStatus::AwaitingKohai);
         assert!(packet.kohai_response.is_none());
         assert!(packet.completed_at.is_none());
@@ -354,6 +382,7 @@ mod tests {
     #[test]
     fn with_kohai_response_marks_complete() {
         let packet = ForensicPacket::new("run-1", 0, make_prompt())
+            .unwrap()
             .with_kohai_response("Sure, deploying now.", None);
         assert_eq!(packet.status, PacketStatus::Complete);
         assert_eq!(
@@ -378,8 +407,9 @@ mod tests {
             settings_adjustments: vec![],
             proposed_components: vec![],
         };
-        let packet =
-            ForensicPacket::new("run-1", 0, make_prompt()).with_sempai_review("OK", None, review);
+        let packet = ForensicPacket::new("run-1", 0, make_prompt())
+            .unwrap()
+            .with_sempai_review("OK", None, review);
         assert_eq!(packet.status, PacketStatus::SempaiReviewed);
         assert!(packet.sempai_review.is_some());
     }
@@ -398,8 +428,9 @@ mod tests {
         // Simulate the rerouting path: with_sempai_review is called first
         // (empty kohai_response placeholder), then with_kohai_response_sempai_reviewed
         // fills in the actual Kohai response.
-        let packet =
-            ForensicPacket::new("run-1", 0, make_prompt()).with_sempai_review("", None, review);
+        let packet = ForensicPacket::new("run-1", 0, make_prompt())
+            .unwrap()
+            .with_sempai_review("", None, review);
         assert_eq!(packet.status, PacketStatus::SempaiReviewed);
 
         // on_kohai_response would call this method:
@@ -412,6 +443,66 @@ mod tests {
         );
         assert!(final_packet.sempai_review.is_some());
         assert!(final_packet.completed_at.is_some());
+    }
+
+    #[test]
+    fn capture_refuses_unsupported_clock_before_constructing_packet() {
+        struct RunId;
+        impl From<RunId> for String {
+            fn from(_: RunId) -> Self {
+                panic!("failed capture must not construct packet contents")
+            }
+        }
+        let outside = SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(9_000_000_000_000))
+            .unwrap();
+        assert!(matches!(
+            ForensicPacket::new_observing(RunId, 0, make_prompt(), outside),
+            Err(InterceptorError::Internal { .. })
+        ));
+        let original =
+            ForensicPacket::new_observing("run-original", 4, make_prompt(), SystemTime::UNIX_EPOCH)
+                .unwrap();
+        assert_eq!(original.captured_at, Timestamp::UNIX_EPOCH);
+        assert_eq!(original.status, PacketStatus::AwaitingKohai);
+    }
+
+    #[test]
+    fn unavailable_completion_clears_old_time_and_keeps_received_response() {
+        let outside = SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(9_000_000_000_000))
+            .unwrap();
+        let usage = KohaiUsage {
+            input_tokens: 11,
+            output_tokens: 7,
+            cache_read_input_tokens: 2,
+            cache_creation_input_tokens: 3,
+        };
+        let base = ForensicPacket::new("run-1", 0, make_prompt()).unwrap();
+        let review = SempaiReviewOutcome {
+            adjusted_volatile_messages: vec![],
+            bridge_messages: vec![],
+            composition_summary: "original review".into(),
+            proposed_recipe_updates: vec![],
+            proposed_intent_examples: vec![],
+            settings_adjustments: vec![],
+            proposed_components: vec![],
+        };
+        let reviewed = base
+            .clone()
+            .with_sempai_review("reviewed", Some(usage), review);
+        let packets = [
+            base.with_kohai_response("received", Some(usage)),
+            reviewed.clone(),
+            reviewed.with_kohai_response_sempai_reviewed("received", Some(usage)),
+        ];
+        for packet in packets {
+            assert!(packet.completed_at.is_some());
+            let mut expected = serde_json::to_value(&packet).unwrap();
+            expected["completed_at"] = serde_json::Value::Null;
+            let completed = packet.with_completion_observation(outside);
+            assert_eq!(serde_json::to_value(completed).unwrap(), expected);
+        }
     }
 
     #[test]

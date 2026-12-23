@@ -62,7 +62,7 @@ impl TraceClientHost {
         trace_file: &TraceFile,
         options: trace::RecordedTraceContributionOptions,
     ) -> anyhow::Result<TraceContributionEnvelope> {
-        let raw = trace::RawTraceContribution::from_recorded_trace(trace_file, options);
+        let raw = trace::RawTraceContribution::from_recorded_trace(trace_file, options)?;
         self.redact_and_score_raw_contribution(raw).await
     }
 
@@ -72,7 +72,7 @@ impl TraceClientHost {
         options: trace::RecordedTraceContributionOptions,
         outcome: Option<OutcomeMetadata>,
     ) -> anyhow::Result<TraceContributionEnvelope> {
-        let mut raw = trace::RawTraceContribution::from_capture_turns(turns, options);
+        let mut raw = trace::RawTraceContribution::from_capture_turns(turns, options)?;
         if let Some(outcome) = outcome
             && outcome.task_success != trace::TaskSuccess::Unknown
         {
@@ -371,7 +371,6 @@ fn merge_trace_outcome_value(outcome: &serde_json::Value, aggregate: &mut Outcom
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use uuid::Uuid;
 
     use crate::ConversationMessage;
@@ -390,7 +389,7 @@ mod tests {
             id: Uuid::new_v4(),
             role: role.to_string(),
             content: content.into(),
-            created_at: Utc::now(),
+            created_at: crate::clock::now().unwrap(),
         }
     }
 

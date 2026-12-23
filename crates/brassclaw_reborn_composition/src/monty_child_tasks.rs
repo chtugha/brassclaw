@@ -89,7 +89,7 @@ struct ChildOperation {
     scope: TurnScope,
     reference: String,
     invocation: InvocationId,
-    received_at: chrono::DateTime<chrono::Utc>,
+    received_at: brassclaw_host_api::Timestamp,
     dependency_parent: Weak<dyn TaskPorts>,
     child_admission: Mutex<Option<Arc<PgMontyAdmission>>>,
     observed: OnceLock<RuntimeChildTaskOutcome>,

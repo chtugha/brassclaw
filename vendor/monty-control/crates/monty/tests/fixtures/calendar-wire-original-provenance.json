@@ -1,0 +1,27 @@
+{
+  "claim": "Bounded standalone Linux experiment on the prepared actual VM calendar storage/parser and exact Date hash implementation. Actual Chrono 0.4.45 original-only producer captures 5390 JSON/CBOR/hash observations plus fractional/leap arithmetic and difference records before candidate compilation. The candidate links maintained Time only with serde/minicbor, no Chrono. Only ignored standalone probe inputs are copied; canonical remote/local source remains unchanged. This is not a whole-VM/Python caller, retained dump/global-VM/native-Tool restore, installed acceptance or final dependency/CI/merge acceptance. Native original worker and application/worker generation gates remain pending.",
+  "comparison": {
+    "counts": {
+      "calendar-arithmetic.jsonl": 101088,
+      "calendar-wire.jsonl": 5390
+    },
+    "differences": 0
+  },
+  "originals": {
+    "calendar-wire.jsonl": {
+      "sha256": "e23f41c57a69bcded99d5ba1cb4e3a1ddaea2a8c5c1b7e3651bfa4ef585f4037",
+      "rows": 5390
+    },
+    "calendar-arithmetic.jsonl": {
+      "sha256": "de9adbe4f40b5738bca31263addaf4a77d555a06342b52068ed46b3fb7110cd9",
+      "rows": 101088
+    }
+  },
+  "actual_programme_sha256": {
+    "original-probe": "37bad84a1b0d4ced1806b14a63c92be2b35eb327e663384d5392b3b824bdea56",
+    "candidate-probe": "e42fc82f669da0036c69d5f106028dcccd63e43a22c379a7ff4706de022aab97"
+  },
+  "archive_sha256": "030a206d1499adc71f3b44ee13c29e60034aa7bb228101b1356259bf5efe0558",
+  "platform": "Linux x86_64",
+  "toolchain": "rustc 1.98.0 (88d9e12ae 2026-08-18)"
+}

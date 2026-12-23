@@ -111,7 +111,10 @@ impl DocSyncWatcher {
     ///
     /// The trigger fires within at most one poll interval (≤ 60 s).
     async fn fire_doc_sync(&self, trigger_name: &str) {
-        let now = chrono::Utc::now();
+        let Some(now) = crate::clock::observe() else {
+            tracing::debug!("doc-sync observation unavailable; trigger not written");
+            return;
+        };
         let schedule = match TriggerSchedule::cron("* * * * *") {
             Ok(s) => s,
             Err(e) => {

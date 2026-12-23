@@ -16,12 +16,13 @@ use std::time::Duration;
 
 use anyhow::Context;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use regex::Regex;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use time::SignedDuration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
@@ -98,7 +99,7 @@ pub struct TraceContributionEnvelope {
     pub schema_version: String,
     pub trace_id: Uuid,
     pub submission_id: Uuid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub brassclaw: BrassclawTraceMetadata,
     pub consent: ConsentMetadata,
     pub contributor: ContributorMetadata,
@@ -202,7 +203,7 @@ pub struct TraceContributionEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_event_id: Option<Uuid>,
     pub event_type: TraceContributionEventType,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redacted_content: Option<String>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -437,7 +438,7 @@ pub struct DerivedArtifactInvalidationMarker {
     pub redaction_hash: String,
     pub artifact_prefixes: Vec<String>,
     pub reason: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -652,7 +653,7 @@ pub struct TraceCreditEvent {
     pub kind: TraceCreditEventKind,
     pub points_delta: f32,
     pub reason: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -876,9 +877,9 @@ pub struct TraceCreditReport {
     #[serde(default)]
     pub delayed_credit_delta: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_submission_at: Option<DateTime<Utc>>,
+    pub last_submission_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_credit_sync_at: Option<DateTime<Utc>>,
+    pub last_credit_sync_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub explanation_lines: Vec<String>,
 }
@@ -1039,7 +1040,7 @@ fn privacy_risk_score(risk: ResidualPiiRisk) -> f32 {
 pub struct RawTraceContribution {
     pub trace_id: Uuid,
     pub submission_id: Uuid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub brassclaw: BrassclawTraceMetadata,
     pub consent: ConsentMetadata,
     pub contributor: ContributorMetadata,
@@ -1054,7 +1055,7 @@ pub struct RawTraceContribution {
 pub struct RawTraceContributionEvent {
     pub event_id: Uuid,
     pub event_type: TraceContributionEventType,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub content: Option<String>,
     pub structured_payload: Value,
     pub tool_name: Option<String>,
@@ -1070,9 +1071,9 @@ pub struct RawTraceCaptureTurn {
     pub response: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<RawTraceCaptureToolCall>,
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
 }
@@ -1210,8 +1211,9 @@ impl RawTraceContribution {
     pub fn from_recorded_trace(
         trace: &TraceFile,
         options: RecordedTraceContributionOptions,
-    ) -> Self {
-        let created_at = Utc::now();
+    ) -> Result<Self, TraceContributionError> {
+        let created_at =
+            crate::clock::now().map_err(|_| TraceContributionError::ClockUnavailable)?;
         let mut events = Vec::new();
         let mut required_tools = BTreeSet::new();
 
@@ -1352,7 +1354,7 @@ impl RawTraceContribution {
 
         let required_tools: Vec<String> = required_tools.into_iter().collect();
 
-        Self {
+        Ok(Self {
             trace_id: Uuid::new_v4(),
             submission_id: Uuid::new_v4(),
             created_at,
@@ -1387,14 +1389,15 @@ impl RawTraceContribution {
             },
             embedding_analysis: None,
             value: ValueMetadata::default(),
-        }
+        })
     }
 
     pub fn from_capture_turns(
         turns: &[RawTraceCaptureTurn],
         options: RecordedTraceContributionOptions,
-    ) -> Self {
-        let created_at = Utc::now();
+    ) -> Result<Self, TraceContributionError> {
+        let created_at =
+            crate::clock::now().map_err(|_| TraceContributionError::ClockUnavailable)?;
         let mut events = Vec::new();
         let mut required_tools = BTreeSet::new();
         let mut task_success = TaskSuccess::Unknown;
@@ -1480,7 +1483,7 @@ impl RawTraceContribution {
 
         let required_tools: Vec<String> = required_tools.into_iter().collect();
 
-        Self {
+        Ok(Self {
             trace_id: Uuid::new_v4(),
             submission_id: Uuid::new_v4(),
             created_at,
@@ -1520,7 +1523,7 @@ impl RawTraceContribution {
             },
             embedding_analysis: None,
             value: ValueMetadata::default(),
-        }
+        })
     }
 }
 
@@ -1766,6 +1769,8 @@ fn redaction_pipeline_version(privacy_filter_used: bool) -> String {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum TraceContributionError {
+    #[error("trace contribution clock unavailable")]
+    ClockUnavailable,
     #[error("trace contribution redaction failed: {reason}")]
     RedactionFailed { reason: String },
 }
@@ -2595,8 +2600,9 @@ pub fn retention_policy_for_trace(envelope: &TraceContributionEnvelope) -> Trace
 pub fn derived_artifact_invalidation_marker(
     envelope: &TraceContributionEnvelope,
     reason: impl Into<String>,
-) -> DerivedArtifactInvalidationMarker {
-    DerivedArtifactInvalidationMarker {
+) -> Result<DerivedArtifactInvalidationMarker, TraceContributionError> {
+    let created_at = crate::clock::now().map_err(|_| TraceContributionError::ClockUnavailable)?;
+    Ok(DerivedArtifactInvalidationMarker {
         schema_version: "brassclaw.trace_derived_artifact_invalidation.v1".to_string(),
         submission_id: envelope.submission_id,
         trace_id: envelope.trace_id,
@@ -2604,8 +2610,8 @@ pub fn derived_artifact_invalidation_marker(
         redaction_hash: envelope.privacy.redaction_hash.clone(),
         artifact_prefixes: derived_artifact_prefixes(envelope),
         reason: reason.into(),
-        created_at: Utc::now(),
-    }
+        created_at,
+    })
 }
 
 pub fn derived_artifact_prefixes(envelope: &TraceContributionEnvelope) -> Vec<String> {
@@ -3620,9 +3626,9 @@ pub struct LocalTraceSubmissionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submitted_at: Option<DateTime<Utc>>,
+    pub submitted_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     pub privacy_risk: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub redaction_counts: BTreeMap<String, u32>,
@@ -3637,7 +3643,7 @@ pub struct LocalTraceSubmissionRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<LocalTraceSubmissionHistoryEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_credit_notice_at: Option<DateTime<Utc>>,
+    pub last_credit_notice_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "TraceCreditNoticeState::is_empty")]
     pub credit_notice_state: TraceCreditNoticeState,
 }
@@ -3646,7 +3652,7 @@ pub struct LocalTraceSubmissionRecord {
 pub struct LocalTraceSubmissionHistoryEvent {
     pub event_id: Uuid,
     pub kind: LocalTraceSubmissionHistoryKind,
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_status: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_f32")]
@@ -3664,11 +3670,11 @@ pub enum LocalTraceSubmissionHistoryKind {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TraceCreditNoticeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_presented_at: Option<DateTime<Utc>>,
+    pub last_presented_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acknowledged_at: Option<DateTime<Utc>>,
+    pub acknowledged_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snoozed_until: Option<DateTime<Utc>>,
+    pub snoozed_until: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
 }
@@ -3689,16 +3695,16 @@ pub struct TraceCreditNoticeOutboxItem {
     pub summary: CreditSummary,
     pub message: String,
     pub status: TraceCreditNoticeOutboxStatus,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_attempt_at: Option<DateTime<Utc>>,
+    pub last_attempt_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_at: Option<DateTime<Utc>>,
+    pub delivered_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_attempt_at: Option<DateTime<Utc>>,
+    pub next_attempt_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snoozed_until: Option<DateTime<Utc>>,
+    pub snoozed_until: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub attempt_count: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3717,7 +3723,7 @@ pub enum TraceCreditNoticeOutboxStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TraceCreditNoticeDeliveryAttempt {
     pub channel: String,
-    pub attempted_at: DateTime<Utc>,
+    pub attempted_at: Timestamp,
     pub succeeded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_kind: Option<TraceQueueTelemetryFailureKind>,
@@ -3788,7 +3794,7 @@ pub struct TraceQueueHold {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub attempts: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_retry_at: Option<DateTime<Utc>>,
+    pub next_retry_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -3804,14 +3810,14 @@ struct TraceQueueHoldSidecar {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     envelope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    held_at: Option<DateTime<Utc>>,
+    held_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<TraceQueueHoldKind>,
     reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attempts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    next_retry_at: Option<DateTime<Utc>>,
+    next_retry_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error_hash: Option<String>,
 }
@@ -3878,11 +3884,11 @@ impl TraceQueueCompactionReport {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TraceQueueTelemetry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_flush_attempt_at: Option<DateTime<Utc>>,
+    pub last_flush_attempt_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_successful_flush_at: Option<DateTime<Utc>>,
+    pub last_successful_flush_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_failed_flush_at: Option<DateTime<Utc>>,
+    pub last_failed_flush_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub consecutive_flush_failures: u32,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -3890,13 +3896,13 @@ pub struct TraceQueueTelemetry {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub status_sync_failure_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_retryable_submission_failure_at: Option<DateTime<Utc>>,
+    pub last_retryable_submission_failure_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_status_sync_at: Option<DateTime<Utc>>,
+    pub last_status_sync_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_status_sync_failed_at: Option<DateTime<Utc>>,
+    pub last_status_sync_failed_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_compaction_at: Option<DateTime<Utc>>,
+    pub last_compaction_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_compaction: Option<TraceQueueCompactionReport>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -3910,7 +3916,7 @@ pub struct TraceQueueTelemetryFailure {
     pub kind: TraceQueueTelemetryFailureKind,
     pub reason: String,
     pub error_hash: String,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -3966,9 +3972,9 @@ pub struct TraceQueueDiagnostics {
     pub revoked_count: u32,
     pub expired_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_submission_at: Option<DateTime<Utc>>,
+    pub last_submission_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_credit_sync_at: Option<DateTime<Utc>>,
+    pub last_credit_sync_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub held_reason_counts: BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "is_zero_u32")]
@@ -3978,7 +3984,7 @@ pub struct TraceQueueDiagnostics {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub policy_hold_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_retry_at: Option<DateTime<Utc>>,
+    pub next_retry_at: Option<Timestamp>,
     #[serde(default)]
     pub telemetry: TraceQueueTelemetry,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -4089,7 +4095,7 @@ pub fn mark_trace_credit_notice_due_for_scope(
     mark_trace_credit_noticed_if_due_at_unlocked(
         scope,
         policy.credit_notice_interval_hours,
-        Utc::now(),
+        crate::clock::now()?,
     )
 }
 
@@ -4104,7 +4110,7 @@ pub fn trace_credit_notice_due_for_scope(
     trace_credit_notice_due_for_scope_at_unlocked(
         scope,
         policy.credit_notice_interval_hours,
-        Utc::now(),
+        crate::clock::now()?,
     )
 }
 
@@ -4116,34 +4122,34 @@ pub fn acknowledge_trace_credit_notice_for_scope(
     if !policy.enabled || policy.credit_notice_interval_hours == 0 {
         return Ok(None);
     }
-    acknowledge_trace_credit_notice_for_scope_at_unlocked(scope, Utc::now())
+    acknowledge_trace_credit_notice_for_scope_at_unlocked(scope, crate::clock::now()?)
 }
 
 pub fn snooze_trace_credit_notice_for_scope(
     scope: Option<&str>,
-    duration: chrono::Duration,
+    duration: SignedDuration,
 ) -> anyhow::Result<Option<CreditSummary>> {
-    let now = Utc::now();
-    if duration <= chrono::Duration::zero() {
+    let now = crate::clock::now()?;
+    if duration <= SignedDuration::ZERO {
         anyhow::bail!("trace credit notice snooze duration must be positive");
     }
-    if duration > chrono::Duration::hours(i64::from(TRACE_CREDIT_NOTICE_MAX_SNOOZE_HOURS)) {
+    if duration > SignedDuration::hours(i64::from(TRACE_CREDIT_NOTICE_MAX_SNOOZE_HOURS)) {
         anyhow::bail!(
             "trace credit notice snooze duration must be at most {} hours",
             TRACE_CREDIT_NOTICE_MAX_SNOOZE_HOURS
         );
     }
     let snoozed_until = now
-        .checked_add_signed(duration)
+        .checked_add(duration)
         .ok_or_else(|| anyhow::anyhow!("trace credit notice snooze deadline is out of range"))?;
     snooze_trace_credit_notice_for_scope_until_at(scope, snoozed_until, now)
 }
 
 pub fn snooze_trace_credit_notice_for_scope_until(
     scope: Option<&str>,
-    snoozed_until: DateTime<Utc>,
+    snoozed_until: Timestamp,
 ) -> anyhow::Result<Option<CreditSummary>> {
-    snooze_trace_credit_notice_for_scope_until_at(scope, snoozed_until, Utc::now())
+    snooze_trace_credit_notice_for_scope_until_at(scope, snoozed_until, crate::clock::now()?)
 }
 
 pub fn read_trace_credit_notice_outbox_for_scope(
@@ -4157,7 +4163,7 @@ pub fn pending_trace_credit_notice_outbox_items_for_scope(
     scope: Option<&str>,
 ) -> anyhow::Result<Vec<TraceCreditNoticeOutboxItem>> {
     let _guard = lock_trace_scope_for_mutation_blocking(scope);
-    pending_trace_credit_notice_outbox_items_for_scope_at_unlocked(scope, Utc::now())
+    pending_trace_credit_notice_outbox_items_for_scope_at_unlocked(scope, crate::clock::now()?)
 }
 
 pub fn record_trace_credit_notice_delivery_success_for_scope(
@@ -4170,7 +4176,7 @@ pub fn record_trace_credit_notice_delivery_success_for_scope(
         scope,
         fingerprint,
         channel,
-        Utc::now(),
+        crate::clock::observe(),
     )
 }
 
@@ -4186,14 +4192,14 @@ pub fn record_trace_credit_notice_delivery_failure_for_scope(
         fingerprint,
         channel,
         error,
-        Utc::now(),
+        crate::clock::now()?,
     )
 }
 
 fn snooze_trace_credit_notice_for_scope_until_at(
     scope: Option<&str>,
-    snoozed_until: DateTime<Utc>,
-    now: DateTime<Utc>,
+    snoozed_until: Timestamp,
+    now: Timestamp,
 ) -> anyhow::Result<Option<CreditSummary>> {
     let _guard = lock_trace_scope_for_mutation_blocking(scope);
     let policy = read_trace_policy_for_scope(scope)?;
@@ -4439,7 +4445,7 @@ struct StaticEnvTraceUploadCredentialProvider<'a> {
 #[derive(Debug, Clone)]
 struct CachedTraceUploadClaim {
     token: String,
-    refresh_after: DateTime<Utc>,
+    refresh_after: Timestamp,
 }
 
 static TRACE_UPLOAD_CLAIM_CACHE: LazyLock<
@@ -4461,7 +4467,7 @@ struct TraceUploadClaimIssuerRequest {
     consent_scopes: Vec<ConsentScope>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     allowed_uses: Vec<TraceAllowedUse>,
-    requested_at: DateTime<Utc>,
+    requested_at: Timestamp,
     /// Pilot invite code mirrored from the standing policy. Server-side
     /// the canonical source is `WorkloadClaims.invite_code` (signed); this
     /// field is sent in the body as forward-compat for a future server
@@ -4477,7 +4483,7 @@ struct TraceUploadClaimIssuerResponse {
     #[serde(default)]
     token_type: Option<String>,
     #[serde(default)]
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
     #[serde(default)]
     expires_in: Option<i64>,
 }
@@ -4698,12 +4704,13 @@ async fn trace_upload_issuer_claim_bearer_token(
     force_refresh: bool,
 ) -> anyhow::Result<String> {
     let cache_key = trace_upload_claim_cache_key(policy, context)?;
-    if !force_refresh && let Some(cached) = trace_upload_cached_claim(&cache_key, Utc::now()) {
+    let observed_at = crate::clock::now()?;
+    if !force_refresh && let Some(cached) = trace_upload_cached_claim(&cache_key, observed_at) {
         return Ok(cached);
     }
 
-    let claim = fetch_trace_upload_claim_from_issuer(policy, context).await?;
-    if let Some(refresh_after) = trace_upload_claim_refresh_after(&claim, Utc::now()) {
+    let (claim, requested_at) = fetch_trace_upload_claim_from_issuer(policy, context).await?;
+    if let Some(refresh_after) = trace_upload_claim_refresh_after(&claim, requested_at) {
         let mut cache = match TRACE_UPLOAD_CLAIM_CACHE.lock() {
             Ok(cache) => cache,
             Err(poisoned) => poisoned.into_inner(),
@@ -4719,7 +4726,7 @@ async fn trace_upload_issuer_claim_bearer_token(
     Ok(claim.access_token)
 }
 
-fn trace_upload_cached_claim(cache_key: &str, now: DateTime<Utc>) -> Option<String> {
+fn trace_upload_cached_claim(cache_key: &str, now: Timestamp) -> Option<String> {
     let cache = match TRACE_UPLOAD_CLAIM_CACHE.lock() {
         Ok(cache) => cache,
         Err(poisoned) => poisoned.into_inner(),
@@ -4785,8 +4792,8 @@ fn trace_upload_claim_use_key(uses: &[TraceAllowedUse]) -> String {
 
 fn trace_upload_claim_refresh_after(
     response: &TraceUploadClaimIssuerResponse,
-    now: DateTime<Utc>,
-) -> Option<DateTime<Utc>> {
+    now: Timestamp,
+) -> Option<Timestamp> {
     let expires_at = match response.expires_at {
         Some(expires_at) => expires_at,
         None => {
@@ -4794,11 +4801,12 @@ fn trace_upload_claim_refresh_after(
             if seconds <= 0 {
                 return None;
             }
-            now.checked_add_signed(chrono::Duration::seconds(seconds))?
+            now.checked_add(SignedDuration::seconds(seconds))?
         }
     };
-    let refresh_after =
-        expires_at - chrono::Duration::seconds(TRACE_UPLOAD_CLAIM_REFRESH_SKEW_SECONDS);
+    let refresh_after = expires_at.checked_sub(SignedDuration::seconds(
+        TRACE_UPLOAD_CLAIM_REFRESH_SKEW_SECONDS,
+    ))?;
     (refresh_after > now).then_some(refresh_after)
 }
 
@@ -4892,7 +4900,7 @@ fn build_trace_upload_claim_http_error(
 async fn fetch_trace_upload_claim_from_issuer(
     policy: &StandingTraceContributionPolicy,
     context: &TraceUploadClaimContext,
-) -> anyhow::Result<TraceUploadClaimIssuerResponse> {
+) -> anyhow::Result<(TraceUploadClaimIssuerResponse, Timestamp)> {
     let issuer_url = policy.upload_token_issuer_url.as_deref().ok_or_else(|| {
         anyhow::anyhow!("Trace Commons upload token issuer URL is not configured")
     })?;
@@ -4924,7 +4932,7 @@ async fn fetch_trace_upload_claim_from_issuer(
         submission_id: context.submission_id,
         consent_scopes: context.consent_scopes.clone(),
         allowed_uses: context.allowed_uses.clone(),
-        requested_at: Utc::now(),
+        requested_at: crate::clock::now()?,
         invite_code: policy
             .upload_token_invite_code
             .as_deref()
@@ -4986,7 +4994,7 @@ async fn fetch_trace_upload_claim_from_issuer(
         )
     })?;
     validate_trace_upload_claim_response(&claim)?;
-    Ok(claim)
+    Ok((claim, request_body.requested_at))
 }
 
 async fn read_bounded_trace_upload_claim_response(
@@ -5310,6 +5318,29 @@ fn record_submitted_trace_envelope_for_scope_unlocked(
     endpoint: &str,
     receipt: TraceSubmissionReceipt,
 ) -> anyhow::Result<()> {
+    record_submitted_trace_envelope_for_scope_observed_at_unlocked(
+        scope,
+        envelope,
+        endpoint,
+        receipt,
+        crate::clock::observe(),
+    )
+}
+
+fn record_submitted_trace_envelope_for_scope_observed_at_unlocked(
+    scope: Option<&str>,
+    envelope: &TraceContributionEnvelope,
+    endpoint: &str,
+    receipt: TraceSubmissionReceipt,
+    observed_at: Option<Timestamp>,
+) -> anyhow::Result<()> {
+    let submitted_at = match observed_at {
+        Some(observed_at) => Some(observed_at),
+        None => read_local_trace_records_for_scope(scope)?
+            .into_iter()
+            .find(|record| record.submission_id == envelope.submission_id)
+            .and_then(|record| record.submitted_at),
+    };
     let credit_points_pending = receipt
         .credit_points_pending
         .unwrap_or(envelope.value.credit_points_pending);
@@ -5328,14 +5359,14 @@ fn record_submitted_trace_envelope_for_scope_unlocked(
             endpoint: Some(endpoint.to_string()),
             status: LocalTraceSubmissionStatus::Submitted,
             server_status: Some(receipt.status),
-            submitted_at: Some(Utc::now()),
+            submitted_at,
             revoked_at: None,
             privacy_risk: format!("{:?}", envelope.privacy.residual_pii_risk),
             redaction_counts: envelope.privacy.redaction_counts.clone(),
             credit_points_pending,
             credit_points_final,
             credit_explanation,
-            credit_events: vec![TraceCreditEvent {
+            credit_events: observed_at.into_iter().map(|created_at| TraceCreditEvent {
                 event_id: Uuid::new_v4(),
                 submission_id: envelope.submission_id,
                 contributor_pseudonym: envelope
@@ -5346,8 +5377,8 @@ fn record_submitted_trace_envelope_for_scope_unlocked(
                 kind: TraceCreditEventKind::Accepted,
                 points_delta: credit_points_pending,
                 reason: "Accepted for private Trace Commons processing; delayed utility credit may be added later.".to_string(),
-                created_at: Utc::now(),
-            }],
+                created_at,
+            }).collect(),
             history: Vec::new(),
             last_credit_notice_at: None,
             credit_notice_state: TraceCreditNoticeState::default(),
@@ -5373,7 +5404,7 @@ async fn flush_trace_contribution_queue_for_scope_with_credential_provider(
     provider: &dyn TraceUploadCredentialProvider,
 ) -> anyhow::Result<TraceQueueFlushReport> {
     let _guard = lock_trace_scope_for_mutation(scope).await;
-    let flush_started_at = Utc::now();
+    let flush_started_at = crate::clock::now()?;
     record_trace_queue_flush_attempt_for_scope_unlocked(scope, flush_started_at)?;
 
     let policy = match read_trace_policy_for_scope(scope) {
@@ -5417,7 +5448,7 @@ async fn flush_trace_contribution_queue_for_scope_with_credential_provider(
 
         match trace_autonomous_eligibility(&envelope, &policy) {
             TraceQueueEligibility::Submit => {
-                if let Some(hold) = retry_hold_if_not_due(&path, Utc::now())? {
+                if let Some(hold) = retry_hold_if_not_due(&path, crate::clock::now()?)? {
                     holds.push(hold);
                     continue;
                 }
@@ -5431,14 +5462,14 @@ async fn flush_trace_contribution_queue_for_scope_with_credential_provider(
                         record_trace_queue_retryable_submission_failure_for_scope_unlocked(
                             scope,
                             &error,
-                            Utc::now(),
+                            crate::clock::now()?,
                         )?;
                         had_nonfatal_failure = true;
                         let hold = retry_hold_after_submission_failure(
                             &path,
                             envelope.submission_id,
                             &error,
-                            Utc::now(),
+                            crate::clock::now()?,
                         )?;
                         if let Err(hold_error) =
                             write_trace_queue_hold_sidecar_for_path(&path, &hold)
@@ -5482,17 +5513,40 @@ async fn flush_trace_contribution_queue_for_scope_with_credential_provider(
     )
     .await
     {
-        Ok(_) => record_trace_queue_status_sync_success_for_scope_unlocked(scope, Utc::now())?,
+        Ok(_) => {
+            if let Some(observed_at) = crate::clock::observe() {
+                record_trace_queue_status_sync_success_for_scope_unlocked(scope, observed_at)?;
+            }
+        }
         Err(error) => {
-            record_trace_queue_status_sync_failure_for_scope_unlocked(scope, &error, Utc::now())?;
+            if let Some(observed_at) = crate::clock::observe() {
+                record_trace_queue_status_sync_failure_for_scope_unlocked(
+                    scope,
+                    &error,
+                    observed_at,
+                )?;
+            }
             had_nonfatal_failure = true;
             tracing::debug!(%error, "Failed to sync remote Trace Commons credit status");
         }
     }
 
-    let credit_notice =
-        mark_trace_credit_noticed_if_due_unlocked(scope, policy.credit_notice_interval_hours)?;
-    record_trace_queue_flush_success_for_scope_unlocked(scope, Utc::now(), !had_nonfatal_failure)?;
+    let credit_notice = if let Some(observed_at) = crate::clock::observe() {
+        mark_trace_credit_noticed_if_due_at_unlocked(
+            scope,
+            policy.credit_notice_interval_hours,
+            observed_at,
+        )?
+    } else {
+        None
+    };
+    if let Some(observed_at) = crate::clock::observe() {
+        record_trace_queue_flush_success_for_scope_unlocked(
+            scope,
+            observed_at,
+            !had_nonfatal_failure,
+        )?;
+    }
     Ok(TraceQueueFlushReport {
         submitted,
         held: holds.len(),
@@ -5779,7 +5833,7 @@ fn apply_remote_trace_submission_statuses_for_scope_unlocked(
 
     let mut records = read_local_trace_records_for_scope(scope)?;
     let mut changed = 0usize;
-    let now = Utc::now();
+    let now = crate::clock::now()?;
     for update in updates {
         let Some(record) = records
             .iter_mut()
@@ -6281,13 +6335,26 @@ fn mark_local_trace_revoked_for_scope_unlocked(
     scope: Option<&str>,
     submission_id: Uuid,
 ) -> anyhow::Result<()> {
+    mark_local_trace_revoked_for_scope_observed_at_unlocked(
+        scope,
+        submission_id,
+        crate::clock::observe(),
+    )
+}
+
+fn mark_local_trace_revoked_for_scope_observed_at_unlocked(
+    scope: Option<&str>,
+    submission_id: Uuid,
+    observed_at: Option<Timestamp>,
+) -> anyhow::Result<()> {
     let mut records = read_local_trace_records_for_scope(scope)?;
-    let now = Utc::now();
     let mut found = false;
     for record in &mut records {
         if record.submission_id == submission_id {
             record.status = LocalTraceSubmissionStatus::Revoked;
-            record.revoked_at = Some(now);
+            if let Some(observed_at) = observed_at {
+                record.revoked_at = Some(observed_at);
+            }
             record.credit_notice_state = TraceCreditNoticeState::default();
             found = true;
         }
@@ -6300,7 +6367,7 @@ fn mark_local_trace_revoked_for_scope_unlocked(
             status: LocalTraceSubmissionStatus::Revoked,
             server_status: None,
             submitted_at: None,
-            revoked_at: Some(now),
+            revoked_at: observed_at,
             privacy_risk: "unknown".to_string(),
             redaction_counts: BTreeMap::new(),
             credit_points_pending: 0.0,
@@ -6321,20 +6388,13 @@ fn mark_trace_credit_noticed_if_due(
     interval_hours: u32,
 ) -> anyhow::Result<Option<CreditSummary>> {
     let _guard = lock_trace_scope_for_mutation_blocking(scope);
-    mark_trace_credit_noticed_if_due_at_unlocked(scope, interval_hours, Utc::now())
-}
-
-fn mark_trace_credit_noticed_if_due_unlocked(
-    scope: Option<&str>,
-    interval_hours: u32,
-) -> anyhow::Result<Option<CreditSummary>> {
-    mark_trace_credit_noticed_if_due_at_unlocked(scope, interval_hours, Utc::now())
+    mark_trace_credit_noticed_if_due_at_unlocked(scope, interval_hours, crate::clock::now()?)
 }
 
 #[cfg(test)]
 fn trace_credit_notice_due_for_scope_at(
     scope: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Option<CreditSummary>> {
     let _guard = lock_trace_scope_for_mutation_blocking(scope);
     let policy = read_trace_policy_for_scope(scope)?;
@@ -6347,7 +6407,7 @@ fn trace_credit_notice_due_for_scope_at(
 fn trace_credit_notice_due_for_scope_at_unlocked(
     scope: Option<&str>,
     interval_hours: u32,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Option<CreditSummary>> {
     if interval_hours == 0 {
         return Ok(None);
@@ -6363,7 +6423,7 @@ fn trace_credit_notice_due_for_scope_at_unlocked(
 fn mark_trace_credit_noticed_if_due_at_unlocked(
     scope: Option<&str>,
     interval_hours: u32,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Option<CreditSummary>> {
     if interval_hours == 0 {
         return Ok(None);
@@ -6394,7 +6454,7 @@ fn mark_trace_credit_noticed_if_due_at_unlocked(
 
 fn acknowledge_trace_credit_notice_for_scope_at_unlocked(
     scope: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Option<CreditSummary>> {
     let mut records = read_local_trace_records_for_scope(scope)?;
     let Some(fingerprint) = trace_credit_notice_fingerprint(&records) else {
@@ -6422,8 +6482,8 @@ fn acknowledge_trace_credit_notice_for_scope_at_unlocked(
 
 fn snooze_trace_credit_notice_for_scope_until_at_unlocked(
     scope: Option<&str>,
-    snoozed_until: DateTime<Utc>,
-    now: DateTime<Utc>,
+    snoozed_until: Timestamp,
+    now: Timestamp,
 ) -> anyhow::Result<Option<CreditSummary>> {
     let mut records = read_local_trace_records_for_scope(scope)?;
     let Some(fingerprint) = trace_credit_notice_fingerprint(&records) else {
@@ -6452,7 +6512,7 @@ fn snooze_trace_credit_notice_for_scope_until_at_unlocked(
 fn trace_credit_notice_due_for_records(
     records: &[LocalTraceSubmissionRecord],
     interval_hours: u32,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Option<(CreditSummary, String)> {
     let fingerprint = trace_credit_notice_fingerprint(records)?;
     let noticeable = records
@@ -6482,7 +6542,7 @@ fn trace_credit_notice_due_for_records(
         return None;
     }
 
-    let interval = chrono::Duration::hours(i64::from(interval_hours));
+    let interval = SignedDuration::hours(i64::from(interval_hours));
     let notice_due = noticeable.iter().any(|record| {
         if record.credit_notice_state.fingerprint.as_deref() != Some(fingerprint.as_str()) {
             return record
@@ -6561,7 +6621,7 @@ fn upsert_trace_credit_notice_outbox_item_unlocked(
     scope: Option<&str>,
     summary: &CreditSummary,
     fingerprint: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     let mut outbox = read_trace_credit_notice_outbox_for_scope_unlocked(scope)?;
     let message = trace_credit_notice_message(summary);
@@ -6600,13 +6660,14 @@ fn upsert_trace_credit_notice_outbox_item_unlocked(
 fn mark_trace_credit_notice_outbox_acknowledged_unlocked(
     scope: Option<&str>,
     fingerprint: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     update_trace_credit_notice_outbox_item_unlocked(scope, fingerprint, |item| {
         item.status = TraceCreditNoticeOutboxStatus::Acknowledged;
         item.updated_at = now;
         item.next_attempt_at = None;
         item.snoozed_until = None;
+        Ok(())
     })
     .map(|_| ())
 }
@@ -6614,14 +6675,15 @@ fn mark_trace_credit_notice_outbox_acknowledged_unlocked(
 fn mark_trace_credit_notice_outbox_snoozed_unlocked(
     scope: Option<&str>,
     fingerprint: &str,
-    snoozed_until: DateTime<Utc>,
-    now: DateTime<Utc>,
+    snoozed_until: Timestamp,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     update_trace_credit_notice_outbox_item_unlocked(scope, fingerprint, |item| {
         item.status = TraceCreditNoticeOutboxStatus::Snoozed;
         item.updated_at = now;
         item.next_attempt_at = Some(snoozed_until);
         item.snoozed_until = Some(snoozed_until);
+        Ok(())
     })
     .map(|_| ())
 }
@@ -6663,7 +6725,7 @@ fn write_trace_credit_notice_outbox_for_scope_unlocked(
 #[cfg(test)]
 fn pending_trace_credit_notice_outbox_items_for_scope_at(
     scope: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Vec<TraceCreditNoticeOutboxItem>> {
     let _guard = lock_trace_scope_for_mutation_blocking(scope);
     pending_trace_credit_notice_outbox_items_for_scope_at_unlocked(scope, now)
@@ -6671,7 +6733,7 @@ fn pending_trace_credit_notice_outbox_items_for_scope_at(
 
 fn pending_trace_credit_notice_outbox_items_for_scope_at_unlocked(
     scope: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Vec<TraceCreditNoticeOutboxItem>> {
     Ok(read_trace_credit_notice_outbox_for_scope_unlocked(scope)?
         .into_iter()
@@ -6679,10 +6741,7 @@ fn pending_trace_credit_notice_outbox_items_for_scope_at_unlocked(
         .collect())
 }
 
-fn trace_credit_notice_outbox_item_due(
-    item: &TraceCreditNoticeOutboxItem,
-    now: DateTime<Utc>,
-) -> bool {
+fn trace_credit_notice_outbox_item_due(item: &TraceCreditNoticeOutboxItem, now: Timestamp) -> bool {
     match item.status {
         TraceCreditNoticeOutboxStatus::Pending => item
             .next_attempt_at
@@ -6706,26 +6765,31 @@ fn record_trace_credit_notice_delivery_success_for_scope_at_unlocked(
     scope: Option<&str>,
     fingerprint: &str,
     channel: &str,
-    now: DateTime<Utc>,
+    now: Option<Timestamp>,
 ) -> anyhow::Result<Option<TraceCreditNoticeOutboxItem>> {
     update_trace_credit_notice_outbox_item_unlocked(scope, fingerprint, |item| {
-        push_trace_credit_notice_delivery_attempt(
-            item,
-            TraceCreditNoticeDeliveryAttempt {
-                channel: safe_trace_credit_notice_channel(channel),
-                attempted_at: now,
-                succeeded: true,
-                error_kind: None,
-                error_hash: None,
-            },
-        );
         item.status = TraceCreditNoticeOutboxStatus::Delivered;
-        item.updated_at = now;
-        item.last_attempt_at = Some(now);
-        item.delivered_at = Some(now);
+        if let Some(now) = now {
+            push_trace_credit_notice_delivery_attempt(
+                item,
+                TraceCreditNoticeDeliveryAttempt {
+                    channel: safe_trace_credit_notice_channel(channel),
+                    attempted_at: now,
+                    succeeded: true,
+                    error_kind: None,
+                    error_hash: None,
+                },
+            );
+            item.updated_at = now;
+            item.last_attempt_at = Some(now);
+        }
+        if let Some(now) = now {
+            item.delivered_at = Some(now);
+        }
         item.next_attempt_at = None;
         item.snoozed_until = None;
         item.attempt_count = item.attempt_count.saturating_add(1);
+        Ok(())
     })
 }
 
@@ -6734,12 +6798,13 @@ fn record_trace_credit_notice_delivery_failure_for_scope_at_unlocked(
     fingerprint: &str,
     channel: &str,
     error: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<Option<TraceCreditNoticeOutboxItem>> {
     let error_hash = trace_credit_notice_delivery_error_hash(error);
     let error_kind = trace_credit_notice_delivery_error_kind(error);
     update_trace_credit_notice_outbox_item_unlocked(scope, fingerprint, |item| {
         let next_attempt_count = item.attempt_count.saturating_add(1);
+        let next_attempt_at = trace_queue_next_retry_at(now, next_attempt_count)?;
         push_trace_credit_notice_delivery_attempt(
             item,
             TraceCreditNoticeDeliveryAttempt {
@@ -6754,16 +6819,17 @@ fn record_trace_credit_notice_delivery_failure_for_scope_at_unlocked(
         item.updated_at = now;
         item.last_attempt_at = Some(now);
         item.delivered_at = None;
-        item.next_attempt_at = Some(trace_queue_next_retry_at(now, next_attempt_count));
+        item.next_attempt_at = Some(next_attempt_at);
         item.snoozed_until = None;
         item.attempt_count = next_attempt_count;
+        Ok(())
     })
 }
 
 fn update_trace_credit_notice_outbox_item_unlocked(
     scope: Option<&str>,
     fingerprint: &str,
-    mut update: impl FnMut(&mut TraceCreditNoticeOutboxItem),
+    mut update: impl FnMut(&mut TraceCreditNoticeOutboxItem) -> anyhow::Result<()>,
 ) -> anyhow::Result<Option<TraceCreditNoticeOutboxItem>> {
     let mut outbox = read_trace_credit_notice_outbox_for_scope_unlocked(scope)?;
     let mut updated = None;
@@ -6771,7 +6837,7 @@ fn update_trace_credit_notice_outbox_item_unlocked(
         .iter_mut()
         .find(|item| item.fingerprint == fingerprint)
     {
-        update(item);
+        update(item)?;
         updated = Some(item.clone());
     }
     if updated.is_some() {
@@ -6831,6 +6897,7 @@ struct TraceQueueCompactionCandidate {
 fn compact_trace_queue_for_scope_unlocked(
     scope: Option<&str>,
 ) -> anyhow::Result<TraceQueueCompactionReport> {
+    let observed_at = crate::clock::now()?;
     let paths = queued_trace_envelope_paths_for_scope(scope)?;
     let mut report = TraceQueueCompactionReport {
         scanned_count: paths.len() as u32,
@@ -6941,7 +7008,7 @@ fn compact_trace_queue_for_scope_unlocked(
         }
     }
 
-    record_trace_queue_compaction_for_scope_unlocked(scope, &report, Utc::now())?;
+    record_trace_queue_compaction_for_scope_unlocked(scope, &report, observed_at)?;
     Ok(report)
 }
 
@@ -7159,7 +7226,7 @@ fn mutate_trace_queue_telemetry_for_scope_unlocked(
 
 fn record_trace_queue_flush_attempt_for_scope_unlocked(
     scope: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     mutate_trace_queue_telemetry_for_scope_unlocked(scope, |telemetry| {
         telemetry.last_flush_attempt_at = Some(now);
@@ -7168,7 +7235,7 @@ fn record_trace_queue_flush_attempt_for_scope_unlocked(
 
 fn record_trace_queue_flush_success_for_scope_unlocked(
     scope: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     clear_failure: bool,
 ) -> anyhow::Result<()> {
     mutate_trace_queue_telemetry_for_scope_unlocked(scope, |telemetry| {
@@ -7183,7 +7250,7 @@ fn record_trace_queue_flush_success_for_scope_unlocked(
 fn record_trace_queue_compaction_for_scope_unlocked(
     scope: Option<&str>,
     report: &TraceQueueCompactionReport,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     mutate_trace_queue_telemetry_for_scope_unlocked(scope, |telemetry| {
         telemetry.last_compaction_at = Some(now);
@@ -7197,7 +7264,7 @@ fn record_trace_queue_compaction_for_scope_unlocked(
 fn record_trace_queue_flush_failure_for_scope_unlocked(
     scope: Option<&str>,
     error: &anyhow::Error,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     let failure = trace_queue_telemetry_failure(error, now);
     mutate_trace_queue_telemetry_for_scope_unlocked(scope, |telemetry| {
@@ -7211,7 +7278,7 @@ fn record_trace_queue_flush_failure_for_scope_unlocked(
 fn record_trace_queue_retryable_submission_failure_for_scope_unlocked(
     scope: Option<&str>,
     error: &anyhow::Error,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     let failure =
         trace_queue_telemetry_failure_with_label(error, now, "submission retry scheduled");
@@ -7226,7 +7293,7 @@ fn record_trace_queue_retryable_submission_failure_for_scope_unlocked(
 
 fn record_trace_queue_status_sync_success_for_scope_unlocked(
     scope: Option<&str>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     mutate_trace_queue_telemetry_for_scope_unlocked(scope, |telemetry| {
         telemetry.last_status_sync_at = Some(now);
@@ -7236,7 +7303,7 @@ fn record_trace_queue_status_sync_success_for_scope_unlocked(
 fn record_trace_queue_status_sync_failure_for_scope_unlocked(
     scope: Option<&str>,
     error: &anyhow::Error,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<()> {
     let kind = match trace_queue_telemetry_failure_kind(error) {
         TraceQueueTelemetryFailureKind::Unknown => TraceQueueTelemetryFailureKind::StatusSync,
@@ -7252,7 +7319,7 @@ fn record_trace_queue_status_sync_failure_for_scope_unlocked(
 
 fn trace_queue_telemetry_failure(
     error: &anyhow::Error,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> TraceQueueTelemetryFailure {
     let kind = trace_queue_telemetry_failure_kind(error);
     trace_queue_telemetry_failure_with_kind(error, now, kind, "flush failed")
@@ -7260,7 +7327,7 @@ fn trace_queue_telemetry_failure(
 
 fn trace_queue_telemetry_failure_with_label(
     error: &anyhow::Error,
-    now: DateTime<Utc>,
+    now: Timestamp,
     label: &str,
 ) -> TraceQueueTelemetryFailure {
     let kind = trace_queue_telemetry_failure_kind(error);
@@ -7362,7 +7429,7 @@ fn trace_queue_telemetry_failure_kind_for_llm_error(
 
 fn trace_queue_telemetry_failure_with_kind(
     error: &anyhow::Error,
-    now: DateTime<Utc>,
+    now: Timestamp,
     kind: TraceQueueTelemetryFailureKind,
     label: &str,
 ) -> TraceQueueTelemetryFailure {
@@ -7430,7 +7497,7 @@ fn write_trace_queue_hold_sidecar_for_path(
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_string),
-        held_at: Some(Utc::now()),
+        held_at: crate::clock::observe(),
         kind: Some(hold.kind),
         reason: Some(safe_trace_queue_hold_reason(&hold.reason)),
         attempts: (hold.attempts > 0).then_some(hold.attempts),
@@ -7440,10 +7507,7 @@ fn write_trace_queue_hold_sidecar_for_path(
     write_json_file(&hold_path, &body, "trace queue hold reason")
 }
 
-fn retry_hold_if_not_due(
-    path: &Path,
-    now: DateTime<Utc>,
-) -> anyhow::Result<Option<TraceQueueHold>> {
+fn retry_hold_if_not_due(path: &Path, now: Timestamp) -> anyhow::Result<Option<TraceQueueHold>> {
     let Some(sidecar) = read_trace_queue_hold_sidecar_for_envelope(path).unwrap_or_else(|error| {
         tracing::debug!(
             %error,
@@ -7472,7 +7536,7 @@ fn retry_hold_after_submission_failure(
     path: &Path,
     submission_id: Uuid,
     error: &anyhow::Error,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> anyhow::Result<TraceQueueHold> {
     let previous = read_trace_queue_hold_sidecar_for_envelope(path).unwrap_or_else(|error| {
         tracing::debug!(
@@ -7483,7 +7547,7 @@ fn retry_hold_after_submission_failure(
         None
     });
     let attempts = previous.and_then(|sidecar| sidecar.attempts).unwrap_or(0) + 1;
-    let next_retry_at = trace_queue_next_retry_at(now, attempts);
+    let next_retry_at = trace_queue_next_retry_at(now, attempts)?;
     let (reason, _) = sanitized_trace_submission_failure_reason(error);
     Ok(TraceQueueHold {
         submission_id,
@@ -7494,13 +7558,14 @@ fn retry_hold_after_submission_failure(
     })
 }
 
-fn trace_queue_next_retry_at(now: DateTime<Utc>, attempts: u32) -> DateTime<Utc> {
+fn trace_queue_next_retry_at(now: Timestamp, attempts: u32) -> anyhow::Result<Timestamp> {
     let exponent = attempts.saturating_sub(1).min(8);
     let multiplier = 1u64 << exponent;
     let seconds = TRACE_QUEUE_BASE_RETRY_INTERVAL_SECS
         .saturating_mul(multiplier)
         .min(TRACE_QUEUE_MAX_RETRY_BACKOFF_SECS);
-    now + chrono::Duration::seconds(seconds as i64)
+    now.checked_add(SignedDuration::seconds(i64::try_from(seconds)?))
+        .ok_or_else(|| anyhow::anyhow!("trace retry deadline out of range"))
 }
 
 fn read_trace_queue_hold_sidecar_for_envelope(
@@ -7771,8 +7836,160 @@ fn scope_hash(scope: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_now() -> Timestamp {
+        crate::clock::now().unwrap()
+    }
     use base64::Engine;
     use brassclaw_llm::recording::{TraceStep, TraceToolCall};
+
+    #[tokio::test]
+    async fn confirmed_submission_and_revocation_survive_unavailable_local_dates()
+    -> anyhow::Result<()> {
+        let scope = format!("trace-temporal-ack-{}", Uuid::new_v4());
+        let raw = RawTraceContribution::from_recorded_trace(
+            &sample_trace(),
+            RecordedTraceContributionOptions::default(),
+        )?;
+        let envelope = DeterministicTraceRedactor::default()
+            .redact_trace(raw)
+            .await?;
+        record_submitted_trace_envelope_for_scope_observed_at_unlocked(
+            Some(&scope),
+            &envelope,
+            "https://trace.example/v1/traces",
+            TraceSubmissionReceipt {
+                status: "accepted".to_string(),
+                credit_points_pending: Some(3.0),
+                credit_points_final: Some(5.0),
+                explanation: Vec::new(),
+            },
+            None,
+        )?;
+        let records = read_local_trace_records_for_scope(Some(&scope))?;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].submission_id, envelope.submission_id);
+        assert_eq!(records[0].status, LocalTraceSubmissionStatus::Submitted);
+        assert_eq!(records[0].server_status.as_deref(), Some("accepted"));
+        assert_eq!(records[0].credit_points_pending, 3.0);
+        assert_eq!(records[0].credit_points_final, Some(5.0));
+        assert!(records[0].submitted_at.is_none());
+        assert!(records[0].credit_events.is_empty());
+        mark_local_trace_revoked_for_scope_observed_at_unlocked(
+            Some(&scope),
+            envelope.submission_id,
+            None,
+        )?;
+        let records = read_local_trace_records_for_scope(Some(&scope))?;
+        assert_eq!(records[0].status, LocalTraceSubmissionStatus::Revoked);
+        assert!(records[0].revoked_at.is_none());
+        let observed_at = test_now();
+        mark_local_trace_revoked_for_scope_observed_at_unlocked(
+            Some(&scope),
+            envelope.submission_id,
+            Some(observed_at),
+        )?;
+        mark_local_trace_revoked_for_scope_observed_at_unlocked(
+            Some(&scope),
+            envelope.submission_id,
+            None,
+        )?;
+        assert_eq!(
+            read_local_trace_records_for_scope(Some(&scope))?[0].revoked_at,
+            Some(observed_at)
+        );
+        std::fs::remove_dir_all(trace_contribution_dir_for_scope(Some(&scope)))?;
+        Ok(())
+    }
+
+    #[test]
+    fn confirmed_notice_delivery_needs_no_date_and_retry_overflow_writes_nothing()
+    -> anyhow::Result<()> {
+        let scope = format!("trace-temporal-outbox-{}", Uuid::new_v4());
+        let observed_at = test_now();
+        write_local_trace_records_for_scope(
+            Some(&scope),
+            &[submitted_credit_record(2.0, Some(3.0), None, Vec::new())],
+        )?;
+        mark_trace_credit_noticed_if_due_at_unlocked(Some(&scope), 168, observed_at)?
+            .expect("notice due");
+        let original = read_trace_credit_notice_outbox_for_scope(Some(&scope))?.remove(0);
+        let outbox_path = trace_credit_notice_outbox_path(Some(&scope));
+        let bytes = std::fs::read(&outbox_path)?;
+        let maximum: Timestamp = "+262142-12-31T23:59:59.999999999Z".parse()?;
+        assert!(
+            record_trace_credit_notice_delivery_failure_for_scope_at_unlocked(
+                Some(&scope),
+                &original.fingerprint,
+                "test",
+                "unavailable",
+                maximum
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&outbox_path)?, bytes);
+        let delivered = record_trace_credit_notice_delivery_success_for_scope_at_unlocked(
+            Some(&scope),
+            &original.fingerprint,
+            "test",
+            None,
+        )?
+        .expect("persisted outbox item");
+        assert_eq!(delivered.status, TraceCreditNoticeOutboxStatus::Delivered);
+        assert_eq!(delivered.attempt_count, 1);
+        assert_eq!(delivered.updated_at, original.updated_at);
+        assert!(delivered.delivered_at.is_none());
+        assert!(delivered.delivery_attempts.is_empty());
+        assert!(
+            pending_trace_credit_notice_outbox_items_for_scope_at(Some(&scope), maximum)?
+                .is_empty()
+        );
+        let reloaded = read_trace_credit_notice_outbox_for_scope(Some(&scope))?;
+        assert_eq!(reloaded[0].status, TraceCreditNoticeOutboxStatus::Delivered);
+        std::fs::remove_dir_all(trace_contribution_dir_for_scope(Some(&scope)))?;
+        Ok(())
+    }
+
+    #[test]
+    fn issuer_deadlines_and_actual_record_wire_keep_checked_original_fields() -> anyhow::Result<()>
+    {
+        let maximum: Timestamp = "+262142-12-31T23:59:59.999999999Z".parse()?;
+        let minimum: Timestamp = "-262143-01-01T00:00:00Z".parse()?;
+        let mut response = TraceUploadClaimIssuerResponse {
+            access_token: "synthetic-unused".to_string(),
+            token_type: None,
+            expires_at: None,
+            expires_in: Some(i64::MAX),
+        };
+        assert!(trace_upload_claim_refresh_after(&response, maximum).is_none());
+        response.expires_at = Some(minimum);
+        assert!(trace_upload_claim_refresh_after(&response, minimum).is_none());
+        response.expires_at = None;
+        response.expires_in = Some(300);
+        assert_eq!(
+            trace_upload_claim_refresh_after(&response, Timestamp::UNIX_EPOCH),
+            Timestamp::UNIX_EPOCH.checked_add(SignedDuration::seconds(240))
+        );
+        assert_ne!(
+            trace_queue_telemetry_failure_kind(&anyhow::Error::from(
+                crate::clock::ClockUnavailable
+            )),
+            TraceQueueTelemetryFailureKind::Credential
+        );
+        for original in [
+            "1969-12-31T23:59:59.125Z",
+            "+12000-01-01T00:00:00.123456789Z",
+            "2016-12-31T23:59:60.125Z",
+        ] {
+            let mut record = submitted_credit_record(1.0, None, None, Vec::new());
+            record.submitted_at = Some(original.parse()?);
+            let value = serde_json::to_value(&record)?;
+            assert_eq!(value["submitted_at"], original);
+            let reloaded: LocalTraceSubmissionRecord = serde_json::from_value(value)?;
+            assert_eq!(reloaded.submitted_at, record.submitted_at);
+        }
+        Ok(())
+    }
 
     #[test]
     fn trace_policy_preflight_gates_queue_and_submit_intents() {
@@ -8019,7 +8236,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let envelope = DeterministicTraceRedactor::with_known_path_prefixes([PathBuf::from(
             "/Users/alice/project",
         )])
@@ -8044,7 +8262,7 @@ mod tests {
             include_tool_payloads: true,
             ..Default::default()
         };
-        let raw = RawTraceContribution::from_recorded_trace(&sample_trace(), options);
+        let raw = RawTraceContribution::from_recorded_trace(&sample_trace(), options).unwrap();
         let envelope = DeterministicTraceRedactor::with_known_path_prefixes([PathBuf::from(
             "/Users/alice/project",
         )])
@@ -8193,7 +8411,8 @@ mod tests {
                 include_message_text: true,
                 ..Default::default()
             },
-        );
+        )
+        .unwrap();
         let envelope = DeterministicTraceRedactor::new(Vec::new())
             .with_privacy_filter(Arc::new(FakePrivacyFilterAdapter))
             .redact_trace(raw)
@@ -8264,7 +8483,8 @@ mod tests {
                 include_message_text: true,
                 ..Default::default()
             },
-        );
+        )
+        .unwrap();
 
         let envelope = DeterministicTraceRedactor::new(Vec::new())
             .with_privacy_filter(Arc::new(FailingPrivacyFilterAdapter))
@@ -8521,7 +8741,7 @@ mod tests {
             include_tool_payloads: true,
             ..Default::default()
         };
-        let raw = RawTraceContribution::from_recorded_trace(&sample_trace(), options);
+        let raw = RawTraceContribution::from_recorded_trace(&sample_trace(), options).unwrap();
         let envelope = DeterministicTraceRedactor::with_known_path_prefixes([PathBuf::from(
             "/Users/alice/project",
         )])
@@ -8545,7 +8765,8 @@ mod tests {
                 consent_scopes: vec![ConsentScope::ModelTraining],
                 ..Default::default()
             },
-        );
+        )
+        .unwrap();
         raw.outcome = OutcomeMetadata {
             user_feedback: UserFeedback::Correction,
             task_success: TaskSuccess::Partial,
@@ -8622,7 +8843,8 @@ mod tests {
                 consent_scopes: vec![ConsentScope::ModelTraining],
                 ..Default::default()
             },
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -8681,12 +8903,14 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
             .expect("redaction should succeed");
-        let marker = derived_artifact_invalidation_marker(&envelope, "user revoked consent");
+        let marker =
+            derived_artifact_invalidation_marker(&envelope, "user revoked consent").unwrap();
         let json = serde_json::to_string(&marker).expect("marker serializes");
 
         assert_eq!(marker.submission_id, envelope.submission_id);
@@ -8701,7 +8925,7 @@ mod tests {
 
     #[test]
     fn capture_turns_reconstructs_tool_calls_from_conversation_messages() {
-        let now = Utc::now();
+        let now = test_now();
         let messages = vec![
             crate::ConversationMessage {
                 id: Uuid::new_v4(),
@@ -8827,7 +9051,7 @@ mod tests {
     fn submitted_credit_record(
         credit_points_pending: f32,
         credit_points_final: Option<f32>,
-        last_credit_notice_at: Option<DateTime<Utc>>,
+        last_credit_notice_at: Option<Timestamp>,
         credit_explanation: Vec<String>,
     ) -> LocalTraceSubmissionRecord {
         LocalTraceSubmissionRecord {
@@ -8836,7 +9060,7 @@ mod tests {
             endpoint: Some("https://trace.example.com/v1/traces".to_string()),
             status: LocalTraceSubmissionStatus::Submitted,
             server_status: Some("accepted".to_string()),
-            submitted_at: Some(Utc::now()),
+            submitted_at: Some(test_now()),
             revoked_at: None,
             privacy_risk: "low".to_string(),
             redaction_counts: BTreeMap::new(),
@@ -8871,7 +9095,7 @@ mod tests {
         std::fs::write(queue_b.join(format!("{}.json", Uuid::new_v4())), "{}")
             .expect("scope b queued fixture writes");
 
-        let sync_at = Utc::now();
+        let sync_at = test_now();
         let mut scope_a_record = submitted_credit_record(
             1.0,
             Some(1.5),
@@ -8893,7 +9117,7 @@ mod tests {
             Some(&scope_b),
             &[LocalTraceSubmissionRecord {
                 status: LocalTraceSubmissionStatus::Revoked,
-                revoked_at: Some(Utc::now()),
+                revoked_at: Some(test_now()),
                 ..submitted_credit_record(
                     0.0,
                     Some(0.0),
@@ -9180,8 +9404,8 @@ mod tests {
             )],
         )
         .expect("record writes");
-        let now = Utc::now();
-        let snoozed_until = now + chrono::Duration::hours(24);
+        let now = test_now();
+        let snoozed_until = now.checked_add(SignedDuration::hours(24)).unwrap();
 
         assert!(
             trace_credit_notice_due_for_scope_at(Some(&scope), now)
@@ -9200,14 +9424,20 @@ mod tests {
             Some(snoozed_until)
         );
         assert_eq!(
-            trace_credit_notice_due_for_scope_at(Some(&scope), now + chrono::Duration::hours(1))
-                .expect("notice due check succeeds"),
+            trace_credit_notice_due_for_scope_at(
+                Some(&scope),
+                now.checked_add(SignedDuration::hours(1)).unwrap()
+            )
+            .expect("notice due check succeeds"),
             None
         );
         assert!(
-            trace_credit_notice_due_for_scope_at(Some(&scope), now + chrono::Duration::hours(25))
-                .expect("notice due check succeeds")
-                .is_some()
+            trace_credit_notice_due_for_scope_at(
+                Some(&scope),
+                now.checked_add(SignedDuration::hours(25)).unwrap()
+            )
+            .expect("notice due check succeeds")
+            .is_some()
         );
 
         let _ = std::fs::remove_dir_all(trace_contribution_dir_for_scope(Some(&scope)));
@@ -9226,7 +9456,7 @@ mod tests {
             },
         )
         .expect("policy writes");
-        let now = Utc::now();
+        let now = test_now();
         write_local_trace_records_for_scope(
             Some(&scope),
             &[submitted_credit_record(
@@ -9239,14 +9469,20 @@ mod tests {
         .expect("record writes");
 
         assert_eq!(
-            trace_credit_notice_due_for_scope_at(Some(&scope), now + chrono::Duration::hours(1))
-                .expect("notice due check succeeds"),
+            trace_credit_notice_due_for_scope_at(
+                Some(&scope),
+                now.checked_add(SignedDuration::hours(1)).unwrap()
+            )
+            .expect("notice due check succeeds"),
             None
         );
         assert!(
-            trace_credit_notice_due_for_scope_at(Some(&scope), now + chrono::Duration::hours(169))
-                .expect("notice due check succeeds")
-                .is_some()
+            trace_credit_notice_due_for_scope_at(
+                Some(&scope),
+                now.checked_add(SignedDuration::hours(169)).unwrap()
+            )
+            .expect("notice due check succeeds")
+            .is_some()
         );
 
         let _ = std::fs::remove_dir_all(trace_contribution_dir_for_scope(Some(&scope)));
@@ -9276,7 +9512,7 @@ mod tests {
         )
         .expect("record writes");
 
-        let now = Utc::now();
+        let now = test_now();
         let first = mark_trace_credit_noticed_if_due_at_unlocked(Some(&scope), 168, now)
             .expect("first notice check succeeds")
             .expect("first notice is due");
@@ -9284,7 +9520,7 @@ mod tests {
         let second = mark_trace_credit_noticed_if_due_at_unlocked(
             Some(&scope),
             168,
-            now + chrono::Duration::hours(169),
+            now.checked_add(SignedDuration::hours(169)).unwrap(),
         )
         .expect("second notice check succeeds")
         .expect("same fingerprint is due again after interval");
@@ -9327,7 +9563,7 @@ mod tests {
             )],
         )
         .expect("record writes");
-        mark_trace_credit_noticed_if_due_at_unlocked(Some(&scope), 168, Utc::now())
+        mark_trace_credit_noticed_if_due_at_unlocked(Some(&scope), 168, test_now())
             .expect("notice check succeeds")
             .expect("notice is due");
         let fingerprint = read_trace_credit_notice_outbox_for_scope(Some(&scope))
@@ -9349,7 +9585,7 @@ mod tests {
         assert_eq!(delivered.delivery_attempts.len(), 1);
         assert!(delivered.delivery_attempts[0].succeeded);
         assert!(
-            pending_trace_credit_notice_outbox_items_for_scope_at(Some(&scope), Utc::now())
+            pending_trace_credit_notice_outbox_items_for_scope_at(Some(&scope), test_now())
                 .expect("pending outbox reads")
                 .is_empty()
         );
@@ -9380,7 +9616,7 @@ mod tests {
             )],
         )
         .expect("record writes");
-        let now = Utc::now();
+        let now = test_now();
         mark_trace_credit_noticed_if_due_at_unlocked(Some(&scope), 168, now)
             .expect("notice check succeeds")
             .expect("notice is due");
@@ -9461,12 +9697,12 @@ mod tests {
                 )],
             )
             .expect("record writes");
-            mark_trace_credit_noticed_if_due_at_unlocked(Some(scope), 168, Utc::now())
+            mark_trace_credit_noticed_if_due_at_unlocked(Some(scope), 168, test_now())
                 .expect("notice check succeeds")
                 .expect("notice is due");
         }
 
-        acknowledge_trace_credit_notice_for_scope_at_unlocked(Some(&ack_scope), Utc::now())
+        acknowledge_trace_credit_notice_for_scope_at_unlocked(Some(&ack_scope), test_now())
             .expect("ack succeeds")
             .expect("ack returns summary");
         let ack_outbox =
@@ -9476,13 +9712,13 @@ mod tests {
             TraceCreditNoticeOutboxStatus::Acknowledged
         );
         assert!(
-            pending_trace_credit_notice_outbox_items_for_scope_at(Some(&ack_scope), Utc::now())
+            pending_trace_credit_notice_outbox_items_for_scope_at(Some(&ack_scope), test_now())
                 .expect("pending ack outbox reads")
                 .is_empty()
         );
 
-        let now = Utc::now();
-        let snoozed_until = now + chrono::Duration::hours(4);
+        let now = test_now();
+        let snoozed_until = now.checked_add(SignedDuration::hours(4)).unwrap();
         snooze_trace_credit_notice_for_scope_until_at_unlocked(
             Some(&snooze_scope),
             snoozed_until,
@@ -9500,7 +9736,7 @@ mod tests {
         assert!(
             pending_trace_credit_notice_outbox_items_for_scope_at(
                 Some(&snooze_scope),
-                now + chrono::Duration::hours(1)
+                now.checked_add(SignedDuration::hours(1)).unwrap()
             )
             .expect("pending snoozed outbox reads")
             .is_empty()
@@ -9536,7 +9772,7 @@ mod tests {
                     "endpoint": "https://trace.example.com/v1/traces",
                     "status": "submitted",
                     "server_status": "accepted",
-                    "submitted_at": Utc::now(),
+                    "submitted_at": test_now(),
                     "privacy_risk": "low",
                     "redaction_counts": {},
                     "credit_points_pending": 1.0,
@@ -9572,7 +9808,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -9632,7 +9868,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -9690,7 +9926,7 @@ mod tests {
                 endpoint: Some("https://private.trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -9765,7 +10001,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -9774,7 +10010,7 @@ mod tests {
                 credit_explanation: vec!["Accepted locally.".to_string()],
                 credit_events: Vec::new(),
                 history: Vec::new(),
-                last_credit_notice_at: Some(Utc::now()),
+                last_credit_notice_at: Some(test_now()),
                 credit_notice_state: TraceCreditNoticeState::default(),
             }],
         )
@@ -9833,7 +10069,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -9842,7 +10078,7 @@ mod tests {
                 credit_explanation: vec!["Previous credit explanation.".to_string()],
                 credit_events: Vec::new(),
                 history: Vec::new(),
-                last_credit_notice_at: Some(Utc::now()),
+                last_credit_notice_at: Some(test_now()),
                 credit_notice_state: TraceCreditNoticeState::default(),
             }],
         )
@@ -9892,7 +10128,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -9901,7 +10137,7 @@ mod tests {
                 credit_explanation: vec!["Accepted locally.".to_string()],
                 credit_events: Vec::new(),
                 history: Vec::new(),
-                last_credit_notice_at: Some(Utc::now()),
+                last_credit_notice_at: Some(test_now()),
                 credit_notice_state: TraceCreditNoticeState::default(),
             }],
         )
@@ -9949,7 +10185,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -9958,7 +10194,7 @@ mod tests {
                 credit_explanation: vec!["Accepted locally.".to_string()],
                 credit_events: Vec::new(),
                 history: Vec::new(),
-                last_credit_notice_at: Some(Utc::now()),
+                last_credit_notice_at: Some(test_now()),
                 credit_notice_state: TraceCreditNoticeState::default(),
             }],
         )
@@ -9988,11 +10224,13 @@ mod tests {
 
     #[test]
     fn trace_credit_report_groups_remote_status_and_delayed_credit_events() {
-        let submitted_at = Utc::now();
+        let submitted_at = test_now();
         let accepted_id = Uuid::new_v4();
         let quarantined_id = Uuid::new_v4();
         let rejected_id = Uuid::new_v4();
-        let sync_event_at = submitted_at + chrono::Duration::minutes(5);
+        let sync_event_at = submitted_at
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap();
         let records = vec![
             LocalTraceSubmissionRecord {
                 submission_id: accepted_id,
@@ -10042,7 +10280,11 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("quarantined".to_string()),
-                submitted_at: Some(submitted_at + chrono::Duration::minutes(2)),
+                submitted_at: Some(
+                    submitted_at
+                        .checked_add(SignedDuration::minutes(2))
+                        .unwrap(),
+                ),
                 revoked_at: None,
                 privacy_risk: "Medium".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -10062,7 +10304,11 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("rejected".to_string()),
-                submitted_at: Some(submitted_at + chrono::Duration::minutes(1)),
+                submitted_at: Some(
+                    submitted_at
+                        .checked_add(SignedDuration::minutes(1))
+                        .unwrap(),
+                ),
                 revoked_at: None,
                 privacy_risk: "High".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -10089,7 +10335,11 @@ mod tests {
         assert_eq!(report.delayed_credit_delta, 1.5);
         assert_eq!(
             report.last_submission_at,
-            Some(submitted_at + chrono::Duration::minutes(2))
+            Some(
+                submitted_at
+                    .checked_add(SignedDuration::minutes(2))
+                    .unwrap()
+            )
         );
         assert_eq!(report.last_credit_sync_at, Some(sync_event_at));
         assert!(
@@ -10126,7 +10376,7 @@ mod tests {
             endpoint: Some("https://trace.example.com/v1/traces".to_string()),
             status: LocalTraceSubmissionStatus::Purged,
             server_status: Some("expired".to_string()),
-            submitted_at: Some(Utc::now()),
+            submitted_at: Some(test_now()),
             revoked_at: None,
             privacy_risk: "Low".to_string(),
             redaction_counts: BTreeMap::new(),
@@ -10170,7 +10420,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -10187,7 +10438,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -10246,7 +10497,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -10268,7 +10520,7 @@ mod tests {
         let first_retry_at = first.holds[0]
             .next_retry_at
             .expect("retry failure gets a next retry time");
-        assert!(first_retry_at > Utc::now());
+        assert!(first_retry_at > test_now());
 
         let second = flush_trace_contribution_queue_for_scope(Some(&scope), 10)
             .await
@@ -10385,7 +10637,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -10457,7 +10710,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -10617,7 +10871,8 @@ mod tests {
             let raw = RawTraceContribution::from_recorded_trace(
                 &sample_trace(),
                 RecordedTraceContributionOptions::default(),
-            );
+            )
+            .unwrap();
             let mut envelope = DeterministicTraceRedactor::default()
                 .redact_trace(raw)
                 .await
@@ -10781,7 +11036,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -10858,7 +11113,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -10958,7 +11213,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11021,7 +11277,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11103,7 +11360,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11221,19 +11479,20 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut older = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
             .expect("redaction should succeed");
         apply_credit_estimate_to_envelope(&mut older);
-        older.created_at = Utc::now() - chrono::Duration::minutes(5);
+        older.created_at = test_now().checked_sub(SignedDuration::minutes(5)).unwrap();
         let older_path =
             queue_trace_envelope_for_scope(Some(&scope), &older).expect("older queued");
 
         let mut newer = older.clone();
         newer.submission_id = Uuid::new_v4();
-        newer.created_at = Utc::now();
+        newer.created_at = test_now();
         let newer_path =
             queue_trace_envelope_for_scope(Some(&scope), &newer).expect("newer queued");
 
@@ -11337,7 +11596,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11396,18 +11656,19 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut base = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
             .expect("redaction should succeed");
         apply_credit_estimate_to_envelope(&mut base);
-        base.created_at = Utc::now() - chrono::Duration::minutes(5);
+        base.created_at = test_now().checked_sub(SignedDuration::minutes(5)).unwrap();
         let base_path = queue_trace_envelope_for_scope(Some(&scope), &base).expect("base queued");
 
         let mut changed = base.clone();
         changed.submission_id = Uuid::new_v4();
-        changed.created_at = Utc::now();
+        changed.created_at = test_now();
         changed.outcome.task_success = TaskSuccess::Failure;
         changed
             .value_card
@@ -11456,19 +11717,20 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut older = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
             .expect("redaction should succeed");
         apply_credit_estimate_to_envelope(&mut older);
-        older.created_at = Utc::now() - chrono::Duration::minutes(5);
+        older.created_at = test_now().checked_sub(SignedDuration::minutes(5)).unwrap();
         let older_path =
             queue_trace_envelope_for_scope(Some(&scope), &older).expect("older queued");
 
         let mut newer = older.clone();
         newer.submission_id = Uuid::new_v4();
-        newer.created_at = Utc::now();
+        newer.created_at = test_now();
         let _newer_path =
             queue_trace_envelope_for_scope(Some(&scope), &newer).expect("newer queued");
 
@@ -11510,7 +11772,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11602,7 +11865,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11666,7 +11930,7 @@ mod tests {
 
     #[test]
     fn queue_telemetry_classifies_network_subtypes_without_raw_error_details() {
-        let now = Utc::now();
+        let now = test_now();
         let cases = [
             (
                 anyhow::anyhow!(
@@ -11700,7 +11964,7 @@ mod tests {
 
     #[test]
     fn queue_telemetry_classifies_typed_llm_auth_and_session_failures_without_raw_details() {
-        let now = Utc::now();
+        let now = test_now();
         let cases = [
             (
                 anyhow::Error::from(brassclaw_llm::error::LlmError::AuthFailed {
@@ -11744,7 +12008,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11760,7 +12025,7 @@ mod tests {
                 endpoint: Some("https://trace.example.com/v1/traces".to_string()),
                 status: LocalTraceSubmissionStatus::Submitted,
                 server_status: Some("accepted".to_string()),
-                submitted_at: Some(Utc::now()),
+                submitted_at: Some(test_now()),
                 revoked_at: None,
                 privacy_risk: "low".to_string(),
                 redaction_counts: BTreeMap::new(),
@@ -11896,7 +12161,8 @@ mod tests {
                 include_tool_payloads: true,
                 ..Default::default()
             },
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::with_known_path_prefixes([PathBuf::from(
             "/Users/alice/project",
         )])
@@ -11933,7 +12199,8 @@ mod tests {
         let mut raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         raw.embedding_analysis = Some(EmbeddingAnalysisMetadata {
             embedding_model: Some("test-embedding".to_string()),
             canonical_summary_hash: "sha256:test".to_string(),
@@ -11963,7 +12230,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -11987,7 +12255,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await
@@ -12021,7 +12290,8 @@ mod tests {
         let raw = RawTraceContribution::from_recorded_trace(
             &sample_trace(),
             RecordedTraceContributionOptions::default(),
-        );
+        )
+        .unwrap();
         let mut envelope = DeterministicTraceRedactor::default()
             .redact_trace(raw)
             .await

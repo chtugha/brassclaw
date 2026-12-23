@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -63,13 +63,17 @@ pub struct Step {
     pub llm_response: Option<LlmResponse>,
     pub action_results: Vec<ActionResult>,
     pub tokens_used: TokenUsage,
-    pub started_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub started_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
 }
 
 impl Step {
-    pub fn new(thread_id: ThreadId, sequence: usize) -> Self {
-        Self {
+    pub fn new(
+        thread_id: ThreadId,
+        sequence: usize,
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: StepId::new(),
             thread_id,
             sequence,
@@ -78,9 +82,9 @@ impl Step {
             llm_response: None,
             action_results: Vec::new(),
             tokens_used: TokenUsage::default(),
-            started_at: Utc::now(),
+            started_at: now,
             completed_at: None,
-        }
+        })
     }
 }
 

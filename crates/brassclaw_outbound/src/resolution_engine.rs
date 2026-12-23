@@ -740,7 +740,8 @@ mod tests {
     }
 
     fn now() -> brassclaw_host_api::Timestamp {
-        chrono::Utc::now()
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap()
     }
 
     fn expect_candidate(

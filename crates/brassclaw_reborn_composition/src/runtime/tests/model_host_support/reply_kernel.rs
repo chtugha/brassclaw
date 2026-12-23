@@ -117,7 +117,7 @@ pub(super) fn trust() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::AdminConfig,
-        evaluated_at: chrono::Utc::now(),
+        evaluated_at: crate::clock::observe().unwrap(),
     }
 }
 pub(super) fn kernel(

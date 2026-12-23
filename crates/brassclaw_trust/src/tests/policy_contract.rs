@@ -38,7 +38,6 @@ use brassclaw_host_api::{
     CapabilityId, EffectKind, PackageId, PackageIdentity, PackageSource, RequestedTrustClass,
     ResourceCeiling, TrustClass,
 };
-use chrono::Utc;
 use static_assertions::assert_not_impl_any;
 
 // ---------------------------------------------------------------------------
@@ -209,7 +208,10 @@ fn decision_for_test(
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::AdminConfig,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     }
 }
 
@@ -1581,7 +1583,10 @@ fn t16c_invalidation_bus_publish_drops_no_op_struct_literal_in_release() {
         current: same,
         previous_authority_ceiling: crate::AuthorityCeiling::empty(),
         current_authority_ceiling: crate::AuthorityCeiling::empty(),
-        effective_at: Utc::now(),
+        effective_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
     bus.publish(no_op);
 
@@ -1692,7 +1697,10 @@ fn trust_decision_serializes_for_audit() {
         effective_trust: EffectiveTrustClass::sandbox(),
         authority_ceiling: crate::AuthorityCeiling::empty(),
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
     let value = serde_json::to_value(&decision).unwrap();
     assert_eq!(value["effective_trust"], serde_json::json!("sandbox"));
@@ -1707,9 +1715,8 @@ fn trust_decision_serializes_for_audit() {
 #[test]
 fn evaluate_uses_injected_clock_for_evaluated_at() {
     use crate::clock::FixedClock;
-    use chrono::TimeZone;
 
-    let frozen = chrono::Utc.with_ymd_and_hms(2026, 4, 28, 12, 0, 0).unwrap();
+    let frozen: brassclaw_host_api::Timestamp = "2026-04-28T12:00:00Z".parse().unwrap();
     let policy = HostTrustPolicy::with_clock(
         vec![Box::new(BundledRegistry::new())],
         Box::new(FixedClock::new(frozen)),
@@ -1739,7 +1746,10 @@ fn unavailable_clock_prevents_evaluation_and_mutation_before_sources_change() {
             if self.0.load(Ordering::SeqCst) {
                 Err(TrustError::ClockUnavailable)
             } else {
-                Ok(Utc::now())
+                Ok(brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .unwrap())
             }
         }
     }

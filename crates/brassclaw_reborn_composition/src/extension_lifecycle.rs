@@ -935,7 +935,9 @@ fn prepare_install(
         ExtensionActivationState::Installed,
         ExtensionManifestRef::new(available.package.id.clone(), Some(manifest_hash)),
         Vec::new(),
-        chrono::Utc::now(),
+        crate::clock::observe().ok_or_else(|| ProductWorkflowError::Transient {
+            reason: "extension lifecycle clock unavailable".into(),
+        })?,
     )
     .map_err(map_extension_installation_error)?;
     Ok(ExtensionInstallPlan {
@@ -1000,7 +1002,9 @@ fn prepare_manifest_migration(
     let installation = existing
         .with_manifest_ref(
             ExtensionManifestRef::new(existing.extension_id().clone(), Some(manifest_hash)),
-            chrono::Utc::now(),
+            crate::clock::observe().ok_or_else(|| ProductWorkflowError::Transient {
+                reason: "extension lifecycle clock unavailable".into(),
+            })?,
         )
         .map_err(map_extension_installation_error)?;
     Ok(ExtensionInstallPlan {
@@ -1613,7 +1617,7 @@ mod tests {
             ExtensionActivationState::Installed,
             other.installation.manifest_ref().clone(),
             Vec::new(),
-            chrono::Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .unwrap();
         assert!(store.upsert_installation(conflict.clone()).await.is_err());
@@ -3940,7 +3944,7 @@ output_schema_ref = "schemas/search.output.json"
                     .expect("valid manifest hash"),
             ),
             Vec::new(),
-            chrono::Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .expect("fixture installation")
     }

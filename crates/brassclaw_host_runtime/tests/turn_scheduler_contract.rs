@@ -38,7 +38,7 @@ use brassclaw_turns::{
         RecoverExpiredLeasesResponse, TurnRunTransitionPort,
     },
 };
-use chrono::{Duration as ChronoDuration, Utc};
+use time::SignedDuration;
 use tokio::{sync::Notify, time::timeout};
 
 #[derive(Default)]
@@ -1223,7 +1223,7 @@ async fn executor_panic_fails_run() {
 async fn scheduler_heartbeats_long_running_executor_until_completion() {
     let store = Arc::new(InMemoryTurnStateStore::with_limits(
         InMemoryTurnStateStoreLimits {
-            runner_lease_ttl: ChronoDuration::milliseconds(RUNNER_LEASE_TTL_MS),
+            runner_lease_ttl: SignedDuration::milliseconds(RUNNER_LEASE_TTL_MS),
             ..InMemoryTurnStateStoreLimits::default()
         },
     ));
@@ -1257,7 +1257,7 @@ async fn scheduler_heartbeats_long_running_executor_until_completion() {
 async fn canceled_hanging_executor_lease_expires_to_cancelled() {
     let store = Arc::new(InMemoryTurnStateStore::with_limits(
         InMemoryTurnStateStoreLimits {
-            runner_lease_ttl: ChronoDuration::milliseconds(RUNNER_LEASE_TTL_MS),
+            runner_lease_ttl: SignedDuration::milliseconds(RUNNER_LEASE_TTL_MS),
             ..InMemoryTurnStateStoreLimits::default()
         },
     ));
@@ -1297,7 +1297,7 @@ async fn canceled_hanging_executor_lease_expires_to_cancelled() {
 async fn expired_lease_reconciler_fails_running_run() {
     let store = Arc::new(InMemoryTurnStateStore::with_limits(
         InMemoryTurnStateStoreLimits {
-            runner_lease_ttl: ChronoDuration::milliseconds(-1),
+            runner_lease_ttl: SignedDuration::milliseconds(-1),
             ..InMemoryTurnStateStoreLimits::default()
         },
     ));
@@ -1393,7 +1393,10 @@ fn submit_turn_request(thread: &str, idempotency_key: &str) -> SubmitTurnRequest
         reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
         requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
         idempotency_key: IdempotencyKey::new(idempotency_key).unwrap(),
-        received_at: Utc::now(),
+        received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
         requested_run_id: None,
         parent_run_id: None,
         subagent_depth: 0,

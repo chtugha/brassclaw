@@ -5,7 +5,6 @@ use brassclaw_events::{AuditSink, EventError, InMemoryAuditSink};
 use brassclaw_host_api::*;
 use brassclaw_run_state::*;
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::Utc;
 
 #[tokio::test]
 async fn approving_pending_dispatch_request_issues_scoped_capability_lease() {
@@ -313,7 +312,10 @@ async fn lease_from_approved_request_is_resume_only_and_not_plain_authority() {
         effective_trust: EffectiveTrustClass::sandbox(),
         authority_ceiling: AuthorityCeiling::empty(),
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
     };
     let decision = authorizer
         .authorize_dispatch_with_trust(

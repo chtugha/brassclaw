@@ -69,7 +69,7 @@ impl Completed {
                 .unwrap();
             f.request.update_binding = Some(
                 brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
-                    &account.projection(),
+                    &account.projection().unwrap(),
                 ),
             );
         }
@@ -731,7 +731,7 @@ async fn native_completed_dcr_rejects_forged_uninstall_dispositions_and_keeps_ol
         .unwrap()
         .remove("uninstall_cleanup");
     let mut no_effect = document.clone();
-    no_effect["auth_custody"]["dcr_registration"]["cleanup"] = serde_json::json!({"kind":"not_registered","reason":"uninstalled","requested_at":Utc::now()});
+    no_effect["auth_custody"]["dcr_registration"]["cleanup"] = serde_json::json!({"kind":"not_registered","reason":"uninstalled","requested_at":crate::clock::observe().unwrap()});
     for candidate in [malformed, absent, no_effect] {
         client
             .execute(

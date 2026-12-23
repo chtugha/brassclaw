@@ -968,6 +968,24 @@ fn record_submitted_envelope(
     endpoint: &str,
     receipt: TraceSubmissionReceipt,
 ) -> anyhow::Result<()> {
+    upsert_local_record(submitted_local_record(
+        envelope,
+        endpoint,
+        receipt,
+        observe_trace_clock(),
+    ))
+}
+
+fn observe_trace_clock() -> Option<brassclaw_host_api::Timestamp> {
+    brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+}
+
+fn submitted_local_record(
+    envelope: &TraceContributionEnvelope,
+    endpoint: &str,
+    receipt: TraceSubmissionReceipt,
+    observed_at: Option<brassclaw_host_api::Timestamp>,
+) -> LocalSubmissionRecord {
     let credit_points_pending = receipt
         .credit_points_pending
         .unwrap_or(envelope.value.credit_points_pending);
@@ -978,20 +996,20 @@ fn record_submitted_envelope(
         receipt.explanation
     };
 
-    upsert_local_record(LocalSubmissionRecord {
+    LocalSubmissionRecord {
         submission_id: envelope.submission_id,
         trace_id: envelope.trace_id,
         endpoint: Some(endpoint.to_string()),
         status: LocalSubmissionStatus::Submitted,
         server_status: Some(receipt.status),
-        submitted_at: Some(chrono::Utc::now()),
+        submitted_at: observed_at,
         revoked_at: None,
         privacy_risk: format!("{:?}", envelope.privacy.residual_pii_risk),
         redaction_counts: envelope.privacy.redaction_counts.clone(),
         credit_points_pending,
         credit_points_final,
         credit_explanation,
-        credit_events: vec![TraceCreditEvent {
+        credit_events: observed_at.map(|created_at| TraceCreditEvent {
             event_id: Uuid::new_v4(),
             submission_id: envelope.submission_id,
             contributor_pseudonym: envelope
@@ -1002,10 +1020,10 @@ fn record_submitted_envelope(
             kind: TraceCreditEventKind::Accepted,
             points_delta: credit_points_pending,
             reason: "Accepted for private Trace Commons processing; delayed utility credit may be added later.".to_string(),
-            created_at: chrono::Utc::now(),
-        }],
+            created_at,
+        }).into_iter().collect(),
         last_credit_notice_at: None,
-    })
+    }
 }
 
 async fn revoke_submission(
@@ -1240,7 +1258,7 @@ fn apply_cli_submission_status_updates(
     }
 
     let mut records = read_local_records()?;
-    let now = chrono::Utc::now();
+    let now = observe_trace_clock();
     let changed = apply_cli_submission_status_updates_to_records(&mut records, updates, now);
 
     if changed > 0 {
@@ -1252,8 +1270,9 @@ fn apply_cli_submission_status_updates(
 fn apply_cli_submission_status_updates_to_records(
     records: &mut [LocalSubmissionRecord],
     updates: &[TraceSubmissionStatusUpdate],
-    now: chrono::DateTime<chrono::Utc>,
+    now: impl Into<Option<brassclaw_host_api::Timestamp>>,
 ) -> usize {
+    let now = now.into();
     let mut changed = 0usize;
     for update in updates {
         let Some(record) = records
@@ -1287,7 +1306,9 @@ fn apply_cli_submission_status_updates_to_records(
         }
         if update.status == "revoked" {
             record.status = LocalSubmissionStatus::Revoked;
-            record.revoked_at.get_or_insert(now);
+            if let Some(now) = now {
+                record.revoked_at.get_or_insert(now);
+            }
         } else if update.status == "expired" {
             record.status = LocalSubmissionStatus::Expired;
         } else if update.status == "purged" {
@@ -1304,15 +1325,17 @@ fn apply_cli_submission_status_updates_to_records(
             } else {
                 format!("Server status synced as {}.", update.status)
             };
-            record.credit_events.push(TraceCreditEvent {
-                event_id: Uuid::new_v4(),
-                submission_id: update.submission_id,
-                contributor_pseudonym: "cli-sync".to_string(),
-                kind: TraceCreditEventKind::CreditSynced,
-                points_delta: new_effective_credit - old_effective_credit,
-                reason: sync_reason,
-                created_at: now,
-            });
+            if let Some(now) = now {
+                record.credit_events.push(TraceCreditEvent {
+                    event_id: Uuid::new_v4(),
+                    submission_id: update.submission_id,
+                    contributor_pseudonym: "cli-sync".to_string(),
+                    kind: TraceCreditEventKind::CreditSynced,
+                    points_delta: new_effective_credit - old_effective_credit,
+                    reason: sync_reason,
+                    created_at: now,
+                });
+            }
             changed += 1;
         }
     }
@@ -1446,7 +1469,7 @@ fn show_credit_notice(
     let notice = if ack {
         acknowledge_trace_credit_notice_for_scope(scope)?
     } else if let Some(hours) = snooze_hours {
-        snooze_trace_credit_notice_for_scope(scope, chrono::Duration::hours(i64::from(hours)))?
+        snooze_trace_credit_notice_for_scope(scope, time::SignedDuration::hours(i64::from(hours)))?
     } else {
         mark_trace_credit_notice_due_for_scope(scope)?
     };
@@ -1569,8 +1592,8 @@ struct LocalSubmissionRecord {
     status: LocalSubmissionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     server_status: Option<String>,
-    submitted_at: Option<chrono::DateTime<chrono::Utc>>,
-    revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+    submitted_at: Option<brassclaw_host_api::Timestamp>,
+    revoked_at: Option<brassclaw_host_api::Timestamp>,
     privacy_risk: String,
     redaction_counts: BTreeMap<String, u32>,
     #[serde(default)]
@@ -1582,7 +1605,7 @@ struct LocalSubmissionRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     credit_events: Vec<TraceCreditEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    last_credit_notice_at: Option<chrono::DateTime<chrono::Utc>>,
+    last_credit_notice_at: Option<brassclaw_host_api::Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1594,12 +1617,17 @@ enum LocalSubmissionStatus {
     Purged,
 }
 
-fn upsert_local_record(record: LocalSubmissionRecord) -> anyhow::Result<()> {
+fn upsert_local_record(mut record: LocalSubmissionRecord) -> anyhow::Result<()> {
     let mut records = read_local_records()?;
     if let Some(existing) = records
         .iter_mut()
         .find(|existing| existing.submission_id == record.submission_id)
     {
+        record.submitted_at = record.submitted_at.or(existing.submitted_at);
+        record.revoked_at = record.revoked_at.or(existing.revoked_at);
+        if record.credit_events.is_empty() {
+            record.credit_events = existing.credit_events.clone();
+        }
         *existing = record;
     } else {
         records.push(record);
@@ -1609,12 +1637,12 @@ fn upsert_local_record(record: LocalSubmissionRecord) -> anyhow::Result<()> {
 
 fn mark_local_revoked(submission_id: Uuid) -> anyhow::Result<()> {
     let mut records = read_local_records()?;
-    let now = chrono::Utc::now();
+    let now = observe_trace_clock();
     let mut found = false;
     for record in &mut records {
         if record.submission_id == submission_id {
             record.status = LocalSubmissionStatus::Revoked;
-            record.revoked_at = Some(now);
+            record.revoked_at = now.or(record.revoked_at);
             found = true;
         }
     }
@@ -1627,7 +1655,7 @@ fn mark_local_revoked(submission_id: Uuid) -> anyhow::Result<()> {
             status: LocalSubmissionStatus::Revoked,
             server_status: None,
             submitted_at: None,
-            revoked_at: Some(now),
+            revoked_at: now,
             privacy_risk: "unknown".to_string(),
             redaction_counts: BTreeMap::new(),
             credit_points_pending: 0.0,

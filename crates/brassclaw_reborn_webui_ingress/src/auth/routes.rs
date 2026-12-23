@@ -30,9 +30,9 @@ use brassclaw_host_api::ingress::{
     RateLimitPolicy, RateLimitScope, StreamingMode, WebSocketOriginPolicy,
 };
 use brassclaw_reborn_composition::PublicRouteMount;
-use chrono::Duration as ChronoDuration;
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
+use time::SignedDuration;
 
 use super::error::OAuthError;
 use super::pending::{PendingFlowStore, SessionTicketStore, sanitize_redirect};
@@ -48,7 +48,7 @@ const DEFAULT_REDIRECT_AFTER: &str = "/";
 /// Default session lifetime (30 days). Matches the v1 gateway's
 /// `SESSION_LIFETIME_SECS`; production deployments can override via
 /// [`OAuthRouterConfig::session_lifetime`].
-const DEFAULT_SESSION_LIFETIME: ChronoDuration = ChronoDuration::seconds(30 * 24 * 60 * 60);
+const DEFAULT_SESSION_LIFETIME: SignedDuration = SignedDuration::seconds(30 * 24 * 60 * 60);
 
 /// Owner-supplied config for the OAuth router.
 ///
@@ -63,7 +63,7 @@ pub struct OAuthRouterConfig {
     pub user_directory: Arc<dyn UserDirectory>,
     pub providers: Vec<Arc<dyn OAuthProvider>>,
     pub base_url: String,
-    pub session_lifetime: ChronoDuration,
+    pub session_lifetime: SignedDuration,
 }
 
 impl OAuthRouterConfig {
@@ -85,7 +85,7 @@ impl OAuthRouterConfig {
         }
     }
 
-    pub fn with_session_lifetime(mut self, lifetime: ChronoDuration) -> Self {
+    pub fn with_session_lifetime(mut self, lifetime: SignedDuration) -> Self {
         self.session_lifetime = lifetime;
         self
     }
@@ -98,7 +98,7 @@ struct RouterState {
     user_directory: Arc<dyn UserDirectory>,
     providers: Vec<Arc<dyn OAuthProvider>>,
     base_url: String,
-    session_lifetime: ChronoDuration,
+    session_lifetime: SignedDuration,
     pending: PendingFlowStore,
     session_tickets: SessionTicketStore,
 }

@@ -69,7 +69,7 @@ impl HostHttpOriginalCustody for CallbackCustodian<'_> {
                 transport,
                 RawResponse {
                     request_started_at: transport.request_started_at,
-                    received_at: Utc::now(),
+                    received_at: crate::clock::observe(),
                     response,
                 },
             )
@@ -109,7 +109,7 @@ impl PgAuthProductServices {
             || selected.projection.is_some()
             || document.auth_custody.oauth_callback.as_ref() != Some(&custody.dispatched)
             || brassclaw_auth::is_terminal_status(document.flow.status)
-            || document.flow.expires_at <= Utc::now()
+            || document.flow.expires_at <= crate::clock::auth_now()?
         {
             return Err(AuthProductError::BackendConflict);
         }
@@ -168,7 +168,7 @@ impl PgAuthProductServices {
         {
             return Err(AuthProductError::BackendConflict);
         }
-        let started_at = Utc::now();
+        let started_at = crate::clock::auth_now()?;
         let material = SecretString::from(
             serde_json::to_string(request).map_err(|_| AuthProductError::BackendUnavailable)?,
         );
@@ -211,7 +211,7 @@ impl PgAuthProductServices {
             .await?;
         tx.commit().await.map_err(db_err)?;
         client.recycle_after_commit();
-        if Utc::now() >= expiry {
+        if crate::clock::auth_now()? >= expiry {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
         Ok(transport)

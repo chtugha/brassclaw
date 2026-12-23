@@ -31,7 +31,9 @@ impl Fixture {
             .await
             .unwrap();
         f.request.update_binding = Some(
-            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+                &account.projection().unwrap(),
+            ),
         );
         f.request.update_account_snapshot = Some(account.clone());
         let setup = f.setup(f.request.clone()).await.unwrap();

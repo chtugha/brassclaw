@@ -1922,7 +1922,7 @@ async fn assert_backend_state(
     pool: &PgPool,
     pid: i32,
     in_transaction: bool,
-) -> chrono::DateTime<chrono::Utc> {
+) -> brassclaw_host_api::Timestamp {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let row = pool
@@ -1942,7 +1942,10 @@ async fn assert_backend_state(
                 "idle"
             };
             if row.get::<_, &str>(0) == expected && row.get::<_, bool>(1) == in_transaction {
-                return row.get(2);
+                return row
+                    .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(2)
+                    .unwrap()
+                    .0;
             }
         }
     })
@@ -1950,12 +1953,12 @@ async fn assert_backend_state(
     .expect("actual held backend must remain connected in its real transaction state")
 }
 
-async fn assert_backend_ended(pool: &PgPool, pid: i32, started: chrono::DateTime<chrono::Utc>) {
+async fn assert_backend_ended(pool: &PgPool, pid: i32, started: brassclaw_host_api::Timestamp) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let exists: bool = pool.get().await.unwrap().query_one(
                 "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND backend_start=$2)",
-                &[&pid, &started],
+                &[&pid, &brassclaw_pg::timestamp::PgTimestamp(started)],
             ).await.unwrap().get(0);
             if !exists {
                 break;

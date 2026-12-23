@@ -355,7 +355,7 @@ impl PgAuthProductServices {
             || preparation.request.scope != scope.resource
             || !preparation.request.credential_injections.is_empty()
             || preparation.request.save_body_to.is_some()
-            || document.flow.expires_at <= Utc::now()
+            || document.flow.expires_at <= crate::clock::auth_now()?
             || brassclaw_auth::is_terminal_status(document.flow.status)
         {
             return Err(AuthProductError::BackendConflict);

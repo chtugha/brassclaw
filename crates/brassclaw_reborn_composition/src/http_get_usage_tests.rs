@@ -164,7 +164,7 @@ async fn retained_http_fetches_complete_content_and_obeys_live_policy_and_bounds
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };

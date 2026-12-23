@@ -397,12 +397,12 @@ impl PgAuthProductServices {
                     dispatched: custody.dispatched.clone(),
                     outcome,
                 },
-                Utc::now(),
+                crate::clock::observe(),
             )?;
             action.publish(
                 &mut document.flow,
                 current.as_ref().map(|(a, _)| a),
-                Utc::now(),
+                crate::clock::auth_now()?,
             )?
         };
         let mut installation = None;

@@ -37,6 +37,29 @@ fn calendar_bounds_errors_preserve_in_memory_and_persistent_ledgers() {
     }
 }
 
+#[test]
+fn clock_observation_errors_preserve_in_memory_and_persistent_ledgers() {
+    let directory = tempdir().unwrap();
+    for persistent in [false, true] {
+        let clock = calendar_timezone::CalendarTestClock::new();
+        let governor: Box<dyn ResourceGovernor> = if persistent {
+            Box::new(PersistentResourceGovernor::with_clock(
+                JsonFileResourceGovernorStore::new(directory.path().join("unavailable-clock.json")),
+                Arc::new(clock.clone()),
+            ))
+        } else {
+            Box::new(InMemoryResourceGovernor::with_clock(Arc::new(
+                clock.clone(),
+            )))
+        };
+        calendar_timezone::assert_clock_failure_preserves_ledger(
+            governor.as_ref(),
+            &clock,
+            sample_scope("clock-retained-tenant", "clock-owner", None),
+        );
+    }
+}
+
 #[derive(Clone)]
 struct AlwaysFailingStore;
 
@@ -1880,7 +1903,10 @@ fn account_snapshot_returns_none_for_untouched_account() {
 
 #[test]
 fn account_snapshot_reports_current_period_and_spend() {
-    let clock = FakeClock::new(chrono::Utc::now());
+    let clock = FakeClock::new(
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
+    );
     let governor = InMemoryResourceGovernor::with_clock(Arc::new(clock.clone()));
     let scope = sample_scope("tenant-snap", "user-snap", None);
     let account = ResourceAccount::tenant(scope.tenant_id.clone());
@@ -1927,9 +1953,7 @@ fn rolling_24h_snapshot_reports_anchored_window_not_now_window() {
     // anchors Rolling24h at the *current* wall clock. After advancing the
     // FakeClock the reported window slides with it, breaking the UI
     // contract that the window covers the ledger's actual accumulation.
-    let start = chrono::DateTime::parse_from_rfc3339("2026-05-21T12:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let start = brassclaw_host_api::Timestamp::parse_rfc3339("2026-05-21T12:00:00Z").unwrap();
     let clock = FakeClock::new(start);
     let governor = InMemoryResourceGovernor::with_clock(Arc::new(clock.clone()));
     let scope = sample_scope("tenant-roll", "user-roll", None);
@@ -1951,15 +1975,18 @@ fn rolling_24h_snapshot_reports_anchored_window_not_now_window() {
 
     // Advance 6 hours, still within the same Rolling24h window. The
     // reported end should not move — it was anchored at set_limit time.
-    clock.advance(chrono::Duration::hours(6));
+    clock.advance(time::SignedDuration::hours(6)).unwrap();
     let later = governor.account_snapshot(&account).unwrap().unwrap();
     assert_eq!(
         later.ledger.period_end, initial_end,
         "Rolling24h window must stay anchored to set_limit time, not slide with `now`",
     );
     assert_eq!(
-        later.ledger.period_end - later.ledger.period_start,
-        chrono::Duration::hours(24)
+        later
+            .ledger
+            .period_end
+            .signed_duration_since(later.ledger.period_start),
+        time::SignedDuration::hours(24)
     );
 }
 
@@ -2046,12 +2073,10 @@ fn calendar_day_period_resets_at_local_midnight() {
     // 2026-05-21 23:00 UTC → 16:00 PDT. Spend $4 (~80% of $5 daily) and
     // verify that advancing to 09:00 UTC (~02:00 PDT next day) resets.
     let tz = brassclaw_common::ValidTimezone::parse("America/Los_Angeles").unwrap();
-    let day1_evening = chrono::DateTime::parse_from_rfc3339("2026-05-21T23:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
-    let day2_morning_utc = chrono::DateTime::parse_from_rfc3339("2026-05-22T09:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Utc);
+    let day1_evening =
+        brassclaw_host_api::Timestamp::parse_rfc3339("2026-05-21T23:00:00Z").unwrap();
+    let day2_morning_utc =
+        brassclaw_host_api::Timestamp::parse_rfc3339("2026-05-22T09:00:00Z").unwrap();
 
     let clock = FakeClock::new(day1_evening);
     let governor = InMemoryResourceGovernor::with_clock(Arc::new(clock.clone()));
@@ -2118,7 +2143,8 @@ fn calendar_day_period_resets_at_local_midnight() {
 
 #[test]
 fn rolling_24h_period_resets_after_anchor_passes() {
-    let now = chrono::Utc::now();
+    let now = brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .unwrap();
     let clock = FakeClock::new(now);
     let governor = InMemoryResourceGovernor::with_clock(Arc::new(clock.clone()));
     let scope = sample_scope("tenant-roll", "user-roll", None);
@@ -2154,7 +2180,9 @@ fn rolling_24h_period_resets_after_anchor_passes() {
         )
         .unwrap();
     // After 24h+1m the window has rolled over.
-    clock.advance(chrono::Duration::hours(24) + chrono::Duration::minutes(1));
+    clock
+        .advance(time::SignedDuration::hours(24) + time::SignedDuration::minutes(1))
+        .unwrap();
     governor
         .reserve(
             scope,

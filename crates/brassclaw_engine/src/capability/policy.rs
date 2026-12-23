@@ -54,11 +54,19 @@ impl PolicyEngine {
         lease: &CapabilityLease,
         capability_policies: &[PolicyRule],
     ) -> PolicyDecision {
-        // 1. Check lease validity
-        if !lease.is_valid() {
-            return PolicyDecision::Deny {
-                reason: format!("lease for {} is expired/revoked", lease.capability_name),
-            };
+        // A missing observation is a technical denial, not expiry or approval.
+        match lease.is_valid() {
+            Ok(true) => {}
+            Ok(false) => {
+                return PolicyDecision::Deny {
+                    reason: format!("lease for {} is expired/revoked", lease.capability_name),
+                };
+            }
+            Err(_) => {
+                return PolicyDecision::Deny {
+                    reason: "lease validity unavailable".into(),
+                };
+            }
         }
 
         // 2. Check lease covers this action
@@ -206,7 +214,6 @@ mod tests {
     use super::*;
     use crate::types::capability::{GrantedActions, LeaseId, ModelToolSurface};
     use crate::types::thread::ThreadId;
-    use chrono::Utc;
 
     fn make_action(name: &str, effects: Vec<EffectType>, requires_approval: bool) -> ActionDef {
         ActionDef {
@@ -226,7 +233,7 @@ mod tests {
             thread_id: ThreadId::new(),
             capability_name: "test".into(),
             granted_actions: GrantedActions::All,
-            granted_at: Utc::now(),
+            granted_at: crate::clock::now().unwrap(),
             expires_at: None,
             max_uses: None,
             uses_remaining: None,

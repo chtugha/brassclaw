@@ -134,7 +134,7 @@ async fn material_comparison_never_grants_use_of_an_expired_secret() {
         .create(
             &crate::scoped_legacy_user_id(&scope),
             CreateSecretParams::new(handle.to_string(), "expired-original")
-                .with_expiry(chrono::Utc::now() - chrono::Duration::seconds(1)),
+                .with_expiry(brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).unwrap().checked_sub_nanos(1000000000).unwrap()),
         )
         .await
         .unwrap();

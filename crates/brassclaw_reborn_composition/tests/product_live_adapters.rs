@@ -54,7 +54,6 @@ use brassclaw_turns::{
         NoOpPolicyGuard, PromptMode, ProviderToolCall, VisibleCapabilityRequest,
     },
 };
-use chrono::Utc;
 
 async fn write_capability_result_for_test(
     io: &ProductLiveCapabilityIo,
@@ -306,7 +305,8 @@ async fn visible_capability_request_builder_scopes_context_to_loop_run() {
         .with_provider_trust(
             ExtensionId::new("demo").unwrap(),
             EffectiveTrustClass::user_trusted(),
-        ),
+        )
+        .unwrap(),
     )
     .unwrap();
 
@@ -344,7 +344,10 @@ async fn visible_capability_request_preserves_custom_provider_trust_decision() {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
     };
 
     let request = visible_capability_request_for_run(
@@ -399,7 +402,8 @@ async fn local_dev_adapter_invokes_builtin_echo_through_host_runtime_port() {
                 .with_provider_trust(
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -513,7 +517,8 @@ async fn local_dev_adapter_invokes_builtin_shell_through_product_live_surface() 
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
                     shell_effects,
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -602,7 +607,8 @@ async fn local_dev_adapter_invokes_extension_scoped_grants_with_loop_driver_prin
                 .with_provider_trust(
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -676,7 +682,8 @@ async fn local_dev_adapter_registers_provider_tool_calls_as_run_scoped_inputs() 
                 .with_provider_trust(
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -807,7 +814,8 @@ async fn adapter_config_can_authorize_non_dispatch_provider_trust_effects() {
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
                     vec![EffectKind::ReadFilesystem],
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io,
@@ -878,7 +886,8 @@ async fn local_dev_adapter_invokes_read_file_with_configured_mounts() {
                     ExtensionId::new("builtin").unwrap(),
                     EffectiveTrustClass::user_trusted(),
                     vec![EffectKind::ReadFilesystem],
-                ),
+                )
+                .unwrap(),
             ),
             capability_input_resolver: io.clone(),
             capability_result_writer: io.clone(),
@@ -1352,7 +1361,8 @@ impl ProductLiveCapabilityAuthorityResolver for RecordingAuthorityResolver {
         .with_provider_trust(
             ExtensionId::new("builtin").unwrap(),
             EffectiveTrustClass::user_trusted(),
-        ))
+        )
+        .unwrap())
     }
 }
 

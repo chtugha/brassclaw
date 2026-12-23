@@ -116,7 +116,7 @@ async fn blocked(
                     .unwrap(),
                 requested_run_profile: None,
                 idempotency_key: IdempotencyKey::new(occurrence.to_string()).unwrap(),
-                received_at: Utc::now(),
+                received_at: crate::clock::observe().unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,

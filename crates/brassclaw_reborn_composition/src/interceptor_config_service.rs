@@ -1070,8 +1070,9 @@ impl InterceptorConfigService for RebornInterceptorConfigService {
                 .ok_or(InterceptorConfigServiceError::Unavailable)?;
             let assembled_at = final_entry
                 .assembled_at
-                .map(|t| t.to_rfc3339())
-                .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+                .or_else(crate::clock::observe)
+                .ok_or(InterceptorConfigServiceError::Unavailable)?
+                .to_rfc3339();
             let prewarm_last_at = final_entry.prewarm_last_at.map(|t| t.to_rfc3339());
             let _ = with_prewarm;
             Ok(PrefixRegenerateResponse {

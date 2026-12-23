@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
 use tokio::sync::RwLock;
 
 use crate::types::capability::{CapabilityLease, GrantedActions, LeaseId};
@@ -35,14 +34,37 @@ impl LeaseManager {
         thread_id: ThreadId,
         capability_name: impl Into<String>,
         granted_actions: GrantedActions,
-        duration: Option<chrono::Duration>,
+        duration: Option<time::SignedDuration>,
         max_uses: Option<u32>,
     ) -> Result<CapabilityLease, EngineError> {
+        self.grant_observing(
+            thread_id,
+            capability_name,
+            granted_actions,
+            duration,
+            max_uses,
+            crate::clock::observe,
+        )
+        .await
+    }
+
+    async fn grant_observing(
+        &self,
+        thread_id: ThreadId,
+        capability_name: impl Into<String>,
+        granted_actions: GrantedActions,
+        duration: Option<time::SignedDuration>,
+        max_uses: Option<u32>,
+        observe: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+    ) -> Result<CapabilityLease, EngineError> {
         if let Some(d) = duration
-            && d <= chrono::Duration::zero()
+            && d <= time::SignedDuration::ZERO
         {
             return Err(EngineError::Effect {
-                reason: format!("lease duration must be positive, got {}s", d.num_seconds()),
+                reason: format!(
+                    "lease duration must be positive, got {}s",
+                    d.whole_seconds()
+                ),
             });
         }
         if let Some(0) = max_uses {
@@ -51,14 +73,22 @@ impl LeaseManager {
             });
         }
 
-        let now = Utc::now();
+        let now = observe().ok_or(EngineError::ClockUnavailable)?;
+        let expires_at = duration
+            .map(|duration| {
+                now.checked_add(duration)
+                    .ok_or_else(|| EngineError::InvalidInput {
+                        reason: "lease expiry out of range".into(),
+                    })
+            })
+            .transpose()?;
         let lease = CapabilityLease {
             id: LeaseId::new(),
             thread_id,
             capability_name: capability_name.into(),
             granted_actions,
             granted_at: now,
-            expires_at: duration.map(|d| now + d),
+            expires_at,
             max_uses,
             uses_remaining: max_uses,
             revoked: false,
@@ -76,7 +106,7 @@ impl LeaseManager {
             .ok_or_else(|| EngineError::LeaseNotFound {
                 lease_id: format!("{lease_id:?}"),
             })?;
-        if !lease.is_valid() {
+        if !lease.is_valid()? {
             return Err(EngineError::LeaseExpired {
                 capability_name: lease.capability_name.clone(),
             });
@@ -86,13 +116,22 @@ impl LeaseManager {
 
     /// Consume one use of a lease. Returns error if the lease is invalid or exhausted.
     pub async fn consume_use(&self, lease_id: LeaseId) -> Result<(), EngineError> {
+        self.consume_use_observing(lease_id, crate::clock::observe)
+            .await
+    }
+
+    async fn consume_use_observing(
+        &self,
+        lease_id: LeaseId,
+        observe: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+    ) -> Result<(), EngineError> {
         let mut leases = self.active.write().await;
         let lease = leases
             .get_mut(&lease_id)
             .ok_or_else(|| EngineError::LeaseExpired {
                 capability_name: format!("lease {lease_id:?} not found"),
             })?;
-        if !lease.is_valid() {
+        if !lease.is_valid_observing(observe)? {
             return Err(EngineError::LeaseExpired {
                 capability_name: lease.capability_name.clone(),
             });
@@ -150,21 +189,43 @@ impl LeaseManager {
     }
 
     /// Remove all expired or revoked leases from the active set.
-    pub async fn expire_stale(&self) -> usize {
+    pub async fn expire_stale(&self) -> Result<usize, EngineError> {
+        self.expire_stale_observing(crate::clock::observe).await
+    }
+
+    async fn expire_stale_observing(
+        &self,
+        mut observe: impl FnMut() -> Option<brassclaw_host_api::Timestamp>,
+    ) -> Result<usize, EngineError> {
         let mut leases = self.active.write().await;
-        let before = leases.len();
-        leases.retain(|_, lease| lease.is_valid());
-        before - leases.len()
+        let mut observed = None;
+        let mut removed = Vec::new();
+        for (id, lease) in leases.iter() {
+            if !lease.is_valid_observing(|| *observed.get_or_insert_with(&mut observe))? {
+                removed.push(*id);
+            }
+        }
+        // Every required observation succeeded before removing anything.
+        for id in &removed {
+            leases.remove(id);
+        }
+        Ok(removed.len())
     }
 
     /// Get all active (valid) leases for a thread.
-    pub async fn active_for_thread(&self, thread_id: ThreadId) -> Vec<CapabilityLease> {
+    pub async fn active_for_thread(
+        &self,
+        thread_id: ThreadId,
+    ) -> Result<Vec<CapabilityLease>, EngineError> {
         let leases = self.active.read().await;
-        leases
-            .values()
-            .filter(|l| l.thread_id == thread_id && l.is_valid())
-            .cloned()
-            .collect()
+        let mut observed = None;
+        let mut result = Vec::new();
+        for lease in leases.values().filter(|lease| lease.thread_id == thread_id) {
+            if lease.is_valid_observing(|| *observed.get_or_insert_with(crate::clock::observe))? {
+                result.push(lease.clone());
+            }
+        }
+        Ok(result)
     }
 
     /// Find the lease that grants a specific action to a thread.
@@ -172,20 +233,22 @@ impl LeaseManager {
         &self,
         thread_id: ThreadId,
         action_name: &str,
-    ) -> Option<CapabilityLease> {
+    ) -> Result<Option<CapabilityLease>, EngineError> {
         let hyphenated = action_name.replace('_', "-");
         let underscored = action_name.replace('-', "_");
         let leases = self.active.read().await;
-        leases
-            .values()
-            .find(|l| {
-                l.thread_id == thread_id
-                    && l.is_valid()
-                    && (l.covers_action(action_name)
-                        || l.covers_action(&hyphenated)
-                        || l.covers_action(&underscored))
-            })
-            .cloned()
+        let mut observed = None;
+        for lease in leases.values().filter(|lease| {
+            lease.thread_id == thread_id
+                && (lease.covers_action(action_name)
+                    || lease.covers_action(&hyphenated)
+                    || lease.covers_action(&underscored))
+        }) {
+            if lease.is_valid_observing(|| *observed.get_or_insert_with(crate::clock::observe))? {
+                return Ok(Some(lease.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Derive child leases from a parent thread's active leases.
@@ -214,12 +277,16 @@ impl LeaseManager {
         parent_thread_id: ThreadId,
         child_thread_id: ThreadId,
         requested_actions: Option<&std::collections::HashSet<String>>,
-    ) -> Vec<CapabilityLease> {
-        let parent_leases = self.active_for_thread(parent_thread_id).await;
+    ) -> Result<Vec<CapabilityLease>, EngineError> {
+        let parent_leases = self.active_for_thread(parent_thread_id).await?;
+        if parent_leases.is_empty() {
+            return Ok(Vec::new());
+        }
+        let granted_at = crate::clock::now()?;
         let mut child_leases = Vec::new();
 
         for parent in &parent_leases {
-            if !parent.is_valid() {
+            if !parent.is_valid_observing(|| Some(granted_at))? {
                 continue;
             }
 
@@ -258,7 +325,7 @@ impl LeaseManager {
                 thread_id: child_thread_id,
                 capability_name: parent.capability_name.clone(),
                 granted_actions: child_grants,
-                granted_at: Utc::now(),
+                granted_at,
                 expires_at: parent.expires_at,   // never outlive parent
                 max_uses: parent.uses_remaining, // budget from parent's remaining
                 uses_remaining: parent.uses_remaining,
@@ -275,7 +342,7 @@ impl LeaseManager {
             }
         }
 
-        child_leases
+        Ok(child_leases)
     }
 
     /// Atomically find the lease for an action and consume one use.
@@ -289,12 +356,20 @@ impl LeaseManager {
         action_name: &str,
     ) -> Result<CapabilityLease, EngineError> {
         let mut leases = self.active.write().await;
-        let lease = leases
+        let mut observed = None;
+        let mut selected = None;
+        for lease in leases
             .values_mut()
-            .find(|l| l.thread_id == thread_id && l.is_valid() && l.covers_action(action_name))
-            .ok_or_else(|| EngineError::LeaseNotFound {
-                lease_id: format!("no valid lease for action '{action_name}'"),
-            })?;
+            .filter(|lease| lease.thread_id == thread_id && lease.covers_action(action_name))
+        {
+            if lease.is_valid_observing(|| *observed.get_or_insert_with(crate::clock::observe))? {
+                selected = Some(lease);
+                break;
+            }
+        }
+        let lease = selected.ok_or_else(|| EngineError::LeaseNotFound {
+            lease_id: format!("no valid lease for action '{action_name}'"),
+        })?;
 
         if !lease.consume_use() {
             return Err(EngineError::LeaseExpired {
@@ -385,9 +460,9 @@ mod tests {
             .await
             .unwrap();
         mgr.revoke(lease.id, "done").await;
-        let removed = mgr.expire_stale().await;
+        let removed = mgr.expire_stale().await.unwrap();
         assert_eq!(removed, 1);
-        assert!(mgr.active_for_thread(tid).await.is_empty());
+        assert!(mgr.active_for_thread(tid).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -404,8 +479,8 @@ mod tests {
         mgr.grant(t2, "slack", GrantedActions::All, None, None)
             .await
             .unwrap();
-        assert_eq!(mgr.active_for_thread(t1).await.len(), 2);
-        assert_eq!(mgr.active_for_thread(t2).await.len(), 1);
+        assert_eq!(mgr.active_for_thread(t1).await.unwrap().len(), 2);
+        assert_eq!(mgr.active_for_thread(t2).await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -424,11 +499,13 @@ mod tests {
         assert!(
             mgr.find_lease_for_action(tid, "create_issue")
                 .await
+                .unwrap()
                 .is_some()
         );
         assert!(
             mgr.find_lease_for_action(tid, "delete_repo")
                 .await
+                .unwrap()
                 .is_none()
         );
     }
@@ -442,7 +519,7 @@ mod tests {
                 tid,
                 "github",
                 GrantedActions::All,
-                Some(chrono::Duration::seconds(-10)),
+                Some(time::SignedDuration::seconds(-10)),
                 None,
             )
             .await;
@@ -484,7 +561,8 @@ mod tests {
 
         let child_leases = mgr
             .derive_child_leases(parent, child, Some(&requested))
-            .await;
+            .await
+            .unwrap();
         assert_eq!(child_leases.len(), 1);
         assert!(child_leases[0].granted_actions.covers("B"));
         assert!(child_leases[0].granted_actions.covers("C"));
@@ -502,13 +580,13 @@ mod tests {
                 parent,
                 "tools",
                 GrantedActions::Specific(vec!["read".into()]),
-                Some(chrono::Duration::hours(1)),
+                Some(time::SignedDuration::hours(1)),
                 None,
             )
             .await
             .unwrap();
 
-        let child_leases = mgr.derive_child_leases(parent, child, None).await;
+        let child_leases = mgr.derive_child_leases(parent, child, None).await.unwrap();
         assert_eq!(child_leases.len(), 1);
         assert_eq!(child_leases[0].expires_at, parent_lease.expires_at);
     }
@@ -520,14 +598,14 @@ mod tests {
         let child = ThreadId::new();
 
         // Manually insert an already-expired lease (bypassing grant validation)
-        let now = Utc::now();
+        let now = crate::clock::now().unwrap();
         let expired_lease = CapabilityLease {
             id: LeaseId::new(),
             thread_id: parent,
             capability_name: "tools".into(),
             granted_actions: GrantedActions::Specific(vec!["read".into()]),
             granted_at: now,
-            expires_at: Some(now - chrono::Duration::seconds(10)),
+            expires_at: Some(now.checked_sub(time::SignedDuration::seconds(10)).unwrap()),
             max_uses: None,
             uses_remaining: None,
             revoked: false,
@@ -538,7 +616,7 @@ mod tests {
             .await
             .insert(expired_lease.id, expired_lease);
 
-        let child_leases = mgr.derive_child_leases(parent, child, None).await;
+        let child_leases = mgr.derive_child_leases(parent, child, None).await.unwrap();
         assert!(child_leases.is_empty());
     }
 
@@ -564,7 +642,7 @@ mod tests {
         mgr.consume_use(parent_lease.id).await.unwrap();
         mgr.consume_use(parent_lease.id).await.unwrap();
 
-        let child_leases = mgr.derive_child_leases(parent, child, None).await;
+        let child_leases = mgr.derive_child_leases(parent, child, None).await.unwrap();
         assert_eq!(child_leases.len(), 1);
         // Parent had 10, consumed 3, so 7 remaining
         assert_eq!(child_leases[0].uses_remaining, Some(7));
@@ -586,8 +664,142 @@ mod tests {
         .await
         .unwrap();
 
-        let child_leases = mgr.derive_child_leases(parent, child, None).await;
+        let child_leases = mgr.derive_child_leases(parent, child, None).await.unwrap();
         assert_eq!(child_leases.len(), 1);
         assert_eq!(child_leases[0].granted_actions.actions().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+    use brassclaw_host_api::Timestamp;
+    use time::SignedDuration;
+
+    #[tokio::test]
+    async fn unknown_clock_neither_grants_consumes_nor_prunes() {
+        let manager = LeaseManager::new();
+        let thread = ThreadId::new();
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let grant = |observed, duration| {
+            manager.grant_observing(
+                thread,
+                "temporal",
+                GrantedActions::All,
+                duration,
+                Some(2),
+                move || observed,
+            )
+        };
+        assert!(matches!(
+            grant(None, None).await,
+            Err(EngineError::ClockUnavailable)
+        ));
+        assert!(
+            grant(
+                Some(
+                    "+262142-12-31T23:59:59.999999999Z"
+                        .parse::<Timestamp>()
+                        .unwrap()
+                ),
+                Some(SignedDuration::seconds(1))
+            )
+            .await
+            .is_err()
+        );
+        assert!(manager.active.read().await.is_empty());
+        let timed = grant(Some(now), Some(SignedDuration::hours(1)))
+            .await
+            .unwrap();
+        let revoked = grant(Some(now), None).await.unwrap();
+        manager.revoke(revoked.id, "test").await;
+        let before = serde_json::to_value(manager.active.read().await.get(&timed.id)).unwrap();
+        assert!(matches!(
+            manager.consume_use_observing(timed.id, || None).await,
+            Err(EngineError::ClockUnavailable)
+        ));
+        assert_eq!(
+            serde_json::to_value(manager.active.read().await.get(&timed.id)).unwrap(),
+            before
+        );
+        assert!(matches!(
+            manager.expire_stale_observing(|| None).await,
+            Err(EngineError::ClockUnavailable)
+        ));
+        assert_eq!(manager.active.read().await.len(), 2);
+        assert!(manager.active.read().await.contains_key(&revoked.id));
+        let mut observations = 0;
+        assert_eq!(
+            manager
+                .expire_stale_observing(|| {
+                    observations += 1;
+                    Some(now)
+                })
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(observations, 1);
+        manager
+            .consume_use_observing(timed.id, || Some(now))
+            .await
+            .unwrap();
+        assert_eq!(
+            manager
+                .active
+                .read()
+                .await
+                .get(&timed.id)
+                .unwrap()
+                .uses_remaining,
+            Some(1)
+        );
+        assert_eq!(
+            manager
+                .expire_stale_observing(|| Some(now.checked_add(SignedDuration::hours(1)).unwrap()))
+                .await
+                .unwrap(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn timeless_and_already_invalid_leases_need_no_clock() {
+        let manager = LeaseManager::new();
+        let now = Timestamp::from_timestamp(0, 0).unwrap();
+        let mut lease = manager
+            .grant_observing(
+                ThreadId::new(),
+                "temporal",
+                GrantedActions::All,
+                None,
+                Some(1),
+                || Some(now),
+            )
+            .await
+            .unwrap();
+        assert!(
+            lease
+                .is_valid_observing(|| panic!("timeless lease queried clock"))
+                .unwrap()
+        );
+        lease.expires_at = Some(now);
+        assert!(matches!(
+            lease.is_valid_observing(|| None),
+            Err(EngineError::ClockUnavailable)
+        ));
+        lease.revoked = true;
+        assert!(
+            !lease
+                .is_valid_observing(|| panic!("revoked lease queried clock"))
+                .unwrap()
+        );
+        lease.revoked = false;
+        lease.uses_remaining = Some(0);
+        assert!(
+            !lease
+                .is_valid_observing(|| panic!("exhausted lease queried clock"))
+                .unwrap()
+        );
     }
 }

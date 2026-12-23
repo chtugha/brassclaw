@@ -1,16 +1,20 @@
 //! Python `datetime.date` implementation.
 //!
-//! Monty stores dates with `chrono::NaiveDate` and keeps CPython-compatible
+//! Monty stores dates with maintained `time::Date` and keeps CPython-compatible
 //! constructor validation and arithmetic behavior.
 
 use std::{
     borrow::Cow,
     collections::hash_map::DefaultHasher,
-    fmt::{self, Write},
+    fmt::Write,
     hash::{Hash, Hasher},
 };
 
-use chrono::{Datelike, NaiveDate, NaiveTime, format::StrftimeItems};
+use super::{
+    calendar_fields::{CalendarFields, date_wire},
+    calendar_format,
+};
+use ::time::{Date as CivilDate, Month, Time as CivilTime, UtcDateTime};
 use monty_types::{OsFunctionCall, ResourceTracker};
 
 use crate::{
@@ -33,9 +37,22 @@ use crate::{
 
 const MICROSECONDS_PER_DAY: i128 = 86_400_000_000;
 
-/// `datetime.date` storage backed by `chrono::NaiveDate`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Date(pub(crate) NaiveDate);
+/// Calendar storage, with the original retained string encoding and hash inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Date(#[serde(with = "date_wire")] pub(crate) CivilDate);
+
+impl Hash for Date {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Existing dumps retain dictionary/set buckets. Keep the packed original
+        // year/ordinal/weekday hash input; civil validation stays in `time`.
+        let date = self.0;
+        let weekday_bits =
+            ((i32::from(date.weekday().number_days_from_monday()) + 13 - i32::from(date.ordinal() % 7)) % 7) + 1;
+        let common = CivilDate::from_calendar_date(date.year(), Month::February, 29).is_err();
+        let packed = (date.year() << 13) | (i32::from(date.ordinal()) << 4) | (i32::from(common) << 3) | weekday_bits;
+        packed.hash(state);
+    }
+}
 
 /// Creates a date from validated civil components.
 ///
@@ -49,16 +66,16 @@ pub(crate) fn from_ymd(year: i32, month: i32, day: i32) -> RunResult<Date> {
             SimpleException::new_msg(ExcType::ValueError, format!("month must be in 1..12, not {month}")).into(),
         );
     }
-    let Ok(month_u32) = u32::try_from(month) else {
+    let Some(month_value) = u8::try_from(month).ok().and_then(|m| Month::try_from(m).ok()) else {
         return Err(
             SimpleException::new_msg(ExcType::ValueError, format!("month must be in 1..12, not {month}")).into(),
         );
     };
-    let Ok(day_u32) = u32::try_from(day) else {
+    let Ok(day_value) = u8::try_from(day) else {
         return Err(day_out_of_range_error(day, month, year));
     };
 
-    let Some(date) = NaiveDate::from_ymd_opt(year, month_u32, day_u32) else {
+    let Ok(date) = CivilDate::from_calendar_date(year, month_value, day_value) else {
         return Err(day_out_of_range_error(day, month, year));
     };
     Ok(Date(date))
@@ -85,12 +102,12 @@ fn day_out_of_range_error(day: i32, month: i32, year: i32) -> RunError {
 /// Returns the maximum valid day for a given month and year.
 fn max_day_for_month(year: i32, month: i32) -> u32 {
     // Try the last possible day (31) and work backwards to find the actual max
-    let Ok(month_u32) = u32::try_from(month) else {
+    let Some(month_value) = u8::try_from(month).ok().and_then(|m| Month::try_from(m).ok()) else {
         return 31;
     };
     for d in (28..=31).rev() {
-        if NaiveDate::from_ymd_opt(year, month_u32, d).is_some() {
-            return d;
+        if CivilDate::from_calendar_date(year, month_value, d).is_ok() {
+            return u32::from(d);
         }
     }
     31
@@ -98,7 +115,10 @@ fn max_day_for_month(year: i32, month: i32) -> u32 {
 
 /// Creates a date from a proleptic Gregorian ordinal value.
 pub(crate) fn from_ordinal(ordinal: i32) -> RunResult<Date> {
-    let Some(date) = NaiveDate::from_num_days_from_ce_opt(ordinal) else {
+    let Some(date) = ordinal
+        .checked_add(1_721_425)
+        .and_then(|day| CivilDate::from_julian_day(day).ok())
+    else {
         return Err(SimpleException::new_msg(ExcType::OverflowError, "date value out of range").into());
     };
     if !(1..=9999).contains(&date.year()) {
@@ -110,13 +130,17 @@ pub(crate) fn from_ordinal(ordinal: i32) -> RunResult<Date> {
 /// Returns the proleptic Gregorian ordinal (`1 == 0001-01-01`) for a date.
 #[must_use]
 pub(crate) fn to_ordinal(date: Date) -> i32 {
-    date.0.num_days_from_ce()
+    date.0.to_julian_day() - 1_721_425
 }
 
 /// Returns civil components `(year, month, day)`.
 #[must_use]
 pub(crate) fn to_ymd(date: Date) -> (i32, u32, u32) {
-    (date.0.year(), date.0.month(), date.0.day())
+    (
+        date.0.year(),
+        u32::from(u8::from(date.0.month())),
+        u32::from(date.0.day()),
+    )
 }
 
 /// Constructor for `date(year, month, day)`.
@@ -149,7 +173,7 @@ pub(crate) fn class_today(vm: &mut VM<'_>, args: ArgValues) -> RunResult<CallRes
         None => CallResult::OsCall(OsFunctionCall::DateToday),
         Some(utc) => {
             let local = datetime::sandbox_local_wall_clock(vm, utc)?;
-            CallResult::Value(Value::Ref(vm.heap.allocate(HeapData::Date(Date(local.date())))))
+            CallResult::Value(Value::Ref(vm.heap.allocate(HeapData::Date(Date(local.fields.date())))))
         }
     })
 }
@@ -299,7 +323,7 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, Date> {
             Some(StaticStrings::Weekday) => {
                 args.check_zero_args("date.weekday", vm.heap)?;
                 Ok(CallResult::Value(Value::Int(i64::from(
-                    date.0.weekday().num_days_from_monday(),
+                    date.0.weekday().number_days_from_monday(),
                 ))))
             }
             Some(StaticStrings::Isoweekday) => {
@@ -351,24 +375,24 @@ pub(crate) fn py_sub_timedelta(date: Date, delta: TimeDelta, heap: &mut Heap) ->
 /// Formats a [`Date`] with a `strftime` directive string, shared by the
 /// `date.strftime()` method and f-string formatting (`f"{d:%Y-%m-%d}"`).
 ///
-/// Uses `chrono`'s **lenient** parser so an unrecognised directive is emitted
+/// Uses the retained **lenient** directive grammar so an unrecognised directive is emitted
 /// verbatim (`%Q` → `"%Q"`), matching glibc/Linux CPython — see
 /// [`invalid_strftime_error`] for why that platform is the target. The
 /// `ValueError` path remains for the rare directive that parses but can't be
-/// rendered (so [`render_strftime`] never has to panic).
+/// rendered (so [`calendar_format::format`] never has to panic).
 pub(crate) fn format_date_strftime(date: Date, format: &str, tracker: &ResourceTracker) -> RunResult<String> {
     // Anchored at midnight so time directives render CPython's zeros
     // (`date(2024, 6, 15).strftime('%H:%M')` is `'00:00'` on both) rather than
     // failing for want of a time component.
-    let anchored = date.0.and_time(NaiveTime::MIN);
+    let anchored = CalendarFields::from_fields(UtcDateTime::new(date.0, CivilTime::MIDNIGHT))
+        .ok_or_else(invalid_strftime_error)?;
     let format = rewrite_zone_directives(format, None, None, tracker)?;
-    render_strftime(anchored.format_with_items(StrftimeItems::new_lenient(&rewrite_microsecond_directive(&format))))
-        .ok_or_else(invalid_strftime_error)
+    calendar_format::format(anchored, &rewrite_microsecond_directive(&format)).ok_or_else(invalid_strftime_error)
 }
 
 /// Substitutes the zone directives CPython fills from `utcoffset()` and
 /// `tzname()`: `%z` (`±HHMM[SS]`), `%:z` (`±HH:MM[:SS]`) and `%Z` (the zone
-/// name), all empty for a naive value. chrono renders the naive components
+/// name), all empty for a naive value. The calendar formatter renders the naive components
 /// and cannot supply them. A `%` in the name is doubled to stay literal.
 /// Every `%Z` copies the name, so the output is built against the tracker.
 pub(crate) fn rewrite_zone_directives<'f>(
@@ -378,7 +402,7 @@ pub(crate) fn rewrite_zone_directives<'f>(
     tracker: &ResourceTracker,
 ) -> RunResult<Cow<'f, str>> {
     // One byte-pair pass: three `str::contains` calls cost more than the whole
-    // chrono render on a short format. `%%z` and `%:` without `z` pass here
+    // calendar render on a short format. `%%z` and `%:` without `z` pass here
     // and are handled by the loop below.
     let may_have_zone = format
         .as_bytes()
@@ -426,12 +450,9 @@ pub(crate) fn rewrite_zone_directives<'f>(
     out.finish_raw().map(Cow::Owned)
 }
 
-/// Rewrites CPython's `%f` to chrono's `%6f` in a strftime format string.
-///
-/// Both mean "fractional seconds", but chrono's bare `%f` is 9-digit
-/// nanoseconds where CPython's is 6-digit microseconds; `%6f` is chrono's
-/// spelling for the latter. `%%` is an escaped percent, so the `f` after it is
-/// a literal and must not be rewritten.
+/// Rewrites Python's six-digit `%f` into the private formatter's `%6f` token.
+/// A bare formatter `%f` retains nine nanosecond digits for the stored grammar.
+/// `%%` is an escaped percent; the `f` after it remains a literal.
 pub(crate) fn rewrite_microsecond_directive(format: &str) -> Cow<'_, str> {
     if !format.contains("%f") {
         return Cow::Borrowed(format);
@@ -461,18 +482,6 @@ pub(crate) fn rewrite_microsecond_directive(format: &str) -> Cow<'_, str> {
     }
     out.push_str(rest);
     Cow::Owned(out)
-}
-
-/// Renders a `chrono` strftime result without the panic that `.to_string()`
-/// triggers on an invalid directive.
-///
-/// `chrono`'s `DelayedFormat` `Display` impl returns `fmt::Error` for an
-/// unsupported/invalid directive, and `ToString::to_string` turns that into a
-/// panic — unacceptable for untrusted sandbox input. Writing into our own
-/// buffer surfaces the failure as `None` so the caller can raise instead.
-pub(crate) fn render_strftime(formatted: impl fmt::Display) -> Option<String> {
-    let mut out = String::new();
-    write!(out, "{formatted}").ok().map(|()| out)
 }
 
 /// The `ValueError` raised when a `strftime` directive parses but can't be

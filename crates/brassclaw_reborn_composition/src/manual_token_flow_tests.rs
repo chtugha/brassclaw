@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Original setup readback and completion errors at the actual storage boundary.
 use super::*;
 use brassclaw_auth::{
@@ -7,7 +8,6 @@ use brassclaw_auth::{
     OAuthCallbackInput, SecretSubmitRequest, Timestamp,
 };
 use brassclaw_host_api::{InvocationId, ResourceScope, UserId};
-use chrono::Duration;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -384,12 +384,14 @@ fn request(mode: Readback) -> ManualTokenSetupRequest {
         label: CredentialAccountLabel::new("original setup").unwrap(),
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now()
-            + if mode == Readback::Expired {
-                Duration::milliseconds(100)
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(if mode == Readback::Expired {
+                time::SignedDuration::milliseconds(100)
             } else {
-                Duration::minutes(5)
-            },
+                time::SignedDuration::minutes(5)
+            })
+            .unwrap(),
     }
 }
 

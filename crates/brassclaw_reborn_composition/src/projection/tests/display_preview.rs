@@ -147,7 +147,7 @@ async fn capability_display_preview_error_does_not_drop_activity_payload() {
                 output_bytes: Some(12),
                 error_kind: None,
                 last_cursor: brassclaw_events::EventCursor::new(1),
-                updated_at: chrono::Utc::now(),
+                updated_at: crate::clock::observe().unwrap(),
             }],
             cursor,
             state_kind: StatePayloadKind::Update,
@@ -209,7 +209,7 @@ async fn capability_display_preview_store_redacts_unsafe_paths_and_secrets() {
             output_bytes: Some(42),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -266,7 +266,7 @@ async fn capability_display_preview_store_admits_workspace_and_project_scoped_pa
                 output_bytes: Some(4),
                 error_kind: None,
                 last_cursor: brassclaw_events::EventCursor::new(1),
-                updated_at: chrono::Utc::now(),
+                updated_at: crate::clock::observe().unwrap(),
             })
             .await
             .unwrap()
@@ -312,7 +312,7 @@ async fn capability_display_preview_store_redacts_common_secret_text_shapes() {
             output_bytes: Some(256),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -363,7 +363,7 @@ async fn capability_display_preview_store_redacts_camel_case_api_key_json() {
             output_bytes: Some(128),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -429,7 +429,7 @@ async fn capability_display_preview_store_keys_completed_results_by_invocation()
             output_bytes: Some(12),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -447,7 +447,7 @@ async fn capability_display_preview_store_keys_completed_results_by_invocation()
             output_bytes: Some(13),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(2),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -519,7 +519,7 @@ async fn capability_display_preview_store_pairs_inputs_by_ref_when_results_compl
             output_bytes: Some(12),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -537,7 +537,7 @@ async fn capability_display_preview_store_pairs_inputs_by_ref_when_results_compl
             output_bytes: Some(13),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(2),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -616,7 +616,7 @@ async fn capability_display_preview_marks_json_depth_truncation() {
             output_bytes: Some(256),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -648,7 +648,7 @@ async fn capability_display_preview_falls_back_for_failed_tool_without_result() 
             output_bytes: None,
             error_kind: Some("operation_failed".to_string()),
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -698,7 +698,7 @@ async fn capability_display_preview_store_preserves_long_line_counts() {
             output_bytes: Some(2048),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -760,7 +760,7 @@ async fn capability_display_preview_store_marks_truncated_side_channel_summary()
             output_bytes: Some(32),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()

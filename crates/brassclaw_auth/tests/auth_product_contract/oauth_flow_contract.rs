@@ -16,7 +16,9 @@ async fn oauth_callback_exchanges_provider_code_then_completes_once() {
         dispatched: Some(dispatched.clone()),
         flow_id: flow.id,
         opaque_state_hash: state_hash("state-hash"),
-        outcome: ProviderCallbackOutcome::Authorized { exchange },
+        outcome: ProviderCallbackOutcome::Authorized {
+            exchange: Box::new(exchange),
+        },
     };
     let completed = services
         .complete_oauth_callback(&owner, input.clone())
@@ -97,7 +99,7 @@ async fn credential_selection_completes_account_selection_flow_once() {
             provider: provider(),
             challenge: AuthChallenge::AccountSelectionRequired {
                 provider: provider(),
-                accounts: vec![account.projection()],
+                accounts: vec![account.projection().unwrap()],
             },
             continuation: AuthContinuationRef::LifecycleActivation {
                 package_ref: LifecyclePackageRef::new("github-extension").expect("valid package"),
@@ -105,7 +107,7 @@ async fn credential_selection_completes_account_selection_flow_once() {
             update_binding: None,
             opaque_state_hash: None,
             pkce_verifier_hash: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("flow");
@@ -184,7 +186,7 @@ async fn credential_selection_rejects_unlisted_or_cross_scope_account() {
             provider: provider(),
             challenge: AuthChallenge::AccountSelectionRequired {
                 provider: provider(),
-                accounts: vec![account.projection()],
+                accounts: vec![account.projection().unwrap()],
             },
             continuation: AuthContinuationRef::LifecycleActivation {
                 package_ref: LifecyclePackageRef::new("github-extension").expect("valid package"),
@@ -192,7 +194,7 @@ async fn credential_selection_rejects_unlisted_or_cross_scope_account() {
             update_binding: None,
             opaque_state_hash: None,
             pkce_verifier_hash: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("flow");
@@ -260,7 +262,9 @@ async fn oauth_callback_updates_existing_account_from_provider_exchange() {
                 dispatched: Some(dispatched),
                 flow_id: flow.id,
                 opaque_state_hash: state_hash("state-hash"),
-                outcome: ProviderCallbackOutcome::Authorized { exchange },
+                outcome: ProviderCallbackOutcome::Authorized {
+                    exchange: Box::new(exchange),
+                },
             },
         )
         .await
@@ -343,7 +347,7 @@ async fn oauth_callback_rejects_mismatched_provider_and_invalid_existing_account
                     flow_id: flow.id,
                     opaque_state_hash: state_hash("state-hash"),
                     outcome: ProviderCallbackOutcome::Authorized {
-                        exchange: exchange.clone(),
+                        exchange: Box::new(exchange.clone()),
                     },
                 },
             )
@@ -416,7 +420,7 @@ async fn create_flow_rejects_invalid_update_binding() {
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(CredentialAccountUpdateBinding {
@@ -427,7 +431,7 @@ async fn create_flow_rejects_invalid_update_binding() {
             }),
             opaque_state_hash: Some(state_hash("state-hash")),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect_err("missing update target is rejected");
@@ -458,13 +462,13 @@ async fn create_flow_rejects_invalid_update_binding() {
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(attacker_binding),
             opaque_state_hash: Some(state_hash("state-hash")),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect_err("authority mismatch is rejected at create time");
@@ -615,13 +619,13 @@ async fn terminal_flow_status_is_not_rewritten_after_expiry() {
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() - Duration::seconds(1),
+                expires_at: observed_now().checked_sub(Duration::seconds(1)).unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: Some(state_hash("state-hash")),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() - Duration::seconds(1),
+            expires_at: observed_now().checked_sub(Duration::seconds(1)).unwrap(),
         })
         .await
         .expect("expired flow");
@@ -664,13 +668,13 @@ async fn oauth_callback_marks_expired_flow_and_rejects_completion() {
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() - Duration::seconds(1),
+                expires_at: observed_now().checked_sub(Duration::seconds(1)).unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: Some(state_hash("state-hash")),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() - Duration::seconds(1),
+            expires_at: observed_now().checked_sub(Duration::seconds(1)).unwrap(),
         })
         .await
         .expect("expired flow");
@@ -721,4 +725,33 @@ async fn get_flow_returns_none_owner_record_and_cross_scope_denial() {
         .await
         .expect_err("cross scope");
     assert_eq!(cross_scope, AuthProductError::CrossScopeDenied);
+}
+
+#[tokio::test]
+async fn returned_oauth_reply_survives_an_unavailable_new_observation() {
+    use brassclaw_auth::{OAuthCallbackCompletion, OAuthCallbackOutcome, OAuthCallbackPublication};
+    let services = InMemoryAuthProductServices::new();
+    let owner = scope("clock-reply-owner");
+    let flow = oauth_flow(&services, owner.clone()).await;
+    let (mut action, exchange) = admitted_oauth_exchange(
+        &services,
+        &flow,
+        label("work github"),
+        provider_scopes(&["repo"]),
+    )
+    .await;
+    let previous_date = action.updated_at;
+    let completion = OAuthCallbackCompletion {
+        dispatched: action.clone(),
+        outcome: OAuthCallbackOutcome::Returned(exchange),
+    };
+    action.record_result(completion.clone(), None).unwrap();
+    assert!(matches!(action.outcome, OAuthCallbackOutcome::Returned(_)));
+    assert_eq!(action.publication, OAuthCallbackPublication::Pending);
+    assert!(action.published_account.is_none());
+    assert_eq!(action.updated_at, previous_date);
+    let stored = serde_json::to_value(&action).unwrap();
+    action.record_result(completion, None).unwrap();
+    assert_eq!(serde_json::to_value(&action).unwrap(), stored);
+    assert!(action.needs_publication());
 }

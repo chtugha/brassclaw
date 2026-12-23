@@ -12,7 +12,6 @@ use brassclaw_product_adapter_registry::{
     ManifestHash, RegistryError, list_enabled_product_adapter_entries,
     parse_product_adapter_manifest_record, product_adapter_sections,
 };
-use chrono::Utc;
 
 fn extension_id() -> ExtensionId {
     ExtensionId::new("telegram-v2").unwrap()
@@ -83,7 +82,8 @@ fn installation(state: ExtensionActivationState) -> ExtensionInstallation {
             credential("telegram_bot_token"),
             SecretHandle::new("secret_telegram_bot_token").unwrap(),
         )],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
     )
     .unwrap()
 }
@@ -166,7 +166,8 @@ prompt_doc_ref = "prompts/do.md"
         ExtensionActivationState::Enabled,
         ExtensionManifestRef::new(plain_id, Some(manifest_hash("sha256:plain"))),
         vec![],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
     )
     .unwrap();
 
@@ -198,7 +199,8 @@ async fn credential_binding_must_reference_declared_manifest_handle() {
             credential("slack_bot_token"),
             SecretHandle::new("secret_slack_bot_token").unwrap(),
         )],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
     )
     .unwrap();
 
@@ -292,7 +294,8 @@ fn duplicate_credential_bindings_rejected_at_construction() {
                 SecretHandle::new("secret_b").unwrap(),
             ),
         ],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
     )
     .unwrap_err();
     assert!(
@@ -446,7 +449,8 @@ handle = "outbound_token"
                 SecretHandle::new("secret_outbound").unwrap(),
             ),
         ],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
     )
     .unwrap();
 
@@ -499,7 +503,8 @@ async fn update_health_uses_redacted_string() {
     let health = ExtensionHealthSnapshot::new(
         ExtensionHealthStatus::Degraded,
         Some(ExtensionHealthMessage::new("timeout after 5s")),
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
     );
     store
         .update_health(&installation_id(), health)

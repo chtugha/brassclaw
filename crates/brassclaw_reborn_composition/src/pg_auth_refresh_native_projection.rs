@@ -183,7 +183,9 @@ impl PgAuthProductServices {
             .await?;
         let raw = RawResponse::decode(&raw_material)?;
         if raw.request_started_at != transport.request_started_at
-            || raw.received_at < raw.request_started_at
+            || raw
+                .received_at
+                .is_some_and(|received| received < raw.request_started_at)
         {
             return Err(AuthProductError::BackendConflict);
         }
@@ -323,9 +325,11 @@ impl PgAuthProductServices {
                 dispatched: custody.dispatched.clone(),
                 outcome,
             },
-            Utc::now(),
+            crate::clock::observe(),
         )?;
-        document.action.publish(&mut account, Utc::now())?;
+        document
+            .action
+            .publish(&mut account, crate::clock::auth_now()?)?;
         if account != before {
             update_account(&tx, &account, account_revision).await?;
             let (actual, actual_revision) = account_document(&tx, original, false).await?;

@@ -1,6 +1,17 @@
 # B1 integration prerequisite: resolve dependency-health failures
 
-Status: URL repair locally accepted; temporal migration open, 2026-11-29.
+Status: scoped maintained-time/original-generation checks accepted; final-head hosted CI pending, 2026-12-23.
+
+> **Current integration status — 2026-12-23:** The maintained-time source
+> migration, actual previous-worker calendar/dump comparison and explicit original
+> application continuation are implemented and have scoped native evidence below.
+> Native application retention, selected product consumers and Root fixture
+> completion now have scoped acceptance below. Final-head required hosted CI is
+> still pending. Earlier dated open statements describe their historical
+> checkpoints; they do not erase later evidence. Main merge requires those
+> protected checks to pass on the published successor.
+
+
 Required before claiming green CI or completing Bob. Private-preparation acceptance
 and the local CI partition repair preceded this package. Execute the remaining
 steps serially, with the retained-worker dependency below respected. This is real migration
@@ -185,6 +196,25 @@ qualified by this investigation. Complete steps 3–4 before source conversion.
 
 ## Connected implementation steps
 
+### Maintained shared timestamp implementation — in progress, 2026-12-22
+
+Select the already locked `time 0.3.55` with `large-dates` for the neutral
+Host API Timestamp and its calendar backing. Keep the existing Timestamp owner;
+a thin private legacy wire adapter retains actual leap-second fields, AutoSi
+precision, signed extended years and the existing relaxed JSON grammar. The
+maintained calendar handles civil validation and offset arithmetic. This is not
+a general Chrono API facade. Clock acquisition and failure policy stay with each
+producer. The existing PG owner will own SQL adaptation, not Host API.
+
+This shared-boundary conversion is intentionally unaccepted until its frozen
+original wire fixtures and checked clock cases execute. A focused Host API build
+before wider dependent edits is the development policy's critical shared-boundary
+check: establish the maintained representation's historical wire/ordering/clock
+contract before propagating it through SQL and authority consumers. It does not
+establish their compilation, old-task/VM restoration, complete dependency removal
+or a green advisory gate. No partial migration is ready for publication.
+
+
 ### Serialization patch selection — 2026-12-13, scoped native checks passed
 
 The PR's `bd64e6f` cargo-deny job
@@ -288,3 +318,75 @@ selection. Record observed acceptance separately after execution.
    admin/bypass flags or weakened checks. Complete this gate through the
    connected B1-11/B2-06/B2-07/B2-10 sequence above. Preserve
    failures and unaccepted work until then; no claim of green CI in advance.
+
+### Native migration progress — 2026-12-22
+
+The maintained implementation is still the selected `time 0.3.55` with the shared
+Host API timestamp wire boundary and the PostgreSQL owner's binary adapter.
+The following are independently checked native work-package results, with their
+original source, feature, profile, executable and case evidence retained by the
+existing validation owner. Counts overlap, particularly the architecture cases;
+they are not an aggregate test total.
+
+| Accepted work package | Observed scope |
+| --- | --- |
+| HostRuntime Time Tool/daily log, r2400–r2403 | 739 HostRuntime/architecture cases and strict lint; 34,912 frozen original Time Tool observations. Explicit fixed-offset field conversion preserves the original leap-marker representation. No RFC2822 expansion of the Tool grammar. |
+| Traces, r2404 | 134 Traces/architecture cases and strict lint. Confirmed submission, revocation and delivery survive an unavailable optional date; retry arithmetic is checked before mutation. Local stores and mock network fixtures, not a hosted-service qualification. |
+| Engine, r2405–r2410 | 619 distinct Engine/architecture cases and strict all-target/all-feature lint, including real temporary PostgreSQL cursor decoding. Mandatory observations fail technically before lease mutation; nonexpiring validity is lazy. The OS-clock adapter explicitly uses Monty's existing ±23:59:59 offset bounds: the maintained library itself supports a wider range. |
+| Auth returned-result custody, r2408/r2413 | 170 applicable Auth/architecture cases and strict lint. Returned refresh, callback, DCR registration and DCR cleanup metadata can retain the prior genuine date when a new observation is unavailable. Actual empty-204 deletion proof, original dispatch claims and publication requirements remain separate. The cleanup continuation reran its two expanded cases and reused the unchanged 168 cases. |
+
+Engine checks used the actual preserved original packaged worker, whose executable
+identity remained unchanged. This establishes that tested host-caller scope; it
+does not qualify a newly rebuilt worker or general cross-upgrade restoration.
+The shared PostgreSQL test instances were stopped and their process end verified.
+
+Composition's remaining clock producers, SQL readers/writers and product callers
+are still being migrated. Prepared, unapplied changes are not accepted runtime
+support. The vendored interpreter's datetime representation, historical hashes
+and dump compatibility, exact original-worker selection or a supported durable
+drain/reconciliation boundary, remaining dependency edges and final required CI
+are still open. These local results do not close step 6 or the PR merge gate.
+
+
+### Connected migration and original-generation results — 2026-12-23
+
+The existing Host API Timestamp and PostgreSQL codec now use the maintained
+representation through their actual consumers. The [exact legacy SQL import
+acceptance](../validation/2026-12-23-pr3-temporal-import-offset.md) preserves local
+offsets and original wire forms, alongside the actual PostgreSQL microsecond and
+leap behavior. [Connected progress](../validation/2026-12-23-pr3-temporal-connected-progress.md)
+records Workflow, Architecture and relevant strict feature-union checks.
+
+The [actual old/new calendar and worker acceptance](../validation/2026-12-23-pr3-temporal-worker-calendar.md)
+qualifies the real maintained Monty representation, historical hashes, idle and
+suspended dumps and utility transport. Active root/vendor/control dependency
+graphs no longer contain Chrono/Chrono-TZ; cargo-deny passes its four checks without
+an advisory exception. Historical comparison workspaces remain original evidence.
+
+The existing installation owner now retains the actual captured application
+image with its packaged worker before publishing dependent catalogues. Explicit
+whole-generation restoration selects the original application and native handlers
+before newer migrations/runtime access to its database. The [published Linux
+application continuation](../validation/2026-12-23-pr3-original-application-continuation.md)
+verifies genuine committed awaiting-preparation Source work discovered after an
+orderly restart, and same-ID settled readback without replay. It checks the exact
+old application/worker, one global owner and normal process ending. The
+[operator procedure](../operations/retained-application-generations.md) defines
+this supported route and its limits.
+
+These results supply the explicit original-generation route needed by temporal
+step 6. They do not implement a new application's old native vtable, authored
+catalogue-base upgrades, arbitrary suspended server crash checkpoints or replay
+of unknown native effects. B2 retains those broader requirements; its whole
+completion is not asserted here. [Native retention and selected consumers](../validation/2026-12-23-pr3-native-application-and-consumers.md)
+now cover 66 applicable cases (63 retained passes and three fresh corrected
+passes), including real startup corruption refusal and the current embedded
+changelog. Affected six-owner strict checks and formatting pass. TUI/Ingress
+retain their separately scoped unchanged-behavior results; the CLI's actual 22
+trace cases pass. [Root fixture completion](../validation/2026-12-23-pr3-root-temporal-fixtures.md)
+records the actual selected parity pass, shared fixture compilation and completed
+strict supported feature union. These counts overlap other receipts and are not
+an aggregate full-workspace execution. Final-head protected Tests and Code Style,
+including the actual default Root partitions, remain the hosted merge gate on
+PR #3. Their observed results belong to that published commit; no advance CI
+success or broader B2 completion is asserted.

@@ -819,7 +819,6 @@ mod tests {
     use super::*;
     use crate::auth::AuthRequirement;
     use crate::external::{ExternalActorRef, ExternalConversationRef, ExternalEventId};
-    use chrono::Utc;
 
     fn sample_context() -> TrustedInboundContext {
         let evidence = ProtocolAuthEvidence::test_verified(
@@ -831,7 +830,8 @@ mod tests {
         TrustedInboundContext::from_verified_evidence(
             ProductAdapterId::new("telegram_v2").expect("valid"),
             AdapterInstallationId::new("install_alpha").expect("valid"),
-            Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test timestamp"),
             &evidence,
         )
         .expect("verified")
@@ -964,7 +964,7 @@ mod tests {
             TrustedInboundContext::from_verified_evidence(
                 ProductAdapterId::new("telegram_v2").expect("valid"),
                 AdapterInstallationId::new("install_alpha").expect("valid"),
-                Utc::now(),
+                brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
                 &evidence,
             )
             .is_err()

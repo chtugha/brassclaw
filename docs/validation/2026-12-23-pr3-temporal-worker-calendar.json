@@ -1,0 +1,188 @@
+{
+  "status": "Scoped native interpreter/utility acceptance only; application-generation and merge gates open",
+  "head_context": "0a2db49b20d6888159d6066cca47a7d7e4103f8a",
+  "source": "Uncommitted reviewed working tree, identified by retained source manifests. No results attributed to published HEAD.",
+  "receipts": [
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-calendar-candidate-r2509/result.json",
+      "sha256": "73be2e4aa0fe77303745c0b5616c9d754156b9e3f256569a03ad1c4dc46c3f1b"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-calendar-candidate-r2509/source.json",
+      "sha256": "294c31d783ad6e031261d80a567fe99dcb2ae38eaf7e9328f69826568c75959c"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-graph-r2508/result.json",
+      "sha256": "ce21ad2aafd93e78ecfa794c57b0956a06912e24d2b1e103a8ab52e1be87af3a"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-graph-r2508/source.json",
+      "sha256": "294c31d783ad6e031261d80a567fe99dcb2ae38eaf7e9328f69826568c75959c"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-worker-calendar-candidate-r2484/result.json",
+      "sha256": "995e5bad8391fb11bfabff60f9f37282e0c48a5200fc42cc6ec1836a83fd89c1"
+    }
+  ],
+  "programmes": [
+    {
+      "target": "monty_types",
+      "sha256": "51944fe43acaf8f6556a8f4664acf12f311b304e004df1195d39a53bd427324a",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "passed": 4,
+      "failed": 0,
+      "ignored": 0,
+      "actual_execution": {
+        "args": [
+          "/Users/ollama/brassclaw-target/debug/deps/monty_types-9404a67cf0ce42d8",
+          "--test-threads=2",
+          "--nocapture"
+        ],
+        "cwd": "/Volumes/SSDE/brassclaw/vendor/monty-control/crates/monty-types",
+        "exit_code": 0,
+        "resource_stop": false,
+        "remaining_owned_group": [],
+        "daemon_expected": false
+      }
+    },
+    {
+      "target": "monty",
+      "sha256": "7159a6c1790ea0b2f5f0bedd966d6f3d9861dacc2d1a7d3c010ee5339aed6818",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "passed": 57,
+      "failed": 0,
+      "ignored": 0,
+      "actual_execution": {
+        "args": [
+          "/Users/ollama/brassclaw-target/debug/deps/monty-41a2a0e32b4ee55d",
+          "--test-threads=2",
+          "--nocapture"
+        ],
+        "cwd": "/Volumes/SSDE/brassclaw/vendor/monty-control/crates/monty",
+        "exit_code": 0,
+        "resource_stop": false,
+        "remaining_owned_group": [],
+        "daemon_expected": false
+      }
+    },
+    {
+      "target": "allocator",
+      "sha256": "1e5c3f45ef712763252223b2f1dc5fd343ea658f728e48d8f05c799d1c30b3a9",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "actual_execution": {
+        "args": [
+          "/Users/ollama/brassclaw-target/debug/deps/allocator-a06191ffc196e8fb",
+          "actual_reader_restores_original_calendar_state_and_suspended_continuation",
+          "--test-threads=2",
+          "--nocapture"
+        ],
+        "cwd": "/Volumes/SSDE/brassclaw/tests/monty_control",
+        "exit_code": 0,
+        "resource_stop": false,
+        "remaining_owned_group": [],
+        "daemon_expected": false
+      }
+    },
+    {
+      "target": "utility_host",
+      "sha256": "2120f2d813e9fac20cb8977ed158fe1aa30214daa98f12a63f5626e42ea1cdad",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "actual_execution": {
+        "args": [
+          "/Users/ollama/brassclaw-target/debug/deps/utility_host-968bb6ae9011adc4",
+          "retained_calendar_utility::actual_utility_worker_preserves_original_calendar_values_and_refusals",
+          "--test-threads=2",
+          "--nocapture"
+        ],
+        "cwd": "/Volumes/SSDE/brassclaw/tests/monty_control",
+        "exit_code": 0,
+        "resource_stop": false,
+        "remaining_owned_group": [],
+        "daemon_expected": false
+      }
+    }
+  ],
+  "shipped_worker": {
+    "artifact": {
+      "reason": "compiler-artifact",
+      "package_id": "path+file:///Volumes/SSDE/brassclaw/crates/brassclaw_monty_host#0.1.0",
+      "manifest_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_monty_host/Cargo.toml",
+      "target": {
+        "kind": [
+          "bin"
+        ],
+        "crate_types": [
+          "bin"
+        ],
+        "name": "monty_worker",
+        "src_path": "/Volumes/SSDE/brassclaw/crates/brassclaw_monty_host/src/bin/monty_worker.rs",
+        "edition": "2024",
+        "doc": true,
+        "doctest": false,
+        "test": true
+      },
+      "profile": {
+        "opt_level": "0",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      },
+      "features": [],
+      "filenames": [
+        "/Users/ollama/brassclaw-target/debug/monty_worker"
+      ],
+      "executable": "/Users/ollama/brassclaw-target/debug/monty_worker",
+      "fresh": false
+    },
+    "sha256": "b29c026a49234fb1deb03b6de8c5d74a04f89b224be7732ffdf59f833b2c2682"
+  },
+  "original_worker_sha256": "08cd5e8592d0068752777ba89c2713ef9c45b6010f5acdff7feed33f277c5196",
+  "actual_worker_comparison_cases": 3657,
+  "actual_worker_differences": 0,
+  "graph": {
+    "head_context": "0a2db49b20d6888159d6066cca47a7d7e4103f8a",
+    "worker_comparison": "/Users/ollama/brassclaw-target/validation/pr3-worker-calendar-candidate-r2484/result.json",
+    "active_all_target_chrono_consumers": false,
+    "format": true,
+    "whitespace": true,
+    "cargo_deny": true,
+    "scope": "Actual shipped new worker versus 3657 immutable old cases; all-target current root/control feature consumers, formatting/whitespace and current cargo-deny. Historical upstream comparison graphs are unchanged originals. Product/Composition and hosted required CI acceptance remain separate."
+  },
+  "remaining_gates": [
+    "Composition/database/product caller checks",
+    "Supported original application/native generation selection or qualified drain/reconciliation",
+    "Required hosted CI at final published head",
+    "Final review/publication and protected merge"
+  ]
+}

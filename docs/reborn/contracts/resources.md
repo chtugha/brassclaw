@@ -113,6 +113,13 @@ Rules:
 9. Double reconcile/release fails closed.
 10. Denials must say which account and resource dimension blocked the request.
 
+The governor's clock returns a checked canonical timestamp or a storage error.
+An unavailable observation or unrepresentable period boundary must fail before
+admission or ledger mutation, preserving spent usage, active holds and original
+receipts. Infallible in-memory tally inspection keeps the existing balance when
+its clock is unavailable. PostgreSQL gates retain the exact payload deadline;
+the indexed microsecond value never authorizes early expiry.
+
 ---
 
 ### Live instance token mode and durable accounting

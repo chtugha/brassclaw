@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 
 use brassclaw_host_api::{AgentId, ProjectId, TenantId, UserId};
-use chrono::Utc;
+use brassclaw_pg::timestamp::PgTimestamp;
 use thiserror::Error;
 
 /// Fixed local-dev access role persisted on trigger-fire access rows.
@@ -124,7 +124,10 @@ impl PgRebornLocalTriggerAccessStore {
         &self,
         seed: LocalTriggerAccessSeed<'_>,
     ) -> Result<(), RebornLocalTriggerAccessStoreError> {
-        let now = Utc::now();
+        let now = PgTimestamp(
+            crate::clock::now()
+                .map_err(|reason| RebornLocalTriggerAccessStoreError::Backend(reason.into()))?,
+        );
         let agent_key = optional_scope_key(seed.agent_id.map(AgentId::as_str));
         let project_key = optional_scope_key(seed.project_id.map(ProjectId::as_str));
         let client = self.connect().await?;
@@ -154,7 +157,10 @@ impl PgRebornLocalTriggerAccessStore {
         &self,
         reconciliation: LocalTriggerAccessReconciliation<'_>,
     ) -> Result<(), RebornLocalTriggerAccessStoreError> {
-        let now = Utc::now();
+        let now = PgTimestamp(
+            crate::clock::now()
+                .map_err(|reason| RebornLocalTriggerAccessStoreError::Backend(reason.into()))?,
+        );
         let agent_key = optional_scope_key(reconciliation.agent_id.map(AgentId::as_str));
         let project_key = optional_scope_key(reconciliation.project_id.map(ProjectId::as_str));
         // HashSet gives O(1) average contains() vs O(log n) for BTreeSet;
@@ -262,5 +268,94 @@ impl PgRebornLocalTriggerAccessStore {
             .await
             .map_err(|error| RebornLocalTriggerAccessStoreError::Backend(error.to_string()))?;
         Ok(row.is_some())
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/common/native_pg.rs"]
+mod native_pg;
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn actual_postgres_local_access_reconciliation_preserves_creation_and_tenant_scope() {
+        let pg = native_pg::NativePostgres::start().await;
+        let store = PgRebornLocalTriggerAccessStore::new(pg.pool.as_ref().clone());
+        let tenant = TenantId::new("clock-local-tenant").unwrap();
+        let other = TenantId::new("clock-other-tenant").unwrap();
+        let first = UserId::new("clock-first-user").unwrap();
+        let second = UserId::new("clock-second-user").unwrap();
+        for tenant_id in [&tenant, &other] {
+            store
+                .seed_local_access(LocalTriggerAccessSeed {
+                    tenant_id,
+                    user_id: &first,
+                    agent_id: None,
+                    project_id: None,
+                    role: LocalTriggerAccessRole::Owner,
+                    source: LocalTriggerAccessSource::LocalDevRunBootstrap,
+                })
+                .await
+                .unwrap();
+        }
+        let client = pg.pool.get().await.unwrap();
+        let original: PgTimestamp = client
+            .query_one(
+                "SELECT created_at FROM brassclaw_local_access WHERE tenant_id=$1 AND user_id=$2",
+                &[&tenant.as_str(), &first.as_str()],
+            )
+            .await
+            .unwrap()
+            .try_get(0)
+            .unwrap();
+        store
+            .seed_local_access(LocalTriggerAccessSeed {
+                tenant_id: &tenant,
+                user_id: &first,
+                agent_id: None,
+                project_id: None,
+                role: LocalTriggerAccessRole::Owner,
+                source: LocalTriggerAccessSource::LocalDevRunBootstrap,
+            })
+            .await
+            .unwrap();
+        store
+            .reconcile_local_access(LocalTriggerAccessReconciliation {
+                tenant_id: &tenant,
+                user_ids: std::slice::from_ref(&second),
+                agent_id: None,
+                project_id: None,
+                role: LocalTriggerAccessRole::Owner,
+                source: LocalTriggerAccessSource::LocalDevRunBootstrap,
+            })
+            .await
+            .unwrap();
+        let row = client.query_one(
+            "SELECT created_at, updated_at, status FROM brassclaw_local_access WHERE tenant_id=$1 AND user_id=$2",
+            &[&tenant.as_str(), &first.as_str()],
+        ).await.unwrap();
+        assert_eq!(row.try_get::<_, PgTimestamp>(0).unwrap(), original);
+        assert!(row.try_get::<_, PgTimestamp>(1).unwrap().0 >= original.0);
+        assert_eq!(row.try_get::<_, String>(2).unwrap(), "inactive");
+        assert!(
+            !store
+                .has_active_local_access(&tenant, &first, None, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .has_active_local_access(&tenant, &second, None, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .has_active_local_access(&other, &first, None, None)
+                .await
+                .unwrap()
+        );
     }
 }

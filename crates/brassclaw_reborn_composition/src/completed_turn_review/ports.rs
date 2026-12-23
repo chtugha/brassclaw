@@ -378,6 +378,7 @@ impl ReviewTools {
             .find(|op| binding.capability_id() == format!("host.review_{op}"))
             .ok_or_else(failure)?;
         let bytes = serde_json::to_string(&arguments).map_err(|_| failure())?;
+        let evaluated_at = crate::clock::observe().ok_or_else(failure)?;
         let client = self.backend.pool.get().await.map_err(|_| failure())?;
         let inserted=client.execute("INSERT INTO brassclaw_monty_review_operations(attempt_id,operation,input_bytes,input_checksum)
             VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",&[&self.backend.attempt,operation,&bytes,&checksum(&bytes)]).await.map_err(|_|failure())?;
@@ -410,7 +411,7 @@ impl ReviewTools {
                 max_resource_ceiling: None,
             },
             provenance: TrustProvenance::AdminConfig,
-            evaluated_at: chrono::Utc::now(),
+            evaluated_at,
         };
         self.backend.check().await.map_err(|_| failure())?;
         let answer = match runtime

@@ -551,7 +551,10 @@ mod tests {
                 label: account.label.clone(),
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
-                expires_at: Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -570,7 +573,10 @@ mod tests {
                 update_binding: None,
                 opaque_state_hash: None,
                 pkce_verifier_hash: None,
-                expires_at: Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -771,7 +777,10 @@ mod conflict_tests {
                 label: account.label.clone(),
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
-                expires_at: Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -787,7 +796,10 @@ mod conflict_tests {
                 update_binding: None,
                 opaque_state_hash: None,
                 pkce_verifier_hash: None,
-                expires_at: Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -1033,7 +1045,7 @@ mod indexed_conflict_tests {
             assert_eq!(row.get::<_, serde_json::Value>(1), json);
             tx.rollback().await.unwrap();
         }
-        let now = Utc::now();
+        let now = crate::clock::observe().unwrap();
         let account = CredentialAccount {
             id: CredentialAccountId::new(),
             scope: scope.clone(),

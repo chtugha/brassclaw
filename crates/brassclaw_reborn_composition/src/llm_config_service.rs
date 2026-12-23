@@ -722,7 +722,7 @@ impl RebornLlmConfigService {
             }
         }
         let mut native_statuses = std::collections::BTreeMap::new();
-        let observed_at = chrono::Utc::now();
+        let observed_at = crate::clock::observe().ok_or(LlmConfigServiceError::Unavailable)?;
         for (index, row) in all_defs.iter().enumerate() {
             if row.definition.protocol != ProviderProtocol::OpenAiCodex {
                 continue;

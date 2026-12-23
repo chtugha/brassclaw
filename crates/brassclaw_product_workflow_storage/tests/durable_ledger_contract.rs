@@ -13,7 +13,7 @@ use brassclaw_product_workflow::{
     ProductWorkflowError, SourceBindingKey,
 };
 use brassclaw_product_workflow_storage::RebornPostgresIdempotencyLedger;
-use chrono::{Duration, Utc};
+use time::SignedDuration;
 
 fn fingerprint(suffix: &str) -> ActionFingerprintKey {
     fingerprint_for_actor(suffix, "user1")
@@ -50,7 +50,9 @@ async fn assert_settled_action_survives_reopen_and_replays(
     reopened: &dyn IdempotencyLedger,
     suffix: &str,
 ) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = fingerprint(suffix);
 
     let decision = ledger
@@ -64,7 +66,10 @@ async fn assert_settled_action_survives_reopen_and_replays(
     ledger.settle(action).await.expect("settle");
 
     let replay = reopened
-        .begin_or_replay(fingerprint, received_at + Duration::seconds(1))
+        .begin_or_replay(
+            fingerprint,
+            received_at.checked_add(SignedDuration::seconds(1)).unwrap(),
+        )
         .await
         .expect("replay");
 
@@ -78,7 +83,9 @@ async fn assert_in_flight_action_blocks_until_lease_expires(
     ledger: &dyn IdempotencyLedger,
     suffix: &str,
 ) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = fingerprint(suffix);
 
     assert!(matches!(
@@ -89,13 +96,21 @@ async fn assert_in_flight_action_blocks_until_lease_expires(
         IdempotencyDecision::New(_)
     ));
     let blocked = ledger
-        .begin_or_replay(fingerprint.clone(), received_at + Duration::seconds(5))
+        .begin_or_replay(
+            fingerprint.clone(),
+            received_at.checked_add(SignedDuration::seconds(5)).unwrap(),
+        )
         .await
         .expect_err("fresh reservation should block");
     assert!(matches!(blocked, ProductWorkflowError::Transient { .. }));
 
     let reclaimed = ledger
-        .begin_or_replay(fingerprint, received_at + Duration::seconds(11))
+        .begin_or_replay(
+            fingerprint,
+            received_at
+                .checked_add(SignedDuration::seconds(11))
+                .unwrap(),
+        )
         .await
         .expect("expired reservation should be reclaimed");
     assert!(matches!(reclaimed, IdempotencyDecision::New(_)));
@@ -105,7 +120,9 @@ async fn assert_release_allows_retry_without_waiting_for_lease(
     ledger: &dyn IdempotencyLedger,
     suffix: &str,
 ) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = fingerprint(suffix);
 
     let decision = ledger
@@ -118,7 +135,10 @@ async fn assert_release_allows_retry_without_waiting_for_lease(
     ledger.release(action).await.expect("release");
 
     let retry = ledger
-        .begin_or_replay(fingerprint, received_at + Duration::seconds(1))
+        .begin_or_replay(
+            fingerprint,
+            received_at.checked_add(SignedDuration::seconds(1)).unwrap(),
+        )
         .await
         .expect("retry after release");
     assert!(matches!(retry, IdempotencyDecision::New(_)));
@@ -129,7 +149,9 @@ async fn assert_duplicate_reservation_contention_serializes(
     second: &dyn IdempotencyLedger,
     suffix: &str,
 ) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = fingerprint(suffix);
 
     let (left, right) = tokio::join!(
@@ -151,7 +173,9 @@ async fn assert_duplicate_reservation_contention_serializes(
 }
 
 async fn assert_superseded_reservation_cannot_settle(ledger: &dyn IdempotencyLedger, suffix: &str) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = fingerprint(suffix);
 
     let IdempotencyDecision::New(mut stale_action) = ledger
@@ -163,7 +187,12 @@ async fn assert_superseded_reservation_cannot_settle(ledger: &dyn IdempotencyLed
     };
 
     let IdempotencyDecision::New(mut replacement) = ledger
-        .begin_or_replay(fingerprint, received_at + Duration::seconds(11))
+        .begin_or_replay(
+            fingerprint,
+            received_at
+                .checked_add(SignedDuration::seconds(11))
+                .unwrap(),
+        )
         .await
         .expect("expired reservation should be reclaimed")
     else {
@@ -191,7 +220,9 @@ async fn assert_settle_missing_reservation_returns_transient(
     ledger: &dyn IdempotencyLedger,
     suffix: &str,
 ) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let mut action = ProductInboundAction::begin(fingerprint(suffix), received_at);
     action.settle(ProductInboundAck::NoOp);
 
@@ -207,7 +238,9 @@ async fn assert_custom_root_isolated_from_default_root(
     default: &dyn IdempotencyLedger,
     suffix: &str,
 ) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = fingerprint(suffix);
     let IdempotencyDecision::New(mut action) = custom
         .begin_or_replay(fingerprint.clone(), received_at)
@@ -220,7 +253,10 @@ async fn assert_custom_root_isolated_from_default_root(
     custom.settle(action).await.expect("settle custom root");
 
     let default_decision = default
-        .begin_or_replay(fingerprint, received_at + Duration::seconds(1))
+        .begin_or_replay(
+            fingerprint,
+            received_at.checked_add(SignedDuration::seconds(1)).unwrap(),
+        )
         .await
         .expect("begin in default root");
     assert!(matches!(default_decision, IdempotencyDecision::New(_)));
@@ -230,7 +266,9 @@ async fn assert_actor_identity_is_part_of_fingerprint_path(
     ledger: &dyn IdempotencyLedger,
     suffix: &str,
 ) {
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let first_actor = fingerprint_for_actor(suffix, "user1");
     let second_actor = fingerprint_for_actor(suffix, "user2");
 
@@ -271,8 +309,10 @@ async fn postgres_in_flight_action_blocks_until_lease_expires_when_configured() 
     let Some(filesystem) = postgres_filesystem().await else {
         return;
     };
-    let ledger =
-        RebornPostgresIdempotencyLedger::with_in_flight_lease(filesystem, Duration::seconds(10));
+    let ledger = RebornPostgresIdempotencyLedger::with_in_flight_lease(
+        filesystem,
+        SignedDuration::seconds(10),
+    );
 
     assert_in_flight_action_blocks_until_lease_expires(&ledger, &unique_suffix("postgres-lease"))
         .await;
@@ -283,8 +323,10 @@ async fn postgres_release_allows_retry_without_waiting_for_lease_when_configured
     let Some(filesystem) = postgres_filesystem().await else {
         return;
     };
-    let ledger =
-        RebornPostgresIdempotencyLedger::with_in_flight_lease(filesystem, Duration::seconds(60));
+    let ledger = RebornPostgresIdempotencyLedger::with_in_flight_lease(
+        filesystem,
+        SignedDuration::seconds(60),
+    );
 
     assert_release_allows_retry_without_waiting_for_lease(
         &ledger,
@@ -300,10 +342,12 @@ async fn postgres_duplicate_reservation_contention_serializes_when_configured() 
     };
     let first = RebornPostgresIdempotencyLedger::with_in_flight_lease(
         Arc::clone(&filesystem),
-        Duration::seconds(10),
+        SignedDuration::seconds(10),
     );
-    let second =
-        RebornPostgresIdempotencyLedger::with_in_flight_lease(filesystem, Duration::seconds(10));
+    let second = RebornPostgresIdempotencyLedger::with_in_flight_lease(
+        filesystem,
+        SignedDuration::seconds(10),
+    );
 
     assert_duplicate_reservation_contention_serializes(
         &first,
@@ -318,8 +362,10 @@ async fn postgres_superseded_reservation_cannot_settle_when_configured() {
     let Some(filesystem) = postgres_filesystem().await else {
         return;
     };
-    let ledger =
-        RebornPostgresIdempotencyLedger::with_in_flight_lease(filesystem, Duration::seconds(10));
+    let ledger = RebornPostgresIdempotencyLedger::with_in_flight_lease(
+        filesystem,
+        SignedDuration::seconds(10),
+    );
 
     assert_superseded_reservation_cannot_settle(&ledger, &unique_suffix("postgres-superseded"))
         .await;
@@ -347,7 +393,7 @@ async fn postgres_custom_root_isolated_from_default_root_when_configured() {
     let custom = RebornPostgresIdempotencyLedger::with_root(
         Arc::clone(&filesystem),
         custom_root("postgres"),
-        Duration::seconds(60),
+        SignedDuration::seconds(60),
     );
     let default = RebornPostgresIdempotencyLedger::new(filesystem);
 

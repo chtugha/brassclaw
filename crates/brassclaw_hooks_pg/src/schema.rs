@@ -14,7 +14,7 @@
 //!
 //! # DB-clock decision (cross-host correctness)
 //!
-//! The trait passes `now: DateTime<Utc>`. There are two candidate clocks
+//! The trait passes `now: Timestamp`. There are two candidate clocks
 //! for the *window comparison basis*:
 //!
 //! 1. The caller's `now` (stored in `ts`, compared against a
@@ -29,8 +29,8 @@
 //! clock (`at(0)`, `at(60)`, …) and assert exact counts at the window
 //! boundary. If we substituted `NOW()` for the comparison basis those
 //! tests could not pin a deterministic result, and a host whose clock
-//! the operator already trusts (the same `Utc::now()` the in-memory
-//! backend trusts) would silently disagree with the DB clock.
+//! the operator already trusts (the checked wall-clock observation also used
+//! by the in-memory backend) would silently disagree with the DB clock.
 //!
 //! The trade-off this accepts: cross-host window correctness now depends
 //! on the hosts' wall clocks being roughly synchronized (NTP), the same

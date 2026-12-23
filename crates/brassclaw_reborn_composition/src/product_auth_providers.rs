@@ -825,7 +825,10 @@ mod tests {
                 update_account_snapshot: None,
                 selected_installation: None,
                 deadline: OAuthSetupDeadline::Exact(
-                    chrono::Utc::now() + chrono::Duration::minutes(5),
+                    crate::clock::observe()
+                        .unwrap()
+                        .checked_add(time::SignedDuration::minutes(5))
+                        .unwrap(),
                 ),
             })
             .await

@@ -40,7 +40,6 @@ brassclaw_product_adapters = { path = "../brassclaw_product_adapters" }
 brassclaw_threads = { path = "../brassclaw_threads" }
 brassclaw_turns = { path = "../brassclaw_turns" }
 async-trait = "0.1"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
 # Real WebSocket client for the stream_events_ws frame-content test.
 # Oneshot can't complete a true WS upgrade so the frame-flow test

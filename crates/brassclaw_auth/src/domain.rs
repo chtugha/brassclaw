@@ -378,8 +378,11 @@ pub(crate) fn validate_refresh_account_state(
 pub fn recovery_projection_for_single_account(
     provider: crate::AuthProviderId,
     account: &CredentialAccount,
-) -> CredentialRecoveryProjection {
-    recovery_projection_for_single_account_at(provider, account, chrono::Utc::now())
+) -> Result<CredentialRecoveryProjection, AuthProductError> {
+    Ok(recovery_projection_from_choice(
+        provider,
+        account.projection()?,
+    ))
 }
 
 /// Same pure recovery contract at the caller's captured observation time.
@@ -388,22 +391,23 @@ pub fn recovery_projection_for_single_account_at(
     account: &CredentialAccount,
     now: crate::Timestamp,
 ) -> CredentialRecoveryProjection {
-    let (kind, reason) = recovery_kind_and_reason_for_status(account.effective_status_at(now));
+    recovery_projection_from_choice(provider, account.projection_at(now))
+}
+
+pub fn recovery_projection_from_choice(
+    provider: crate::AuthProviderId,
+    account: crate::CredentialAccountProjection,
+) -> CredentialRecoveryProjection {
+    let (kind, reason) = recovery_kind_and_reason_for_status(account.status);
     match kind {
         CredentialRecoveryKind::Configured => {
-            CredentialRecoveryProjection::configured(provider, account.projection_at(now))
+            CredentialRecoveryProjection::configured(provider, account)
         }
-        CredentialRecoveryKind::SetupRequired => CredentialRecoveryProjection::setup_required(
-            provider,
-            reason,
-            vec![account.projection_at(now)],
-        ),
+        CredentialRecoveryKind::SetupRequired => {
+            CredentialRecoveryProjection::setup_required(provider, reason, vec![account])
+        }
         CredentialRecoveryKind::ReauthorizeRequired => {
-            CredentialRecoveryProjection::reauthorize_required(
-                provider,
-                reason,
-                vec![account.projection_at(now)],
-            )
+            CredentialRecoveryProjection::reauthorize_required(provider, reason, vec![account])
         }
         CredentialRecoveryKind::AccountSelectionRequired => {
             unreachable!("single account recovery cannot produce account selection required")
@@ -414,25 +418,33 @@ pub fn recovery_projection_for_single_account_at(
 pub fn recovery_projection_for_unconfigured_accounts(
     provider: crate::AuthProviderId,
     accounts: &[&CredentialAccount],
-) -> CredentialRecoveryProjection {
-    let now = chrono::Utc::now();
-    let setup_reason = accounts
+) -> Result<CredentialRecoveryProjection, AuthProductError> {
+    let mut observation = crate::credential::CredentialAccountObservation::default();
+    let choices = accounts
         .iter()
-        .map(|account| recovery_kind_and_reason_for_status(account.effective_status_at(now)))
+        .map(|account| observation.projection(account))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(recovery_projection_from_unconfigured_choices(
+        provider, choices,
+    ))
+}
+
+pub fn recovery_projection_from_unconfigured_choices(
+    provider: crate::AuthProviderId,
+    choices: Vec<crate::CredentialAccountProjection>,
+) -> CredentialRecoveryProjection {
+    let setup_reason = choices
+        .iter()
+        .map(|account| recovery_kind_and_reason_for_status(account.status))
         .find_map(|(kind, reason)| {
             (kind == CredentialRecoveryKind::SetupRequired).then_some(reason)
         });
     let reason = setup_reason.unwrap_or_else(|| {
-        accounts
-            .iter()
-            .map(|account| recovery_kind_and_reason_for_status(account.effective_status_at(now)).1)
-            .next()
+        choices
+            .first()
+            .map(|account| recovery_kind_and_reason_for_status(account.status).1)
             .unwrap_or(CredentialRecoveryReason::NoAccount)
     });
-    let choices = accounts
-        .iter()
-        .map(|account| account.projection_at(now))
-        .collect::<Vec<_>>();
     if setup_reason.is_some() {
         CredentialRecoveryProjection::setup_required(provider, reason, choices)
     } else {
@@ -579,7 +591,6 @@ mod tests {
         OAuthAuthorizationCode, OAuthProviderExchange, PkceVerifierSecret, ProviderScope,
     };
     use brassclaw_host_api::{InvocationId, ResourceScope, SecretHandle, UserId};
-    use chrono::Utc;
     use secrecy::SecretString;
 
     #[test]
@@ -604,8 +615,8 @@ mod tests {
                 ProviderScope::new("repo").unwrap(),
                 ProviderScope::new("admin:org").unwrap(),
             ],
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::clock::now().unwrap(),
+            updated_at: crate::clock::now().unwrap(),
         };
         let exchange = OAuthProviderExchange {
             provider: AuthProviderId::new("github").unwrap(),
@@ -625,7 +636,7 @@ mod tests {
             account_id: None,
         };
 
-        update_account_from_exchange(&mut account, &exchange, Utc::now());
+        update_account_from_exchange(&mut account, &exchange, crate::clock::now().unwrap());
 
         assert_eq!(
             account

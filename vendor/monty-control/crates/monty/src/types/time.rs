@@ -18,7 +18,8 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use chrono::{NaiveDate, NaiveTime, format::StrftimeItems};
+use super::{calendar_fields::CalendarFields, calendar_format};
+use ::time::{Date as CivilDate, Month, Time as CivilTime, UtcDateTime};
 use monty_types::ResourceTracker;
 
 use crate::{
@@ -444,9 +445,11 @@ pub(crate) fn format_time_strftime(
     format: &str,
     tracker: &ResourceTracker,
 ) -> RunResult<String> {
-    let anchored = NaiveDate::from_ymd_opt(1900, 1, 1)
+    let anchored = CivilDate::from_calendar_date(1900, Month::January, 1)
         .expect("1900-01-01 is a valid date")
-        .and_time(naive_time(time));
+        .with_time(calendar_time(time));
+    let anchored = CalendarFields::from_fields(UtcDateTime::new(anchored.date(), anchored.time()))
+        .ok_or_else(date::invalid_strftime_error)?;
     let format = date::rewrite_zone_directives(
         format,
         tz.map(|tz| tz.offset_seconds),
@@ -454,19 +457,13 @@ pub(crate) fn format_time_strftime(
         tracker,
     )?;
     let format = date::rewrite_microsecond_directive(&format);
-    date::render_strftime(anchored.format_with_items(StrftimeItems::new_lenient(&format)))
-        .ok_or_else(date::invalid_strftime_error)
+    calendar_format::format(anchored, &format).ok_or_else(date::invalid_strftime_error)
 }
 
-/// The validated wall-clock components as a `chrono::NaiveTime`.
-fn naive_time(time: &Time) -> NaiveTime {
-    NaiveTime::from_hms_micro_opt(
-        u32::from(time.hour),
-        u32::from(time.minute),
-        u32::from(time.second),
-        time.microsecond,
-    )
-    .expect("time components are validated on construction")
+/// The validated wall-clock components in the maintained calendar.
+fn calendar_time(time: &Time) -> CivilTime {
+    CivilTime::from_hms_micro(time.hour, time.minute, time.second, time.microsecond)
+        .expect("time components are validated on construction")
 }
 
 /// `HeapRead`-based dispatch for `Time`, letting `HeapReadOutput` delegate

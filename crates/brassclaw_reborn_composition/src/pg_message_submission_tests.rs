@@ -358,7 +358,7 @@ async fn native_turn_snapshot_generation_exhaustion_preserves_original_state() {
                 .unwrap(),
             requested_run_profile: None,
             idempotency_key: IdempotencyKey::new("snapshot-generation-submit").unwrap(),
-            received_at: chrono::Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,

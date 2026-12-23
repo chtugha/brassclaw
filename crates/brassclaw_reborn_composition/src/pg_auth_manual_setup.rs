@@ -98,7 +98,7 @@ impl PgAuthProductServices {
         }
         if requested.is_some()
             && document.flow.status == AuthFlowStatus::AwaitingUser
-            && document.flow.expires_at <= Utc::now()
+            && document.flow.expires_at <= crate::clock::auth_now()?
         {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
@@ -149,7 +149,7 @@ impl PgAuthProductServices {
         {
             return Ok(original);
         }
-        let created_at = Utc::now();
+        let created_at = crate::clock::auth_now()?;
         let flow = build_original_manual_setup_flow(identity, &request, created_at)?;
         let snapshot = if let Some(binding) = &request.update_binding {
             let account = self
@@ -253,7 +253,7 @@ impl PgAuthProductServices {
                     return Err(AuthProductError::BackendConflict);
                 }
             }
-            if request.expires_at <= Utc::now() {
+            if request.expires_at <= crate::clock::auth_now()? {
                 return Err(AuthProductError::UnknownOrExpiredFlow);
             }
             transaction.commit().await.map_err(db_err)?;

@@ -1,86 +1,39 @@
-//! Compare the actual boundary keys with the previous calendar implementation,
-//! including carrier values wider than legal Python inputs. Chrono remains the
-//! reference here while the separate interpreter/clock migration is unfinished.
+//! Immutable original calendar-key observations, including raw carrier bounds.
 #![cfg(test)]
-
 use super::*;
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use flate2::read::GzDecoder;
+use std::io::{BufRead, BufReader};
 
-fn original(value: &MontyDateTime) -> Option<NaiveDateTime> {
-    let date = NaiveDate::from_ymd_opt(value.year, u32::from(value.month), u32::from(value.day))?;
-    let time = NaiveTime::from_hms_micro_opt(
-        u32::from(value.hour),
-        u32::from(value.minute),
-        u32::from(value.second),
-        value.microsecond,
-    )?;
-    Some(date.and_time(time))
+#[derive(serde::Deserialize)]
+struct OriginalCalendarKey {
+    input: (i32, u8, u8, u8, u8, u8, u32),
+    offset: Option<i32>,
+    local: Option<i64>,
+    utc: Option<i64>,
 }
-
-fn compare(value: &MontyDateTime) {
-    let previous = original(value);
-    let local = previous.map(|date| date.and_utc().timestamp_micros());
-    let utc = value.offset_seconds.and_then(|offset| {
-        previous?
-            .checked_sub_signed(TimeDelta::try_seconds(i64::from(offset))?)
-            .map(|date| date.and_utc().timestamp_micros())
-    });
-    assert_eq!(monty_datetime_local_micros(value), local, "local {value:?}");
-    assert_eq!(monty_datetime_utc_micros(value), utc, "UTC {value:?}");
-}
-
 #[test]
 fn boundary_calendar_keys_preserve_original_gregorian_range_and_offset_arithmetic() {
-    let years = [
-        -262_144, -262_143, -262_142, -400, -100, -4, -1, 0, 1, 4, 100, 400, 1582, 1900, 1969, 1970, 2000, 2100, 2400,
-        9999, 10_000, 262_141, 262_142, 262_143,
-    ];
-    let offsets = [
-        None,
-        Some(i32::MIN),
-        Some(-86_400),
-        Some(-86_399),
-        Some(-1),
-        Some(0),
-        Some(1),
-        Some(86_399),
-        Some(86_400),
-        Some(i32::MAX),
-    ];
-    for year in years {
-        for month in 0..=13 {
-            for day in 0..=32 {
-                for (hour, minute, second, microsecond) in [
-                    (0, 0, 0, 0),
-                    (12, 34, 56, 123_456),
-                    (23, 59, 59, 999_999),
-                    (23, 59, 59, 1_000_000),
-                    (23, 59, 59, 1_999_999),
-                    (0, 0, 59, 1_500_000),
-                    (0, 0, 58, 1_000_000),
-                    (23, 59, 59, 2_000_000),
-                    (24, 0, 0, 0),
-                    (0, 60, 0, 0),
-                    (0, 0, 60, 0),
-                    (255, 255, 255, u32::MAX),
-                ] {
-                    for offset_seconds in offsets {
-                        compare(&MontyDateTime {
-                            year,
-                            month,
-                            day,
-                            hour,
-                            minute,
-                            second,
-                            microsecond,
-                            offset_seconds,
-                            timezone_name: Some("retained-name".into()),
-                        });
-                    }
-                }
-            }
-        }
+    let decoded = GzDecoder::new(&include_bytes!("../tests/fixtures/object-calendar-original.jsonl.gz")[..]);
+    let mut count = 0;
+    for line in BufReader::new(decoded).lines() {
+        let row: OriginalCalendarKey = serde_json::from_str(&line.unwrap()).unwrap();
+        let (year, month, day, hour, minute, second, microsecond) = row.input;
+        let value = MontyDateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            microsecond,
+            offset_seconds: row.offset,
+            timezone_name: Some("retained-name".into()),
+        };
+        assert_eq!(monty_datetime_local_micros(&value), row.local, "local {value:?}");
+        assert_eq!(monty_datetime_utc_micros(&value), row.utc, "UTC {value:?}");
+        count += 1;
     }
+    assert_eq!(count, 1_330_560);
 }
 
 #[test]

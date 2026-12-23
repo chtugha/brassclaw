@@ -1,3 +1,4 @@
+#![cfg(test)]
 use super::tests::{DcrSetupEgress, TestObligationHandler, sample_auth_scope, test_config};
 use super::*;
 use brassclaw_auth::{AuthFlowStatus, DcrCleanupState, DcrRegistrationState};
@@ -51,7 +52,12 @@ async fn cancellation_while_dcr_post_is_running_captures_return_and_cleans_same_
         provider_scopes: vec![],
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        deadline: OAuthSetupDeadline::Exact(Utc::now() + ChronoDuration::seconds(600)),
+        deadline: OAuthSetupDeadline::Exact(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(600))
+                .unwrap(),
+        ),
     };
     let worker = {
         let provider = provider.clone();
@@ -209,7 +215,12 @@ async fn malformed_client_reply_still_retains_and_cleans_valid_management_origin
         provider_scopes: vec![],
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        deadline: OAuthSetupDeadline::Exact(Utc::now() + ChronoDuration::seconds(600)),
+        deadline: OAuthSetupDeadline::Exact(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(600))
+                .unwrap(),
+        ),
     };
     assert!(
         provider
@@ -264,7 +275,12 @@ async fn original(
         provider_scopes: vec![],
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        deadline: OAuthSetupDeadline::Exact(Utc::now() + ChronoDuration::seconds(600)),
+        deadline: OAuthSetupDeadline::Exact(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(600))
+                .unwrap(),
+        ),
     };
     let flow = provider
         .start_original_registration(manager, request)
@@ -491,7 +507,12 @@ async fn canceled_pre_dispatch_original_closes_all_local_names_without_issuer_ef
         provider_scopes: vec![],
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        deadline: OAuthSetupDeadline::Exact(Utc::now() + ChronoDuration::seconds(600)),
+        deadline: OAuthSetupDeadline::Exact(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::seconds(600))
+                .unwrap(),
+        ),
     };
     assert!(
         provider

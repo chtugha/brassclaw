@@ -17,7 +17,7 @@ pub struct AuthChallengeView {
     pub provider: AuthProviderId,
     pub account_label: Option<CredentialAccountLabel>,
     pub authorization_url: Option<OAuthAuthorizationUrl>,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<brassclaw_host_api::Timestamp>,
 }
 
 impl AuthChallengeView {

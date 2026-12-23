@@ -71,8 +71,8 @@ pub(crate) struct DocusRow {
     pub(crate) content_hash: Option<String>,
     pub(crate) source: String,
     pub(crate) validation_status: String,
-    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
-    pub(crate) updated_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) created_at: brassclaw_host_api::Timestamp,
+    pub(crate) updated_at: brassclaw_host_api::Timestamp,
     /// Scope fields — needed to construct a [`ComponentScope`] for the
     /// validation-queue submit after an update.
     pub(crate) tenant_id: String,
@@ -100,8 +100,14 @@ fn decode_docus_row(row: &tokio_postgres::Row) -> Result<DocusRow, PgDocusStoreE
         content_hash: row.get(4),
         source: row.get(5),
         validation_status: row.get(6),
-        created_at: row.get(7),
-        updated_at: row.get(8),
+        created_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(7)
+            .map_err(map_pg)?
+            .0,
+        updated_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(8)
+            .map_err(map_pg)?
+            .0,
         tenant_id: row.get(9),
         user_id: row.get(10),
         agent_id: row.get(11),

@@ -348,7 +348,12 @@ impl PgKohaiPort {
         let captured = build_captured_prompt(&system_prefix, &chat_history, &user_query);
 
         // 4. Capture [AwaitingKohai] → save.
-        let packet = ForensicPacket::new(ctx.run_id.clone(), ctx.iteration, captured);
+        let packet =
+            ForensicPacket::new(ctx.run_id.clone(), ctx.iteration, captured).map_err(|e| {
+                KohaiPortError::StoreFailed {
+                    reason: e.to_string(),
+                }
+            })?;
         interceptor_store
             .save(&packet)
             .await

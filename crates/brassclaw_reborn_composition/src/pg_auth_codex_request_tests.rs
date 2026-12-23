@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual factory/PG/native source regression. Setup uses the existing real local
 //! Device issuer. Unsupported requests must enter neither fresh-access leasing
 //! nor the near-expiry refresh source.
@@ -80,12 +81,15 @@ async fn assert_native_preflight_before_auth(mode: IssuerMode) {
     let provider = sempai.pinned_provider().0;
     assert!(provider.supports_final_request_guard());
     assert_eq!(provider.active_model_name(), model);
-    let remaining = account.access_expires_at.unwrap() - Utc::now();
-    assert!(remaining > chrono::Duration::zero());
+    let remaining = account
+        .access_expires_at
+        .unwrap()
+        .signed_duration_since(crate::clock::observe().unwrap());
+    assert!(remaining > time::SignedDuration::ZERO);
     if mode == IssuerMode::NearExpiry {
-        assert!(remaining < chrono::Duration::seconds(300));
+        assert!(remaining < time::SignedDuration::seconds(300));
     } else {
-        assert!(remaining > chrono::Duration::seconds(300));
+        assert!(remaining > time::SignedDuration::seconds(300));
     }
     let issuer_calls = issuer.state.calls.load(Ordering::SeqCst);
     let baseline = native

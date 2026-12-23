@@ -63,7 +63,7 @@ pub async fn execute_action_calls(
 ) -> Result<ActionBatchResult, EngineError> {
     let mut preflight_results: Vec<PreflightOutcome> = Vec::with_capacity(calls.len());
     let mut early_events = Vec::new();
-    let active_leases = leases.active_for_thread(thread.id).await;
+    let active_leases = leases.active_for_thread(thread.id).await?;
     let available_inventory = Arc::new(
         effects
             .available_action_inventory(&active_leases, context)
@@ -119,7 +119,7 @@ pub async fn execute_action_calls(
         // 2. Find the lease for this action (read-only lookup for policy check)
         let lease = match leases
             .find_lease_for_action(thread.id, &call.action_name)
-            .await
+            .await?
         {
             Some(l) => l,
             None => {
@@ -957,7 +957,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("web_search")],
             vec![Ok(ActionResult {
@@ -1018,7 +1019,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("shell")],
             vec![Err(EngineError::Effect {
@@ -1066,7 +1068,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         // Inventory contains `web_search` (so the callable-inventory
         // gate passes), but no lease is granted — the lease lookup is
         // the failure point this test exercises. Without `web_search`
@@ -1113,7 +1116,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("tool_a"), test_action("tool_b")],
             vec![
@@ -1172,7 +1176,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("create-issue")],
             vec![Ok(ActionResult {
@@ -1222,7 +1227,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![ActionDef {
                 name: "create_issue".into(),
@@ -1314,7 +1320,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("http")],
             vec![Err(EngineError::GatePaused {
@@ -1397,7 +1404,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("http"), test_action("echo")],
             vec![
@@ -1517,7 +1525,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
 
         let cached_output = serde_json::json!({"installed": "gmail", "ok": true});
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
@@ -1641,7 +1650,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("http"), test_action("echo")],
             vec![
@@ -1705,7 +1715,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("echo")],
             vec![Ok(ActionResult {
@@ -1751,7 +1762,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("web_search")],
             vec![Ok(ActionResult {
@@ -1868,7 +1880,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(SnapshotAwareEffects);
         let leases = Arc::new(LeaseManager::new());
         let policy = Arc::new(PolicyEngine::new());
@@ -2018,7 +2031,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(StructuredToolInfoEffects);
         let leases = Arc::new(LeaseManager::new());
         let policy = Arc::new(PolicyEngine::new());
@@ -2061,7 +2075,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(StructuredToolInfoEffects);
         let leases = Arc::new(LeaseManager::new());
         let policy = Arc::new(PolicyEngine::new());
@@ -2108,7 +2123,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(StructuredToolInfoEffects);
         let leases = Arc::new(LeaseManager::new());
         let policy = Arc::new(PolicyEngine::new());
@@ -2214,7 +2230,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let executed = Arc::new(Mutex::new(Vec::new()));
         let effects: Arc<dyn EffectExecutor> = Arc::new(DiscoverableOnlyEffects {
             executed: Arc::clone(&executed),
@@ -2269,7 +2286,8 @@ mod tests {
             ProjectId::new(),
             "test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> =
             Arc::new(MockEffects::new(vec![test_action("shell")], vec![]));
         let leases = Arc::new(LeaseManager::new());
@@ -2375,7 +2393,8 @@ mod tests {
             ProjectId::new(),
             "audit-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
 
         // Effects:
         //   call 1 → Err(GatePaused) — tool raises mid-execution gate
@@ -2475,7 +2494,8 @@ mod tests {
             ProjectId::new(),
             "audit-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
 
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(
             vec![test_action("write_file")],

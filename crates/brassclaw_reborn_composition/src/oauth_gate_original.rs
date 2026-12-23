@@ -203,7 +203,7 @@ impl GoogleOAuthGateProvider {
             .deadline
             .resolve_new(self.primitive_settings.as_ref())
             .await?;
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         if expires_at <= now {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }

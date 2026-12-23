@@ -197,7 +197,7 @@ async fn assert_original_with_current_projection(
     // current state and must never claim a revoked or replaced account refreshed.
     assert_eq!(again.original, first.original);
     assert!(!again.refreshed);
-    assert_eq!(again.account, f.account().await.projection());
+    assert_eq!(again.account, f.account().await.projection().unwrap());
 }
 
 #[tokio::test]

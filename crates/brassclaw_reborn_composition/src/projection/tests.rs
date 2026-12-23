@@ -281,7 +281,12 @@ impl AuthChallengeProvider for FakeAuthChallengeProvider {
                 OAuthAuthorizationUrl::new("https://github.com/login/oauth/authorize".to_string())
                     .unwrap(),
             ),
-            expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(10)),
+            expires_at: Some(
+                crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(10))
+                    .unwrap(),
+            ),
         }))
     }
 }
@@ -318,7 +323,7 @@ fn turn_run_state(
         resolved_run_profile_id: RunProfileId::default_profile(),
         resolved_run_profile_version: RunProfileVersion::new(1),
         resolved_model_route: None,
-        received_at: chrono::Utc::now(),
+        received_at: crate::clock::observe().unwrap(),
         checkpoint_id: None,
         gate_ref: Some(GateRef::new("gate:auth-required").unwrap()),
         credential_requirements: Vec::new(),

@@ -99,6 +99,19 @@ Owns driver-side Reborn loop integration.
 - Add integration tests in `tests/` when behavior crosses driver, host, runner,
   or runtime composition.
 
+## Temporal observations
+
+Hook gate reservations and consumption, lease recovery and local-dev trigger
+access writes use checked canonical host timestamps. The existing hook TTL
+bounds and one-shot gate identity checks stay in place; unavailable clocks or
+unrepresentable deadlines fail before reservation/consumption. Local trigger
+access uses the persistence owner's canonical PostgreSQL codec.
+
+Input admission keeps its existing 30-second grace window. An unavailable
+observation is a technical driver failure rather than an invented elapsed
+window. Model-failure custody remains recorded after possible provider effects;
+its observation time may be absent without replaying that call.
+
 ## Common mistakes
 
 - Do not expose planner strategy slots through Reborn APIs.

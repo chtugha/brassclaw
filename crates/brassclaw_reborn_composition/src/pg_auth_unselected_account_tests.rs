@@ -27,7 +27,7 @@ fn successor_installation(f: &Fixture) -> ExtensionInstallation {
         ExtensionActivationState::Installed,
         f.installation.manifest_ref().clone(),
         vec![],
-        Utc::now(),
+        crate::clock::observe().unwrap(),
     )
     .unwrap()
 }

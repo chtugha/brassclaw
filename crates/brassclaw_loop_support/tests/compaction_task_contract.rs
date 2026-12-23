@@ -21,7 +21,6 @@ use brassclaw_turns::run_profile::{
     LoopCompactionRequest, LoopSafeSummary, SystemInferenceError, SystemInferencePort,
     SystemInferenceRequest, SystemInferenceResponse, SystemInferenceTaskId,
 };
-use chrono::Utc;
 
 #[tokio::test]
 async fn compaction_port_rejects_visible_prompt_injection() {
@@ -698,7 +697,10 @@ impl CompactionFixture {
                         output_bytes: Some(12),
                         result_ref: None,
                         truncated: false,
-                        updated_at: Utc::now(),
+                        updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                            std::time::SystemTime::now(),
+                        )
+                        .expect("test timestamp"),
                     },
                 )
                 .unwrap(),

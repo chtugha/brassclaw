@@ -12,7 +12,8 @@ use secrecy::{ExposeSecret, SecretString};
 #[serde(deny_unknown_fields)]
 pub(super) struct RawResponse {
     pub(super) request_started_at: Timestamp,
-    pub(super) received_at: Timestamp,
+    #[serde(deserialize_with = "required_optional_observation")]
+    pub(super) received_at: Option<Timestamp>,
     pub(super) response: NetworkResponse,
 }
 #[derive(Serialize, Deserialize)]
@@ -30,6 +31,17 @@ pub(super) struct NetworkUsage {
     response_bytes: u64,
     resolved_ip: Option<std::net::IpAddr>,
 }
+/// Existing originals always contained this field. New unobserved returns
+/// encode explicit null; omission is not silently accepted as a legacy shape.
+pub(super) fn required_optional_observation<'de, D>(
+    deserializer: D,
+) -> Result<Option<Timestamp>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Timestamp>::deserialize(deserializer)
+}
+
 impl RawResponse {
     pub(super) fn encode(&self) -> Result<SecretString, AuthProductError> {
         serde_json::to_string(self)
@@ -208,5 +220,54 @@ impl PgAuthProductServices {
             handle: handle.clone(),
             reference,
         })
+    }
+}
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+
+    #[test]
+    fn raw_reply_keeps_original_dated_wire_and_explicit_missing_observation() {
+        let before: Timestamp = "1969-12-31T23:59:59.123456Z".parse().unwrap();
+        let after: Timestamp = "1970-01-01T00:00:00Z".parse().unwrap();
+        let mut raw = RawResponse {
+            request_started_at: before,
+            received_at: Some(after),
+            response: NetworkResponse {
+                status: 201,
+                headers: vec![
+                    ("x-repeat".into(), "a".into()),
+                    ("x-repeat".into(), "b".into()),
+                ],
+                body: vec![0, 255],
+                usage: NetworkUsage {
+                    request_bytes: 10,
+                    response_bytes: 2,
+                    resolved_ip: None,
+                },
+            },
+        };
+        let material = raw.encode().unwrap();
+        let original = r#"{"request_started_at":"1969-12-31T23:59:59.123456Z","received_at":"1970-01-01T00:00:00Z","response":{"status":201,"headers":[["x-repeat","a"],["x-repeat","b"]],"body":[0,255],"usage":{"request_bytes":10,"response_bytes":2,"resolved_ip":null}}}"#;
+        assert_eq!(material.expose_secret(), original);
+        assert_eq!(
+            RawResponse::decode(&material)
+                .unwrap()
+                .encode()
+                .unwrap()
+                .expose_secret(),
+            original
+        );
+        raw.received_at = None;
+        let undated = raw.encode().unwrap();
+        let restored = RawResponse::decode(&undated).unwrap();
+        assert!(restored.received_at.is_none());
+        assert_eq!(restored.request_started_at, before);
+        assert_eq!(restored.response.body, [0, 255]);
+        assert_eq!(restored.response.headers, raw.response.headers);
+        let mut missing: serde_json::Value = serde_json::from_str(undated.expose_secret()).unwrap();
+        missing.as_object_mut().unwrap().remove("received_at");
+        assert!(serde_json::from_value::<RawResponse>(missing).is_err());
     }
 }

@@ -10,6 +10,7 @@ use brassclaw_auth::{
     CredentialRefreshOutcome, CredentialRefreshPrepared, OAuthProviderRefresh,
     OAuthProviderRefreshPreparation, OAuthRefreshSource, OAuthTokenDestinations,
 };
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{ResourceScope, RuntimeHttpEgressRequest, SecretHandle};
 use brassclaw_host_runtime::{
     HostHttpOriginalCustody, HostHttpOriginalCustodyError, HostPrimitiveSettingsSource,
@@ -17,7 +18,6 @@ use brassclaw_host_runtime::{
 };
 use brassclaw_llm::LlmError;
 use brassclaw_secrets::{SecretCustodyMetadata, SecretCustodySource, SecretCustodyState};
-use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -79,7 +79,7 @@ fn generation_id(
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RequestOriginal {
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     request: RuntimeHttpEgressRequest,
 }
 #[derive(Deserialize)]
@@ -156,10 +156,10 @@ impl PgAuthProductServices {
             .ok_or(AuthProductError::RefreshFailed)?;
         let margin = i64::try_from(margin_secs)
             .ok()
-            .and_then(chrono::Duration::try_seconds)
+            .map(time::SignedDuration::seconds)
             .ok_or_else(unavailable)?;
-        let refresh_at = expiry.checked_sub_signed(margin).ok_or_else(unavailable)?;
-        if Utc::now() < refresh_at {
+        let refresh_at = expiry.checked_sub(margin).ok_or_else(unavailable)?;
+        if crate::clock::auth_now()? < refresh_at {
             tx.rollback().await.map_err(db_err)?;
             return Ok(None);
         }
@@ -446,7 +446,7 @@ impl PgAuthProductServices {
         else {
             return Err(AuthProductError::BackendConflict);
         };
-        let started: DateTime<Utc> = serde_json::from_value(
+        let started: Timestamp = serde_json::from_value(
             request_context
                 .get("started_at")
                 .cloned()
@@ -609,7 +609,7 @@ impl HostHttpOriginalCustody for RefreshCustodian<'_> {
             // Unlike idempotent storage readback, a second preflight can never
             // grant another transport, even if its bytes are identical.
             if self.auth.secret_store.custody_in_transaction(&tx,scope,&destination).await.map_err(|_|unavailable())?.is_some() {return Err(AuthProductError::BackendConflict)}
-            let started_at=Utc::now();
+            let started_at=crate::clock::auth_now()?;
             let request=RequestOriginal {started_at,request:actual.clone()};
             let material=SecretString::from(serde_json::to_string(&request).map_err(|_|unavailable())?);
             let stored=self.auth.secret_store.put_original_in_transaction(&tx,scope.clone(),destination,material,

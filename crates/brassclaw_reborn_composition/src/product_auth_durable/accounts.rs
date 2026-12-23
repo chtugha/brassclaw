@@ -1,21 +1,20 @@
 use async_trait::async_trait;
 use brassclaw_filesystem::{CasExpectation, RootFilesystem};
-use chrono::Utc;
 
 use super::domain::{
-    account_is_authorized_for_requester, recovery_projection_for_single_account,
-    recovery_projection_for_unconfigured_accounts, update_account_from_request,
+    account_is_authorized_for_requester, recovery_projection_from_choice,
+    recovery_projection_from_unconfigured_choices, update_account_from_request,
     validate_credential_status_transition,
 };
 use super::{FilesystemAuthProductServices, scope_matches};
 use brassclaw_auth::{
     AuthProductError, CredentialAccount, CredentialAccountChoiceRequest, CredentialAccountId,
     CredentialAccountListPage, CredentialAccountListRequest, CredentialAccountLookupRequest,
-    CredentialAccountMutation, CredentialAccountOwnerScope, CredentialAccountProjection,
-    CredentialAccountRecordSource, CredentialAccountSelectionRequest, CredentialAccountService,
-    CredentialAccountStatus, CredentialRecoveryProjection, CredentialRecoveryReason,
-    CredentialRecoveryRequest, CredentialRefreshReport, CredentialRefreshRequest,
-    CredentialSetupService, NewCredentialAccount,
+    CredentialAccountMutation, CredentialAccountObservation, CredentialAccountOwnerScope,
+    CredentialAccountProjection, CredentialAccountRecordSource, CredentialAccountSelectionRequest,
+    CredentialAccountService, CredentialAccountStatus, CredentialRecoveryProjection,
+    CredentialRecoveryReason, CredentialRecoveryRequest, CredentialRefreshReport,
+    CredentialRefreshRequest, CredentialSetupService, NewCredentialAccount,
 };
 
 #[async_trait]
@@ -55,6 +54,7 @@ where
         request: CredentialAccountListRequest,
     ) -> Result<CredentialAccountListPage, AuthProductError> {
         request.validate()?;
+        let mut observation = CredentialAccountObservation::default();
         // accounts_for_scope reads all accounts then filters; we cannot push
         // provider/cursor/auth filters to the storage layer without a per-
         // provider directory layout, so pagination is applied in-memory here.
@@ -70,8 +70,8 @@ where
                         request.requester_extension.as_ref(),
                     )
             })
-            .map(|account| account.projection())
-            .collect::<Vec<_>>();
+            .map(|account| observation.projection(&account))
+            .collect::<Result<Vec<_>, _>>()?;
         accounts.sort_by_key(|account| account.id);
         let next_cursor = if accounts.len() > request.limit {
             accounts.truncate(request.limit);
@@ -102,7 +102,7 @@ where
         }
         validate_credential_status_transition(account.status, status)?;
         account.status = status;
-        account.updated_at = Utc::now();
+        account.updated_at = crate::clock::auth_now()?;
         self.write_account(&account, version.cas()).await?;
         Ok(account)
     }
@@ -111,27 +111,29 @@ where
         &self,
         request: CredentialAccountSelectionRequest,
     ) -> Result<CredentialAccountProjection, AuthProductError> {
-        let configured = self
-            .accounts_for_scope(&request.scope)
-            .await?
-            .into_iter()
-            .filter(|account| {
-                account.provider == request.provider
-                    && account.effective_status() == CredentialAccountStatus::Configured
-            })
-            .collect::<Vec<_>>();
+        let accounts = self.accounts_for_scope(&request.scope).await?;
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in &accounts {
+            if account.provider == request.provider
+                && observation.status(account)? == CredentialAccountStatus::Configured
+            {
+                configured.push(account);
+            }
+        }
         if configured.is_empty() {
             return Err(AuthProductError::CredentialMissing);
         }
         let selectable = configured
             .iter()
+            .copied()
             .filter(|account| {
                 account_is_authorized_for_requester(account, request.requester_extension.as_ref())
             })
             .collect::<Vec<_>>();
         match selectable.as_slice() {
             [] => Err(AuthProductError::CrossScopeDenied),
-            [account] => Ok(account.projection()),
+            [account] => observation.projection(account),
             _ => Err(AuthProductError::AccountSelectionRequired),
         }
     }
@@ -140,13 +142,13 @@ where
         &self,
         request: CredentialRecoveryRequest,
     ) -> Result<CredentialRecoveryProjection, AuthProductError> {
-        let mut accounts = self
-            .accounts_for_scope(&request.scope)
-            .await?
-            .into_iter()
+        let records = self.accounts_for_scope(&request.scope).await?;
+        let mut accounts = records
+            .iter()
             .filter(|account| account.provider == request.provider)
             .collect::<Vec<_>>();
         accounts.sort_by_key(|account| account.id);
+
         if accounts.is_empty() {
             return Ok(CredentialRecoveryProjection::setup_required(
                 request.provider,
@@ -154,8 +156,10 @@ where
                 Vec::new(),
             ));
         }
+
         let authorized = accounts
             .iter()
+            .copied()
             .filter(|account| {
                 account_is_authorized_for_requester(account, request.requester_extension.as_ref())
             })
@@ -167,16 +171,19 @@ where
                 Vec::new(),
             ));
         }
-        let configured = authorized
-            .iter()
-            .copied()
-            .filter(|account| account.effective_status() == CredentialAccountStatus::Configured)
-            .collect::<Vec<_>>();
+
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in &authorized {
+            if observation.status(account)? == CredentialAccountStatus::Configured {
+                configured.push(*account);
+            }
+        }
         match configured.as_slice() {
             [account] => {
                 return Ok(CredentialRecoveryProjection::configured(
                     request.provider,
-                    account.projection(),
+                    observation.projection(account)?,
                 ));
             }
             [_, ..] => {
@@ -184,21 +191,25 @@ where
                     request.provider,
                     configured
                         .iter()
-                        .map(|account| account.projection())
-                        .collect(),
+                        .map(|account| observation.projection(account))
+                        .collect::<Result<Vec<_>, _>>()?,
                 ));
             }
             [] => {}
         }
         if let [account] = authorized.as_slice() {
-            return Ok(recovery_projection_for_single_account(
+            return Ok(recovery_projection_from_choice(
                 request.provider,
-                account,
+                observation.projection(account)?,
             ));
         }
-        Ok(recovery_projection_for_unconfigured_accounts(
+        let choices = authorized
+            .iter()
+            .map(|account| observation.projection(account))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(recovery_projection_from_unconfigured_choices(
             request.provider,
-            &authorized,
+            choices,
         ))
     }
 
@@ -217,13 +228,14 @@ where
         if account.provider != request.provider {
             return Err(AuthProductError::CredentialMissing);
         }
-        if account.effective_status() != CredentialAccountStatus::Configured {
+        let mut observation = CredentialAccountObservation::default();
+        if observation.status(&account)? != CredentialAccountStatus::Configured {
             return Err(AuthProductError::CredentialMissing);
         }
         if !account_is_authorized_for_requester(&account, request.requester_extension.as_ref()) {
             return Err(AuthProductError::CrossScopeDenied);
         }
-        Ok(account.projection())
+        observation.projection(&account)
     }
 
     async fn refresh_account(
@@ -385,7 +397,7 @@ where
         if &current != expected {
             return Err(AuthProductError::BackendConflict);
         }
-        update_account_from_request(&mut current, request, Utc::now())?;
+        update_account_from_request(&mut current, request, crate::clock::auth_now()?)?;
         self.write_account(&current, version.cas()).await?;
         Ok(current)
     }
@@ -403,7 +415,11 @@ where
                     .read_account(&update.account.scope, update.account_id)
                     .await?
                     .ok_or(AuthProductError::CredentialMissing)?;
-                update_account_from_request(&mut account, update.account, Utc::now())?;
+                update_account_from_request(
+                    &mut account,
+                    update.account,
+                    crate::clock::auth_now()?,
+                )?;
                 self.write_account(&account, version.cas()).await?;
                 Ok(account)
             }

@@ -138,8 +138,8 @@ pub(crate) struct PgRecipe {
     pub(crate) validation_status: String,
     pub(crate) source: String,
     pub(crate) content_hash: Option<String>,
-    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
-    pub(crate) updated_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) created_at: brassclaw_host_api::Timestamp,
+    pub(crate) updated_at: brassclaw_host_api::Timestamp,
 
     // v3 authoring model (Phase A / V050). NULLable JSONB → Option so legacy
     // rows (NULL) decode without a runtime NULL-into-non-Option panic
@@ -287,8 +287,14 @@ fn decode_recipe_row(row: &tokio_postgres::Row) -> Result<PgRecipe, PgRecipeStor
         validation_status: row.get(21),
         source: row.get(22),
         content_hash: row.get(23),
-        created_at: row.get(24),
-        updated_at: row.get(25),
+        created_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(24)
+            .map_err(map_pg)?
+            .0,
+        updated_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(25)
+            .map_err(map_pg)?
+            .0,
         step_descriptions: row.get(26),
         variants: row.get(27),
         dependency_registry: row.get(28),
@@ -2408,7 +2414,6 @@ impl brassclaw_product_workflow::RecipeStore for PgRecipeStoreFacade {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
 
     async fn pending_recipe(pool: &PgPool, scope: &ComponentScope) -> Uuid {
         pool.get()
@@ -2827,8 +2832,8 @@ mod tests {
             validation_status: "validated".to_string(),
             source: "test".to_string(),
             content_hash: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::clock::observe().unwrap(),
+            updated_at: crate::clock::observe().unwrap(),
             step_descriptions: None,
             variants: None,
             dependency_registry: None,

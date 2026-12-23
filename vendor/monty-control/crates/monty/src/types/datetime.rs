@@ -1,6 +1,6 @@
 //! Python `datetime.datetime` implementation.
 //!
-//! Monty stores datetimes with chrono primitives and layers CPython-compatible
+//! Monty stores datetimes with maintained calendar primitives and layers CPython-compatible
 //! constructor rules, aware/naive comparison semantics, and arithmetic on top.
 
 use std::{
@@ -9,10 +9,8 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use chrono::{
-    Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta as ChronoTimeDelta, Timelike,
-    format::{Parsed, StrftimeItems, parse as chrono_parse, parse_and_remainder},
-};
+use super::{calendar_fields::CalendarFields, calendar_format, calendar_parse::PythonFields};
+use ::time::{Date as CivilDate, SignedDuration, Time as CivilTime, UtcDateTime};
 use monty_types::{
     ClockDateTime, DateTimeSource, MontyDateTime, MontyTimeZone, OsFunctionCall, ResourceTracker, SandboxTimeZone,
     local_wall_clock,
@@ -36,13 +34,13 @@ use crate::{
     value::{EitherStr, Value},
 };
 
-/// Number of microseconds in a single second.
+/// Existing Python diagnostic for unsupported calendar results.
 const DATE_OUT_OF_RANGE: &str = "date value out of range";
 
-/// `datetime.datetime` storage backed by `chrono::NaiveDateTime` plus optional fixed offset.
+/// Calendar fields plus the retained leap marker and optional fixed offset.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DateTime {
-    naive: NaiveDateTime,
+    naive: CalendarFields,
     offset_seconds: Option<i32>,
     timezone_name: Option<String>,
     /// Stable timezone object identity for aware datetimes.
@@ -118,26 +116,26 @@ pub(crate) fn from_components(
     // Delegate all date-component validation to `date::from_ymd` so date and datetime
     // constructors stay in lockstep on CPython-compatible error behavior.
     let date_value = date::from_ymd(year, month, day)?;
-    let time = NaiveTime::from_hms_micro_opt(
-        u32::try_from(hour).expect("hour validated to 0..=23"),
-        u32::try_from(minute).expect("minute validated to 0..=59"),
-        u32::try_from(second).expect("second validated to 0..=59"),
+    let time = CivilTime::from_hms_micro(
+        u8::try_from(hour).expect("hour validated to 0..=23"),
+        u8::try_from(minute).expect("minute validated to 0..=59"),
+        u8::try_from(second).expect("second validated to 0..=59"),
         u32::try_from(microsecond).expect("microsecond validated to 0..=999_999"),
     )
-    .expect("validated time components must produce a NaiveTime");
+    .expect("validated time components must produce a calendar time");
 
     let (offset_seconds, timezone_name) = match tzinfo {
         Some(tz) => (Some(tz.offset_seconds), tz.name),
         None => (None, None),
     };
     if let Some(offset_seconds) = offset_seconds
-        && FixedOffset::east_opt(offset_seconds).is_none()
+        && !(-86_399..=86_399).contains(&offset_seconds)
     {
         return Err(SimpleException::new_msg(ExcType::ValueError, "timezone offset out of range").into());
     }
 
     let mut datetime = DateTime {
-        naive: date_value.0.and_time(time),
+        naive: CalendarFields::from_fields(UtcDateTime::new(date_value.0, time)).ok_or_else(date_out_of_range)?,
         offset_seconds,
         timezone_name,
         tzinfo_ref: None,
@@ -202,19 +200,19 @@ pub(crate) fn timezone_info(datetime: &DateTime) -> Option<TimeZone> {
 /// Returns civil components in compact integer widths for object conversion.
 #[must_use]
 pub(crate) fn to_components(datetime: &DateTime) -> Option<(i32, u8, u8, u8, u8, u8, u32)> {
-    let year = datetime.naive.date().year();
+    let year = datetime.naive.fields.date().year();
     if !year_in_python_range(year) {
         return None;
     }
 
     Some((
         year,
-        u8::try_from(datetime.naive.date().month()).expect("month is always in 1..=12"),
-        u8::try_from(datetime.naive.date().day()).expect("day is always in 1..=31"),
-        u8::try_from(datetime.naive.time().hour()).expect("hour is always in 0..=23"),
-        u8::try_from(datetime.naive.time().minute()).expect("minute is always in 0..=59"),
-        u8::try_from(datetime.naive.time().second()).expect("second is always in 0..=59"),
-        datetime.naive.and_utc().timestamp_subsec_micros(),
+        u8::from(datetime.naive.fields.month()),
+        datetime.naive.fields.date().day(),
+        datetime.naive.fields.time().hour(),
+        datetime.naive.fields.time().minute(),
+        datetime.naive.fields.time().second(),
+        datetime.naive.nanosecond() / 1_000,
     ))
 }
 
@@ -332,9 +330,9 @@ fn astimezone(dt: &DateTime, vm: &mut VM<'_>, args: ArgValues) -> RunResult<Call
     // CPython forms `self - utcoffset()` as a datetime, so the UTC intermediate
     // must be in range as well as the result.
     let utc = if dt.offset_seconds.is_some() {
-        to_utc_naive(dt).filter(|utc| year_in_python_range(utc.year()))
+        to_utc_naive(dt).filter(|utc| year_in_python_range(utc.fields.year()))
     } else {
-        probe_neighbouring_days(dt.naive.date())?;
+        probe_neighbouring_days(dt.naive.fields.date())?;
         clock_instant(dt.naive)
             .and_then(|local| zone.utc_from_local(local))
             .and_then(naive_clock_reading)
@@ -359,12 +357,12 @@ fn astimezone(dt: &DateTime, vm: &mut VM<'_>, args: ArgValues) -> RunResult<Call
 /// of it, so the first and last representable days raise before any conversion
 /// happens — in every zone, including UTC. Monty needs no such probe, but the
 /// error is observable, so it is reproduced.
-fn probe_neighbouring_days(date: NaiveDate) -> RunResult<()> {
-    // chrono's own range is far wider than Python's, so the years are what decide.
-    let in_range = |day: Option<NaiveDate>| day.is_some_and(|day| year_in_python_range(day.year()));
-    if !in_range(date.pred_opt()) {
+fn probe_neighbouring_days(date: CivilDate) -> RunResult<()> {
+    // the retained calendar range is wider than Python's, so the years are what decide.
+    let in_range = |day: Option<CivilDate>| day.is_some_and(|day| year_in_python_range(day.year()));
+    if !in_range(date.previous_day()) {
         Err(date::year_out_of_range(0))
-    } else if !in_range(date.succ_opt()) {
+    } else if !in_range(date.next_day()) {
         Err(date::year_out_of_range(10_000))
     } else {
         Ok(())
@@ -382,7 +380,7 @@ struct AstimezoneArgs {
 
 /// Reads the session clock in UTC; `None` means `CallHost` and requires suspension.
 /// Unrepresentable fixed instants raise `OverflowError` for all three clock calls.
-pub(crate) fn sandbox_instant(vm: &VM<'_>) -> RunResult<Option<NaiveDateTime>> {
+pub(crate) fn sandbox_instant(vm: &VM<'_>) -> RunResult<Option<CalendarFields>> {
     match vm.env.os_policy.datetime {
         DateTimeSource::CallHost => Ok(None),
         source => source
@@ -395,7 +393,7 @@ pub(crate) fn sandbox_instant(vm: &VM<'_>) -> RunResult<Option<NaiveDateTime>> {
 
 /// Converts UTC to the session zone's wall clock for naive `now()` and `today()`;
 /// out-of-range years raise `OverflowError`.
-pub(crate) fn sandbox_local_wall_clock(vm: &VM<'_>, utc: NaiveDateTime) -> RunResult<NaiveDateTime> {
+pub(crate) fn sandbox_local_wall_clock(vm: &VM<'_>, utc: CalendarFields) -> RunResult<CalendarFields> {
     let utc = clock_instant(utc).ok_or_else(date_out_of_range)?;
     let offset = vm.env.os_policy.timezone.at(utc).offset_seconds;
     local_wall_clock(utc, offset)
@@ -403,15 +401,13 @@ pub(crate) fn sandbox_local_wall_clock(vm: &VM<'_>, utc: NaiveDateTime) -> RunRe
         .ok_or_else(date_out_of_range)
 }
 
-/// Explicit bridge while interpreter calendar storage retains its original
-/// representation. Clock policy never depends on that implementation type.
-pub(crate) fn clock_instant(naive: NaiveDateTime) -> Option<ClockDateTime> {
-    let utc = naive.and_utc();
-    ClockDateTime::from_timestamp(utc.timestamp(), utc.timestamp_subsec_nanos())
+/// Convert between interpreter fields and the shared checked clock policy.
+pub(crate) fn clock_instant(naive: CalendarFields) -> Option<ClockDateTime> {
+    ClockDateTime::from_timestamp(naive.fields.unix_timestamp(), naive.nanosecond())
 }
 
-fn naive_clock_reading(instant: ClockDateTime) -> Option<NaiveDateTime> {
-    chrono::DateTime::from_timestamp(instant.timestamp(), instant.nanosecond()).map(|utc| utc.naive_utc())
+fn naive_clock_reading(instant: ClockDateTime) -> Option<CalendarFields> {
+    CalendarFields::from_timestamp(instant.timestamp(), instant.nanosecond())
 }
 
 fn date_out_of_range() -> RunError {
@@ -433,9 +429,8 @@ struct NowArgs {
 
 /// Classmethod `datetime.strptime(date_string, format)`.
 ///
-/// Parses a date/time string using the given format. Delegates to chrono's
-/// `NaiveDateTime::parse_from_str`, expanding Python `%f` directives into the
-/// chrono widths needed to accept 1 through 6 fractional digits.
+/// Parses the retained Python textual grammar with maintained calendar
+/// validation; fraction and zone syntax keep their existing wire behavior.
 pub(crate) fn class_strptime(heap: &mut Heap, args: ArgValues, interns: &Interns) -> RunResult<Value> {
     let (date_string_val, format_val) = args.get_two_args("datetime.strptime", heap)?;
 
@@ -448,9 +443,8 @@ pub(crate) fn class_strptime(heap: &mut Heap, args: ArgValues, interns: &Interns
 
     reject_bad_strptime_directive(&fmt)?;
 
-    // Python's `%f` accepts 1..=6 digits and right-pads with zeros, while chrono
-    // requires an explicit width. Try all valid `%f` widths before reporting a
-    // mismatch so `datetime.strptime(..., '%f')` matches CPython.
+    // Keep the existing distinction between dotted variable fractions and
+    // an undotted six-digit microsecond field before matching the calendar.
     let Some(parsed) = parse_strptime(&date_string, &fmt) else {
         return Err(SimpleException::new_msg(
             ExcType::ValueError,
@@ -460,7 +454,7 @@ pub(crate) fn class_strptime(heap: &mut Heap, args: ArgValues, interns: &Interns
     };
     let (naive, offset_seconds) = parsed?;
 
-    if !year_in_python_range(naive.date().year()) {
+    if !year_in_python_range(naive.fields.date().year()) {
         return Err(SimpleException::new_msg(ExcType::ValueError, "year is out of range").into());
     }
     if let Some(offset_seconds) = offset_seconds {
@@ -581,7 +575,7 @@ fn combine_date_part(date: &Value, vm: &mut VM<'_>) -> RunResult<(i32, i32, i32)
     let naive = match date {
         Value::Ref(id) => match vm.heap.get(*id) {
             HeapData::Date(d) => Some(d.0),
-            HeapData::DateTime(dt) => Some(dt.naive.date()),
+            HeapData::DateTime(dt) => Some(dt.naive.fields.date()),
             _ => None,
         },
         _ => None,
@@ -594,11 +588,7 @@ fn combine_date_part(date: &Value, vm: &mut VM<'_>) -> RunResult<(i32, i32, i32)
             date.py_type_heap(vm.heap).cpython_arg_name(vm.heap, vm.interns),
         )
     })?;
-    Ok((
-        naive.year(),
-        i32::try_from(naive.month()).expect("month in 1..12"),
-        i32::try_from(naive.day()).expect("day in 1..31"),
-    ))
+    Ok((naive.year(), i32::from(u8::from(naive.month())), i32::from(naive.day())))
 }
 
 /// Extracts the `Time` from `combine`'s second argument.
@@ -679,7 +669,7 @@ fn parse_iso_datetime(s: &str, heap: &mut Heap) -> Option<DateTime> {
 /// `datetime.strptime` needs a date; `time.strptime('12:30', '%H:%M')` does not,
 /// so a format that matched nothing is retried with the default date prefixed to
 /// both sides — the anchor CPython fills those fields from.
-pub(crate) fn parse_time_strptime(date_string: &str, fmt: &str) -> RunResult<NaiveDateTime> {
+pub(crate) fn parse_time_strptime(date_string: &str, fmt: &str) -> RunResult<CalendarFields> {
     reject_bad_strptime_directive(fmt)?;
     let anchored = || {
         let dated = format!("{DEFAULT_STRPTIME_DATE} {date_string}");
@@ -709,50 +699,25 @@ const DEFAULT_STRPTIME_DATE: &str = "1900-01-01";
 /// token turned out to be: CPython only rejects a mismatched pair of separators
 /// once the rest of the format has matched, so that error cannot be reported
 /// until the match is settled.
-fn parse_strptime(date_string: &str, fmt: &str) -> Option<RunResult<(NaiveDateTime, Option<i32>)>> {
+fn parse_strptime(date_string: &str, fmt: &str) -> Option<RunResult<(CalendarFields, Option<i32>)>> {
     let Some((before, after)) = split_zone_directive(fmt) else {
         return parse_strptime_naive(date_string, fmt).map(|naive| Ok((naive, None)));
     };
-    // Chrono cannot express CPython's `%z` — an optional colon, optional seconds,
-    // or a bare `Z` — so the directives either side of it are parsed in turn and the
-    // token is read from between them, sharing one `Parsed` as chrono's own
-    // `parse_from_str` does. Chrono reports where the leading directives stopped,
-    // which is the only place the token can begin: hunting for it through the input
-    // instead would cost a parse of the whole string per candidate position.
-    for before_fmt in chrono_strptime_formats(&before) {
-        let mut parsed = Parsed::new();
-        let Ok(rest) = parse_and_remainder(&mut parsed, date_string, StrftimeItems::new(&before_fmt)) else {
-            continue;
-        };
-        let Some(token) = strptime_offset_at(rest) else {
-            continue;
-        };
-        for after_fmt in chrono_strptime_formats(&after) {
-            let mut parsed = parsed.clone();
-            if chrono_parse(&mut parsed, &rest[token.len..], StrftimeItems::new(&after_fmt)).is_err() {
-                continue;
-            }
-            let Some(naive) = naive_from_parsed(&parsed) else {
-                continue;
-            };
-            return Some(if token.colons_agree {
-                Ok((naive, Some(token.offset_seconds)))
-            } else {
-                let matched = &rest[..token.len];
-                Err(SimpleException::new_msg(ExcType::ValueError, format!("Inconsistent use of : in {matched}")).into())
-            });
-        }
+    let mut parsed = PythonFields::default();
+    let before = python_fraction_format(&before);
+    let rest = parsed.consume(date_string, &before)?;
+    let token = strptime_offset_at(rest)?;
+    let after = python_fraction_format(&after);
+    if !parsed.consume(&rest[token.len..], &after)?.is_empty() {
+        return None;
     }
-    None
-}
-
-/// The datetime chrono accumulated, defaulting a date-only format to midnight as
-/// [`parse_strptime_naive`] does.
-fn naive_from_parsed(parsed: &Parsed) -> Option<NaiveDateTime> {
-    parsed
-        .to_naive_datetime_with_offset(0)
-        .ok()
-        .or_else(|| parsed.to_naive_date().ok()?.and_hms_opt(0, 0, 0))
+    let naive = parsed.finish()?;
+    Some(if token.colons_agree {
+        Ok((naive, Some(token.offset_seconds)))
+    } else {
+        let matched = &rest[..token.len];
+        Err(SimpleException::new_msg(ExcType::ValueError, format!("Inconsistent use of : in {matched}")).into())
+    })
 }
 
 /// The format either side of its `%z` directive, or `None` when it has none.
@@ -841,78 +806,69 @@ fn colon_pair(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     two_digits(bytes, at)
 }
 
-/// Parses a `datetime.strptime()` input using chrono format strings expanded for
-/// Python's variable-width `%f` semantics.
-fn parse_strptime_naive(date_string: &str, fmt: &str) -> Option<NaiveDateTime> {
-    for chrono_fmt in chrono_strptime_formats(fmt) {
-        if let Ok(ndt) = NaiveDateTime::parse_from_str(date_string, &chrono_fmt) {
-            return Some(ndt);
-        }
-        if let Ok(naive_date) = chrono::NaiveDate::parse_from_str(date_string, &chrono_fmt) {
-            return naive_date.and_hms_opt(0, 0, 0);
-        }
+/// Parses the retained textual grammar using maintained calendar fields.
+fn parse_strptime_naive(date_string: &str, fmt: &str) -> Option<CalendarFields> {
+    let mut fields = PythonFields::default();
+    if !fields.consume(date_string, &python_fraction_format(fmt))?.is_empty() {
+        return None;
     }
-    None
+    fields.finish()
 }
 
-/// Rewrites Python `%f` directives into chrono-compatible formats.
-///
-/// Python `%f` accepts 1 through 6 microsecond digits. Chrono only has two
-/// useful parsing forms for Monty here:
-/// - `%.f` for variable-width fractions that include the leading dot
-/// - `%6f` for fixed-width fractions without the leading dot
-fn chrono_strptime_formats(fmt: &str) -> Vec<String> {
-    let mut chrono_fmt = String::with_capacity(fmt.len());
+/// Retains the existing fraction grammar: dotted fractions have variable width;
+/// an undotted `%f` consumes exactly six decimal microsecond digits.
+fn python_fraction_format(fmt: &str) -> String {
+    let mut pattern = String::with_capacity(fmt.len());
     let mut chars = fmt.chars();
 
     while let Some(ch) = chars.next() {
         if ch != '%' {
-            chrono_fmt.push(ch);
+            pattern.push(ch);
             continue;
         }
 
         let Some(next) = chars.next() else {
-            chrono_fmt.push('%');
+            pattern.push('%');
             break;
         };
 
         if next == '%' {
-            chrono_fmt.push('%');
-            chrono_fmt.push('%');
+            pattern.push('%');
+            pattern.push('%');
             continue;
         }
 
         if next == 'f' {
-            if chrono_fmt.ends_with('.') {
-                chrono_fmt.pop();
-                chrono_fmt.push('%');
-                chrono_fmt.push('.');
-                chrono_fmt.push('f');
+            if pattern.ends_with('.') {
+                pattern.pop();
+                pattern.push('%');
+                pattern.push('.');
+                pattern.push('f');
             } else {
-                chrono_fmt.push('%');
-                chrono_fmt.push('6');
-                chrono_fmt.push('f');
+                pattern.push('%');
+                pattern.push('6');
+                pattern.push('f');
             }
             continue;
         }
 
-        chrono_fmt.push('%');
-        chrono_fmt.push(next);
+        pattern.push('%');
+        pattern.push(next);
     }
 
-    vec![chrono_fmt]
+    pattern
 }
 
 /// `datetime + timedelta`
 pub(crate) fn py_add(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) -> Option<Value> {
-    let chrono_delta = timedelta::chrono_delta(delta)?;
+    let delta = timedelta::calendar_duration(delta);
 
     let next = if let Some(offset) = datetime.offset_seconds {
         let utc = to_utc_naive(datetime)?;
-        let next_utc = utc.checked_add_signed(chrono_delta)?;
+        let next_utc = utc.shift(delta)?;
         from_utc_naive_with_timezone_parts(next_utc, offset, datetime.timezone_name.clone())
     } else {
-        let next_local = datetime.naive.checked_add_signed(chrono_delta)?;
+        let next_local = datetime.naive.shift(delta)?;
         from_local_naive(next_local)
     };
 
@@ -923,14 +879,14 @@ pub(crate) fn py_add(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) ->
 
 /// `datetime - timedelta`
 pub(crate) fn py_sub_timedelta(datetime: &DateTime, delta: &TimeDelta, heap: &mut Heap) -> Option<Value> {
-    let chrono_delta = timedelta::chrono_delta(delta)?;
+    let delta = timedelta::calendar_duration(delta);
 
     let next = if let Some(offset) = datetime.offset_seconds {
         let utc = to_utc_naive(datetime)?;
-        let next_utc = utc.checked_sub_signed(chrono_delta)?;
+        let next_utc = utc.shift(-delta)?;
         from_utc_naive_with_timezone_parts(next_utc, offset, datetime.timezone_name.clone())
     } else {
-        let next_local = datetime.naive.checked_sub_signed(chrono_delta)?;
+        let next_local = datetime.naive.shift(-delta)?;
         from_local_naive(next_local)
     };
 
@@ -950,12 +906,12 @@ pub(crate) fn py_sub_datetime(a: &DateTime, b: &DateTime, heap: &mut Heap) -> Op
     let diff = if is_aware(a) {
         let lhs_utc = to_utc_naive(a)?;
         let rhs_utc = to_utc_naive(b)?;
-        lhs_utc.signed_duration_since(rhs_utc)
+        lhs_utc.difference(rhs_utc)
     } else {
-        a.naive.signed_duration_since(b.naive)
+        a.naive.difference(b.naive)
     };
 
-    let delta = timedelta::from_chrono(diff).ok()?;
+    let delta = timedelta::from_calendar_duration(diff).ok()?;
     Some(Value::Ref(heap.allocate(HeapData::TimeDelta(delta))))
 }
 
@@ -1028,10 +984,10 @@ pub(crate) fn allocate_tzinfo_ref(offset_seconds: i32, timezone_name: Option<Str
 /// Returns local wall-clock microseconds since Unix epoch for the datetime.
 #[must_use]
 pub(crate) fn local_micros(datetime: &DateTime) -> Option<i64> {
-    if !year_in_python_range(datetime.naive.date().year()) {
+    if !year_in_python_range(datetime.naive.fields.date().year()) {
         return None;
     }
-    Some(datetime.naive.and_utc().timestamp_micros())
+    datetime.naive.microseconds()
 }
 
 /// Returns UTC microseconds since Unix epoch for aware datetimes, otherwise local micros.
@@ -1040,14 +996,14 @@ pub(crate) fn utc_micros(datetime: &DateTime) -> Option<i64> {
     match datetime.offset_seconds {
         Some(_) => {
             let utc = to_utc_naive(datetime)?;
-            Some(utc.and_utc().timestamp_micros())
+            utc.microseconds()
         }
         None => local_micros(datetime),
     }
 }
 
-fn from_local_naive(naive: NaiveDateTime) -> Option<DateTime> {
-    if !year_in_python_range(naive.date().year()) {
+fn from_local_naive(naive: CalendarFields) -> Option<DateTime> {
+    if !year_in_python_range(naive.fields.date().year()) {
         return None;
     }
     Some(DateTime {
@@ -1058,19 +1014,21 @@ fn from_local_naive(naive: NaiveDateTime) -> Option<DateTime> {
     })
 }
 
-fn from_utc_naive_with_offset(utc_naive: NaiveDateTime, offset_seconds: i32) -> Option<DateTime> {
+fn from_utc_naive_with_offset(utc_naive: CalendarFields, offset_seconds: i32) -> Option<DateTime> {
     from_utc_naive_with_timezone_parts(utc_naive, offset_seconds, None)
 }
 
 fn from_utc_naive_with_timezone_parts(
-    utc_naive: NaiveDateTime,
+    utc_naive: CalendarFields,
     offset_seconds: i32,
     timezone_name: Option<String>,
 ) -> Option<DateTime> {
-    FixedOffset::east_opt(offset_seconds)?;
-    let offset_delta = ChronoTimeDelta::try_seconds(i64::from(offset_seconds))?;
-    let local = utc_naive.checked_add_signed(offset_delta)?;
-    if !year_in_python_range(local.date().year()) {
+    if !(-86_399..=86_399).contains(&offset_seconds) {
+        return None;
+    }
+    let offset_delta = SignedDuration::seconds(i64::from(offset_seconds));
+    let local = utc_naive.shift(offset_delta)?;
+    if !year_in_python_range(local.fields.date().year()) {
         return None;
     }
     Some(DateTime {
@@ -1081,10 +1039,10 @@ fn from_utc_naive_with_timezone_parts(
     })
 }
 
-fn to_utc_naive(datetime: &DateTime) -> Option<NaiveDateTime> {
+fn to_utc_naive(datetime: &DateTime) -> Option<CalendarFields> {
     let offset_seconds = datetime.offset_seconds?;
-    let offset_delta = ChronoTimeDelta::try_seconds(i64::from(offset_seconds))?;
-    datetime.naive.checked_sub_signed(offset_delta)
+    let offset_delta = SignedDuration::seconds(i64::from(offset_seconds));
+    datetime.naive.shift(-offset_delta)
 }
 
 #[must_use]
@@ -1095,16 +1053,15 @@ fn year_in_python_range(year: i32) -> bool {
 /// Formats a [`DateTime`] with a `strftime` directive string, shared by the
 /// `datetime.strftime()` method and f-string formatting (`f"{dt:%Y-%m-%d}"`).
 ///
-/// Uses the naive (wall-clock) components, mirroring `chrono`'s formatting of
-/// `NaiveDateTime`, with the **lenient** parser so an unrecognised directive is
+/// Uses the stored wall-clock components with the retained **lenient** grammar:
+/// an unrecognised directive is
 /// passed through verbatim to match glibc/Linux CPython (see
 /// [`date::format_date_strftime`]). The zone directives are substituted from
 /// the offset and name first (`%z` and `%Z` are empty for a naive value).
 pub(crate) fn format_datetime_strftime(dt: &DateTime, format: &str, tracker: &ResourceTracker) -> RunResult<String> {
     let format = date::rewrite_zone_directives(format, dt.offset_seconds, dt.timezone_name.as_deref(), tracker)?;
     let format = date::rewrite_microsecond_directive(&format);
-    date::render_strftime(dt.naive.format_with_items(StrftimeItems::new_lenient(&format)))
-        .ok_or_else(date::invalid_strftime_error)
+    calendar_format::format(dt.naive, &format).ok_or_else(date::invalid_strftime_error)
 }
 
 /// Formats a datetime as an ISO 8601 string with the given separator, at the
@@ -1183,9 +1140,8 @@ fn compute_timestamp(dt: &DateTime, zone: &SandboxTimeZone) -> RunResult<f64> {
     };
     // Seconds, not a datetime: the instant may fall outside the range a `datetime`
     // holds at either end of it, and CPython still returns the number.
-    let local = dt.naive.and_utc();
-    let seconds = local.timestamp() - i64::from(offset);
-    Ok(seconds as f64 + f64::from(local.timestamp_subsec_micros()) / 1_000_000.0)
+    let seconds = dt.naive.fields.unix_timestamp() - i64::from(offset);
+    Ok(seconds as f64 + f64::from(dt.naive.nanosecond() / 1_000) / 1_000_000.0)
 }
 
 /// CPython solves a naive value's instant by rendering two candidates as civil
@@ -1194,16 +1150,17 @@ fn compute_timestamp(dt: &DateTime, zone: &SandboxTimeZone) -> RunResult<f64> {
 /// error escapes, so it is reproduced. Unlike [`probe_neighbouring_days`] this
 /// depends on the offset: at the last representable day only a zone east of UTC
 /// shifts past the end.
-fn probe_local_offset(naive: NaiveDateTime, zone: &SandboxTimeZone) -> RunResult<()> {
-    let offset = ChronoTimeDelta::seconds(i64::from(
+fn probe_local_offset(naive: CalendarFields, zone: &SandboxTimeZone) -> RunResult<()> {
+    let offset = SignedDuration::seconds(i64::from(
         zone.at(clock_instant(naive).ok_or_else(date_out_of_range)?)
             .offset_seconds,
     ));
-    // chrono's range is far wider than Python's, so a shift of at most a day lands.
-    let shifted = naive.checked_add_signed(offset).unwrap_or(naive).year();
+    // the retained calendar range is wider than Python's, so a shift of at most a day lands.
+    let shifted = naive.shift(offset).unwrap_or(naive).fields.year();
     if naive
+        .fields
         .date()
-        .pred_opt()
+        .previous_day()
         .is_none_or(|day| !year_in_python_range(day.year()))
     {
         Err(date::year_out_of_range(0))
@@ -1368,21 +1325,21 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, DateTime> {
             Some(StaticStrings::Weekday) => {
                 args.check_zero_args("datetime.weekday", vm.heap)?;
                 Ok(CallResult::Value(Value::Int(i64::from(
-                    dt.naive.date().weekday().num_days_from_monday(),
+                    dt.naive.fields.date().weekday().number_days_from_monday(),
                 ))))
             }
             Some(StaticStrings::Isoweekday) => {
                 args.check_zero_args("datetime.isoweekday", vm.heap)?;
                 Ok(CallResult::Value(Value::Int(i64::from(
-                    dt.naive.date().weekday().number_from_monday(),
+                    dt.naive.fields.date().weekday().number_from_monday(),
                 ))))
             }
             Some(StaticStrings::Date) => {
                 args.check_zero_args("datetime.date", vm.heap)?;
                 let d = date::from_ymd(
-                    dt.naive.date().year(),
-                    i32::try_from(dt.naive.date().month()).expect("month in 1..12"),
-                    i32::try_from(dt.naive.date().day()).expect("day in 1..31"),
+                    dt.naive.fields.date().year(),
+                    i32::from(u8::from(dt.naive.fields.date().month())),
+                    i32::from(dt.naive.fields.date().day()),
                 )?;
                 Ok(CallResult::Value(Value::Ref(vm.heap.allocate(HeapData::Date(d)))))
             }
@@ -1394,14 +1351,14 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, DateTime> {
                 // Owned, so it must be released whether or not the time attaches it.
                 let tzinfo = if keep_tz { self.tzinfo_value(vm) } else { Value::None };
                 defer_drop!(tzinfo, vm);
-                let naive = dt.naive.time();
-                let micros = i32::try_from(dt.naive.and_utc().timestamp_subsec_micros())
-                    .expect("microsecond is always in 0..=999_999");
+                let naive = dt.naive.fields.time();
+                let micros =
+                    i32::try_from(dt.naive.nanosecond() / 1_000).expect("microsecond is always in 0..=999_999");
                 Ok(CallResult::Value(time::allocate(
                     vm,
-                    i32::try_from(naive.hour()).expect("hour is always in 0..=23"),
-                    i32::try_from(naive.minute()).expect("minute is always in 0..=59"),
-                    i32::try_from(naive.second()).expect("second is always in 0..=59"),
+                    i32::from(naive.hour()),
+                    i32::from(naive.minute()),
+                    i32::from(naive.second()),
                     micros,
                     // `DateTime` does not store `fold`, so the time is always unfolded.
                     0,
@@ -1441,14 +1398,14 @@ impl<'h> PyTrait<'h> for HeapObjectRead<'h, DateTime> {
         let int_attr = |value: u32| Ok(Some(CallResult::Value(Value::Int(i64::from(value)))));
         match attr.static_string(vm.interns) {
             Some(StaticStrings::Year) => Ok(Some(CallResult::Value(Value::Int(i64::from(
-                self.get(vm.heap).naive.date().year(),
+                self.get(vm.heap).naive.fields.date().year(),
             ))))),
-            Some(StaticStrings::Month) => int_attr(self.get(vm.heap).naive.date().month()),
-            Some(StaticStrings::Day) => int_attr(self.get(vm.heap).naive.date().day()),
-            Some(StaticStrings::Hour) => int_attr(self.get(vm.heap).naive.time().hour()),
-            Some(StaticStrings::Minute) => int_attr(self.get(vm.heap).naive.time().minute()),
-            Some(StaticStrings::Second) => int_attr(self.get(vm.heap).naive.time().second()),
-            Some(StaticStrings::Microsecond) => int_attr(self.get(vm.heap).naive.and_utc().timestamp_subsec_micros()),
+            Some(StaticStrings::Month) => int_attr(u32::from(u8::from(self.get(vm.heap).naive.fields.month()))),
+            Some(StaticStrings::Day) => int_attr(u32::from(self.get(vm.heap).naive.fields.day())),
+            Some(StaticStrings::Hour) => int_attr(u32::from(self.get(vm.heap).naive.fields.hour())),
+            Some(StaticStrings::Minute) => int_attr(u32::from(self.get(vm.heap).naive.fields.minute())),
+            Some(StaticStrings::Second) => int_attr(u32::from(self.get(vm.heap).naive.fields.second())),
+            Some(StaticStrings::Microsecond) => int_attr(self.get(vm.heap).naive.nanosecond() / 1_000),
             Some(StaticStrings::Tzinfo) => Ok(Some(CallResult::Value(self.tzinfo_value(vm)))),
             _ => Ok(None),
         }
@@ -1489,7 +1446,7 @@ impl<'h> HeapObjectRead<'h, DateTime> {
     /// included. Components are validated by [`from_components`], exactly as the
     /// constructor validates them.
     fn replace(&self, vm: &mut VM<'h>, args: ArgValues) -> RunResult<Value> {
-        // `NaiveDateTime` is `Copy` and the zone is taken by value, so the heap
+        // Calendar fields are `Copy` and the zone is taken by value, so the heap
         // borrow ends before `from_args` needs `&mut VM`. The carried-over
         // `tzinfo_ref` is borrowed, kept valid by this read handle until
         // `from_components` takes its own reference.
@@ -1519,15 +1476,13 @@ impl<'h> HeapObjectRead<'h, DateTime> {
         };
 
         let new_dt = from_components(
-            year.unwrap_or_else(|| naive.date().year()),
-            month.unwrap_or_else(|| i32::try_from(naive.date().month()).expect("month in 1..12")),
-            day.unwrap_or_else(|| i32::try_from(naive.date().day()).expect("day in 1..31")),
-            hour.unwrap_or_else(|| i32::try_from(naive.time().hour()).expect("hour in 0..23")),
-            minute.unwrap_or_else(|| i32::try_from(naive.time().minute()).expect("minute in 0..59")),
-            second.unwrap_or_else(|| i32::try_from(naive.time().second()).expect("second in 0..59")),
-            microsecond.unwrap_or_else(|| {
-                i32::try_from(naive.and_utc().timestamp_subsec_micros()).expect("micros in 0..999999")
-            }),
+            year.unwrap_or_else(|| naive.fields.date().year()),
+            month.unwrap_or_else(|| i32::from(u8::from(naive.fields.date().month()))),
+            day.unwrap_or_else(|| i32::from(naive.fields.date().day())),
+            hour.unwrap_or_else(|| i32::from(naive.fields.time().hour())),
+            minute.unwrap_or_else(|| i32::from(naive.fields.time().minute())),
+            second.unwrap_or_else(|| i32::from(naive.fields.time().second())),
+            microsecond.unwrap_or_else(|| i32::try_from(naive.nanosecond() / 1_000).expect("micros in 0..999999")),
             new_tz,
             new_tz_ref,
             vm.heap,

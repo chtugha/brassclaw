@@ -4,7 +4,6 @@ use brassclaw_turns::{
     ReplyTargetBindingRef, RunProfileRequest, SourceBindingRef, TurnActiveRunRefState, TurnActor,
     TurnError, TurnRunId, TurnScope, TurnStateStore, TurnStatus,
 };
-use chrono::{TimeZone, Utc};
 
 struct FailingTurnStateStore;
 
@@ -69,7 +68,7 @@ fn submit_request_for(
         reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
         requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
         idempotency_key: IdempotencyKey::new(idempotency_key).unwrap(),
-        received_at: Utc.with_ymd_and_hms(2026, 5, 17, 12, 0, 0).unwrap(),
+        received_at: "2026-05-17T12:00:00Z".parse().unwrap(),
         requested_run_id: None,
         parent_run_id: None,
         subagent_depth: 0,

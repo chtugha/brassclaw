@@ -158,8 +158,12 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        let admission =
-            CredentialRefreshAction::begin(&mut document.account, &existing, prepared, Utc::now())?;
+        let admission = CredentialRefreshAction::begin(
+            &mut document.account,
+            &existing,
+            prepared,
+            crate::clock::auth_now()?,
+        )?;
         let action = match &admission {
             CredentialRefreshAdmission::Dispatch(action)
             | CredentialRefreshAdmission::Original(action) => action,
@@ -227,7 +231,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             .await?
             .ok_or(AuthProductError::BackendConflict)?;
         let before = action.clone();
-        action.record_result(completion.clone(), Utc::now())?;
+        action.record_result(completion.clone(), crate::clock::observe())?;
         if action == before {
             return Ok(action);
         }
@@ -241,7 +245,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
                 self.read_record(&original.scope.resource, &path).await?;
             if let Some((after, _)) = after {
                 let mut expected = after.clone();
-                expected.record_result(completion, Utc::now())?;
+                expected.record_result(completion, crate::clock::observe())?;
                 if expected == after {
                     return Ok(after);
                 }
@@ -285,7 +289,7 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         // Selection and final CAS use this ONE account snapshot/version. A
         // concurrently committed final receipt cannot be overwritten as stale.
         let (mut document, version) = document.ok_or(AuthProductError::CredentialMissing)?;
-        action.publish(&mut document.account, Utc::now())?;
+        action.publish(&mut document.account, crate::clock::auth_now()?)?;
         document
             .auth_refresh_actions
             .insert(request.id, action.clone());

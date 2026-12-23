@@ -30,6 +30,7 @@ mod auth_continuation;
 mod auth_interaction;
 mod binding;
 mod binding_ref;
+mod clock;
 mod command_dispatch;
 mod commands;
 mod conversation_binding;

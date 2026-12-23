@@ -12,7 +12,7 @@ async fn manual_token_submit_is_secure_scoped_and_rejects_invalid_inputs() {
             label: label("manual github"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("manual challenge");
@@ -90,7 +90,7 @@ async fn manual_token_submit_consumes_interaction_once() {
             label: label("manual github"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("manual challenge");
@@ -140,7 +140,7 @@ async fn manual_token_submit_rejects_control_characters_without_consuming_intera
             label: label("manual github"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("manual challenge");
@@ -187,7 +187,7 @@ async fn manual_token_interaction_can_be_abandoned_after_route_submit_failure() 
             label: label("manual github"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("manual challenge");
@@ -240,7 +240,7 @@ async fn expired_manual_token_interaction_fails_closed() {
             label: label("manual github"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() - Duration::seconds(1),
+            expires_at: observed_now().checked_sub(Duration::seconds(1)).unwrap(),
         })
         .await
         .expect("manual challenge");
@@ -281,7 +281,7 @@ async fn manual_token_submit_can_update_bound_account() {
             label: label("updated manual github"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(update_binding(&account)),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect("manual update challenge");
@@ -347,7 +347,7 @@ async fn manual_token_update_binding_is_scope_checked_before_challenge() {
             label: label("attacker manual github"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(update_binding(&account)),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect_err("cross-scope update binding is rejected before challenge");
@@ -379,7 +379,7 @@ async fn manual_token_update_binding_rejects_missing_account_before_challenge() 
                 owner_extension: None,
                 granted_extensions: Vec::new(),
             }),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect_err("missing update target is rejected before challenge");
@@ -413,7 +413,7 @@ async fn manual_token_update_binding_rejects_provider_mismatch_before_challenge(
             label: label("manual gitlab"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(update_binding(&account)),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .expect_err("provider mismatch is rejected before challenge");
@@ -433,7 +433,7 @@ async fn manual_original_replay_preserves_result_after_revocation_and_rejects_ch
             label: label("original"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .unwrap();
@@ -509,7 +509,7 @@ async fn manual_unbound_challenges_never_reselect_a_matching_account() {
                 label: label("identical label"),
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
             })
             .await
             .unwrap();
@@ -562,7 +562,7 @@ async fn manual_bound_challenge_rejects_a_changed_prechallenge_account() {
             label: label("replacement"),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(update_binding(&account)),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .unwrap();

@@ -22,7 +22,7 @@ root-llm-provider = ["brassclaw_reborn/root-llm-provider"]
 
 [dependencies]
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "=0.3.55", features = ["large-dates"] }
 brassclaw_common = { path = "../brassclaw_common", version = "0.4.1" }
 brassclaw_approvals = { path = "../brassclaw_approvals", version = "0.1.0" }
 brassclaw_authorization = { path = "../brassclaw_authorization", version = "0.1.0" }

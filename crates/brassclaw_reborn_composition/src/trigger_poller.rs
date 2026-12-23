@@ -9,7 +9,7 @@ use brassclaw_triggers::{
     TriggerPromptMaterializer, TriggerRepository, TrustedTriggerFireSubmitter,
 };
 use brassclaw_turns::TurnPersistenceSnapshot;
-use chrono::Utc;
+
 use rand::Rng;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -99,8 +99,18 @@ async fn run_trigger_poller(
         return;
     }
     loop {
-        let now = Utc::now();
-        match worker.tick_once(now).await {
+        let observed = match crate::clock::observe() {
+            Some(now) => worker.tick_once(now).await,
+            None => {
+                tracing::debug!("trigger poller observation unavailable; tick not dispatched");
+                let delay = settings.worker.poll_interval + jitter_delay(settings.tick_jitter_max);
+                if !sleep_or_cancel(delay, &cancel).await {
+                    return;
+                }
+                continue;
+            }
+        };
+        match observed {
             Ok(report) => {
                 tracing::debug!(
                     due_records = report.due_records,
@@ -379,7 +389,7 @@ mod tests {
         let snapshot_source = Arc::new(CountingSnapshotSource::default());
         let lookup = SnapshotActiveRunLookup::new(snapshot_source.clone());
         let tenant_id = TenantId::new("trigger-active-batch-tenant").expect("tenant id");
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
 
         let results = lookup
             .active_run_states(vec![
@@ -423,7 +433,7 @@ mod tests {
             },
         });
         let lookup = SnapshotActiveRunLookup::new(snapshot_source);
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
 
         let results = lookup
             .active_run_states(vec![
@@ -469,7 +479,7 @@ mod tests {
         let snapshot_source = Arc::new(FailingSnapshotSource::default());
         let lookup = SnapshotActiveRunLookup::new(snapshot_source.clone());
         let tenant_id = TenantId::new("trigger-active-error-tenant").expect("tenant id");
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().unwrap();
 
         let results = lookup
             .active_run_states(vec![
@@ -532,7 +542,7 @@ mod tests {
             lease_expires_at: None,
             last_heartbeat_at: None,
             claim_count: 0,
-            received_at: Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             parent_run_id: None,
             subagent_depth: 0,
             spawn_tree_root_run_id: None,

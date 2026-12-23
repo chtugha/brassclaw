@@ -78,7 +78,7 @@ impl Fixture {
             ExtensionActivationState::Installed,
             ExtensionManifestRef::new(available.package.id.clone(), Some(hash)),
             vec![],
-            Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .unwrap();
         let installations = Arc::new(
@@ -125,7 +125,12 @@ impl Fixture {
             update_binding: None,
             update_account_snapshot: None,
             selected_installation: Some(selected),
-            deadline: OAuthSetupDeadline::Exact(Utc::now() + chrono::Duration::minutes(5)),
+            deadline: OAuthSetupDeadline::Exact(
+                crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
+            ),
         };
         Self {
             native,
@@ -185,17 +190,22 @@ impl Fixture {
             flow_id: original.flow_id,
             opaque_state_hash: original.opaque_state_hash.clone(),
             outcome: ProviderCallbackOutcome::Authorized {
-                exchange: brassclaw_auth::OAuthProviderExchange {
+                exchange: Box::new(brassclaw_auth::OAuthProviderExchange {
                     provider: original.provider.clone(),
                     account_label: original.account_label.clone(),
                     authorization_code_hash: original.authorization_code_hash.clone(),
                     pkce_verifier_hash: original.pkce_verifier_hash.clone(),
                     access_secret: state.action.destinations.access_secret.clone(),
-                    access_expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
+                    access_expires_at: Some(
+                        crate::clock::observe()
+                            .unwrap()
+                            .checked_add(time::SignedDuration::hours(1))
+                            .unwrap(),
+                    ),
                     refresh_secret: None,
                     scopes: original.requested_scopes.clone(),
                     account_id: None,
-                },
+                }),
             },
         }
     }
@@ -455,7 +465,9 @@ async fn verify_owned_google_callback_origin(managed: bool) {
         .await
         .unwrap();
     f.request.update_binding = Some(
-        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+            &account.projection().unwrap(),
+        ),
     );
     f.request.update_account_snapshot = Some(account.clone());
     let setup = if managed {

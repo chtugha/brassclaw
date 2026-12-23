@@ -123,10 +123,14 @@ impl PgToolSkillStore {
                 let usage: i32 = row.try_get("usage_count").map_err(map_pg)?;
                 let success: i32 = row.try_get("success_count").map_err(map_pg)?;
                 let failure: i32 = row.try_get("failure_count").map_err(map_pg)?;
-                let created: chrono::DateTime<chrono::Utc> =
-                    row.try_get("created_at").map_err(map_pg)?;
-                let updated: chrono::DateTime<chrono::Utc> =
-                    row.try_get("updated_at").map_err(map_pg)?;
+                let created = row
+                    .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>("created_at")
+                    .map_err(map_pg)?
+                    .0;
+                let updated = row
+                    .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>("updated_at")
+                    .map_err(map_pg)?
+                    .0;
                 // V037 has no category/token-count columns. Use the component
                 // kind and shared estimator, not invented persisted values or caps.
                 let tokens = brassclaw_loop_support::estimate_tokens_from_chars(&content).as_u64();

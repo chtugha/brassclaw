@@ -417,11 +417,14 @@ impl AuthFlowCustody {
 
     /// Save the exact response independently of retirement. RFC7592 §2.3 uses
     /// an empty HTTP204 acknowledgement; JSON decoding is not a deletion proof.
+    /// Returned deletion custody does not depend on obtaining a new clock
+    /// observation. None retains the last genuine metadata date and never
+    /// changes whether the actual issuer acknowledgement confirms deletion.
     pub fn record_dcr_cleanup(
         &mut self,
         flow: &AuthFlowRecord,
         completion: DcrCleanupCompletion,
-        now: Timestamp,
+        observed_at: impl Into<Option<Timestamp>>,
     ) -> Result<DcrRegistrationState, AuthProductError> {
         let state = self
             .dcr_original_state(flow, &completion.dispatched.original)?
@@ -462,7 +465,9 @@ impl AuthFlowCustody {
         }
         let mut action = state.action;
         action.cleanup = result;
-        action.updated_at = now;
+        if let Some(observed_at) = observed_at.into() {
+            action.updated_at = observed_at;
+        }
         self.dcr_registration = Some(action.clone());
         Ok(DcrRegistrationState {
             flow: flow.clone(),

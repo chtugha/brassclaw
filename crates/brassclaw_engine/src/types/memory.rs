@@ -14,7 +14,7 @@
 //! [`DocType`] is kept for the DB-less / legacy `Store`-backed path
 //! until the `Store` trait is retired (PG-8 / Phase 6 cleanup).
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -90,8 +90,8 @@ pub struct MemoryDoc {
     pub source_thread_id: Option<ThreadId>,
     pub tags: Vec<String>,
     pub metadata: serde_json::Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl MemoryDoc {
@@ -101,9 +101,9 @@ impl MemoryDoc {
         doc_type: DocType,
         title: impl Into<String>,
         content: impl Into<String>,
-    ) -> Self {
-        let now = Utc::now();
-        Self {
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: DocId::new(),
             project_id,
             user_id: user_id.into(),
@@ -115,7 +115,7 @@ impl MemoryDoc {
             metadata: serde_json::Value::Object(serde_json::Map::new()),
             created_at: now,
             updated_at: now,
-        }
+        })
     }
 
     pub fn with_source_thread(mut self, thread_id: ThreadId) -> Self {

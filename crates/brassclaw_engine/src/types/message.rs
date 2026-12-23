@@ -3,7 +3,7 @@
 //! Simpler than the main crate's `ChatMessage`. Bridge adapters handle
 //! conversion between `ThreadMessage` and `ChatMessage`.
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::types::provenance::Provenance;
@@ -31,60 +31,67 @@ pub struct ThreadMessage {
     pub action_name: Option<String>,
     /// For Assistant messages: actions the LLM wants to execute.
     pub action_calls: Option<Vec<ActionCall>>,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 impl ThreadMessage {
     /// Create a system message.
-    pub fn system(content: impl Into<String>) -> Self {
-        Self {
+    pub fn system(content: impl Into<String>) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             role: MessageRole::System,
             content: content.into(),
             provenance: Provenance::System,
             action_call_id: None,
             action_name: None,
             action_calls: None,
-            timestamp: Utc::now(),
-        }
+            timestamp: now,
+        })
     }
 
     /// Create a user message.
-    pub fn user(content: impl Into<String>) -> Self {
-        Self {
+    pub fn user(content: impl Into<String>) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             role: MessageRole::User,
             content: content.into(),
             provenance: Provenance::User,
             action_call_id: None,
             action_name: None,
             action_calls: None,
-            timestamp: Utc::now(),
-        }
+            timestamp: now,
+        })
     }
 
     /// Create an assistant text message.
-    pub fn assistant(content: impl Into<String>) -> Self {
-        Self {
+    pub fn assistant(content: impl Into<String>) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             role: MessageRole::Assistant,
             content: content.into(),
             provenance: Provenance::LlmGenerated,
             action_call_id: None,
             action_name: None,
             action_calls: None,
-            timestamp: Utc::now(),
-        }
+            timestamp: now,
+        })
     }
 
     /// Create an assistant message with action calls.
-    pub fn assistant_with_actions(content: Option<String>, calls: Vec<ActionCall>) -> Self {
-        Self {
+    pub fn assistant_with_actions(
+        content: Option<String>,
+        calls: Vec<ActionCall>,
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             role: MessageRole::Assistant,
             content: content.unwrap_or_default(),
             provenance: Provenance::LlmGenerated,
             action_call_id: None,
             action_name: None,
             action_calls: Some(calls),
-            timestamp: Utc::now(),
-        }
+            timestamp: now,
+        })
     }
 
     /// Create an action result message.
@@ -92,9 +99,10 @@ impl ThreadMessage {
         call_id: impl Into<String>,
         action_name: impl Into<String>,
         content: impl Into<String>,
-    ) -> Self {
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
         let name: String = action_name.into();
-        Self {
+        Ok(Self {
             role: MessageRole::ActionResult,
             content: content.into(),
             provenance: Provenance::ToolOutput {
@@ -103,7 +111,7 @@ impl ThreadMessage {
             action_call_id: Some(call_id.into()),
             action_name: Some(name),
             action_calls: None,
-            timestamp: Utc::now(),
-        }
+            timestamp: now,
+        })
     }
 }

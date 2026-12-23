@@ -7,11 +7,66 @@ use brassclaw_host_api::{
 };
 use brassclaw_secrets::pg_store::{SecretCandidate, SecretCandidateQuarantine};
 use brassclaw_secrets::{
-    PgSecretStore, SecretCustodyMetadata, SecretCustodyState, SecretIdentityClosure, SecretStore,
-    SecretStoreError,
+    PgSecretStore, SecretCustodyMetadata, SecretCustodySource, SecretCustodyState,
+    SecretIdentityClosure, SecretLease, SecretStore, SecretStoreError,
 };
 use serde_json::json;
 use std::sync::Arc;
+
+#[path = "support/reference_contract.rs"]
+mod reference_contract;
+
+#[tokio::test]
+async fn native_temporal_lease_contract_keeps_selected_generation_and_issuer_deadline() {
+    let f = Fixture::new().await;
+    reference_contract::verify_reference_contract(
+        f.store.clone(),
+        f.store.clone(),
+        f.owner.clone(),
+    )
+    .await;
+    reference_contract::verify_selected_lease_contract(
+        f.store.clone(),
+        f.store.clone(),
+        f.owner.clone(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn postgres_filesystem_temporal_lease_contract_keeps_selected_generation_and_issuer_deadline()
+{
+    use brassclaw_filesystem::{PostgresRootFilesystem, ScopedFilesystem};
+    use brassclaw_host_api::{MountAlias, MountGrant, MountPermissions, MountView, VirtualPath};
+    use brassclaw_secrets::{FilesystemSecretStore, SecretsCrypto};
+    let f = Fixture::new().await;
+    let root = Arc::new(PostgresRootFilesystem::new((*f.pg.pool).clone()));
+    root.run_migrations().await.unwrap();
+    let filesystem = Arc::new(ScopedFilesystem::with_fixed_view(
+        root,
+        MountView::new(vec![MountGrant::new(
+            MountAlias::new("/secrets").unwrap(),
+            VirtualPath::new("/secrets/temporal-native-secret-store").unwrap(),
+            MountPermissions::read_write_list_delete(),
+        )])
+        .unwrap(),
+    ));
+    let store = Arc::new(FilesystemSecretStore::new(
+        filesystem,
+        Arc::new(
+            SecretsCrypto::new("controlled-temporal-filesystem-test-key-0123456789-ABCDEF".into())
+                .unwrap(),
+        ),
+    ));
+    reference_contract::verify_reference_contract(store.clone(), store.clone(), f.owner.clone())
+        .await;
+    reference_contract::verify_selected_lease_contract(
+        store.clone(),
+        store.clone(),
+        f.owner.clone(),
+    )
+    .await;
+}
 
 struct Fixture {
     pg: native_pg::NativePostgres,

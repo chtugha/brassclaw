@@ -25,7 +25,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
 use thiserror::Error;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
@@ -170,6 +169,8 @@ pub(crate) enum CorrelatedChatReferenceError {
 /// Errors returned by `RebornRuntime` methods.
 #[derive(Debug, Error)]
 pub enum RebornRuntimeError {
+    #[error("runtime clock observation unavailable")]
+    ClockUnavailable,
     #[error("reborn runtime build failed: {0}")]
     Build(#[from] RebornBuildError),
     #[error("turn coordinator unavailable for assembled runtime")]
@@ -1522,9 +1523,35 @@ impl RebornRuntime {
         source_binding_override: Option<SourceBindingRef>,
         correlation_id: Option<Uuid>,
     ) -> Result<AdmittedUserMessage, RebornRuntimeError> {
+        self.admit_user_message_observing(
+            conversation,
+            text,
+            cancellation,
+            source_binding_override,
+            correlation_id,
+            crate::clock::observe,
+        )
+        .await
+    }
+
+    async fn admit_user_message_observing(
+        &self,
+        conversation: &ConversationId,
+        text: &str,
+        cancellation: &CancellationToken,
+        source_binding_override: Option<SourceBindingRef>,
+        correlation_id: Option<Uuid>,
+        observe: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+    ) -> Result<AdmittedUserMessage, RebornRuntimeError> {
         if self.worker_handle.is_finished() {
             return Err(RebornRuntimeError::WorkerStopped);
         }
+        // Before consuming a reserved internal scope, accepting/persisting a
+        // message, touching Skill activation or submitting a durable turn.
+        if cancellation.is_cancelled() {
+            return Err(RebornRuntimeError::OperationCancelled);
+        }
+        let received_at = observe().ok_or(RebornRuntimeError::ClockUnavailable)?;
         let is_internal_turn = source_binding_override.is_some();
         let internal_scope = if is_internal_turn {
             Some(
@@ -1604,7 +1631,7 @@ impl RebornRuntime {
                 reply_target_binding_ref: self.reply_target_binding_ref.clone(),
                 requested_run_profile: None,
                 idempotency_key,
-                received_at: Utc::now(),
+                received_at,
                 requested_run_id: correlation_id.map(TurnRunId::from_uuid),
                 parent_run_id: None,
                 subagent_depth: 0,
@@ -4125,13 +4152,14 @@ async fn append_trusted_laptop_access_audit(
     thread_scope: &ThreadScope,
     actor_user_id: &UserId,
 ) -> Result<(), RebornRuntimeError> {
+    let observed_at = crate::clock::observe().ok_or(RebornRuntimeError::ClockUnavailable)?;
     let invocation_id = InvocationId::new();
     audit_log
         .append(AuditEnvelope {
             event_id: AuditEventId::new(),
             correlation_id: CorrelationId::new(),
             stage: AuditStage::After,
-            timestamp: Utc::now(),
+            timestamp: observed_at,
             tenant_id: thread_scope.tenant_id.clone(),
             user_id: actor_user_id.clone(),
             agent_id: Some(thread_scope.agent_id.clone()),
@@ -4799,7 +4827,7 @@ mod tests {
         },
         runner::{BlockRunRequest, ClaimRunRequest, TurnRunTransitionPort},
     };
-    use chrono::Utc;
+
     use rust_decimal_macros::dec;
 
     use crate::RebornReadinessState;
@@ -6045,7 +6073,9 @@ mod tests {
         assert!(record.get::<_, Option<String>>(3).is_none());
         assert!(
             record
-                .get::<_, Option<chrono::DateTime<chrono::Utc>>>(4)
+                .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(4)
+                .unwrap()
+                .map(|at| at.0)
                 .is_none()
         );
         assert_eq!(
@@ -6468,7 +6498,9 @@ mod tests {
         assert!(restored.get::<_, Option<String>>(2).is_none());
         assert!(
             restored
-                .get::<_, Option<chrono::DateTime<chrono::Utc>>>(3)
+                .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(3)
+                .unwrap()
+                .map(|at| at.0)
                 .is_none()
         );
         assert_eq!(
@@ -6594,7 +6626,9 @@ mod tests {
             &[&correlation]).await.unwrap();
         assert_eq!(row.get::<_, String>(0), "settled");
         assert!(
-            row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+            row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+                .unwrap()
+                .map(|at| at.0)
                 .is_none()
         );
         assert_eq!(
@@ -7923,6 +7957,111 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unavailable_admission_clock_keeps_message_and_internal_scope_unconsumed() {
+        let root = tempfile::tempdir().unwrap();
+        let requests = Arc::new(StdMutex::new(Vec::new()));
+        let gateway = Arc::new(RecordingGateway {
+            reply: "must not dispatch".into(),
+            requests: Arc::clone(&requests),
+        });
+        let rig = super::test_pg::pg_rig().await;
+        let _guard = rig.lock_db().await;
+        let input = RebornRuntimeInput::from_services(
+            rig.build_input("admission-clock-owner", root.path())
+                .with_runtime_policy(local_dev_runtime_policy()),
+        )
+        .with_identity(RebornRuntimeIdentity {
+            tenant_id: "admission-clock-tenant".into(),
+            agent_id: "admission-clock-agent".into(),
+            source_binding_id: "admission-clock-source".into(),
+            reply_target_binding_id: "admission-clock-reply".into(),
+        })
+        .with_model_gateway_override(gateway);
+        let runtime = Arc::new(build_reborn_runtime(input).await.unwrap());
+        let ordinary = runtime.new_conversation().await.unwrap();
+        let internal = runtime
+            .new_internal_conversation(
+                runtime.thread_scope.tenant_id.as_str(),
+                runtime.actor_user_id.as_str(),
+                "clock-project",
+            )
+            .await
+            .unwrap();
+        let internal_scope = runtime
+            .internal_conversation_scopes
+            .lock()
+            .await
+            .get(&internal)
+            .unwrap()
+            .0
+            .clone();
+        for (conversation, scope, source) in [
+            (&ordinary, runtime.thread_scope.clone(), None),
+            (
+                &internal,
+                internal_scope,
+                Some(runtime.source_binding_ref.clone()),
+            ),
+        ] {
+            let before = runtime
+                .thread_service
+                .list_thread_history(ThreadHistoryRequest {
+                    scope: scope.clone(),
+                    thread_id: conversation.0.clone(),
+                })
+                .await
+                .unwrap();
+            let refused = runtime
+                .admit_user_message_observing(
+                    conversation,
+                    "must stay unaccepted",
+                    &tokio_util::sync::CancellationToken::new(),
+                    source,
+                    Some(uuid::Uuid::new_v4()),
+                    || None,
+                )
+                .await;
+            assert!(matches!(
+                refused,
+                Err(super::RebornRuntimeError::ClockUnavailable)
+            ));
+            let after = runtime
+                .thread_service
+                .list_thread_history(ThreadHistoryRequest {
+                    scope,
+                    thread_id: conversation.0.clone(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(before.messages, after.messages);
+        }
+        assert!(
+            runtime
+                .internal_conversation_scopes
+                .lock()
+                .await
+                .contains_key(&internal)
+        );
+        assert_eq!(recorded_request_count(&requests), 0);
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        cancelled.cancel();
+        assert!(matches!(
+            runtime
+                .admit_user_message_observing(
+                    &ordinary,
+                    "cancelled",
+                    &cancelled,
+                    None,
+                    None,
+                    || panic!("cancelled admission observed a clock"),
+                )
+                .await,
+            Err(super::RebornRuntimeError::OperationCancelled)
+        ));
+        shutdown_shared_runtime(runtime).await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn send_user_message_returns_completed_assistant_text_with_recording_gateway() {
         let root = tempfile::tempdir().expect("tempdir");
         let requests = Arc::new(StdMutex::new(Vec::new()));
@@ -8112,7 +8251,7 @@ mod tests {
                     .unwrap(),
                 requested_run_profile: None,
                 idempotency_key: IdempotencyKey::new("cancel-parent").unwrap(),
-                received_at: Utc::now(),
+                received_at: crate::clock::observe().unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,
@@ -8210,7 +8349,7 @@ mod tests {
                         .unwrap(),
                     requested_run_profile: None,
                     idempotency_key: IdempotencyKey::new("cancel-child").unwrap(),
-                    received_at: Utc::now(),
+                    received_at: crate::clock::observe().unwrap(),
                     requested_run_id: Some(child_run_id),
                     spawn_tree_descendant_cap: 4,
                 },
@@ -8254,7 +8393,7 @@ mod tests {
                         .unwrap(),
                     requested_run_profile: None,
                     idempotency_key: IdempotencyKey::new("cancel-grandchild").unwrap(),
-                    received_at: Utc::now(),
+                    received_at: crate::clock::observe().unwrap(),
                     requested_run_id: None,
                     spawn_tree_descendant_cap: 1100,
                 },
@@ -8332,7 +8471,7 @@ mod tests {
                         .unwrap(),
                         requested_run_profile: None,
                         idempotency_key: IdempotencyKey::new(name).unwrap(),
-                        received_at: Utc::now(),
+                        received_at: crate::clock::observe().unwrap(),
                         requested_run_id: None,
                         spawn_tree_descendant_cap: 1100,
                     },
@@ -8614,7 +8753,7 @@ mod tests {
             })
             .await
             .unwrap();
-        let original_created_at: chrono::DateTime<chrono::Utc> = rig
+        let original_created_at: brassclaw_host_api::Timestamp = rig
             .pool
             .get()
             .await
@@ -8625,7 +8764,9 @@ mod tests {
             )
             .await
             .unwrap()
-            .get(0);
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+            .unwrap()
+            .0;
         let literal = "quoted ' Unicode ü and {{not_source}}";
         let mut outcomes = Vec::new();
         let captured_catalogue = runtime.installed_catalogue.active.read().await.clone();
@@ -8679,12 +8820,17 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(
-                original_row.get::<_, chrono::DateTime<chrono::Utc>>(0),
+                original_row
+                    .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+                    .unwrap()
+                    .0,
                 original_created_at
             );
             assert!(
                 original_row
-                    .get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+                    .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+                    .unwrap()
+                    .map(|at| at.0)
                     .is_none()
             );
             let row=client.query_one("SELECT outcome,catalogue_reference_version,catalogue_id,catalogue_checksum FROM brassclaw_monty_task_admissions WHERE run_id=$1 AND phase='settled'",&[&reply.run_id.as_uuid()]).await.unwrap();
@@ -10909,7 +11055,7 @@ mod tests {
             let missing_dcr = brassclaw_auth::AuthFlowId::new();
             let dcr_request = serde_json::json!({"action":"start", "flow_id":missing_dcr,"requirement":notion_secret.name,
                 "target":{"kind":"new"},"provider":"notion","account_label":account_label,"scopes":scopes,
-                "invocation_id":notion_invocation,"expires_at":(Utc::now()+chrono::Duration::minutes(5)).to_rfc3339()});
+                "invocation_id":notion_invocation,"expires_at":(crate::clock::observe().unwrap().checked_add(time::SignedDuration::minutes(5)).unwrap()).to_rfc3339()});
             assert_eq!(
                 request(
                     &app,
@@ -11033,7 +11179,7 @@ mod tests {
                 "action":"start", "flow_id":google_flow, "requirement":google.name,
                 "target":{"kind":"new"}, "provider":"google", "account_label":account_label,
                 "scopes":scopes, "invocation_id":google_invocation,
-                "expires_at":(Utc::now()+chrono::Duration::minutes(5)).to_rfc3339(),
+                "expires_at":(crate::clock::observe().unwrap().checked_add(time::SignedDuration::minutes(5)).unwrap()).to_rfc3339(),
             });
             assert_eq!(
                 request(&app, google_path, true, google_request.clone())
@@ -11828,7 +11974,7 @@ mod tests {
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply:audit").unwrap(),
                 requested_run_profile: None,
                 idempotency_key: IdempotencyKey::new("submit-audit").unwrap(),
-                received_at: chrono::Utc::now(),
+                received_at: crate::clock::observe().unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,

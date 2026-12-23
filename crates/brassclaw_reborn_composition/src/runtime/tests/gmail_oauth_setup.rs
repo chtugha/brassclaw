@@ -288,7 +288,7 @@ async fn webui_v2_gmail_oauth_setup_complete_allows_activation() {
                 "requirement":secret["name"], "target":{"kind":"new"},
                 "provider":secret["provider"], "account_label":setup["account_label"],
                 "scopes":scopes, "invocation_id":setup["invocation_id"],
-                "expires_at":(chrono::Utc::now()+chrono::Duration::minutes(5)).to_rfc3339(),
+                "expires_at":(crate::clock::observe().unwrap().checked_add(time::SignedDuration::minutes(5)).unwrap()).to_rfc3339(),
             })),
         )
         .await;

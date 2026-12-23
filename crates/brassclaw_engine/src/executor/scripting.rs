@@ -81,69 +81,73 @@ const OUTPUT_TRUNCATE_LEN: usize = 8_000;
 const OUTPUT_PREVIEW_LEN: usize = 200;
 
 /// Answer Monty's typed datetime clock request, retaining its fixed timezone.
-fn build_datetime_now(timezone: Option<&MontyTimeZone>) -> MontyObject {
-    use chrono::{DateTime, Datelike, FixedOffset, Timelike, Utc};
-
-    let utc_now: DateTime<Utc> = Utc::now();
-
-    let (offset_seconds, timezone_name) = timezone
-        .map(|timezone| (Some(timezone.offset_seconds), timezone.name.clone()))
-        .unwrap_or((None, None));
-
-    let aware = offset_seconds
-        .and_then(FixedOffset::east_opt)
-        .map(|offset| utc_now.with_timezone(&offset));
-
-    let (year, month, day, hour, minute, second, microsecond) = if let Some(dt) = aware {
-        (
-            dt.year(),
-            dt.month() as u8,
-            dt.day() as u8,
-            dt.hour() as u8,
-            dt.minute() as u8,
-            dt.second() as u8,
-            dt.timestamp_subsec_micros(),
-        )
-    } else {
-        (
-            utc_now.year(),
-            utc_now.month() as u8,
-            utc_now.day() as u8,
-            utc_now.hour() as u8,
-            utc_now.minute() as u8,
-            utc_now.second() as u8,
-            utc_now.timestamp_subsec_micros(),
-        )
-    };
-
-    MontyObject::datetime(MontyDateTime {
-        year,
-        month,
-        day,
-        hour,
-        minute,
-        second,
-        microsecond,
-        offset_seconds,
-        timezone_name,
-    })
+fn build_datetime_now(timezone: Option<&MontyTimeZone>) -> Result<MontyObject, EngineError> {
+    build_datetime_observed(crate::clock::observe(), timezone)
 }
 
-/// Build a `MontyObject::date` for today's UTC date.
-///
-/// Python's `date.today()` is timezone-naive (local date on CPython); we
-/// return UTC to avoid host-clock timezone surprises inside the sandbox.
-/// Agents that need a local date should call the `time` tool with an
-/// explicit timezone.
-fn build_date_today() -> MontyObject {
-    use chrono::{Datelike, Utc};
+fn build_datetime_observed(
+    observed: Option<brassclaw_host_api::Timestamp>,
+    timezone: Option<&MontyTimeZone>,
+) -> Result<MontyObject, EngineError> {
+    let utc = observed.ok_or(EngineError::ClockUnavailable)?;
+    let offset_seconds = timezone.map(|timezone| timezone.offset_seconds);
+    let timezone_name = timezone.and_then(|timezone| timezone.name.clone());
+    let seconds = offset_seconds.unwrap_or(0);
+    // Python/Monty offsets remain strictly inside 24 hours. The maintained
+    // calendar supports a wider range, which does not widen this wire contract.
+    if !(monty_types::MIN_TIMEZONE_OFFSET_SECONDS..=monty_types::MAX_TIMEZONE_OFFSET_SECONDS)
+        .contains(&seconds)
+    {
+        return Err(EngineError::InvalidInput {
+            reason: "clock timezone out of range".into(),
+        });
+    }
+    let offset =
+        time::UtcOffset::from_whole_seconds(seconds).map_err(|_| EngineError::InvalidInput {
+            reason: "clock timezone out of range".into(),
+        })?;
+    let local = utc
+        .as_utc()
+        .checked_to_offset(offset)
+        .ok_or(EngineError::ClockUnavailable)?;
+    brassclaw_host_api::Timestamp::from_unix_nanos(
+        local
+            .replace_offset(time::UtcOffset::UTC)
+            .unix_timestamp_nanos(),
+    )
+    .ok_or(EngineError::ClockUnavailable)?;
+    Ok(MontyObject::datetime(MontyDateTime {
+        year: local.year(),
+        month: local.month().into(),
+        day: local.day(),
+        hour: local.hour(),
+        minute: local.minute(),
+        second: local.second(),
+        microsecond: local.nanosecond() / 1_000,
+        offset_seconds,
+        timezone_name,
+    }))
+}
 
-    let today = Utc::now().date_naive();
-    MontyObject::date(MontyDate {
+/// The existing sandbox clock profile returns a naive UTC date, independently
+/// of the operating system's local timezone. IANA usage belongs to the Tool.
+fn build_date_today() -> Result<MontyObject, EngineError> {
+    let today = crate::clock::now()?.as_utc().date();
+    Ok(MontyObject::date(MontyDate {
         year: today.year(),
-        month: today.month() as u8,
-        day: today.day() as u8,
-    })
+        month: today.month().into(),
+        day: today.day(),
+    }))
+}
+
+fn clock_os_reply(result: Result<MontyObject, EngineError>) -> ExtFunctionResult {
+    match result {
+        Ok(value) => ExtFunctionResult::Return(value),
+        Err(_) => ExtFunctionResult::Error(MontyException::new(
+            ExcType::OSError,
+            Some("clock observation unavailable".into()),
+        )),
+    }
 }
 
 /// Legacy engine feed limits during the coordinated 1.0 migration.
@@ -646,7 +650,7 @@ async fn execute_code_with_skills_inner(
     // Without this, calling an unbound tool name in code raises NameError
     // because Monty resolves the name before calling it, and Undefined →
     // NameError.
-    let active_leases = leases.active_for_thread(thread.id).await;
+    let active_leases = leases.active_for_thread(thread.id).await?;
     let inventory = match effects
         .available_action_inventory(&active_leases, context)
         .await
@@ -1475,12 +1479,10 @@ async fn execute_code_with_skills_inner(
                 // directly instead of returning the blanket OSError. Anything
                 // else still gets denied.
                 let clock_reply: Option<ExtFunctionResult> = match &os_call.function_call {
-                    OsFunctionCall::DateTimeNow(timezone) => Some(ExtFunctionResult::Return(
-                        build_datetime_now(timezone.as_ref()),
-                    )),
-                    OsFunctionCall::DateToday => {
-                        Some(ExtFunctionResult::Return(build_date_today()))
+                    OsFunctionCall::DateTimeNow(timezone) => {
+                        Some(clock_os_reply(build_datetime_now(timezone.as_ref())))
                     }
+                    OsFunctionCall::DateToday => Some(clock_os_reply(build_date_today())),
                     _ => None,
                 };
                 let reply = clock_reply.unwrap_or_else(|| {
@@ -1737,8 +1739,8 @@ async fn preflight_action(
     }
 
     let lease = match leases.find_lease_for_action(thread.id, action_name).await {
-        Some(l) => l,
-        None => {
+        Ok(Some(l)) => l,
+        Ok(None) => {
             events.push(EventKind::ActionFailed {
                 step_id: context.step_id,
                 action_name: action_name.into(),
@@ -1750,6 +1752,12 @@ async fn preflight_action(
             return PreflightResult::Denied(ExtFunctionResult::Error(MontyException::new(
                 ExcType::RuntimeError,
                 Some(format!("no lease for action '{action_name}'")),
+            )));
+        }
+        Err(_) => {
+            return PreflightResult::Denied(ExtFunctionResult::Error(MontyException::new(
+                ExcType::OSError,
+                Some("lease validity unavailable".into()),
             )));
         }
     };
@@ -1855,6 +1863,13 @@ async fn handle_llm_query(
     }
     messages.push(ThreadMessage::user(prompt));
 
+    let messages = match messages
+        .into_iter()
+        .collect::<Result<Vec<_>, EngineError>>()
+    {
+        Ok(messages) => messages,
+        Err(_) => return clock_os_reply(Err(EngineError::ClockUnavailable)),
+    };
     let config = LlmCallConfig {
         force_text: true,
         model: model_arg,
@@ -2034,6 +2049,9 @@ async fn handle_llm_query_batched(
                 ));
             }
             messages.push(ThreadMessage::user(prompt));
+            let messages = messages
+                .into_iter()
+                .collect::<Result<Vec<_>, EngineError>>()?;
             llm.complete(&messages, &[], &config).await
         }));
     }
@@ -2853,6 +2871,7 @@ mod tests {
             "test-user",
             ThreadConfig::default(),
         )
+        .unwrap()
     }
 
     fn make_exec_context(thread: &Thread) -> ThreadExecutionContext {
@@ -2912,6 +2931,7 @@ mod tests {
             leases
                 .find_lease_for_action(thread.id, "gmail_send")
                 .await
+                .unwrap()
                 .is_some(),
             "denied snapshot misses must not consume the lease"
         );
@@ -3779,9 +3799,9 @@ except Exception as e:
     async fn sandbox_context_variable_is_not_mutable() {
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects::new(vec![], vec![]));
         let mut thread = make_test_thread();
-        thread.add_message(crate::types::message::ThreadMessage::user(
-            "original message",
-        ));
+        thread
+            .add_message(crate::types::message::ThreadMessage::user("original message").unwrap())
+            .unwrap();
         let original_count = thread.messages.len();
         let original_goal = thread.goal.clone();
 
@@ -4811,5 +4831,92 @@ result"#,
         .await
         .unwrap();
         assert_eq!(result, Some(serde_json::json!({"a": 1, "b": 2, "c": 3})));
+    }
+}
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+    use brassclaw_host_api::Timestamp;
+    use monty_types::unstable::{MontyNode, node};
+
+    #[test]
+    fn clock_fields_preserve_fixed_offset_and_refuse_missing_or_invalid_observations() {
+        let observed: Timestamp = "1969-12-31T23:59:59.123456789Z".parse().unwrap();
+        let timezone = MontyTimeZone {
+            offset_seconds: 561,
+            name: Some("LMT".into()),
+        };
+        let aware = build_datetime_observed(Some(observed), Some(&timezone)).unwrap();
+        let MontyNode::DateTime(value) = node(aware.as_ref()) else {
+            panic!("datetime result")
+        };
+        assert_eq!(
+            (
+                value.year,
+                value.month,
+                value.day,
+                value.hour,
+                value.minute,
+                value.second,
+                value.microsecond,
+                value.offset_seconds
+            ),
+            (1970, 1, 1, 0, 9, 20, 123456, Some(561))
+        );
+        assert_eq!(value.timezone_name.as_deref(), Some("LMT"));
+        let naive = build_datetime_observed(Some(observed), None).unwrap();
+        let MontyNode::DateTime(value) = node(naive.as_ref()) else {
+            panic!("datetime result")
+        };
+        assert_eq!(
+            (
+                value.year,
+                value.month,
+                value.day,
+                value.hour,
+                value.minute,
+                value.second
+            ),
+            (1969, 12, 31, 23, 59, 59)
+        );
+        assert!(value.offset_seconds.is_none() && value.timezone_name.is_none());
+        assert!(matches!(
+            build_datetime_observed(None, None),
+            Err(EngineError::ClockUnavailable)
+        ));
+        for offset in [-86399, 86399] {
+            let valid = MontyTimeZone {
+                offset_seconds: offset,
+                name: None,
+            };
+            assert!(build_datetime_observed(Some(observed), Some(&valid)).is_ok());
+        }
+        for offset in [-86400, 86400, i32::MIN, i32::MAX] {
+            let invalid = MontyTimeZone {
+                offset_seconds: offset,
+                name: None,
+            };
+            assert!(build_datetime_observed(Some(observed), Some(&invalid)).is_err());
+        }
+        let offset = MontyTimeZone {
+            offset_seconds: 1,
+            name: None,
+        };
+        assert!(
+            build_datetime_observed(
+                Some(
+                    "+262142-12-31T23:59:59.999999999Z"
+                        .parse::<Timestamp>()
+                        .unwrap()
+                ),
+                Some(&offset)
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            clock_os_reply(Err(EngineError::ClockUnavailable)),
+            ExtFunctionResult::Error(_)
+        ));
     }
 }

@@ -1,0 +1,13 @@
+# Root temporal fixture completion — 2026-12-23
+
+Status: scoped local checks accepted. The [companion receipt](2026-12-23-pr3-root-temporal-fixtures.json) records actual source, programme, archive, process and check identities. The published base context is not a claim that the uncommitted successor ran in hosted CI.
+
+Four active Root integration fixture files now use the canonical Host API Timestamp and checked wall-clock conversion. The idempotency fixture preserves duration nanoseconds and rejects overflow before writing; its expiry still uses the processing clock. Trusted inbound and outbound timestamps retain their shared wire contract. The common capability harness propagates an unavailable trust observation through its existing error converter before constructing visible authority.
+
+The actual existing `reborn_outbound_reply_target_scope_isolation_parity` target compiles the shared fixture modules and executes **one named test: one passed, zero failed, ignored or unavailable**. The build and actual test ran in r2598. Its subsequent strict step reached the resource buffer and was interrupted; the overall failed batch remains failed. With source and actual programme/archive hashes unchanged, r2601 completed only the missing strict check and workspace formatting. Independent readback verified both parts and normal ending of their owned processes. This is one retained actual test pass, not an additional fresh execution in r2601.
+
+Both local checks use default features plus the explicit supported `bedrock,root-llm-provider,brassclaw_host_runtime/test-support` union. Opt-level 1 test code, debug information, assertions, overflow checks and the documented 16-MiB Rust stack remain enabled. The ordinary outbound case uses in-memory scope records and fake egress; it starts no PostgreSQL or native VM. Dedicated native/SQL checks retain their separate [acceptance](2026-12-23-pr3-native-application-and-consumers.md).
+
+The warm continuation preserves the mandatory filesystem floor and compilation buffer. Only inventoried completed codegen/metadata caches were retired after process ending; actual test programmes, libraries, original worker/application bytes and archives were preserved. Conservative cleanup-goal misses and the earlier Root E0308/preflight/resource failures remain separate records.
+
+Broader workflows and the default Root configuration still require the actual final-head hosted four-partition Root checks. This receipt does not certify every Root target, installed activation or general native-vtable/fatal-crash recovery. The protected Tests and Code Style results are evaluated on PR #3 before merging.

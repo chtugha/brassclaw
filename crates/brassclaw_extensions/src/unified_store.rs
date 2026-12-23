@@ -23,7 +23,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use brassclaw_pg::PgPool;
+use brassclaw_host_api::Timestamp;
+use brassclaw_pg::{PgPool, timestamp::PgTimestamp};
 use serde_json::Value;
 use thiserror::Error;
 use uuid::Uuid;
@@ -174,11 +175,11 @@ pub struct UnifiedExtension {
     /// Parent version label.
     pub parent_version: Option<String>,
     /// When the last audit run touched this row.
-    pub last_audit_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_audit_at: Option<Timestamp>,
     /// Count of consecutive audit failures.
     pub audit_failure_count: i16,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl UnifiedExtension {
@@ -380,10 +381,13 @@ fn decode_row(row: &tokio_postgres::Row) -> Result<UnifiedExtension, UnifiedStor
     let similarity_parent_id: Option<Uuid> = row.get(18);
     let replaces_id: Option<Uuid> = row.get(19);
     let parent_version: Option<String> = row.get(20);
-    let last_audit_at: Option<chrono::DateTime<chrono::Utc>> = row.get(21);
+    let last_audit_at = row
+        .try_get::<_, Option<PgTimestamp>>(21)
+        .map_err(map_pg)?
+        .map(|value| value.0);
     let audit_failure_count: i16 = row.get(22);
-    let created_at: chrono::DateTime<chrono::Utc> = row.get(23);
-    let updated_at: chrono::DateTime<chrono::Utc> = row.get(24);
+    let created_at = row.try_get::<_, PgTimestamp>(23).map_err(map_pg)?.0;
+    let updated_at = row.try_get::<_, PgTimestamp>(24).map_err(map_pg)?.0;
 
     let class = ExtensionClass::try_from_str(&class_str)?;
 

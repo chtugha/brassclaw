@@ -428,7 +428,7 @@ async fn unselected_dcr_owned_binding_without_usage_cannot_prepare_after_removal
     let mut request = f.request.clone();
     request.requirement_setup = None;
     request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-        &account.projection(),
+        &account.projection().unwrap(),
     ));
     let sql = f.native.pool.get().await.unwrap();
     let before: serde_json::Value = sql
@@ -481,7 +481,7 @@ async fn unselected_dcr_admission_cannot_adopt_changed_account_snapshot_during_b
     let account = owned_target(&f).await;
     let mut request = f.request.clone();
     request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-        &account.projection(),
+        &account.projection().unwrap(),
     ));
     let state = f.prepare(&request).await.unwrap();
     let mut blocker = f.native.pool.get().await.unwrap();

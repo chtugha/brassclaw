@@ -1,4 +1,24 @@
 #[cfg(feature = "postgres")]
+#[path = "../../brassclaw_reborn/tests/common/native_pg.rs"]
+mod native_pg;
+
+#[cfg(feature = "postgres")]
+async fn postgres_fixture() -> (native_pg::NativePostgres, String) {
+    let pg = native_pg::NativePostgres::start().await;
+    let port: i32 = pg
+        .pool
+        .get()
+        .await
+        .expect("own fixture connection")
+        .query_one("SELECT inet_server_port()", &[])
+        .await
+        .expect("own fixture port")
+        .get(0);
+    let url = format!("postgresql://brassclaw@127.0.0.1:{port}/brassclaw_test");
+    (pg, url)
+}
+
+#[cfg(feature = "postgres")]
 use brassclaw_events::{EventCursor, EventStreamKey, ReadScope, RuntimeEvent};
 #[cfg(feature = "postgres")]
 use brassclaw_host_api::{
@@ -41,7 +61,10 @@ fn audit_record(scope: &ResourceScope, status: &str) -> AuditEnvelope {
         event_id: AuditEventId::new(),
         correlation_id: CorrelationId::new(),
         stage: AuditStage::After,
-        timestamp: chrono::Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
         tenant_id: scope.tenant_id.clone(),
         user_id: scope.user_id.clone(),
         agent_id: scope.agent_id.clone(),
@@ -72,12 +95,7 @@ fn audit_record(scope: &ResourceScope, status: &str) -> AuditEnvelope {
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_replay_advances_next_cursor_past_trailing_filtered_records() {
-    let Ok(url) = std::env::var("BRASSCLAW_REBORN_EVENT_STORE_POSTGRES_URL") else {
-        eprintln!(
-            "skipping postgres event-store cursor contract: BRASSCLAW_REBORN_EVENT_STORE_POSTGRES_URL not set"
-        );
-        return;
-    };
+    let (_pg, url) = postgres_fixture().await;
     let suffix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time")
@@ -128,12 +146,7 @@ async fn postgres_replay_advances_next_cursor_past_trailing_filtered_records() {
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn postgres_runtime_and_audit_logs_survive_rebuild_with_filtered_cursor_semantics() {
-    let Ok(url) = std::env::var("BRASSCLAW_REBORN_EVENT_STORE_POSTGRES_URL") else {
-        eprintln!(
-            "skipping postgres event-store contract: BRASSCLAW_REBORN_EVENT_STORE_POSTGRES_URL not set"
-        );
-        return;
-    };
+    let (_pg, url) = postgres_fixture().await;
     let suffix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time")

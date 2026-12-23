@@ -144,7 +144,8 @@ fn auth_context() -> TrustedInboundContext {
     TrustedInboundContext::from_verified_evidence(
         adapter_id(),
         installation_id(),
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp"),
         &evidence,
     )
     .expect("verified")
@@ -418,7 +419,10 @@ async fn projection_stream_drains_queued_envelopes() {
         ProductOutboundPayload::FinalReply(brassclaw_product_adapters::FinalReplyView {
             turn_run_id: TurnRunId::new(),
             text: "hi".into(),
-            generated_at: chrono::Utc::now(),
+            generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         }),
     );
     stream.push(envelope.clone());

@@ -97,7 +97,9 @@ impl PgAuthProductServices {
             None
         };
         if selected.is_some() || document.account != original_account {
-            document.account.updated_at = Utc::now();
+            if let Some(observed_at) = crate::clock::observe() {
+                document.account.updated_at = observed_at;
+            }
             document.validate(&request.scope, id)?;
             // This original intent precedes every material mutation inside the
             // same transaction. No intermediate state commits independently.

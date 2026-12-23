@@ -1,6 +1,5 @@
 use async_trait::async_trait;
 use brassclaw_filesystem::RootFilesystem;
-use chrono::Utc;
 
 use super::domain::validate_flow_update_binding;
 use super::{FilesystemAuthProductServices, is_terminal_status, scope_matches};
@@ -141,7 +140,7 @@ where
         } else {
             None
         };
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         let record = AuthFlowRecord {
             id: request.id.unwrap_or_default(),
             scope: request.scope,
@@ -322,7 +321,7 @@ where
                 AuthProductError::FlowAlreadyTerminal
             });
         }
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         document.flow.status = AuthFlowStatus::Canceled;
         document.flow.error = Some(AuthErrorCode::Canceled);
         document.flow.updated_at = now;

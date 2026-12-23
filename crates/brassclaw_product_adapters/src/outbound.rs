@@ -974,7 +974,6 @@ impl ProductOutboundEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
 
     // Last index of a range used to generate a preview at exactly 241 lines (the per-line limit).
     const TEST_PREVIEW_LINE_LAST_IDX: usize = 240;
@@ -1051,7 +1050,10 @@ mod tests {
                     process_id: None,
                     output_bytes: None,
                     error_kind: None,
-                    updated_at: Utc::now(),
+                    updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
                 })
                 .expect("valid capability activity"),
             )],
@@ -1224,7 +1226,10 @@ mod tests {
         let view = FinalReplyView {
             turn_run_id: TurnRunId::new(),
             text: "hello world".into(),
-            generated_at: Utc::now(),
+            generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         };
         let json = serde_json::to_value(&view).expect("serialize");
         assert_eq!(json["text"], "hello world");
@@ -1244,7 +1249,10 @@ mod tests {
             process_id: None,
             output_bytes: Some(12),
             error_kind: None,
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         })
         .expect("valid activity");
         let json = serde_json::to_value(&view).expect("serialize");
@@ -1287,7 +1295,10 @@ mod tests {
             output_bytes: Some(12),
             result_ref: Some("result:tool-output".to_string()),
             truncated: false,
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         })
         .expect("valid preview");
 
@@ -1315,7 +1326,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": false,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityDisplayPreviewView>(json).is_err());
@@ -1337,7 +1348,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": false,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         let view = serde_json::from_value::<CapabilityDisplayPreviewView>(json)
@@ -1361,7 +1372,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": true,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         let view =
@@ -1389,7 +1400,7 @@ mod tests {
             "output_bytes": 12,
             "result_ref": "result:tool-output",
             "truncated": true,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityDisplayPreviewView>(json).is_err());
@@ -1407,7 +1418,7 @@ mod tests {
             "process_id": null,
             "output_bytes": null,
             "error_kind": "/tmp/private-host-path",
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityActivityView>(json).is_err());
@@ -1425,7 +1436,7 @@ mod tests {
             "process_id": null,
             "output_bytes": null,
             "error_kind": "safe/path",
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         assert!(serde_json::from_value::<CapabilityActivityView>(json).is_err());
@@ -1452,7 +1463,7 @@ mod tests {
                 "process_id": null,
                 "output_bytes": null,
                 "error_kind": error_kind,
-                "updated_at": Utc::now(),
+                "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
             });
 
             assert!(serde_json::from_value::<CapabilityActivityView>(json).is_err());
@@ -1472,7 +1483,10 @@ mod tests {
             process_id: None,
             output_bytes: None,
             error_kind: Some("/tmp/private-host-path".to_string()),
-            updated_at: Utc::now(),
+            updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         };
 
         assert!(serde_json::to_value(view).is_err());
@@ -1493,7 +1507,7 @@ mod tests {
             "process_id": null,
             "output_bytes": null,
             "error_kind": CAPABILITY_ACTIVITY_UNCLASSIFIED_ERROR_KIND,
-            "updated_at": Utc::now(),
+            "updated_at": brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp"),
         });
 
         let view = serde_json::from_value::<CapabilityActivityView>(json)

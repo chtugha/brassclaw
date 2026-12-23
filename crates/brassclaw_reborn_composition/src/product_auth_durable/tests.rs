@@ -8,7 +8,8 @@ use brassclaw_host_api::{
 use brassclaw_host_runtime::RuntimeCredentialAccountRequest;
 use brassclaw_host_runtime::RuntimeCredentialAccountResolver;
 use brassclaw_secrets::{InMemorySecretStore, SecretStore};
-use chrono::{Duration, Utc};
+use time::SignedDuration;
+
 use secrecy::SecretString;
 use tokio::task::JoinSet;
 
@@ -82,7 +83,10 @@ async fn filesystem_owner_refuses_native_managed_metadata_without_downgrading_it
                 label: account_label(),
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
         )
         .await
@@ -136,13 +140,19 @@ async fn fs_callback_flow<F: RootFilesystem + 'static>(
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: OAuthAuthorizationUrl::new("https://provider.example/oauth")
                     .unwrap(),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: binding,
             opaque_state_hash: Some(state_hash(&format!("{marker}-state"))),
             pkce_verifier_hash: Some(pkce_hash(&format!("{marker}-pkce"))),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap()
@@ -186,7 +196,7 @@ fn fs_callback_completion(action: &brassclaw_auth::OAuthCallbackAction) -> OAuth
         flow_id: action.original.flow_id,
         opaque_state_hash: action.original.opaque_state_hash.clone(),
         outcome: brassclaw_auth::ProviderCallbackOutcome::Authorized {
-            exchange: OAuthProviderExchange {
+            exchange: Box::new(OAuthProviderExchange {
                 provider: action.original.provider.clone(),
                 account_label: action.original.account_label.clone(),
                 authorization_code_hash: action.original.authorization_code_hash.clone(),
@@ -196,7 +206,7 @@ fn fs_callback_completion(action: &brassclaw_auth::OAuthCallbackAction) -> OAuth
                 refresh_secret: Some(action.destinations.refresh_secret.clone()),
                 scopes: action.original.requested_scopes.clone(),
                 account_id: None,
-            },
+            }),
         },
     }
 }
@@ -225,7 +235,7 @@ fn code_hash(value: &str) -> AuthorizationCodeHash {
 async fn create_manual_token_flow(
     service: &FilesystemAuthProductServices<InMemoryBackend>,
     scope: &AuthProductScope,
-    expires_at: chrono::DateTime<Utc>,
+    expires_at: brassclaw_host_api::Timestamp,
 ) -> AuthInteractionId {
     let challenge = service
         .request_secret_input(ManualTokenSetupRequest {
@@ -433,7 +443,10 @@ async fn filesystem_manual_token_submit_stores_secret_and_dedupes_replay() {
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -510,7 +523,10 @@ async fn filesystem_manual_token_unbound_setup_never_overwrites_another_account(
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -547,7 +563,10 @@ async fn filesystem_manual_token_unbound_setup_never_overwrites_another_account(
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -600,7 +619,10 @@ async fn filesystem_manual_token_completion_persists_auth_flow_account() {
     let secret_store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
     let scope = test_scope();
     let service = test_service(filesystem, secret_store);
-    let expires_at = Utc::now() + Duration::minutes(5);
+    let expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::minutes(5))
+        .unwrap();
 
     let challenge = service
         .request_secret_input(ManualTokenSetupRequest {
@@ -679,8 +701,15 @@ async fn filesystem_manual_token_completion_rejects_invalid_completed_account() 
     let secret_store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
     let scope = test_scope();
     let service = test_service(filesystem, secret_store);
-    let interaction_id =
-        create_manual_token_flow(&service, &scope, Utc::now() + Duration::minutes(5)).await;
+    let interaction_id = create_manual_token_flow(
+        &service,
+        &scope,
+        crate::clock::observe()
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap(),
+    )
+    .await;
 
     let missing = service
         .complete_manual_token(
@@ -759,8 +788,15 @@ async fn filesystem_manual_token_completion_expires_stale_auth_flow() {
     let secret_store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
     let scope = test_scope();
     let service = test_service(filesystem, secret_store);
-    let interaction_id =
-        create_manual_token_flow(&service, &scope, Utc::now() - Duration::minutes(1)).await;
+    let interaction_id = create_manual_token_flow(
+        &service,
+        &scope,
+        crate::clock::observe()
+            .unwrap()
+            .checked_sub(SignedDuration::minutes(1))
+            .unwrap(),
+    )
+    .await;
 
     let submitted = service
         .submit_manual_token(
@@ -796,8 +832,15 @@ async fn filesystem_manual_token_cancel_marks_flow_canceled_and_is_idempotent() 
     let secret_store: Arc<dyn SecretStore> = Arc::new(InMemorySecretStore::new());
     let scope = test_scope();
     let service = test_service(filesystem, secret_store);
-    let interaction_id =
-        create_manual_token_flow(&service, &scope, Utc::now() + Duration::minutes(5)).await;
+    let interaction_id = create_manual_token_flow(
+        &service,
+        &scope,
+        crate::clock::observe()
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap(),
+    )
+    .await;
 
     let canceled = service
         .cancel_manual_token(&scope, interaction_id)
@@ -827,7 +870,10 @@ async fn filesystem_flow_record_source_projects_session_scoped_manual_flows() {
     scope.resource.thread_id = Some(ThreadId::new("thread-auth-flow").unwrap());
     scope.session_id = Some(AuthSessionId::new("session-auth-flow").unwrap());
     let service = FilesystemAuthProductServices::new(filesystem, secret_store);
-    let expires_at = Utc::now() + Duration::minutes(5);
+    let expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::minutes(5))
+        .unwrap();
 
     let challenge = service
         .request_secret_input(ManualTokenSetupRequest {
@@ -1205,7 +1251,10 @@ async fn filesystem_manual_token_submit_allows_only_one_concurrent_consumer() {
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -1292,14 +1341,18 @@ async fn filesystem_oauth_continuation_marker_is_idempotent() {
         .complete_oauth_callback(&scope, fs_callback_completion(&action))
         .await
         .unwrap();
-    let first_at = Utc::now();
+    let first_at = crate::clock::observe().unwrap();
     let first = service
         .mark_continuation_dispatched(&scope, flow.id, first_at)
         .await
         .unwrap();
     assert_eq!(first.continuation_emitted_at, Some(first_at));
     let second = service
-        .mark_continuation_dispatched(&scope, flow.id, first_at + Duration::seconds(1))
+        .mark_continuation_dispatched(
+            &scope,
+            flow.id,
+            first_at.checked_add(SignedDuration::seconds(1)).unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(second.continuation_emitted_at, Some(first_at));
@@ -1341,7 +1394,10 @@ async fn filesystem_manual_token_bound_rotation_preserves_original_secret_refere
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -1400,7 +1456,10 @@ async fn filesystem_manual_token_bound_rotation_preserves_original_secret_refere
                 owner_extension: None,
                 granted_extensions: vec![],
             }),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -1600,7 +1659,10 @@ async fn filesystem_manual_token_submit_rejects_expired_interaction() {
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             // Expired immediately.
-            expires_at: Utc::now() - Duration::seconds(1),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_sub(SignedDuration::seconds(1))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -1794,7 +1856,7 @@ async fn filesystem_oauth_reauth_retains_outputs_and_original_receipts() {
         &scope,
         Some(
             brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
-                &original_account.projection(),
+                &original_account.projection().unwrap(),
             ),
         ),
         "retained-second",
@@ -1898,7 +1960,10 @@ async fn filesystem_manual_token_submit_preserves_original_and_rejects_occupied_
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -1923,8 +1988,8 @@ async fn filesystem_manual_token_submit_preserves_original_and_rejects_occupied_
         access_expires_at: None,
         refresh_secret: None,
         scopes: vec![],
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: crate::clock::observe().unwrap(),
+        updated_at: crate::clock::observe().unwrap(),
     };
     let path = super::paths::account_path(&scope, account_id);
     let json = serde_json::to_vec(&dummy_account).expect("serialization must succeed");
@@ -2253,13 +2318,19 @@ async fn filesystem_cancel_flow_and_terminal_state_rejection() {
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: OAuthAuthorizationUrl::new("https://provider.example/oauth")
                     .unwrap(),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: Some(state_hash("cancel-s")),
             pkce_verifier_hash: Some(pkce_hash("cancel-p")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -2350,13 +2421,16 @@ async fn filesystem_complete_credential_selection_completes_flow() {
             provider: google_provider(),
             challenge: AuthChallenge::AccountSelectionRequired {
                 provider: google_provider(),
-                accounts: vec![account.projection()],
+                accounts: vec![account.projection().unwrap()],
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: None,
             pkce_verifier_hash: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -2396,7 +2470,10 @@ async fn filesystem_create_flow_rejects_invalid_update_binding() {
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: OAuthAuthorizationUrl::new("https://provider.example/oauth")
                     .unwrap(),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(CredentialAccountUpdateBinding {
@@ -2407,7 +2484,10 @@ async fn filesystem_create_flow_rejects_invalid_update_binding() {
             }),
             opaque_state_hash: Some(state_hash("ubv-s")),
             pkce_verifier_hash: Some(pkce_hash("ubv-p")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .expect_err("non-existent binding account must return CredentialMissing");
@@ -2624,7 +2704,10 @@ async fn filesystem_validate_secret_rejects_control_characters() {
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -2690,13 +2773,19 @@ async fn filesystem_expired_flow_status_persisted_before_returning_error() {
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: OAuthAuthorizationUrl::new("https://provider.example/oauth")
                     .unwrap(),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: Some(state_hash("exp-s")),
             pkce_verifier_hash: Some(pkce_hash("exp-p")),
-            expires_at: Utc::now() - Duration::seconds(1),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_sub(SignedDuration::seconds(1))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -2757,13 +2846,19 @@ async fn filesystem_expired_flow_status_persisted_before_returning_error() {
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: OAuthAuthorizationUrl::new("https://provider.example/oauth")
                     .unwrap(),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: Some(state_hash("exp2-s")),
             pkce_verifier_hash: Some(pkce_hash("exp2-p")),
-            expires_at: Utc::now() - Duration::seconds(1),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_sub(SignedDuration::seconds(1))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -2920,7 +3015,10 @@ async fn filesystem_manual_token_conflicted_original_cannot_change_input_or_rese
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -2943,8 +3041,8 @@ async fn filesystem_manual_token_conflicted_original_cannot_change_input_or_rese
         access_expires_at: None,
         refresh_secret: None,
         scopes: vec![],
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+        created_at: crate::clock::observe().unwrap(),
+        updated_at: crate::clock::observe().unwrap(),
     };
     let path = super::paths::account_path(&scope, account_id);
     let json = serde_json::to_vec(&dummy_account).expect("serialization must succeed");
@@ -3018,7 +3116,10 @@ async fn filesystem_manual_token_conflicted_original_cannot_change_input_or_rese
             label: account_label(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();

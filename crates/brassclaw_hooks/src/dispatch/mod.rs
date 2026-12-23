@@ -4687,7 +4687,6 @@ mod tests {
             GenerationTraceRef, SelfAuthoredHookSpec, SelfAuthoredReason, SelfAuthorshipProvenance,
         };
         use brassclaw_turns::{TurnId, TurnRunId};
-        use chrono::Utc;
 
         let hook_id = HookId::for_builtin("self::near-miss-deny", HookVersion::ONE);
         let spec = SelfAuthoredHookSpec::DenyCapability {
@@ -4699,7 +4698,10 @@ mod tests {
         let provenance = SelfAuthorshipProvenance {
             authored_by_run: TurnRunId::new(),
             authored_by_turn: TurnId::new(),
-            authored_at: Utc::now(),
+            authored_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             spec_digest: spec.digest(),
             user_ratification: None,
             generation_trace_ref: GenerationTraceRef::new("trace://run/turn/1".to_string()),
@@ -4752,7 +4754,6 @@ mod tests {
             GenerationTraceRef, SelfAuthoredHookSpec, SelfAuthoredReason, SelfAuthorshipProvenance,
         };
         use brassclaw_turns::{TurnId, TurnRunId};
-        use chrono::Utc;
 
         let hook_id = HookId::for_builtin("self::scope-drift", HookVersion::ONE);
         let spec = SelfAuthoredHookSpec::PauseApproval {
@@ -4764,7 +4765,10 @@ mod tests {
         let provenance = SelfAuthorshipProvenance {
             authored_by_run: TurnRunId::new(),
             authored_by_turn: TurnId::new(),
-            authored_at: Utc::now(),
+            authored_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             spec_digest: spec.digest(),
             user_ratification: None,
             generation_trace_ref: GenerationTraceRef::new("trace://run/turn/2".to_string()),

@@ -384,7 +384,7 @@ impl PgAuthProductServices {
             }
         }
         let before = account.clone();
-        let admission = admit(&mut account, &existing, prepared, Utc::now())?;
+        let admission = admit(&mut account, &existing, prepared, crate::clock::auth_now()?)?;
         let action = match &admission {
             CredentialRefreshAdmission::Dispatch(action)
             | CredentialRefreshAdmission::Original(action) => action,
@@ -460,7 +460,9 @@ impl PgAuthProductServices {
         let before = document.action.clone();
         // Retain a late issuer response even when its installation is Removing.
         // The separate publication transaction applies the lifecycle fence.
-        document.action.record_result(completion, Utc::now())?;
+        document
+            .action
+            .record_result(completion, crate::clock::observe())?;
         if before == document.action {
             return Ok(document.action);
         }
@@ -611,7 +613,7 @@ impl PgAuthProductServices {
                 return Err(AuthProductError::BackendConflict);
             }
         }
-        action.publish(&mut account, Utc::now())?;
+        action.publish(&mut account, crate::clock::auth_now()?)?;
         if action == before_action {
             return Ok((Some(action), false));
         }

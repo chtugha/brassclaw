@@ -3,8 +3,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{ExtensionId, HostPortCatalog, SecretHandle};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 use tokio::sync::RwLock;
@@ -226,7 +226,18 @@ impl ExtensionManifestRef {
 pub struct ExtensionHealthSnapshot {
     status: ExtensionHealthStatus,
     message: Option<ExtensionHealthMessage>,
-    checked_at: DateTime<Utc>,
+    checked_at: Timestamp,
+}
+
+fn checked_installation_time(
+    observation: std::time::SystemTime,
+) -> Result<Timestamp, ExtensionInstallationError> {
+    brassclaw_host_api::checked_timestamp_from_system_time(observation)
+        .ok_or(ExtensionInstallationError::ClockUnavailable)
+}
+
+fn installation_now() -> Result<Timestamp, ExtensionInstallationError> {
+    checked_installation_time(std::time::SystemTime::now())
 }
 
 const REDACTED_PLACEHOLDER: &str = "<redacted>";
@@ -283,18 +294,18 @@ pub enum ExtensionHealthStatus {
 }
 
 impl ExtensionHealthSnapshot {
-    pub fn healthy() -> Self {
-        Self {
+    pub fn healthy() -> Result<Self, ExtensionInstallationError> {
+        Ok(Self {
             status: ExtensionHealthStatus::Healthy,
             message: None,
-            checked_at: Utc::now(),
-        }
+            checked_at: installation_now()?,
+        })
     }
 
     pub fn new(
         status: ExtensionHealthStatus,
         message: Option<ExtensionHealthMessage>,
-        checked_at: DateTime<Utc>,
+        checked_at: Timestamp,
     ) -> Self {
         Self {
             status,
@@ -311,7 +322,7 @@ impl ExtensionHealthSnapshot {
         self.message.as_ref()
     }
 
-    pub fn checked_at(&self) -> DateTime<Utc> {
+    pub fn checked_at(&self) -> Timestamp {
         self.checked_at
     }
 }
@@ -359,7 +370,7 @@ pub struct ExtensionInstallation {
     manifest_ref: ExtensionManifestRef,
     credential_bindings: Vec<ExtensionCredentialBinding>,
     health: ExtensionHealthSnapshot,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl ExtensionInstallation {
@@ -369,7 +380,7 @@ impl ExtensionInstallation {
         activation_state: ExtensionActivationState,
         manifest_ref: ExtensionManifestRef,
         credential_bindings: Vec<ExtensionCredentialBinding>,
-        updated_at: DateTime<Utc>,
+        updated_at: Timestamp,
     ) -> Result<Self, ExtensionInstallationError> {
         if manifest_ref.extension_id() != &extension_id {
             return Err(ExtensionInstallationError::ManifestExtensionMismatch {
@@ -407,7 +418,7 @@ impl ExtensionInstallation {
     pub fn with_manifest_ref(
         &self,
         manifest_ref: ExtensionManifestRef,
-        updated_at: DateTime<Utc>,
+        updated_at: Timestamp,
     ) -> Result<Self, ExtensionInstallationError> {
         let mut successor = Self::new(
             self.installation_id.clone(),
@@ -437,18 +448,28 @@ impl ExtensionInstallation {
         &self.health
     }
 
-    pub fn updated_at(&self) -> DateTime<Utc> {
+    pub fn updated_at(&self) -> Timestamp {
         self.updated_at
     }
 
-    fn set_activation_state(&mut self, state: ExtensionActivationState) {
+    fn set_activation_state(
+        &mut self,
+        state: ExtensionActivationState,
+    ) -> Result<(), ExtensionInstallationError> {
+        let now = installation_now()?;
         self.activation_state = state;
-        self.updated_at = Utc::now();
+        self.updated_at = now;
+        Ok(())
     }
 
-    fn set_health(&mut self, health: ExtensionHealthSnapshot) {
+    fn set_health(
+        &mut self,
+        health: ExtensionHealthSnapshot,
+    ) -> Result<(), ExtensionInstallationError> {
+        let now = installation_now()?;
         self.health = health;
-        self.updated_at = Utc::now();
+        self.updated_at = now;
+        Ok(())
     }
 }
 
@@ -468,7 +489,7 @@ impl<'de> Deserialize<'de> for ExtensionInstallation {
             manifest_ref: ExtensionManifestRef,
             credential_bindings: Vec<ExtensionCredentialBinding>,
             health: ExtensionHealthSnapshot,
-            updated_at: DateTime<Utc>,
+            updated_at: Timestamp,
         }
         let wire = Wire::deserialize(deserializer)?;
         if wire.manifest_ref.extension_id() != &wire.extension_id {
@@ -941,7 +962,7 @@ impl ExtensionInstallationStore for InMemoryExtensionInstallationStore {
         if state == ExtensionActivationState::Enabled {
             validate_installation_against_manifest(manifests, installation)?;
         }
-        installation.set_activation_state(state);
+        installation.set_activation_state(state)?;
         Ok(())
     }
 
@@ -996,7 +1017,7 @@ impl ExtensionInstallationStore for InMemoryExtensionInstallationStore {
             .ok_or_else(|| ExtensionInstallationError::InstallationNotFound {
                 installation_id: installation_id.clone(),
             })?
-            .set_health(health);
+            .set_health(health)?;
         Ok(())
     }
 }
@@ -1044,6 +1065,17 @@ mod tests {
         .expect("manifest record")
     }
 
+    #[test]
+    fn unavailable_installation_observation_has_no_replacement_timestamp() {
+        let outside = std::time::SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(9_000_000_000_000))
+            .expect("supported host SystemTime range");
+        assert_eq!(
+            checked_installation_time(outside),
+            Err(ExtensionInstallationError::ClockUnavailable)
+        );
+    }
+
     fn installation(extension_id: &str, hash: Option<&str>) -> ExtensionInstallation {
         let extension_id = ExtensionId::new(extension_id.to_string()).expect("extension id");
         ExtensionInstallation::new(
@@ -1056,7 +1088,8 @@ mod tests {
                 hash.map(|value| ManifestHash::new(value).expect("hash")),
             ),
             Vec::new(),
-            Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
         )
         .expect("installation")
     }
@@ -1091,6 +1124,8 @@ output_schema_ref = "schemas/read.output.json"
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ExtensionInstallationError {
+    #[error("installation clock is outside the supported timestamp range")]
+    ClockUnavailable,
     #[error(transparent)]
     Manifest(#[from] ManifestV2Error),
     #[error("invalid {field}: {reason}")]

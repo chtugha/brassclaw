@@ -61,13 +61,13 @@ async fn select(
             provider: provider(),
             challenge: AuthChallenge::AccountSelectionRequired {
                 provider: provider(),
-                accounts: vec![account.projection()],
+                accounts: vec![account.projection().unwrap()],
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: None,
             pkce_verifier_hash: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .unwrap();
@@ -198,7 +198,7 @@ fn manual_request(
         label: label("required manual account"),
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
     }
 }
 
@@ -330,7 +330,7 @@ async fn fake_stale_bound_selection_cannot_mutate_its_existing_account() {
     let stale = ManualTokenSetupIdentity::default();
     let mut bound = manual_request(&owner, Some(selected.clone()));
     bound.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-        &selected.account().projection(),
+        &selected.account().projection().unwrap(),
     ));
     bound.label = label("must not replace label or handle");
     services
@@ -388,7 +388,7 @@ async fn fake_bound_requirement_update_preserves_declared_scopes_and_old_origina
     let next = ManualTokenSetupIdentity::default();
     let mut request = manual_request(&owner, Some(selected.clone()));
     request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-        &selected.account().projection(),
+        &selected.account().projection().unwrap(),
     ));
     services
         .request_manual_setup_original_for_tests(next, request)
@@ -449,19 +449,22 @@ async fn required_flow(
             challenge: if let Some(accounts) = accounts {
                 AuthChallenge::AccountSelectionRequired {
                     provider: provider(),
-                    accounts: accounts.iter().map(CredentialAccount::projection).collect(),
+                    accounts: accounts
+                        .iter()
+                        .map(|account| account.projection().unwrap())
+                        .collect(),
                 }
             } else {
                 AuthChallenge::OAuthUrl {
                     authorization_url: authorization_url("https://provider.example/oauth"),
-                    expires_at: Utc::now() + Duration::minutes(5),
+                    expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
                 }
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: oauth.then(|| state_hash("state-hash")),
             pkce_verifier_hash: oauth.then(|| pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: observed_now().checked_add(Duration::minutes(5)).unwrap(),
         })
         .await
         .unwrap()
@@ -577,7 +580,9 @@ async fn fake_oauth_publishes_original_requirement_atomically_without_reselectin
         flow_id: action.original.flow_id,
         opaque_state_hash: action.original.opaque_state_hash.clone(),
         dispatched: Some(action.clone()),
-        outcome: ProviderCallbackOutcome::Authorized { exchange },
+        outcome: ProviderCallbackOutcome::Authorized {
+            exchange: Box::new(exchange),
+        },
     };
     let completed = services
         .complete_oauth_callback(&owner, callback(&a, exchange_a))

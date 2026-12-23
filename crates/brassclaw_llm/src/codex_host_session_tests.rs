@@ -614,9 +614,15 @@ async fn explicit_standalone_file_refresh_and_single_submission_compatibility() 
         let original = OpenAiCodexSession {
             access_token: old_token.clone(),
             refresh_token: "original-file-refresh".into(),
-            expires_at: chrono::Utc::now()
-                + chrono::Duration::seconds(if expired { -1 } else { 3600 }),
-            created_at: chrono::Utc::now(),
+            expires_at: crate::clock::now("openai_codex")
+                .unwrap()
+                .checked_add(time::SignedDuration::seconds(if expired {
+                    -1
+                } else {
+                    3600
+                }))
+                .unwrap(),
+            created_at: crate::clock::now("openai_codex").unwrap(),
         };
         session.save_session(&original).await.unwrap();
         session.set_session(original).await;

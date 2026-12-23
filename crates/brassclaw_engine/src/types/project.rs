@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -36,7 +36,7 @@ pub struct ProjectMetric {
     pub evaluation: String,
     /// When the `current` value was last updated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
 }
 
 /// Strongly-typed project identifier.
@@ -92,8 +92,8 @@ pub struct Project {
     /// base directory (`~/.brassclaw`) which lives outside this crate.
     #[serde(default)]
     pub workspace_path: Option<PathBuf>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl Project {
@@ -104,12 +104,12 @@ impl Project {
         user_id: impl Into<String>,
         name: impl Into<String>,
         description: impl Into<String>,
-    ) -> Self {
+    ) -> Result<Self, crate::types::error::EngineError> {
         let user_id = user_id.into();
         let name = name.into();
         let slug = crate::types::slugify_simple(&name);
-        let now = Utc::now();
-        Self {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: ProjectId::from_slug(&user_id, &slug),
             user_id,
             name,
@@ -120,7 +120,7 @@ impl Project {
             workspace_path: None,
             created_at: now,
             updated_at: now,
-        }
+        })
     }
 
     /// Set an explicit host-filesystem path for this project's `/project/`
@@ -157,18 +157,22 @@ mod tests {
         // compile-checkable failure, not a silent re-ID of every
         // workspace-backed project in production.
         assert_eq!(
-            Project::new("user-1", "commitments", "").id.0.to_string(),
+            Project::new("user-1", "commitments", "")
+                .unwrap()
+                .id
+                .0
+                .to_string(),
             "aa38ce02-4359-5fa1-9d8b-efa8b573a353"
         );
     }
 
     #[test]
     fn deterministic_project_id() {
-        let p1 = Project::new("user-1", "commitments", "");
-        let p2 = Project::new("user-1", "commitments", "");
+        let p1 = Project::new("user-1", "commitments", "").unwrap();
+        let p2 = Project::new("user-1", "commitments", "").unwrap();
         assert_eq!(p1.id, p2.id);
         // Different user same slug -> different ID
-        let p3 = Project::new("user-2", "commitments", "");
+        let p3 = Project::new("user-2", "commitments", "").unwrap();
         assert_ne!(p1.id, p3.id);
     }
 
@@ -179,7 +183,7 @@ mod tests {
     fn slug_variants_collapse_to_one_project_id() {
         use crate::types::slugify_simple;
         let user = "user-1";
-        let canonical = Project::new(user, "my-project", "").id;
+        let canonical = Project::new(user, "my-project", "").unwrap().id;
         // Each input below must slugify to `my-project`.
         let variants = [
             "my-project",
@@ -202,7 +206,7 @@ mod tests {
                 "slugify_simple({name:?}) should produce `my-project`"
             );
             assert_eq!(
-                Project::new(user, name, "").id,
+                Project::new(user, name, "").unwrap().id,
                 canonical,
                 "Project::new({name:?}) must share canonical ID"
             );
@@ -220,8 +224,8 @@ mod tests {
         assert_eq!(slugify_simple("日本語"), "");
         assert_eq!(slugify_simple("emoji 🚀 project"), "emoji-project");
         // Accented but followed by ASCII — still deterministic.
-        let a = Project::new("u", "Café au Lait", "").id;
-        let b = Project::new("u", "Café au Lait", "").id;
+        let a = Project::new("u", "Café au Lait", "").unwrap().id;
+        let b = Project::new("u", "Café au Lait", "").unwrap().id;
         assert_eq!(a, b);
     }
 
@@ -234,13 +238,13 @@ mod tests {
         assert_eq!(slugify_simple(""), "");
         assert_eq!(slugify_simple("---"), "");
         assert_eq!(slugify_simple("!@#$%"), "");
-        let a = Project::new("u", "", "").id;
-        let b = Project::new("u", "---", "").id;
-        let c = Project::new("u", "!@#$%", "").id;
+        let a = Project::new("u", "", "").unwrap().id;
+        let b = Project::new("u", "---", "").unwrap().id;
+        let c = Project::new("u", "!@#$%", "").unwrap().id;
         assert_eq!(a, b);
         assert_eq!(b, c);
         // But a different user under the same empty slug gets a different ID.
-        let d = Project::new("other", "", "").id;
+        let d = Project::new("other", "", "").unwrap().id;
         assert_ne!(a, d);
     }
 

@@ -107,7 +107,7 @@ async fn stored(tx: &Transaction<'_>, fixture: &Fixture) -> Result<Value, Reborn
     )?;
     Ok(
         json!({"profile":"base-prompt","generation":fixture.generation,"profile_revision":fixture.revision,"kind":"compiler-package","qualification":"quarantined",
-        "created_at":row.get::<_,chrono::DateTime<chrono::Utc>>(3).to_rfc3339()}),
+        "created_at":row.try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(3).map_err(invalid)?.0.to_rfc3339()}),
     )
 }
 async fn malformed_absent(tx: &Transaction<'_>) -> Result<String, RebornBuildError> {

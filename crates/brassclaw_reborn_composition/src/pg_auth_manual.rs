@@ -605,7 +605,7 @@ impl PgAuthProductServices {
             // custody or publish the usage/account selection independently.
             return Err(AuthProductError::BackendConflict);
         }
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         if pending.setup_flow_id.is_some()
             && pending.setup_flow_id != flow.as_ref().map(|(document, _)| document.flow.id)
         {

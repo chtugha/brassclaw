@@ -740,7 +740,10 @@ async fn filesystem_lifecycle_covers_all_accounts_and_sessions_beyond_the_former
         Some(brassclaw_host_api::ThreadId::new("bulk-lifecycle-thread").unwrap());
     let mut expected = std::collections::BTreeSet::new();
     let mut expected_flows = std::collections::BTreeSet::new();
-    let expiry = chrono::Utc::now() + chrono::Duration::minutes(10);
+    let expiry = crate::clock::observe()
+        .unwrap()
+        .checked_add(time::SignedDuration::minutes(10))
+        .unwrap();
     // The old reader rejected either more than 1024 accounts in one root or
     // more than 1024 session roots. Neither is a lifecycle selection boundary.
     for index in 0..1025 {

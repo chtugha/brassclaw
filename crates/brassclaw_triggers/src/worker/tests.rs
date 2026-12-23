@@ -6,7 +6,6 @@ use std::{
 use async_trait::async_trait;
 use brassclaw_host_api::{AgentId, ProjectId, TenantId, Timestamp, UserId};
 use brassclaw_turns::TurnRunId;
-use chrono::{TimeZone, Utc};
 
 use super::*;
 use crate::{
@@ -21,12 +20,12 @@ use crate::{
 };
 
 fn ts(seconds: i64) -> Timestamp {
-    Utc.timestamp_opt(seconds, 0).single().expect("valid ts")
+    Timestamp::from_timestamp(seconds, 0).expect("valid ts")
 }
 
 fn ymd_hms(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> Timestamp {
-    Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
-        .single()
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+        .parse()
         .expect("valid ts")
 }
 

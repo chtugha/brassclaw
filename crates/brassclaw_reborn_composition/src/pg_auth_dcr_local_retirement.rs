@@ -300,7 +300,7 @@ impl PgAuthProductServices {
                 &document.flow,
                 original,
                 DcrRetirementUpdate::Plan(observed.iter().map(|(s, _)| s.clone()).collect()),
-                Utc::now(),
+                crate::clock::auth_now()?,
             )?;
         }
         for (selection, metadata) in &observed {
@@ -323,7 +323,7 @@ impl PgAuthProductServices {
                         before: entry.selection,
                         selected: selection.clone(),
                     },
-                    Utc::now(),
+                    crate::clock::auth_now()?,
                 )?;
             }
             if let DcrRetirementOutcome::Confirmed { closed_reference } = &entry.outcome
@@ -368,7 +368,7 @@ impl PgAuthProductServices {
                         closed_reference: actual.reference,
                     },
                 },
-                Utc::now(),
+                crate::clock::auth_now()?,
             )?;
         }
         if state

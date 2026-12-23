@@ -23,7 +23,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use rust_decimal::Decimal;
 
 use crate::identity::HookId;
@@ -148,7 +148,10 @@ impl PredicateEvaluator {
         spec: &HookPredicateSpec,
         ctx: &BeforeCapabilityHookContext,
     ) -> EvaluatorDecision {
-        self.evaluate_at(hook_id, spec, ctx, Utc::now()).await
+        self.evaluate_observing(hook_id, spec, ctx, || {
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        })
+        .await
     }
 
     /// Test-only variant accepting an explicit `now` so sliding-window tests
@@ -158,7 +161,18 @@ impl PredicateEvaluator {
         hook_id: HookId,
         spec: &HookPredicateSpec,
         ctx: &BeforeCapabilityHookContext,
-        now: DateTime<Utc>,
+        now: Timestamp,
+    ) -> EvaluatorDecision {
+        self.evaluate_observing(hook_id, spec, ctx, || Some(now))
+            .await
+    }
+
+    async fn evaluate_observing(
+        &self,
+        hook_id: HookId,
+        spec: &HookPredicateSpec,
+        ctx: &BeforeCapabilityHookContext,
+        observation: impl FnOnce() -> Option<Timestamp> + Send,
     ) -> EvaluatorDecision {
         match spec {
             HookPredicateSpec::DenyCapability { when, reason } => {
@@ -189,6 +203,10 @@ impl PredicateEvaluator {
                 if !predicate_matches(when, ctx) {
                     return EvaluatorDecision::Allow;
                 }
+                let Some(now) = observation() else {
+                    tracing::debug!("predicate clock observation unavailable; failing closed");
+                    return restrictive_action(on_exceeded);
+                };
                 match bound {
                     ValueOrRateBound::InvocationCount { max, window } => {
                         let Some(window_dur) = parse_window(window) else {
@@ -472,10 +490,74 @@ mod tests {
     }
 
     /// Fixed wall-clock base for deterministic sliding-window tests. The
-    /// evaluator clock is now `DateTime<Utc>` (serializable) rather than
+    /// evaluator clock is now `Timestamp` (serializable) rather than
     /// `Instant`.
-    fn base() -> DateTime<Utc> {
-        DateTime::from_timestamp(1_700_000_000, 0).expect("valid fixed timestamp")
+    fn base() -> Timestamp {
+        Timestamp::from_timestamp(1_700_000_000, 0).expect("valid fixed timestamp")
+    }
+
+    #[tokio::test]
+    async fn unavailable_clock_refuses_stateful_evaluation_before_counter_mutation() {
+        let backend = Arc::new(InMemoryPredicateStateBackend::new());
+        let evaluator = PredicateEvaluator::with_state_backend(backend.clone());
+        let context = ctx("cap.x");
+        let spec = HookPredicateSpec::RateOrValueCap {
+            when: CapabilityPredicate::NameEquals {
+                name: "cap.x".into(),
+            },
+            bound: ValueOrRateBound::InvocationCount {
+                max: 1,
+                window: "1h".into(),
+            },
+            on_exceeded: OnExceededAction::Deny {
+                reason: "rate cap".into(),
+            },
+        };
+        assert!(matches!(
+            evaluator
+                .evaluate_observing(hook_id(), &spec, &context, || None)
+                .await,
+            EvaluatorDecision::Deny { .. }
+        ));
+        let key = InvocationKey {
+            hook_id: hook_id(),
+            tenant_id: context.tenant_id.clone(),
+            capability: context.capability_name.clone(),
+        };
+        assert_eq!(
+            backend
+                .record_invocation(
+                    &key,
+                    &PredicateEventId::new("first-actual-observation").unwrap(),
+                    base(),
+                    Duration::from_secs(3600),
+                )
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            evaluator
+                .evaluate_observing(hook_id(), &spec, &ctx("other"), || panic!(
+                    "unmatched predicate needs no clock"
+                ))
+                .await,
+            EvaluatorDecision::Allow
+        );
+        let stateless = HookPredicateSpec::DenyCapability {
+            when: CapabilityPredicate::NameEquals {
+                name: "cap.x".into(),
+            },
+            reason: "disabled".into(),
+        };
+        assert!(matches!(
+            evaluator
+                .evaluate_observing(hook_id(), &stateless, &context, || panic!(
+                    "stateless predicate needs no clock"
+                ))
+                .await,
+            EvaluatorDecision::Deny { .. }
+        ));
     }
 
     #[tokio::test]
@@ -696,7 +778,9 @@ mod tests {
                     hook_id(),
                     &spec,
                     &ctx("cap.x"),
-                    start + chrono::Duration::seconds(1)
+                    start
+                        .checked_add(time::SignedDuration::seconds(1))
+                        .expect("fixture time in range")
                 )
                 .await,
             EvaluatorDecision::Deny { .. }
@@ -708,7 +792,9 @@ mod tests {
                     hook_id(),
                     &spec,
                     &ctx("cap.x"),
-                    start + chrono::Duration::seconds(20)
+                    start
+                        .checked_add(time::SignedDuration::seconds(20))
+                        .expect("fixture time in range")
                 )
                 .await,
             EvaluatorDecision::Allow
@@ -875,7 +961,9 @@ mod tests {
                     hook_id(),
                     &spec,
                     &ctx_with_args("wallet.spend", serde_json::json!({"amount": 40})),
-                    start + chrono::Duration::seconds(1),
+                    start
+                        .checked_add(time::SignedDuration::seconds(1))
+                        .expect("fixture time in range"),
                 )
                 .await,
             EvaluatorDecision::Deny { .. }
@@ -887,7 +975,9 @@ mod tests {
                     hook_id(),
                     &spec,
                     &ctx_with_args("wallet.spend", serde_json::json!({"amount": 40})),
-                    start + chrono::Duration::seconds(20),
+                    start
+                        .checked_add(time::SignedDuration::seconds(20))
+                        .expect("fixture time in range"),
                 )
                 .await,
             EvaluatorDecision::Allow,
@@ -1104,7 +1194,8 @@ mod tests {
                 .record_value(
                     &key,
                     &PredicateEventId::new_unchecked(format!("seed-{i}")),
-                    t0 + chrono::Duration::milliseconds(i as i64),
+                    t0.checked_add(time::SignedDuration::milliseconds(i as i64))
+                        .expect("fixture time in range"),
                     Decimal::from(1),
                     window,
                 )
@@ -1130,7 +1221,13 @@ mod tests {
         };
         let ctx = ctx_with_args(capability, serde_json::json!({ "amount": 1 }));
         let decision = evaluator
-            .evaluate_at(hook_id(), &spec, &ctx, t0 + chrono::Duration::seconds(1))
+            .evaluate_at(
+                hook_id(),
+                &spec,
+                &ctx,
+                t0.checked_add(time::SignedDuration::seconds(1))
+                    .expect("fixture time in range"),
+            )
             .await;
         assert!(
             matches!(decision, EvaluatorDecision::Deny { .. }),

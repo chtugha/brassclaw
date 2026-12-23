@@ -22,9 +22,9 @@ test-support = []
 contract-tests = []
 
 [dependencies]
+time = "=0.3.55"
 async-trait = "0.1"
 blake3 = "1"
-chrono = { version = "0.4", features = ["serde"] }
 futures = "0.3"
 brassclaw_events = { path = "../brassclaw_events" }
 brassclaw_host_api = { path = "../brassclaw_host_api" }

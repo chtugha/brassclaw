@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Maintained time and original application generations**: Replace active
+  Chrono/Chrono-TZ consumers with maintained temporal types while preserving
+  historical timestamp, SQL, calendar and worker encodings. Retain the actual
+  native application beside its packaged worker before catalogue publication;
+  refuse corrupt archives. Explicit whole-generation restoration preserves
+  supported pending Source work and settled results without replay. General
+  new-application native compatibility and fatal-crash recovery remain separate.
+
 - **Pure complete checking profile**: Bind the exact
   standalone public-export Pure checking contract, independent checking-function
   proofs, literal and original workflow proofs, worker/application identity and

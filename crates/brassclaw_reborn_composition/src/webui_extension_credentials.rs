@@ -14,8 +14,7 @@ use brassclaw_product_workflow::{
     RebornServicesErrorCode, RebornServicesErrorKind, extension_manual_token_label,
 };
 #[cfg(test)]
-use chrono::Duration as ChronoDuration;
-use chrono::Utc;
+use time::SignedDuration;
 
 use crate::{
     RebornManualTokenSetupRequest, RebornManualTokenSubmitRequest, RebornProductAuthServices,
@@ -68,13 +67,21 @@ impl ExtensionCredentialSetupService for ProductAuthExtensionCredentialSetup {
         let Some(account) = account else {
             return Ok(None);
         };
+        let mut observation = brassclaw_auth::CredentialAccountObservation::default();
         if account != *selected.account()
-            || account.effective_status() != brassclaw_auth::CredentialAccountStatus::Configured
+            || observation
+                .status(&account)
+                .map_err(|error| map_auth_error(error.into()))?
+                != brassclaw_auth::CredentialAccountStatus::Configured
             || !account.is_authorized_for_requester(Some(request.requirement.requester_extension()))
         {
             return Ok(None);
         }
-        Ok(Some(account.projection()))
+        Ok(Some(
+            observation
+                .projection(&account)
+                .map_err(|error| map_auth_error(error.into()))?,
+        ))
     }
 
     async fn recover_manual_token(
@@ -214,7 +221,9 @@ impl ExtensionCredentialSetupService for ProductAuthExtensionCredentialSetup {
                 return Err(map_auth_error(AuthProductError::CrossScopeDenied.into()));
             }
             setup = setup.with_update_binding(CredentialAccountUpdateBinding::from_projection(
-                &account.projection(),
+                &account
+                    .projection()
+                    .map_err(|error| map_auth_error(error.into()))?,
             ));
         }
         let original = match selected_installation {
@@ -375,7 +384,10 @@ fn setup_receipt(
     Ok(ExtensionManualTokenSetupReceipt {
         identity: request.identity,
         invocation_id: request.scope.resource.invocation_id,
-        status: if flow.status == AuthFlowStatus::AwaitingUser && expires_at <= Utc::now() {
+        status: if flow.status == AuthFlowStatus::AwaitingUser
+            && expires_at
+                <= crate::clock::auth_now().map_err(|error| map_auth_error(error.into()))?
+        {
             AuthFlowStatus::Expired
         } else {
             flow.status
@@ -709,7 +721,10 @@ pub(crate) async fn verify_extension_metadata_expiry(
     let provider = brassclaw_auth::AuthProviderId::new("expiry-manual").unwrap();
     let extension = brassclaw_host_api::ExtensionId::new("expiry-extension").unwrap();
     let label = "expiry-extension expiry-manual token";
-    let expires_at = Utc::now() + ChronoDuration::seconds(5);
+    let expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::seconds(5))
+        .unwrap();
     let pending = ManualTokenSetupIdentity::default();
     let completed = ManualTokenSetupIdentity::default();
     let request = RebornManualTokenSetupRequest::new(
@@ -739,7 +754,10 @@ pub(crate) async fn verify_extension_metadata_expiry(
         .await
         .unwrap();
     // Wait for this actual retained timestamp, not a fake clock or altered store.
-    let remaining = (expires_at - Utc::now()).to_std().unwrap_or_default();
+    let remaining = std::time::Duration::try_from(
+        expires_at.signed_duration_since(crate::clock::observe().unwrap()),
+    )
+    .unwrap_or_default();
     tokio::time::sleep(remaining + std::time::Duration::from_millis(10)).await;
     let retained = facade
         .recover_original_manual_token_setup(&scope, pending)
@@ -771,7 +789,10 @@ pub(crate) async fn verify_extension_metadata_expiry(
     assert_eq!(expired.identity, pending);
     assert_eq!(expired.expires_at, expires_at);
     let mut later = request;
-    later.expires_at += ChronoDuration::hours(1);
+    later.expires_at = later
+        .expires_at
+        .checked_add(SignedDuration::hours(1))
+        .unwrap();
     assert_eq!(
         facade
             .request_original_manual_token_setup(pending, later)
@@ -1000,13 +1021,16 @@ mod tests {
                     provider: account.provider.clone(),
                     challenge: AuthChallenge::AccountSelectionRequired {
                         provider: account.provider.clone(),
-                        accounts: vec![account.projection()],
+                        accounts: vec![account.projection().unwrap()],
                     },
                     continuation: AuthContinuationRef::SetupOnly,
                     update_binding: None,
                     opaque_state_hash: None,
                     pkce_verifier_hash: None,
-                    expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
+                    expires_at: crate::clock::observe()
+                        .unwrap()
+                        .checked_add(time::SignedDuration::minutes(5))
+                        .unwrap(),
                 })
                 .await
                 .unwrap();

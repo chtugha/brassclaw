@@ -46,7 +46,6 @@ use brassclaw_turns::{
     },
     runner::{ClaimRunRequest, TurnRunTransitionPort},
 };
-use chrono::{TimeZone, Utc};
 
 #[test]
 fn loop_compaction_outcome_serializes_and_deserializes_wire_shape() {
@@ -1851,7 +1850,7 @@ async fn loop_prompt_bundle_public_serialization_hides_raw_content() {
         resolved_run_profile_id: host.context.resolved_run_profile.persisted_profile_id(),
         resolved_run_profile_version: host.context.resolved_run_profile.profile_version,
         resolved_model_route: None,
-        received_at: Utc.with_ymd_and_hms(2026, 5, 7, 12, 0, 0).unwrap(),
+        received_at: "2026-05-07T12:00:00Z".parse().unwrap(),
         checkpoint_id: None,
         gate_ref: None,
         credential_requirements: Vec::new(),
@@ -2832,7 +2831,7 @@ async fn claimed_run_context() -> LoopRunContext {
             reply_target_binding_ref: ReplyTargetBindingRef::new("reply-loop-host").unwrap(),
             requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
             idempotency_key: IdempotencyKey::new("idem-loop-host").unwrap(),
-            received_at: Utc.with_ymd_and_hms(2026, 5, 7, 12, 0, 0).unwrap(),
+            received_at: "2026-05-07T12:00:00Z".parse().unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,

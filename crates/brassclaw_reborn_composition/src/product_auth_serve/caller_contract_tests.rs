@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Caller-level WebUI tests, including private host setup construction. Assertions
 //! still enter through the actual authenticated/public Router. Every former external
 //! case remains enabled in default library tests; the external target retains its
@@ -43,8 +44,8 @@ use brassclaw_product_workflow::{
     WebUiResolveGateRequest, WebUiSendMessageRequest, WebUiSetupExtensionRequest,
     rejecting_reborn_services_error,
 };
-use chrono::{Duration as ChronoDuration, Utc};
 use serde_json::json;
+use time::SignedDuration;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -677,7 +678,11 @@ async fn start_oauth_flow(
 }
 
 fn oauth_start_body(state: &str, pkce: &str, extra_fields: serde_json::Value) -> serde_json::Value {
-    let expires_at = (Utc::now() + ChronoDuration::minutes(5)).to_rfc3339();
+    let expires_at = (crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::minutes(5))
+        .unwrap())
+    .to_rfc3339();
     let mut body = json!({
         "provider": "github",
         "authorization_url": "https://provider.example/oauth",
@@ -705,7 +710,11 @@ async fn post_oauth_start(app: &axum::Router, body: serde_json::Value) -> axum::
 }
 
 fn google_oauth_start_body(extra_fields: serde_json::Value) -> serde_json::Value {
-    let expires_at = (Utc::now() + ChronoDuration::minutes(5)).to_rfc3339();
+    let expires_at = (crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::minutes(5))
+        .unwrap())
+    .to_rfc3339();
     let mut body = json!({
         "flow_id": AuthFlowId::new().to_string(),
         "invocation_id": InvocationId::new().to_string(),
@@ -964,10 +973,10 @@ async fn product_auth_google_oauth_start_rejects_invalid_expiry() {
 
     let invalid_requests = [
         google_oauth_start_body(
-            json!({ "expires_at": (Utc::now() - ChronoDuration::minutes(1)).to_rfc3339() }),
+            json!({ "expires_at": (crate::clock::observe().unwrap().checked_sub(SignedDuration::minutes(1)).unwrap()).to_rfc3339() }),
         ),
         google_oauth_start_body(
-            json!({ "expires_at": (Utc::now() + ChronoDuration::hours(1)).to_rfc3339() }),
+            json!({ "expires_at": (crate::clock::observe().unwrap().checked_add(SignedDuration::hours(1)).unwrap()).to_rfc3339() }),
         ),
     ];
 
@@ -1231,12 +1240,12 @@ async fn product_auth_oauth_start_invalid_requests_are_sanitized() {
         oauth_start_body(
             "expired-start-state",
             "expired-start-pkce",
-            json!({ "expires_at": (Utc::now() - ChronoDuration::minutes(1)).to_rfc3339() }),
+            json!({ "expires_at": (crate::clock::observe().unwrap().checked_sub(SignedDuration::minutes(1)).unwrap()).to_rfc3339() }),
         ),
         oauth_start_body(
             "far-future-start-state",
             "far-future-start-pkce",
-            json!({ "expires_at": (Utc::now() + ChronoDuration::hours(1)).to_rfc3339() }),
+            json!({ "expires_at": (crate::clock::observe().unwrap().checked_add(SignedDuration::hours(1)).unwrap()).to_rfc3339() }),
         ),
         oauth_start_body(
             "bad-provider-state",
@@ -1468,13 +1477,18 @@ async fn standalone_google_elapsed_original_has_no_url_without_rewriting_its_rec
     ));
     let app =
         build_app_with_product_auth_service_and_config(facade, Some(google_oauth_route_config()));
-    let expiry = Utc::now() + ChronoDuration::seconds(2);
+    let expiry = crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::seconds(2))
+        .unwrap();
     let request = google_oauth_start_body(json!({"expires_at":expiry.to_rfc3339()}));
     let initial = post_google_oauth_start(&app, request.clone()).await;
     assert_eq!(initial.status(), StatusCode::OK);
     let first: serde_json::Value = serde_json::from_str(&read_body_string(initial).await).unwrap();
     let before = shared.flow_records_snapshot();
-    if let Ok(remaining) = (expiry - Utc::now()).to_std() {
+    if let Ok(remaining) = std::time::Duration::try_from(
+        expiry.signed_duration_since(crate::clock::observe().unwrap()),
+    ) {
         tokio::time::sleep(remaining + std::time::Duration::from_millis(20)).await;
     }
     let repeated = post_google_oauth_start(&app, request).await;
@@ -1575,7 +1589,7 @@ async fn extension_oauth_start_attaches_update_binding_for_package_extension() {
             "account_label": account_label,
             "invocation_id": invocation_id.to_string(),
             "scopes": scopes,
-            "expires_at": (Utc::now() + ChronoDuration::minutes(5)).to_rfc3339(),
+            "expires_at": (crate::clock::observe().unwrap().checked_add(SignedDuration::minutes(5)).unwrap()).to_rfc3339(),
         }),
     )
     .await;

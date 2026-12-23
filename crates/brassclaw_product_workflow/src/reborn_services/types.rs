@@ -1,11 +1,11 @@
 use brassclaw_host_api::ThreadId;
+use brassclaw_host_api::Timestamp;
 use brassclaw_product_adapters::{ProductOutboundEnvelope, ProjectionCursor};
 use brassclaw_threads::{SessionThreadRecord, SummaryArtifact, ThreadMessageRecord};
 use brassclaw_turns::{
     AcceptedMessageRef, CancelRunResponse, EventCursor, GateRef, ResumeTurnResponse,
     SanitizedFailure, TurnCheckpointId, TurnRunId, TurnRunState, TurnStatus,
 };
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::{
@@ -211,7 +211,7 @@ pub struct RebornGetRunStateResponse {
     pub accepted_message_ref: AcceptedMessageRef,
     pub resolved_run_profile_id: String,
     pub resolved_run_profile_version: u64,
-    pub received_at: DateTime<Utc>,
+    pub received_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_id: Option<TurnCheckpointId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -709,15 +709,15 @@ pub struct RebornAutomationInfo {
     pub source: RebornAutomationSource,
     pub state: RebornAutomationState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_run_at: Option<DateTime<Utc>>,
+    pub next_run_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_run_at: Option<DateTime<Utc>>,
+    pub last_run_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_status: Option<RebornAutomationRunStatus>,
     #[serde(default)]
     pub is_active: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

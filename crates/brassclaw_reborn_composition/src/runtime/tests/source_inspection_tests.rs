@@ -98,7 +98,7 @@ async fn native_source_inspection_is_registered_nonexecuting_and_uses_live_limit
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };
@@ -144,6 +144,24 @@ async fn native_source_inspection_is_registered_nonexecuting_and_uses_live_limit
         originals
             .join(hex::encode(inspection_worker.checksum()))
             .is_file()
+    );
+    let native_image = &runtime.installed_catalogue._image;
+    native_image.verify().await.unwrap();
+    let native_original = originals.join(hex::encode(native_image.checksum()));
+    let mut native_file = std::fs::File::open(&native_original).unwrap();
+    assert_eq!(native_file.metadata().unwrap().len(), native_image.size());
+    let mut native_hash = sha2::Sha256::new();
+    let mut chunk = [0u8; 65_536];
+    loop {
+        let count = std::io::Read::read(&mut native_file, &mut chunk).unwrap();
+        if count == 0 {
+            break;
+        }
+        native_hash.update(&chunk[..count]);
+    }
+    assert_eq!(
+        <[u8; 32]>::from(native_hash.finalize()),
+        native_image.checksum()
     );
     // A different, nonexecuted package cannot stand in for the selected worker.
     // Restore the actual archived worker and run its real nonexecuting parser;
@@ -485,4 +503,55 @@ async fn native_startup_refuses_an_unusable_original_worker_archive() {
         std::fs::read(unavailable).unwrap(),
         b"not an artifact directory"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_startup_refuses_a_corrupt_original_application_before_catalogue_publication() {
+    let rig = super::super::test_pg::pg_rig().await;
+    let _db = rig.lock_db().await;
+    rig.configure_runtime_memory(brassclaw_product_workflow::MontyMemoryMode::Manual)
+        .await;
+    let root = tempfile::tempdir().unwrap();
+    let storage = super::super::test_pg::storage_root(root.path());
+    std::fs::create_dir_all(&storage).unwrap();
+    let originals = storage.join("native-executable-originals");
+    let image = brassclaw_host_runtime::NativeExecutableImage::capture(
+        brassclaw_host_api::MontyExecutionLimits::default().max_native_artifact_bytes,
+    )
+    .await
+    .unwrap();
+    let directory = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    let directory = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut directory = directory;
+        directory.mode(0o700);
+        directory
+    };
+    directory.create(&originals).unwrap();
+    let corrupt = originals.join(hex::encode(image.checksum()));
+    std::fs::write(&corrupt, b"corrupt original application").unwrap();
+    let result = Box::pin(build_reborn_runtime(RebornRuntimeInput::from_services(
+        rig.build_input("inspection-native-retention-refusal", root.path())
+            .with_runtime_policy(local_dev_runtime_policy()),
+    )))
+    .await;
+    assert!(
+        matches!(result, Err(crate::RebornRuntimeError::Build(crate::RebornBuildError::InvalidConfig { reason }))
+        if reason == "Monty original application retention unavailable")
+    );
+    assert_eq!(
+        std::fs::read(corrupt).unwrap(),
+        b"corrupt original application"
+    );
+    let count: i64 = rig
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query_one("SELECT count(*) FROM brassclaw_monty_boot_catalogues", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(count, 0, "no worker-dependent catalogue can be published");
 }

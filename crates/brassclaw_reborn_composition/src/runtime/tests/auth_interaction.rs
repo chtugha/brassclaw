@@ -26,7 +26,6 @@ use brassclaw_turns::{
     SourceBindingRef, SubmitTurnRequest, SubmitTurnResponse, TurnActor, TurnCheckpointId,
     TurnLeaseToken, TurnRunId, TurnRunnerId, TurnScope, TurnStateStore,
 };
-use chrono::Utc;
 
 use crate::runtime_input::{RebornRuntimeIdentity, RebornRuntimeInput, TurnRunnerSettings};
 use crate::{RebornProductAuthServicePorts, RebornRuntimeProcessBinding};
@@ -264,7 +263,10 @@ async fn native_manual_completion_resumes_the_runtime_coordinator() {
                 turn_run_ref: TurnRunRef::new(run.to_string()).unwrap(),
                 gate_ref: AuthGateRef::new(gate.as_str()).unwrap(),
             },
-            Utc::now() + chrono::Duration::minutes(5),
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         ),
     )
     .await
@@ -381,7 +383,7 @@ async fn submit_and_block_auth_run(
                 requested_run_profile: Some(RunProfileRequest::new("default").expect("profile")),
                 idempotency_key: IdempotencyKey::new(format!("submit-{}", gate_ref.as_str()))
                     .expect("idempotency key"),
-                received_at: Utc::now(),
+                received_at: crate::clock::observe().unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,
@@ -444,7 +446,10 @@ async fn create_auth_flow(
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: OAuthAuthorizationUrl::new("https://provider.example/oauth")
                     .expect("authorization url"),
-                expires_at: Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::TurnGateResume {
                 turn_run_ref: TurnRunRef::new(run_id.to_string()).expect("turn run ref"),
@@ -453,7 +458,10 @@ async fn create_auth_flow(
             update_binding: None,
             opaque_state_hash: Some(state_hash()),
             pkce_verifier_hash: Some(pkce_hash()),
-            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .expect("auth flow");

@@ -36,7 +36,13 @@ async fn native_identity_clock_keeps_pg_wire_and_historical_records() {
     let store = PgRebornIdentityStore::new(rig.pool.as_ref().clone());
     let tenant = TenantId::new("identity-clock-wire").unwrap();
     let foreign = TenantId::new("identity-clock-other-tenant").unwrap();
-    let before = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let before = crate::clock::observe()
+        .unwrap()
+        .as_utc()
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
     let user = store
         .resolve_or_create(oauth(
             &tenant,
@@ -93,7 +99,13 @@ async fn native_identity_clock_keeps_pg_wire_and_historical_records() {
         .await
         .unwrap();
     assert_ne!(other, user);
-    let after = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let after = crate::clock::observe()
+        .unwrap()
+        .as_utc()
+        .replace_nanosecond(0)
+        .unwrap()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
     let client = rig.pool.get().await.unwrap();
     let rows = client
         .query(

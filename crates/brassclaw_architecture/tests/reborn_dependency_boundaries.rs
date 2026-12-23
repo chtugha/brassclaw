@@ -368,6 +368,7 @@ fn reborn_cli_binary_crate_stays_separate_from_v1_root() {
         &dependencies,
         "brassclaw_reborn_cli",
         [
+            "brassclaw_host_api",
             "brassclaw_reborn_composition",
             "brassclaw_reborn_config",
             "brassclaw_reborn_traces",
@@ -375,12 +376,13 @@ fn reborn_cli_binary_crate_stays_separate_from_v1_root() {
             "brassclaw_embedded_postgres",
             "brassclaw_pg",
         ],
-        "brassclaw_reborn_cli should enter Reborn through brassclaw_reborn_composition (assembled-runtime and provider-admin facade), brassclaw_reborn_config (boot-config contract), brassclaw_reborn_traces (contributor-side TraceCommons client extracted from the legacy monolith), and brassclaw_reborn_webui_ingress (host-owned WebUI serve lifecycle) only, plus brassclaw_embedded_postgres and brassclaw_pg for the CLI's embedded-Postgres boot path. Adding any other workspace crate here re-opens speculative public API access to internal Reborn types.",
+        "brassclaw_reborn_cli should enter Reborn through brassclaw_reborn_composition (assembled-runtime and provider-admin facade), brassclaw_reborn_config (boot-config contract), brassclaw_reborn_traces (contributor-side TraceCommons client extracted from the legacy monolith), and brassclaw_reborn_webui_ingress (host-owned WebUI serve lifecycle) only, plus brassclaw_embedded_postgres and brassclaw_pg for the CLI's embedded-Postgres boot path. brassclaw_host_api supplies the shared canonical Timestamp and checked SystemTime boundary for trace wire compatibility; this grants no runtime, Tool or secret-store access. Other workspace dependencies still require architecture review.",
     );
     assert_workspace_deps_exactly(
         &dependencies_all_kinds,
         "brassclaw_reborn_cli",
         [
+            "brassclaw_host_api",
             "brassclaw_reborn_composition",
             "brassclaw_reborn_config",
             "brassclaw_reborn_traces",
@@ -3092,7 +3094,7 @@ fn is_native_executable_artifact_read(
             }
             Some("fn retain_packaged(") => {
                 line.trim()
-                    == "let mut input = File::open(source).map_err(|_| NativeImageError::Storage)?;"
+                    == "let input = File::open(source).map_err(|_| NativeImageError::Storage)?;"
             }
             Some("fn sync_directory(_directory: &Path) -> Result<(), NativeImageError> {") => {
                 line.trim() == "File::open(_directory)"
@@ -3153,7 +3155,7 @@ fn native_executable_artifact_boundary_keeps_unrelated_reads_forbidden() {
             "let mut file = File::open(path).map_err(|_| NativeImageError::Storage)?;\n",
             "File::open(\"config.toml\")\n}\n",
             "fn retain_packaged(\n",
-            "let mut input = File::open(source).map_err(|_| NativeImageError::Storage)?;\n}\n",
+            "let input = File::open(source).map_err(|_| NativeImageError::Storage)?;\n}\n",
             "fn sync_directory(_directory: &Path) -> Result<(), NativeImageError> {\n",
             "File::open(_directory)\n}\n",
             "fn other() {\nFile::open(_directory)\n}\n",

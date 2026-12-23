@@ -133,7 +133,7 @@ pub struct ThreadEntry {
 pub struct HistoryMessage {
     pub role: String,
     pub content: String,
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: brassclaw_host_api::Timestamp,
 }
 
 /// A pending approval restored alongside conversation history.

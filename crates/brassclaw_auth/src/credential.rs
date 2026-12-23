@@ -98,8 +98,23 @@ impl CredentialAccount {
         }
     }
 
-    pub fn effective_status(&self) -> CredentialAccountStatus {
-        self.effective_status_at(chrono::Utc::now())
+    pub fn effective_status(&self) -> Result<CredentialAccountStatus, AuthProductError> {
+        self.effective_status_observing(|| crate::clock::now().ok())
+    }
+
+    pub(crate) fn effective_status_observing(
+        &self,
+        observation: impl FnOnce() -> Option<Timestamp>,
+    ) -> Result<CredentialAccountStatus, AuthProductError> {
+        if self.status == CredentialAccountStatus::Configured && self.access_expires_at.is_some() {
+            Ok(
+                self.effective_status_at(
+                    observation().ok_or(AuthProductError::BackendUnavailable)?,
+                ),
+            )
+        } else {
+            Ok(self.status)
+        }
     }
     /// Exact metadata snapshot identity, never an auth grant or a secret value.
     pub fn snapshot_ref(&self) -> Result<crate::CredentialAccountSnapshotRef, AuthProductError> {
@@ -107,18 +122,25 @@ impl CredentialAccount {
         crate::CredentialAccountSnapshotRef::new(brassclaw_common::hashing::sha256_hex(&bytes))
     }
 
-    pub fn projection(&self) -> CredentialAccountProjection {
-        self.projection_at(chrono::Utc::now())
+    pub fn projection(&self) -> Result<CredentialAccountProjection, AuthProductError> {
+        Ok(self.projection_with_status(self.effective_status()?))
     }
 
     pub fn projection_at(&self, now: Timestamp) -> CredentialAccountProjection {
+        self.projection_with_status(self.effective_status_at(now))
+    }
+
+    fn projection_with_status(
+        &self,
+        status: CredentialAccountStatus,
+    ) -> CredentialAccountProjection {
         let secret_handle_count =
             self.access_secret.iter().count() + self.refresh_secret.iter().count();
         CredentialAccountProjection {
             id: self.id,
             provider: self.provider.clone(),
             label: self.label.clone(),
-            status: self.effective_status_at(now),
+            status,
             access_expires_at: self.access_expires_at,
             ownership: self.ownership,
             owner_extension: self.owner_extension.clone(),
@@ -147,6 +169,28 @@ impl CredentialAccount {
                 .is_some_and(|requester| self.granted_extensions.contains(requester)),
             CredentialOwnership::System => false,
         }
+    }
+}
+
+/// One candidate-list decision retains its observation, including failure.
+/// Non-expiring and non-Configured accounts never request an observation.
+#[derive(Default)]
+pub struct CredentialAccountObservation(Option<Option<Timestamp>>);
+
+impl CredentialAccountObservation {
+    pub fn status(
+        &mut self,
+        account: &CredentialAccount,
+    ) -> Result<CredentialAccountStatus, AuthProductError> {
+        account
+            .effective_status_observing(|| *self.0.get_or_insert_with(|| crate::clock::now().ok()))
+    }
+
+    pub fn projection(
+        &mut self,
+        account: &CredentialAccount,
+    ) -> Result<CredentialAccountProjection, AuthProductError> {
+        Ok(account.projection_with_status(self.status(account)?))
     }
 }
 
@@ -684,15 +728,15 @@ pub trait CredentialAccountRecordSource: Send + Sync {
         &self,
         request: CredentialAccountSelectionRequest,
     ) -> Result<CredentialAccount, AuthProductError> {
-        let configured = self
-            .accounts_for_owner(&request.scope)
-            .await?
-            .into_iter()
-            .filter(|account| {
-                account.provider == request.provider
-                    && account.effective_status() == CredentialAccountStatus::Configured
-            })
-            .collect::<Vec<_>>();
+        let mut observation = CredentialAccountObservation::default();
+        let mut configured = Vec::new();
+        for account in self.accounts_for_owner(&request.scope).await? {
+            if account.provider == request.provider
+                && observation.status(&account)? == CredentialAccountStatus::Configured
+            {
+                configured.push(account);
+            }
+        }
         if configured.is_empty() {
             return Err(AuthProductError::CredentialMissing);
         }
@@ -916,7 +960,7 @@ impl ProviderBackedCredentialAccountService {
             receipt.confirmed_refresh() && action.published_account.as_ref() == Some(&account);
         Ok(CredentialRefreshReport {
             original: Some(receipt),
-            account: account.projection(),
+            account: account.projection()?,
             recovery,
             refreshed,
         })
@@ -1056,5 +1100,113 @@ impl CredentialAccountService for ProviderBackedCredentialAccountService {
             }
         };
         self.report_action(&action, &request).await
+    }
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::*;
+    use brassclaw_host_api::{InvocationId, ResourceScope};
+
+    fn account() -> CredentialAccount {
+        CredentialAccount {
+            id: CredentialAccountId::new(),
+            scope: AuthProductScope::new(
+                ResourceScope::local_default(
+                    UserId::new("clock-owner").unwrap(),
+                    InvocationId::new(),
+                )
+                .unwrap(),
+                crate::AuthSurface::Api,
+            ),
+            provider: AuthProviderId::new("clock-provider").unwrap(),
+            label: CredentialAccountLabel::new("clock account").unwrap(),
+            status: CredentialAccountStatus::Configured,
+            ownership: CredentialOwnership::UserReusable,
+            owner_extension: None,
+            granted_extensions: vec![],
+            access_secret: Some(SecretHandle::new("clock-access").unwrap()),
+            access_expires_at: Some(Timestamp::parse_rfc3339("2026-01-01T00:00:01Z").unwrap()),
+            refresh_secret: None,
+            scopes: vec![],
+            created_at: Timestamp::UNIX_EPOCH,
+            updated_at: Timestamp::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn finite_account_clock_failure_preserves_raw_snapshot_and_status_precedence() {
+        let mut account = account();
+        let original = account.clone();
+        let snapshot = account.snapshot_ref().unwrap();
+        assert!(matches!(
+            account.effective_status_observing(|| None),
+            Err(AuthProductError::BackendUnavailable)
+        ));
+        assert_eq!(account, original);
+        assert_eq!(account.snapshot_ref().unwrap(), snapshot);
+        for status in [
+            CredentialAccountStatus::Revoked,
+            CredentialAccountStatus::Inactive,
+            CredentialAccountStatus::Missing,
+            CredentialAccountStatus::PendingSetup,
+            CredentialAccountStatus::RefreshFailed,
+            CredentialAccountStatus::Expired,
+        ] {
+            account.status = status;
+            assert_eq!(
+                account
+                    .effective_status_observing(|| panic!("status needs no clock"))
+                    .unwrap(),
+                status
+            );
+        }
+        account.status = CredentialAccountStatus::Configured;
+        account.access_expires_at = None;
+        assert_eq!(
+            account
+                .effective_status_observing(|| panic!("no deadline needs no clock"))
+                .unwrap(),
+            CredentialAccountStatus::Configured
+        );
+    }
+
+    #[test]
+    fn candidate_observation_retains_one_time_and_failed_observations() {
+        let mut account = account();
+        let time = Timestamp::parse_rfc3339("2026-01-01T00:00:00Z").unwrap();
+        let mut observation = CredentialAccountObservation(Some(Some(time)));
+        assert_eq!(
+            observation.status(&account).unwrap(),
+            CredentialAccountStatus::Configured
+        );
+        assert_eq!(
+            observation.projection(&account).unwrap(),
+            account.projection_at(time)
+        );
+        account.access_expires_at = Some(time);
+        assert_eq!(
+            observation.status(&account).unwrap(),
+            CredentialAccountStatus::Expired
+        );
+        assert_eq!(
+            observation.projection(&account).unwrap().status,
+            CredentialAccountStatus::Expired
+        );
+        let mut unavailable = CredentialAccountObservation(Some(None));
+        assert!(matches!(
+            unavailable.status(&account),
+            Err(AuthProductError::BackendUnavailable)
+        ));
+        assert!(matches!(
+            unavailable.projection(&account),
+            Err(AuthProductError::BackendUnavailable)
+        ));
+        account.access_expires_at = None;
+        assert_eq!(
+            unavailable.projection(&account).unwrap().status,
+            CredentialAccountStatus::Configured
+        );
+        assert_eq!(unavailable.0, Some(None));
     }
 }

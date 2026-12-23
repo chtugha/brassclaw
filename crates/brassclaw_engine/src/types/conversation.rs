@@ -5,7 +5,7 @@
 //! appear in conversations. One conversation can have multiple active
 //! threads; one thread can outlive its originating conversation.
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -68,58 +68,68 @@ pub struct ConversationEntry {
     pub content: String,
     /// Which thread produced this entry (if any).
     pub origin_thread_id: Option<ThreadId>,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Optional metadata (channel-specific formatting, attachments, etc.).
     pub metadata: serde_json::Value,
 }
 
 impl ConversationEntry {
     /// Create a user entry.
-    pub fn user(content: impl Into<String>) -> Self {
-        Self {
+    pub fn user(content: impl Into<String>) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: EntryId::new(),
             sender: EntrySender::User,
             content: content.into(),
             origin_thread_id: None,
-            timestamp: Utc::now(),
+            timestamp: now,
             metadata: serde_json::Value::Null,
-        }
+        })
     }
 
     /// Create an agent entry from a thread.
-    pub fn agent(thread_id: ThreadId, content: impl Into<String>) -> Self {
-        Self {
+    pub fn agent(
+        thread_id: ThreadId,
+        content: impl Into<String>,
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: EntryId::new(),
             sender: EntrySender::Agent { thread_id },
             content: content.into(),
             origin_thread_id: Some(thread_id),
-            timestamp: Utc::now(),
+            timestamp: now,
             metadata: serde_json::Value::Null,
-        }
+        })
     }
 
     /// Create a system notification entry.
-    pub fn system(content: impl Into<String>) -> Self {
-        Self {
+    pub fn system(content: impl Into<String>) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: EntryId::new(),
             sender: EntrySender::System,
             content: content.into(),
             origin_thread_id: None,
-            timestamp: Utc::now(),
+            timestamp: now,
             metadata: serde_json::Value::Null,
-        }
+        })
     }
 
     /// Create a system notification linked to a thread.
-    pub fn system_for_thread(thread_id: ThreadId, content: impl Into<String>) -> Self {
-        Self {
+    pub fn system_for_thread(
+        thread_id: ThreadId,
+        content: impl Into<String>,
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: EntryId::new(),
             sender: EntrySender::System,
             content: content.into(),
             origin_thread_id: Some(thread_id),
-            timestamp: Utc::now(),
+            timestamp: now,
             metadata: serde_json::Value::Null,
-        }
+        })
     }
 }
 
@@ -142,14 +152,17 @@ pub struct ConversationSurface {
     pub active_threads: Vec<ThreadId>,
     /// Metadata (channel-specific state, external thread IDs, etc.).
     pub metadata: serde_json::Value,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl ConversationSurface {
-    pub fn new(channel: impl Into<String>, user_id: impl Into<String>) -> Self {
-        let now = Utc::now();
-        Self {
+    pub fn new(
+        channel: impl Into<String>,
+        user_id: impl Into<String>,
+    ) -> Result<Self, crate::types::error::EngineError> {
+        let now = crate::clock::now()?;
+        Ok(Self {
             id: ConversationId::new(),
             channel: channel.into(),
             user_id: user_id.into(),
@@ -158,13 +171,18 @@ impl ConversationSurface {
             metadata: serde_json::Value::Null,
             created_at: now,
             updated_at: now,
-        }
+        })
     }
 
     /// Add an entry and update the timestamp.
-    pub fn add_entry(&mut self, entry: ConversationEntry) {
+    pub fn add_entry(
+        &mut self,
+        entry: ConversationEntry,
+    ) -> Result<(), crate::types::error::EngineError> {
+        let observed_at = crate::clock::now()?;
         self.entries.push(entry);
-        self.updated_at = Utc::now();
+        self.updated_at = observed_at;
+        Ok(())
     }
 
     /// Register a thread as active in this conversation.
@@ -199,37 +217,38 @@ mod tests {
 
     #[test]
     fn conversation_lifecycle() {
-        let mut conv = ConversationSurface::new("telegram", "user_123");
+        let mut conv = ConversationSurface::new("telegram", "user_123").unwrap();
         assert!(conv.entries.is_empty());
         assert!(conv.active_threads.is_empty());
 
         // User sends a message
-        conv.add_entry(ConversationEntry::user("Hello!"));
+        conv.add_entry(ConversationEntry::user("Hello!").unwrap())
+            .unwrap();
         assert_eq!(conv.entries.len(), 1);
 
         // Thread starts
         let tid = ThreadId::new();
         conv.track_thread(tid);
-        conv.add_entry(ConversationEntry::system_for_thread(tid, "Thread started"));
+        conv.add_entry(ConversationEntry::system_for_thread(tid, "Thread started").unwrap())
+            .unwrap();
         assert_eq!(conv.active_threads.len(), 1);
 
         // Agent responds
-        conv.add_entry(ConversationEntry::agent(tid, "Hi there!"));
+        conv.add_entry(ConversationEntry::agent(tid, "Hi there!").unwrap())
+            .unwrap();
         assert_eq!(conv.entries.len(), 3);
 
         // Thread completes
         conv.untrack_thread(tid);
-        conv.add_entry(ConversationEntry::system_for_thread(
-            tid,
-            "Thread completed",
-        ));
+        conv.add_entry(ConversationEntry::system_for_thread(tid, "Thread completed").unwrap())
+            .unwrap();
         assert!(conv.active_threads.is_empty());
         assert_eq!(conv.entries.len(), 4);
     }
 
     #[test]
     fn multiple_concurrent_threads() {
-        let mut conv = ConversationSurface::new("web", "user_456");
+        let mut conv = ConversationSurface::new("web", "user_456").unwrap();
 
         let t1 = ThreadId::new();
         let t2 = ThreadId::new();
@@ -238,9 +257,12 @@ mod tests {
         conv.track_thread(t2);
         assert_eq!(conv.active_threads.len(), 2);
 
-        conv.add_entry(ConversationEntry::agent(t1, "Research result A"));
-        conv.add_entry(ConversationEntry::agent(t2, "Research result B"));
-        conv.add_entry(ConversationEntry::agent(t1, "More from A"));
+        conv.add_entry(ConversationEntry::agent(t1, "Research result A").unwrap())
+            .unwrap();
+        conv.add_entry(ConversationEntry::agent(t2, "Research result B").unwrap())
+            .unwrap();
+        conv.add_entry(ConversationEntry::agent(t1, "More from A").unwrap())
+            .unwrap();
 
         let t1_entries = conv.entries_for_thread(t1);
         assert_eq!(t1_entries.len(), 2);
@@ -254,7 +276,7 @@ mod tests {
 
     #[test]
     fn track_thread_is_idempotent() {
-        let mut conv = ConversationSurface::new("cli", "user");
+        let mut conv = ConversationSurface::new("cli", "user").unwrap();
         let tid = ThreadId::new();
         conv.track_thread(tid);
         conv.track_thread(tid);

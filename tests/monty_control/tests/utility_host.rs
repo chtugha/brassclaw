@@ -9,6 +9,8 @@ use brassclaw_monty_host::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+#[path = "support/retained_calendar_utility.rs"]
+mod retained_calendar_utility;
 mod support;
 use support::{SOURCE, boot, limits, task, worker};
 

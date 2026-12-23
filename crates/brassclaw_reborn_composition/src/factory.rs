@@ -2853,13 +2853,13 @@ mod tests {
             completion_policy: brassclaw_triggers::TriggerCompletionPolicy::Recurring,
             prompt: "pairing test prompt".to_string(),
             state: brassclaw_triggers::TriggerState::Scheduled,
-            next_run_at: chrono::Utc::now(),
+            next_run_at: crate::clock::observe().unwrap(),
             last_run_at: None,
             last_fired_slot: None,
             last_status: None,
             active_fire_slot: None,
             active_run_ref: None,
-            created_at: chrono::Utc::now(),
+            created_at: crate::clock::observe().unwrap(),
         }
     }
 
@@ -3946,7 +3946,7 @@ mod tests {
                 max_resource_ceiling: None,
             },
             provenance: TrustProvenance::Default,
-            evaluated_at: chrono::Utc::now(),
+            evaluated_at: crate::clock::observe().unwrap(),
         }
     }
 }

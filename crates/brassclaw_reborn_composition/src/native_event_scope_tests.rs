@@ -28,7 +28,7 @@ fn audit(scope: &ResourceScope, process: ProcessId) -> AuditEnvelope {
         event_id: AuditEventId::new(),
         correlation_id: CorrelationId::new(),
         stage: AuditStage::After,
-        timestamp: chrono::Utc::now(),
+        timestamp: crate::clock::observe().unwrap(),
         tenant_id: scope.tenant_id.clone(),
         user_id: scope.user_id.clone(),
         agent_id: scope.agent_id.clone(),

@@ -16,8 +16,8 @@ use brassclaw_product_adapters::AuthPromptChallengeKind;
 use brassclaw_secrets::SecretStore;
 use brassclaw_turns::{TurnRunId, TurnScope};
 #[cfg(test)]
-use chrono::Duration as ChronoDuration;
-use chrono::Utc;
+use time::SignedDuration;
+
 use secrecy::SecretString;
 
 use crate::auth_prompt::AuthChallengeView;
@@ -189,7 +189,7 @@ impl GoogleOAuthGateProvider {
         }
         let scopes = provider_scopes(&requirement.provider_scopes)?;
         if let Some(existing) = existing {
-            if existing.expires_at > Utc::now() {
+            if existing.expires_at > crate::clock::auth_now()? {
                 let original = request
                     .flow_manager
                     .read_oauth_setup(&existing.scope, existing.id)
@@ -281,7 +281,7 @@ impl GoogleOAuthGateProvider {
             // the first client configuration. Explicit reauthorization is needed.
             return Ok(None);
         };
-        if state.flow.expires_at <= Utc::now()
+        if state.flow.expires_at <= crate::clock::auth_now()?
             || brassclaw_auth::is_terminal_status(state.flow.status)
         {
             return Err(AuthProductError::UnknownOrExpiredFlow);
@@ -416,7 +416,10 @@ mod tests {
                         "https://accounts.google.com/o/oauth2/v2/auth?state=expired".to_string(),
                     )
                     .unwrap(),
-                    expires_at: Utc::now() - ChronoDuration::seconds(1),
+                    expires_at: crate::clock::observe()
+                        .unwrap()
+                        .checked_sub(SignedDuration::seconds(1))
+                        .unwrap(),
                 },
                 continuation: AuthContinuationRef::TurnGateResume {
                     turn_run_ref: TurnRunRef::new(fixture.run_id.to_string()).unwrap(),
@@ -425,7 +428,10 @@ mod tests {
                 update_binding: None,
                 opaque_state_hash: None,
                 pkce_verifier_hash: None,
-                expires_at: Utc::now() - ChronoDuration::seconds(1),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_sub(SignedDuration::seconds(1))
+                    .unwrap(),
             })
             .await
             .unwrap();

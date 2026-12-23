@@ -8,13 +8,15 @@ use brassclaw_turns::{
     LoopCancelledReasonKind, LoopExit,
     run_profile::{LoopCancelReasonKind, LoopCancellationSignal, LoopRunInfoPort},
 };
-use chrono::{TimeZone, Utc};
 
 #[tokio::test]
 async fn cancellation_accessor_short_circuits_loop_when_ws13_lands() {
     let signal = LoopCancellationSignal {
         reason_kind: LoopCancelReasonKind::UserRequested,
-        requested_at: Utc.with_ymd_and_hms(2026, 5, 14, 12, 0, 0).unwrap(),
+        // The original fixed 2026-05-14T12:00:00Z observation.
+        requested_at: std::time::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(1_778_760_000))
+            .unwrap(),
     };
     let (host, checkpoints) = MockAgentLoopDriverHost::builder()
         .script(ScenarioScript::reply_only("should not be requested"))

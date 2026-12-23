@@ -1,0 +1,31 @@
+{
+  "claim": "Reuse all 184800 immutable r2477 original observations plus the 26796 immutable r2478 malformed compound observations. Bounded standalone comparison of the actual prepared private Python calendar formatter against original Chrono0.4.45 delayed lenient formatting. Fixed civil and leap values plus supported, malformed and unknown directives. Original-only observations precede candidate compilation. No actual source changes, full interpreter/worker/recovery claim, or substitute calendar arithmetic.",
+  "comparison": {
+    "counts": {
+      "calendar-format-extra.jsonl": 26796,
+      "calendar-format.jsonl": 184800
+    },
+    "differences": 0
+  },
+  "originals": {
+    "calendar-format.jsonl": {
+      "rows": 184800,
+      "sha256": "aa91da50b7c5e42fc995b8bb9be7882365c1b3a771021cf124ce77d32d8bcce6",
+      "original_archive": "/Users/ollama/brassclaw-target/validation/pr3-vm-calendar-format-linux-r2477/closed-evidence.tar.gz",
+      "source": "ba2644cfb03e0adecd972ebceb879b19d9bd741b19161c99206385b8000e0d25",
+      "programme_sha256": "42dc84e86abc9f04a8f51d548e5034a32f229e0ddd4f7e2794cfc21eac01385f"
+    },
+    "calendar-format-extra.jsonl": {
+      "rows": 26796,
+      "sha256": "8919740699a46c3f2dddb969246fef45d8f746ee8691c4e054b4e1698a5b9cfd",
+      "original_archive": "/Users/ollama/brassclaw-target/validation/pr3-vm-calendar-format-linux-r2478/closed-evidence.tar.gz",
+      "source": "be3bcdeb6b6b719a371a1c5ae8ea496802b53f1be54830da380675709cd101e0",
+      "programme_sha256": "8b70ef6f2ee4f2b7f02f801d16196e707312597aad63dfc7827311f1b5587370"
+    }
+  },
+  "candidate_programme_sha256": "8bf233aafb77c99620338cc3f2ae3d70e1c9ee2e256c7ad1ef66a0e7b5d7b49b",
+  "archive_sha256": "c14420e9b4f6a7e8f4a7252ea4c11b440321780513aa8bba6d67569c8aca532f",
+  "production_formatter_sha256": "390f5ea21241f1e6a9d003363235c4506df3ca3ba1b0e75fbca5fea8366ab182",
+  "platform": "Linux x86_64",
+  "toolchain": "rustc 1.98.0 (88d9e12ae 2026-08-18)"
+}

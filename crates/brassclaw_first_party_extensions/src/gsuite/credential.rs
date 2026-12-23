@@ -125,7 +125,7 @@ impl GoogleCredentialResolver {
         account: CredentialAccount,
         required_scopes: &[ProviderScope],
     ) -> Result<GoogleCredential, GoogleCredentialError> {
-        if account.effective_status() != CredentialAccountStatus::Configured {
+        if account.effective_status()? != CredentialAccountStatus::Configured {
             return self
                 .recovery_required(scope, requester_extension, provider)
                 .await;
@@ -442,9 +442,7 @@ mod tests {
         let auth_scope = AuthProductScope::new(scope.clone(), AuthSurface::Api);
         let auth = Arc::new(InMemoryAuthProductServices::new());
         let mut request = new_credential_account(auth_scope, CredentialAccountStatus::Configured);
-        request.access_expires_at = Some(brassclaw_auth::Timestamp::from(
-            std::time::SystemTime::UNIX_EPOCH,
-        ));
+        request.access_expires_at = Some(brassclaw_auth::Timestamp::UNIX_EPOCH);
         let original = auth.create_account(request).await.unwrap();
         assert_eq!(original.status, CredentialAccountStatus::Configured);
         let resolver = GoogleCredentialResolver::new(auth.clone(), auth);
@@ -474,7 +472,7 @@ mod tests {
             .await
             .unwrap();
         let account_service = Arc::new(MissingSelectedAccountService {
-            selected: account.projection(),
+            selected: account.projection().unwrap(),
         });
         let resolver =
             GoogleCredentialResolver::new(account_service.clone(), account_service.clone());
@@ -657,39 +655,39 @@ mod tests {
         let provider = google_provider_id().unwrap();
         match account.status {
             CredentialAccountStatus::Configured => {
-                CredentialRecoveryProjection::configured(provider, account.projection())
+                CredentialRecoveryProjection::configured(provider, account.projection().unwrap())
             }
             CredentialAccountStatus::PendingSetup => CredentialRecoveryProjection::setup_required(
                 provider,
                 CredentialRecoveryReason::PendingSetup,
-                vec![account.projection()],
+                vec![account.projection().unwrap()],
             ),
             CredentialAccountStatus::Missing => CredentialRecoveryProjection::setup_required(
                 provider,
                 CredentialRecoveryReason::AccountMissing,
-                vec![account.projection()],
+                vec![account.projection().unwrap()],
             ),
             CredentialAccountStatus::Inactive => CredentialRecoveryProjection::setup_required(
                 provider,
                 CredentialRecoveryReason::AccountInactive,
-                vec![account.projection()],
+                vec![account.projection().unwrap()],
             ),
             CredentialAccountStatus::Expired => CredentialRecoveryProjection::reauthorize_required(
                 provider,
                 CredentialRecoveryReason::AccountExpired,
-                vec![account.projection()],
+                vec![account.projection().unwrap()],
             ),
             CredentialAccountStatus::RefreshFailed => {
                 CredentialRecoveryProjection::reauthorize_required(
                     provider,
                     CredentialRecoveryReason::RefreshFailed,
-                    vec![account.projection()],
+                    vec![account.projection().unwrap()],
                 )
             }
             CredentialAccountStatus::Revoked => CredentialRecoveryProjection::reauthorize_required(
                 provider,
                 CredentialRecoveryReason::AccountRevoked,
-                vec![account.projection()],
+                vec![account.projection().unwrap()],
             ),
         }
     }
@@ -730,7 +728,7 @@ mod tests {
             _request: CredentialAccountListRequest,
         ) -> Result<CredentialAccountListPage, AuthProductError> {
             Ok(CredentialAccountListPage {
-                accounts: vec![self.account.projection()],
+                accounts: vec![self.account.projection().unwrap()],
                 next_cursor: None,
             })
         }
@@ -748,7 +746,7 @@ mod tests {
             &self,
             _request: CredentialAccountSelectionRequest,
         ) -> Result<CredentialAccountProjection, AuthProductError> {
-            Ok(self.account.projection())
+            Ok(self.account.projection().unwrap())
         }
 
         async fn project_credential_recovery(

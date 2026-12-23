@@ -152,7 +152,10 @@ impl PgMontyAdmission {
             .map_err(|_| failed("monty_admission_database_failed"))?
             .ok_or_else(|| failed("monty_admission_fenced"))?;
         let phase: &str = row.get(0);
-        if row.get::<_, Option<DateTime<Utc>>>(1).is_some()
+        if row
+            .try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+            .map_err(|_| failed("monty_admission_database_failed"))?
+            .is_some()
             || (phase != "reserved"
                 && (phase != "settled"
                     || row.get::<_, Option<Value>>(2).as_ref() != Some(&outcome)))

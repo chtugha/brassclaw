@@ -168,7 +168,7 @@ async fn retained_search(
                         max_resource_ceiling: None,
                     },
                     provenance: brassclaw_trust::TrustProvenance::AdminConfig,
-                    evaluated_at: chrono::Utc::now(),
+                    evaluated_at: crate::clock::observe().unwrap(),
                 },
             ),
         )

@@ -171,7 +171,7 @@ impl PgAuthProductServices {
             &document.flow,
             original,
             selected,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         let data =
             serde_json::to_value(&document).map_err(|_| AuthProductError::BackendUnavailable)?;

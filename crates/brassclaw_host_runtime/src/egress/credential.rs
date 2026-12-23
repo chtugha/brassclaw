@@ -158,15 +158,13 @@ where
         }
         redaction_values.extend(redaction_values_for_secret(plaintext));
     }
-    if credential_materials
+    if let Err(error) = credential_materials
         .iter()
-        .any(|entry: &CredentialCacheEntry| {
-            entry.value.as_ref().is_some_and(|value| !value.is_live())
-        })
+        .try_for_each(|entry: &CredentialCacheEntry| check_material_live(entry.value.as_ref()))
     {
         restore_staged_secrets(secret_injections, request, &mut credential_materials);
         request.credential_injections = credential_injections;
-        return Err(expired_runtime_credential());
+        return Err(error);
     }
     if let Some(url) = parsed_url {
         request.url = url.to_string();
@@ -218,13 +216,7 @@ where
     let strategy = CredentialSourceStrategy::for_injection(injection);
     let key = strategy.cache_key(injection);
     if let Some(idx) = cache.iter().position(|entry| entry.key == key) {
-        if cache[idx]
-            .value
-            .as_ref()
-            .is_some_and(|value| !value.is_live())
-        {
-            return Err(expired_runtime_credential());
-        }
+        check_material_live(cache[idx].value.as_ref())?;
         // Negative cache hit (missing optional credential on a prior pass)
         // must still error out if *this* injection marks the same handle as
         // required. `required` is per-injection, not per-cache-entry.
@@ -239,17 +231,22 @@ where
     let value = strategy.resolve(secrets, secret_injections, request, injection)?;
     let pushed_index = cache.len();
     cache.push(CredentialCacheEntry { key, value });
-    if cache[pushed_index]
-        .value
-        .as_ref()
-        .is_some_and(|value| !value.is_live())
-    {
-        return Err(expired_runtime_credential());
-    }
+    check_material_live(cache[pushed_index].value.as_ref())?;
     Ok(cache[pushed_index]
         .value
         .as_ref()
         .map(|value| &value.material))
+}
+
+fn check_material_live(value: Option<&StagedSecretMaterial>) -> Result<(), RuntimeHttpEgressError> {
+    let Some(value) = value else { return Ok(()) };
+    match value.is_live() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(expired_runtime_credential()),
+        Err(_) => Err(RuntimeHttpEgressError::Credential {
+            reason: "runtime credential clock unavailable".into(),
+        }),
+    }
 }
 
 fn expired_runtime_credential() -> RuntimeHttpEgressError {
@@ -310,8 +307,10 @@ where
             lease.secret_expires_at,
         )))
     }) {
-        Ok(Some(material)) if material.is_live() => Ok(Some(material)),
-        Ok(Some(_)) => Err(expired_runtime_credential()),
+        Ok(Some(material)) => {
+            check_material_live(Some(&material))?;
+            Ok(Some(material))
+        }
         Ok(None) => missing_runtime_credential(injection.required),
         Err(SecretStoreError::UnknownSecret { .. }) => {
             missing_runtime_credential(injection.required)
@@ -549,7 +548,10 @@ mod tests {
         let request = sample_request(scope.clone());
         let handle = SecretHandle::new("finite-cached-access").unwrap();
         let staged = RuntimeSecretInjectionStore::new();
-        let deadline = chrono::Utc::now() + chrono::Duration::milliseconds(200);
+        let deadline = crate::clock::now()
+            .unwrap()
+            .checked_add_nanos(200_000_000)
+            .unwrap();
         staged
             .insert_with_expiry(
                 &scope,
@@ -578,7 +580,10 @@ mod tests {
             .expose_secret(),
             "finite cached material"
         );
-        let wait = (deadline - chrono::Utc::now()).to_std().unwrap_or_default();
+        let wait = std::time::Duration::try_from(
+            deadline.signed_duration_since(crate::clock::now().unwrap()),
+        )
+        .unwrap_or_default();
         std::thread::sleep(wait + std::time::Duration::from_millis(20));
         injection.required = false;
         let error = credential_value_for_injection(

@@ -88,7 +88,7 @@ pub(crate) struct CapabilityDisplayPreviewRecord {
     pub(crate) original_input: String,
     pub(crate) original_capability: CapabilityId,
     pub(crate) original_display_checksum: [u8; 32],
-    pub(crate) original_timestamp: chrono::DateTime<chrono::Utc>,
+    pub(crate) original_timestamp: brassclaw_host_api::Timestamp,
     pub(crate) timeline_message_id: Option<ThreadMessageId>,
     pub(crate) title: String,
     pub(crate) subtitle: Option<String>,
@@ -187,6 +187,10 @@ impl CapabilityDisplayPreviewStore {
         result: CapabilityDisplayPreviewResult<'_>,
         display_preview: Option<&CapabilityDisplayOutputPreview>,
     ) {
+        let Some(original_timestamp) = crate::clock::observe() else {
+            tracing::debug!("display preview observation unavailable; dated preview omitted");
+            return;
+        };
         let input = self
             .pending
             .lock()
@@ -204,7 +208,7 @@ impl CapabilityDisplayPreviewStore {
             original_input: result.input_ref.as_str().to_owned(),
             original_capability: result.capability_id.clone(),
             original_display_checksum: Self::original_display_checksum(display_preview),
-            original_timestamp: chrono::Utc::now(),
+            original_timestamp,
             timeline_message_id: None,
             title,
             subtitle: display_preview
@@ -332,8 +336,10 @@ fn capability_display_preview_resolution_from_store(
 }
 
 fn completed_preview_may_still_arrive(activity: &CapabilityActivityProjection) -> bool {
-    chrono::Utc::now().signed_duration_since(activity.updated_at)
-        <= chrono::Duration::seconds(COMPLETED_PREVIEW_PENDING_TIMEOUT_SECONDS)
+    crate::clock::observe().is_none_or(|now| {
+        now.signed_duration_since(activity.updated_at)
+            <= time::SignedDuration::seconds(COMPLETED_PREVIEW_PENDING_TIMEOUT_SECONDS)
+    })
 }
 
 fn failed_capability_display_preview(

@@ -34,6 +34,12 @@
 //!    as `status = SempaiReviewed` after the actual Kohai response. Review errors
 //!    stop dispatch; selected System messages and typed tool replay are preserved.
 //!
+//! Capture timestamps use the canonical host wire type. An unavailable capture
+//! clock stops preparation before provider dispatch. Completion time is optional:
+//! a failed observation after a response preserves the response and usage, without
+//! inventing a time or requesting another provider operation. PostgreSQL retains
+//! its existing TIMESTAMPTZ columns through the shared binary codec.
+//!
 //! # Crate layout
 //!
 //! | Module | Purpose |
@@ -65,3 +71,7 @@ pub use packet::{
 pub use pg_store::PgInterceptorStore;
 pub use proposal_sink::{NoopProposalSink, ProposalSubmitResult, SempaiProposalSink};
 pub use store::{InterceptorStore, NoopInterceptorStore};
+
+#[cfg(test)]
+#[path = "../../brassclaw_reborn/tests/common/native_pg.rs"]
+mod native_pg;

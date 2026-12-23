@@ -59,8 +59,8 @@ use brassclaw_host_api::{
 };
 use brassclaw_product_workflow::WebUiAuthenticatedCaller;
 #[cfg(test)]
-use chrono::Duration as ChronoDuration;
-use chrono::Utc;
+use time::SignedDuration;
+
 use lru::LruCache;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -246,7 +246,7 @@ impl ProductAuthRouteState {
         flow_id: AuthFlowId,
     ) -> Result<SecretString, ProductAuthRouteFailure> {
         self.pkce_verifiers
-            .get(&flow_id)
+            .get(&flow_id)?
             .map(|stored| stored.verifier.clone())
             .ok_or_else(ProductAuthRouteFailure::unknown_or_expired_flow)
     }
@@ -289,7 +289,7 @@ where
 
     fn store(&self, key: K, value: V) -> Result<(), ProductAuthRouteFailure> {
         let mut entries = self.lock();
-        self.remove_expired(&mut entries);
+        self.remove_expired(&mut entries)?;
         if entries.len() >= entries.cap().get() && !entries.contains(&key) {
             return Err(ProductAuthRouteFailure::backend_unavailable());
         }
@@ -297,13 +297,28 @@ where
         Ok(())
     }
 
-    fn get(&self, key: &K) -> Option<V>
+    fn get(&self, key: &K) -> Result<Option<V>, ProductAuthRouteFailure>
+    where
+        V: Clone,
+    {
+        self.get_observing(key, crate::clock::observe)
+    }
+
+    fn get_observing(
+        &self,
+        key: &K,
+        observe: impl FnOnce() -> Option<Timestamp>,
+    ) -> Result<Option<V>, ProductAuthRouteFailure>
     where
         V: Clone,
     {
         let mut entries = self.lock();
-        self.remove_expired(&mut entries);
-        entries.get(key).cloned()
+        // A genuine absent key needs no clock and does not reorder the cache.
+        if !entries.contains(key) {
+            return Ok(None);
+        }
+        self.remove_expired_observing(&mut entries, observe)?;
+        Ok(entries.get(key).cloned())
     }
 
     fn remove(&self, key: &K) {
@@ -316,8 +331,16 @@ where
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn remove_expired(&self, entries: &mut LruCache<K, V>) {
-        let now = Utc::now();
+    fn remove_expired(&self, entries: &mut LruCache<K, V>) -> Result<(), ProductAuthRouteFailure> {
+        self.remove_expired_observing(entries, crate::clock::observe)
+    }
+
+    fn remove_expired_observing(
+        &self,
+        entries: &mut LruCache<K, V>,
+        observe: impl FnOnce() -> Option<Timestamp>,
+    ) -> Result<(), ProductAuthRouteFailure> {
+        let now = observe().ok_or_else(ProductAuthRouteFailure::backend_unavailable)?;
         let expired = entries
             .iter()
             .filter_map(|(key, value)| ((self.expires_at)(value) <= now).then_some(key.clone()))
@@ -325,6 +348,7 @@ where
         for key in expired {
             entries.pop(&key);
         }
+        Ok(())
     }
 }
 
@@ -1573,7 +1597,10 @@ mod tests {
     #[test]
     fn pkce_cache_rejects_new_entries_when_full() {
         let state = test_state();
-        let expires_at = Utc::now() + ChronoDuration::minutes(5);
+        let expires_at = crate::clock::observe()
+            .unwrap()
+            .checked_add(SignedDuration::minutes(5))
+            .unwrap();
         for index in 0..OAUTH_PKCE_VERIFIER_CACHE_CAPACITY.get() {
             state
                 .store_pkce_verifier(
@@ -2074,7 +2101,10 @@ mod tests {
                 account_label: CredentialAccountLabel::new("notion").unwrap(),
                 provider_scopes: Vec::new(),
                 update_binding: None,
-                expires_at: Utc::now() + ChronoDuration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap()
@@ -2337,3 +2367,48 @@ mod tests {
 #[cfg(test)]
 #[path = "caller_contract_tests.rs"]
 mod caller_contract_tests;
+
+#[cfg(test)]
+mod temporal_clock_tests {
+    use super::*;
+
+    #[test]
+    fn pkce_cache_clock_failure_is_backend_and_does_not_prune_or_return_a_secret() {
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let past = now.checked_sub(time::SignedDuration::seconds(1)).unwrap();
+        let future = now.checked_add(time::SignedDuration::seconds(1)).unwrap();
+        let cache: ExpiringLruCache<&str, (i32, Timestamp)> =
+            ExpiringLruCache::new(NonZeroUsize::new(2).unwrap(), |entry: &(i32, Timestamp)| {
+                entry.1
+            });
+        cache.lock().put("old", (1, past));
+        cache.lock().put("current", (2, future));
+        let before = cache
+            .lock()
+            .iter()
+            .map(|(key, value)| (*key, *value))
+            .collect::<Vec<_>>();
+        let error = cache.get_observing(&"current", || None).unwrap_err();
+        assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.body.code, AuthErrorCode::BackendUnavailable);
+        assert_eq!(
+            cache
+                .lock()
+                .iter()
+                .map(|(key, value)| (*key, *value))
+                .collect::<Vec<_>>(),
+            before
+        );
+        assert!(
+            cache
+                .get_observing(&"absent", || panic!("absent key queried clock"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(cache.get_observing(&"old", || Some(now)).unwrap().is_none());
+        assert_eq!(
+            cache.get_observing(&"current", || Some(now)).unwrap(),
+            Some((2, future))
+        );
+    }
+}

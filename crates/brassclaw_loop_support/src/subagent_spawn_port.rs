@@ -29,7 +29,6 @@ use brassclaw_turns::{
         VisibleCapabilitySurface,
     },
 };
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::{CapabilityResultWrite, LoopCapabilityInputResolver, LoopCapabilityResultWriter};
@@ -693,6 +692,8 @@ impl SubagentSpawnCapabilityPort {
         invocation: &CapabilityInvocation,
         compensation: &mut SpawnCompensationState,
     ) -> Result<CapabilityOutcome, AgentLoopHostError> {
+        // Observe before writing a result, child thread or accepted message.
+        let received_at = crate::clock::now().map_err(map_turn_error)?;
         let SpawnContext {
             definition,
             child_scope,
@@ -833,7 +834,7 @@ impl SubagentSpawnCapabilityPort {
                 reply_target_binding_ref,
                 requested_run_profile: Some(definition.requested_run_profile),
                 idempotency_key,
-                received_at: Utc::now(),
+                received_at,
                 requested_run_id: Some(child_run_id),
                 spawn_tree_descendant_cap: self.limits.max_tree_descendants,
             })

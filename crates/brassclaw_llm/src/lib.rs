@@ -15,6 +15,7 @@ pub mod auth;
 #[cfg(feature = "bedrock")]
 mod bedrock;
 pub mod circuit_breaker;
+mod clock;
 pub(crate) mod codex_auth;
 mod codex_chatgpt;
 mod codex_host_session;

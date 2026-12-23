@@ -11,13 +11,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use brassclaw_pg::PgPool;
-use chrono::Utc;
 
 use brassclaw_turns::{
     CheckpointStateRecord, CheckpointStateStore, GetCheckpointStateRequest, LoopCheckpointStateRef,
     PutCheckpointStateRequest, RedactedCheckpointPayload, TurnError,
     checkpoint_state_record_matches_request, new_checkpoint_state_ref,
 };
+
+#[cfg(test)]
+#[path = "../../brassclaw_reborn/tests/common/native_pg.rs"]
+mod native_pg;
 fn map_pg_pool(e: deadpool_postgres::PoolError) -> TurnError {
     TurnError::Unavailable {
         reason: e.to_string(),
@@ -84,7 +87,7 @@ impl CheckpointStateStore for PgCheckpointStateStore {
         let state_ref = new_checkpoint_state_ref()?;
         let schema_version: i64 = request.schema_version.as_u64() as i64;
         let kind_col = kind_str(request.kind);
-        let created_at = Utc::now();
+        let created_at = crate::clock::now()?;
 
         let client = self.pool.get().await.map_err(map_pg_pool)?;
         client
@@ -185,7 +188,7 @@ impl CheckpointStateStore for PgCheckpointStateStore {
             schema_version: schema_version_typed,
             kind,
             payload,
-            created_at: Utc::now(), // not persisted; callers don't rely on it from DB
+            created_at: crate::clock::now()?, // not persisted; callers don't rely on it from DB
         };
 
         // Apply the metadata match predicate that the in-memory store applies.
@@ -194,5 +197,78 @@ impl CheckpointStateStore for PgCheckpointStateStore {
         } else {
             Ok(None)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brassclaw_host_api::{TenantId, ThreadId};
+    use brassclaw_turns::{
+        CheckpointSchemaId, LoopCheckpointKind, RunProfileVersion, TurnId, TurnRunId, TurnScope,
+    };
+
+    #[tokio::test]
+    async fn actual_postgres_reopened_checkpoint_store_preserves_opaque_original_payload() {
+        let pg = native_pg::NativePostgres::start().await;
+        let store = PgCheckpointStateStore::new(pg.pool.clone(), "checkpoint-tenant");
+        let scope = TurnScope::new(
+            TenantId::new("checkpoint-tenant").unwrap(),
+            None,
+            None,
+            ThreadId::new("checkpoint-thread").unwrap(),
+        );
+        let turn_id = TurnId::new();
+        let run_id = TurnRunId::new();
+        let schema_id = CheckpointSchemaId::new("original-worker-state").unwrap();
+        // Payload is opaque BYTEA. Calendar migration must not parse, normalize
+        // or rewrite even a historical date spelling or non-UTF8 state byte.
+        let mut payload = br#"{"legacy_date":"1969-12-31T23:59:59.123456Z"}"#.to_vec();
+        payload.push(0xff);
+        let record = store
+            .put_checkpoint_state(PutCheckpointStateRequest::new(
+                scope.clone(),
+                turn_id,
+                run_id,
+                schema_id.clone(),
+                RunProfileVersion::new(1),
+                LoopCheckpointKind::BeforeModel,
+                payload.clone(),
+            ))
+            .await
+            .unwrap();
+        let request = GetCheckpointStateRequest {
+            scope,
+            turn_id,
+            run_id,
+            state_ref: record.state_ref.clone(),
+            schema_id,
+            schema_version: RunProfileVersion::new(1),
+            kind: LoopCheckpointKind::BeforeModel,
+        };
+        let reopened = PgCheckpointStateStore::new(pg.pool.clone(), "checkpoint-tenant");
+        let loaded = reopened
+            .get_checkpoint_state(request.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.payload.as_bytes(), payload.as_slice());
+        let client = pg.pool.get().await.unwrap();
+        let raw: Vec<u8> = client
+            .query_one(
+                "SELECT payload FROM brassclaw_checkpoints WHERE tenant_id=$1 AND state_ref=$2",
+                &[&"checkpoint-tenant", &record.state_ref.as_str()],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(raw, payload);
+        assert!(
+            PgCheckpointStateStore::new(pg.pool.clone(), "foreign-tenant")
+                .get_checkpoint_state(request)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

@@ -213,7 +213,6 @@ fn build_egress_request(
 mod tests {
     use super::*;
     use brassclaw_turns::TurnRunId;
-    use chrono::Utc;
 
     // Synthetic Telegram chat ID used in render test fixtures.
     const TEST_TELEGRAM_CHAT_ID: i64 = -100;
@@ -242,7 +241,10 @@ mod tests {
         let view = FinalReplyView {
             turn_run_id: TurnRunId::new(),
             text: "hello!".into(),
-            generated_at: Utc::now(),
+            generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         };
         let request = render_final_reply(&target, &view, handle()).expect("render");
         assert_eq!(request.host().as_str(), TELEGRAM_API_HOST);
@@ -268,7 +270,10 @@ mod tests {
         let view = ProgressUpdateView {
             turn_run_id: TurnRunId::new(),
             kind: ProgressKind::Typing,
-            generated_at: Utc::now(),
+            generated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
         };
         let request = render_progress_typing(&target, &view, handle())
             .expect("render")

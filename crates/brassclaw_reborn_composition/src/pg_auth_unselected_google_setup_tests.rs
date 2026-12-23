@@ -160,7 +160,9 @@ async fn unselected_google_binding_only_removal_refuses_first_private_without_us
     request.selected_installation = None;
     request.requirement_setup = None;
     request.update_binding = Some(
-        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+            &account.projection().unwrap(),
+        ),
     );
     request.update_account_snapshot = Some(account.clone());
     f.remove().await;
@@ -247,7 +249,9 @@ async fn native_public_user_reusable_google_setup_uses_joint_first_private_trans
     request.selected_installation = None;
     request.requirement_setup = None;
     request.update_binding = Some(
-        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+            &account.projection().unwrap(),
+        ),
     );
     request.update_account_snapshot = None;
     let sql = f.native.pool.get().await.unwrap();

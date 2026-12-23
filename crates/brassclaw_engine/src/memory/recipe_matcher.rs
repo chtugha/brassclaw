@@ -352,8 +352,8 @@ mod tests {
             last_audit_at: None,
             audit_failure_count: 0,
             replaces_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::clock::now().unwrap(),
+            updated_at: crate::clock::now().unwrap(),
             variants: Vec::new(),
             step_descriptions: serde_json::Value::Null,
             dependency_registry: serde_json::Value::Null,
@@ -388,8 +388,8 @@ mod tests {
             last_audit_at: None,
             audit_failure_count: 0,
             replaces_id: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
+            created_at: crate::clock::now().unwrap(),
+            updated_at: crate::clock::now().unwrap(),
         }
     }
 

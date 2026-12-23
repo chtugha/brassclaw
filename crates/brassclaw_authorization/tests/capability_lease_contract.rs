@@ -11,7 +11,6 @@ use brassclaw_filesystem::{
 };
 use brassclaw_host_api::*;
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::Utc;
 
 #[tokio::test]
 async fn lease_authorizer_allows_matching_active_lease_without_context_grant() {
@@ -1479,7 +1478,10 @@ fn trust_decision(
             max_resource_ceiling,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
     }
 }
 

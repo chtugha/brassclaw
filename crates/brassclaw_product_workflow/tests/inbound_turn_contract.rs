@@ -55,7 +55,7 @@ use brassclaw_turns::{
         VisibleCapabilityRequest,
     },
 };
-use chrono::Utc;
+
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -554,7 +554,8 @@ fn sample_user_message_envelope_with_install_text_and_trigger(
     let context = TrustedInboundContext::from_verified_evidence(
         ProductAdapterId::new("test_adapter").expect("valid"),
         AdapterInstallationId::new(installation_id).expect("valid"),
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &evidence,
     )
     .expect("verified");

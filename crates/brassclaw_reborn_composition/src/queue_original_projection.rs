@@ -1,11 +1,12 @@
 //! One scoped, ordered live queue projection. No Work state or scheduler.
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use brassclaw_engine::memory::retrieval_source::ComponentScope;
+use brassclaw_host_api::Timestamp;
 use brassclaw_product_workflow::{
     RecipeKind, RecipeStoreError, ValidationQueueFilter, ValidationQueueItem,
     ValidationQueueListResponse,
 };
-use chrono::{DateTime, SecondsFormat, Utc};
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -17,7 +18,7 @@ struct Cursor {
     project: String,
     scope_checksum: String,
     bucket: ValidationQueueFilter,
-    at: DateTime<Utc>,
+    at: Timestamp,
     class: i16,
     component: Uuid,
 }
@@ -132,7 +133,7 @@ pub(crate) async fn list_page(
                 &scope.agent_id,
                 &scope.project_id,
                 &threshold,
-                &at,
+                &at.map(brassclaw_pg::timestamp::PgTimestamp),
                 &class,
                 &component,
                 &lookahead,
@@ -153,7 +154,10 @@ pub(crate) async fn list_page(
                     project: scope.project_id.clone(),
                     scope_checksum: scope_checksum(scope)?,
                     bucket: filter,
-                    at: last.get("sort_time"),
+                    at: last
+                        .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>("sort_time")
+                        .map_err(|_| invalid())?
+                        .0,
                     class: last.get("class_code"),
                     component: last.get("id"),
                 })
@@ -197,8 +201,10 @@ pub(crate) async fn list_page(
                 row.get("joint"),
             ),
             queued_at: Some(
-                row.get::<_, DateTime<Utc>>("sort_time")
-                    .to_rfc3339_opts(SecondsFormat::Nanos, true),
+                row.try_get::<_, brassclaw_pg::timestamp::PgTimestamp>("sort_time")
+                    .map_err(|_| invalid())?
+                    .0
+                    .to_rfc3339_nanos(),
             ),
             id: row.get::<_, Uuid>("id").to_string(),
             name: row.get("name"),
@@ -216,7 +222,11 @@ pub(crate) async fn list_page(
             review_feedback: row.get("review_feedback"),
             review_attempts: counter.max(0) as u32,
             similarity_parent_id: None,
-            created_at: row.get::<_, DateTime<Utc>>("created_at").to_rfc3339(),
+            created_at: row
+                .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>("created_at")
+                .map_err(|_| invalid())?
+                .0
+                .to_rfc3339(),
             source: row.get("source"),
             class_code: class as u16,
             class_label: label.into(),

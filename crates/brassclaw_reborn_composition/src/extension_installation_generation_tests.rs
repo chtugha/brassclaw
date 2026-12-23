@@ -109,8 +109,14 @@ async fn native_installation_generation_upgrade_and_reinstall_fence() {
     assert_eq!(before.get::<_, String>(1), after.get::<_, String>(1));
     assert_eq!(before.get::<_, String>(2), after.get::<_, String>(2));
     assert_eq!(
-        before.get::<_, chrono::DateTime<chrono::Utc>>(3),
-        after.get::<_, chrono::DateTime<chrono::Utc>>(3)
+        before
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(3)
+            .unwrap()
+            .0,
+        after
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(3)
+            .unwrap()
+            .0
     );
     let retained = client.query_one("SELECT generation,origin FROM brassclaw_extension_installation_generations WHERE tenant_id='generation-owner' AND installation_id=$1", &[&id.as_str()]).await.unwrap();
     assert_eq!(retained.get::<_, Uuid>(0), generation);

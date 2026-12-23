@@ -1,3 +1,4 @@
+#![cfg(test)]
 use crate::OAuthClientConfig;
 use brassclaw_auth::{
     AuthChallenge, AuthContinuationRef, AuthErrorCode, AuthFlowId, AuthFlowKind, AuthGateRef,
@@ -22,7 +23,8 @@ use brassclaw_turns::{
     TurnLeaseToken, TurnRunId, TurnRunState, TurnRunnerId, TurnScope, TurnStatus,
     runner::{BlockRunRequest, ClaimRunRequest, TurnRunTransitionPort},
 };
-use chrono::{Duration, Utc};
+use time::SignedDuration;
+
 use secrecy::SecretString;
 use std::sync::Mutex;
 
@@ -77,7 +79,7 @@ fn auth_error_mapping_run_state(request: &GetRunStateRequest) -> TurnRunState {
         resolved_run_profile_id: RunProfileId::default_profile(),
         resolved_run_profile_version: RunProfileVersion::new(1),
         resolved_model_route: None,
-        received_at: Utc::now(),
+        received_at: crate::clock::observe().unwrap(),
         checkpoint_id: None,
         gate_ref: Some(GateRef::new("gate:auth-error").unwrap()), // safety: fixed test gate literal is valid.
         credential_requirements: Vec::new(),
@@ -187,7 +189,7 @@ async fn local_dev_oauth_turn_gate_callback_resumes_default_turn_coordinator() {
             reply_target_binding_ref: ReplyTargetBindingRef::new("reply-auth-callback").unwrap(),
             requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
             idempotency_key: IdempotencyKey::new("submit-auth-callback").unwrap(),
-            received_at: Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,
@@ -235,7 +237,10 @@ async fn local_dev_oauth_turn_gate_callback_resumes_default_turn_coordinator() {
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::TurnGateResume {
                 turn_run_ref: TurnRunRef::new(run_id.to_string()).unwrap(),
@@ -244,7 +249,10 @@ async fn local_dev_oauth_turn_gate_callback_resumes_default_turn_coordinator() {
             update_binding: None,
             opaque_state_hash: Some(state_hash()),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .expect("auth flow");
@@ -638,7 +646,7 @@ async fn submit_and_block_auth_run(
             reply_target_binding_ref: ReplyTargetBindingRef::new("reply-auth-callback-2").unwrap(),
             requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
             idempotency_key: IdempotencyKey::new("submit-auth-callback-2").unwrap(),
-            received_at: Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,
@@ -693,13 +701,19 @@ async fn create_flow(
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation,
             update_binding: None,
             opaque_state_hash: Some(state_hash()),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .expect("auth flow")
@@ -721,13 +735,19 @@ async fn create_notion_flow(
             provider: notion_provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://mcp.notion.com/oauth/authorize"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation,
             update_binding: None,
             opaque_state_hash: Some(state_hash()),
             pkce_verifier_hash: Some(pkce_hash("raw-notion-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
     {
@@ -879,13 +899,19 @@ async fn pg_factory_pending_auth_custody_exposes_original_recovery_then_retries_
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: Some(state_hash()),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -1027,13 +1053,19 @@ async fn pg_factory_pending_auth_custody_exposes_original_recovery_then_retries_
             provider: provider(),
             challenge: AuthChallenge::OAuthUrl {
                 authorization_url: authorization_url("https://provider.example/oauth"),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(5))
+                    .unwrap(),
             },
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
             opaque_state_hash: Some(state_hash()),
             pkce_verifier_hash: Some(pkce_hash("raw-pkce-verifier")),
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();

@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Same Google setup/provider/facade path on actual native encrypted owners.
 //! Controlled HTTP replies establish transport inputs; no live issuer is claimed.
 use super::*;
@@ -145,7 +146,10 @@ pub(crate) async fn verify_native_private_runtime(
             first_provider.clone(),
         ])));
     let id = AuthFlowId::new();
-    let expiry = Utc::now() + ChronoDuration::minutes(5);
+    let expiry = crate::clock::observe()
+        .unwrap()
+        .checked_add(SignedDuration::minutes(5))
+        .unwrap();
     let scopes = vec![ProviderScope::new(brassclaw_auth::GOOGLE_CALENDAR_READONLY_SCOPE).unwrap()];
     let label = CredentialAccountLabel::new("native original Google client").unwrap();
     let owner = brassclaw_host_api::ExtensionId::new("native-google-owner").unwrap();

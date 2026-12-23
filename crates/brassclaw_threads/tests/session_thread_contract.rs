@@ -13,7 +13,6 @@ use brassclaw_threads::{
     ThreadMessageId, ThreadMessageRangeRequest, ThreadScope, ToolResultReferenceEnvelope,
     ToolResultSafeSummary, UpdateAssistantDraftRequest, UpdateToolResultReferenceRequest,
 };
-use chrono::Utc;
 use futures::future::join_all;
 
 #[path = "common/inbound_atomic.rs"]
@@ -94,7 +93,10 @@ fn preview_envelope(invocation_id: InvocationId) -> CapabilityDisplayPreviewEnve
         output_bytes: Some(5),
         result_ref: Some("result:demo-preview".to_string()),
         truncated: false,
-        updated_at: Utc::now(),
+        updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
     })
     .unwrap()
 }
@@ -331,7 +333,10 @@ async fn append_capability_display_preview_is_history_visible_and_model_hidden()
     for altered in [
         {
             let mut p = original.clone();
-            p.updated_at += chrono::Duration::seconds(1);
+            p.updated_at = p
+                .updated_at
+                .checked_add(time::SignedDuration::seconds(1))
+                .unwrap();
             p
         },
         {

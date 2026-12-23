@@ -94,7 +94,6 @@ use brassclaw_turns::{
     },
     runner::ClaimedTurnRun,
 };
-use chrono::Utc;
 
 // ─── Static turn state store ──────────────────────────────────────────────
 //
@@ -770,7 +769,10 @@ impl Fixture {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),
@@ -832,7 +834,7 @@ fn router_backed_factory(
     let run_context = fixture.context.clone();
     let actor = HookGateActorBinding::new(fixture.actor_id.clone());
     let router: Arc<dyn HookGateRouter> = router;
-    RouterBackedHookGateRefFactory::try_new(router, chrono::Duration::seconds(30), move || {
+    RouterBackedHookGateRefFactory::try_new(router, time::SignedDuration::seconds(30), move || {
         HookGateReservationContext::new(run_context.clone(), actor.clone())
     })
     .expect("router-backed hook gate-ref factory accepts positive ttl")
@@ -2547,7 +2549,7 @@ async fn router_backed_gate_ref_factory_sources_context_per_mint_when_reused() {
     let router_for_factory: Arc<dyn HookGateRouter> = router.clone();
     let gate_ref_factory = RouterBackedHookGateRefFactory::try_new(
         router_for_factory,
-        chrono::Duration::seconds(30),
+        time::SignedDuration::seconds(30),
         move || {
             context_source
                 .lock()
@@ -2669,7 +2671,7 @@ async fn router_backed_pause_approval_gate_ref_expires_after_ttl() {
     let actor = HookGateActorBinding::new(fixture.actor_id.clone());
     let factory = RouterBackedHookGateRefFactory::try_new(
         router_for_factory,
-        chrono::Duration::milliseconds(1),
+        time::SignedDuration::milliseconds(1),
         move || HookGateReservationContext::new(run_context.clone(), actor.clone()),
     )
     .expect("positive ttl is accepted");
@@ -2728,7 +2730,7 @@ async fn router_backed_pause_approval_gate_ref_rejects_backdated_resolution_afte
     let actor = HookGateActorBinding::new(fixture.actor_id.clone());
     let factory = RouterBackedHookGateRefFactory::try_new(
         router_for_factory,
-        chrono::Duration::milliseconds(1),
+        time::SignedDuration::milliseconds(1),
         move || HookGateReservationContext::new(run_context.clone(), actor.clone()),
     )
     .expect("positive ttl is accepted");
@@ -2756,7 +2758,7 @@ async fn router_backed_pause_approval_gate_ref_rejects_backdated_resolution_afte
     // serrrfirat HIGH regression: `HookGateResolutionRequest` no longer
     // exposes a caller-controllable `resolved_at`. Time authority lives on
     // the router's own wall clock — see `InMemoryHookGateRouter::resolve_gate`
-    // where `Utc::now()` is read directly. The TTL was 1ms above and we
+    // where `brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now()).expect("test timestamp")` is read directly. The TTL was 1ms above and we
     // slept 5ms past reservation, so the router will compute "now is past
     // expires_at" using its own clock; no caller value can override it.
     tokio::time::sleep(Duration::from_millis(5)).await;

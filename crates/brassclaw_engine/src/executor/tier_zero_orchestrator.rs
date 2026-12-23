@@ -287,7 +287,8 @@ mod tests {
             ProjectId::new(),
             "facade-test-user",
             ThreadConfig::default(),
-        );
+        )
+        .unwrap();
         let effects: Arc<dyn EffectExecutor> = Arc::new(MockEffects);
         let result = orch
             .run_tier_zero(

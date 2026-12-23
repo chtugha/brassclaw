@@ -339,7 +339,9 @@ impl<G: HostManagedModelGateway + ?Sized> InterceptingModelGateway<G> {
         if let Some(exchange) = packet.model_exchange.as_mut() {
             exchange.failure = Some(serde_json::json!({
                 "stage": stage, "kind": error.kind, "reason_kind": error.reason_kind,
-                "observed_at": chrono::Utc::now(),
+                // The failed provider call may have effects. Preserve failure
+                // custody even if its optional timestamp is unavailable.
+                "observed_at": crate::clock::now().ok(),
                 "kohai_gateway_entered": stage == "kohai_gateway",
                 // A host error is not evidence that the provider did no work.
                 "provider_outcome": "unresolved",
@@ -576,7 +578,7 @@ fn capture(
             component_uuid: None,
         });
     }
-    Ok(ForensicPacket::new(
+    ForensicPacket::new(
         request.run_id.to_string(),
         iteration,
         CapturedPrompt {
@@ -598,7 +600,13 @@ fn capture(
                 .unwrap_or_default(),
             visible_capability_count: 0,
         },
-    ))
+    )
+    .map_err(|_| {
+        HostManagedModelError::new(
+            HostManagedModelErrorKind::ConfigurationError,
+            "capture timestamp unavailable",
+        )
+    })
 }
 
 #[cfg(feature = "root-llm-provider")]

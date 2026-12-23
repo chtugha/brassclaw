@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Failure scheduling around real encrypted stores; no fake persistence.
 use super::*;
 use crate::manual_token_flow::RebornManualTokenFlowService;
@@ -227,7 +228,10 @@ async fn setup<F: RootFilesystem + 'static>(
                 .unwrap(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -605,7 +609,10 @@ async fn verify_bound_and_legacy_snapshot<F: RootFilesystem + 'static>(root: Arc
                     owner_extension: before.owner_extension.clone(),
                     granted_extensions: before.granted_extensions.clone(),
                 }),
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -726,7 +733,10 @@ async fn verify_actual_facade_and_legacy_completion<F: RootFilesystem + 'static>
             google_provider(),
             account_label(),
             AuthContinuationRef::SetupOnly,
-            Utc::now() + Duration::minutes(5),
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         ))
         .await
         .unwrap();
@@ -814,7 +824,7 @@ async fn verify_actual_facade_and_legacy_completion<F: RootFilesystem + 'static>
     flow.status = AuthFlowStatus::Completed;
     flow.error = None;
     flow.credential_account_id = Some(legacy_account.id);
-    flow.updated_at = Utc::now();
+    flow.updated_at = crate::clock::observe().unwrap();
     owner
         .write_flow(&scope, &flow, snapshot.cas())
         .await
@@ -888,7 +898,10 @@ async fn verify_original_setup_boundaries<F: RootFilesystem + 'static>(root: Arc
                 label: account_label(),
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
-                expires_at: Utc::now() + Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             };
             assert!(
                 first
@@ -931,7 +944,10 @@ async fn verify_original_setup_boundaries<F: RootFilesystem + 'static>(root: Arc
             assert_eq!(retained.id, identity.flow_id);
             assert_eq!(retained.expires_at, request.expires_at);
             let mut retry = request.clone();
-            retry.expires_at += Duration::hours(1);
+            retry.expires_at = retry
+                .expires_at
+                .checked_add(time::SignedDuration::hours(1))
+                .unwrap();
             assert_eq!(
                 restarted
                     .request_original_manual_token_flow(identity, retry.clone())
@@ -1039,7 +1055,10 @@ async fn verify_original_setup_concurrency_and_cancel<F: RootFilesystem + 'stati
         label: account_label(),
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now() + Duration::minutes(5),
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap(),
     };
     // Hold the actual initial projection after retaining the interaction. The
     // other owner cancels that same original before any challenge is returned.
@@ -1064,7 +1083,10 @@ async fn verify_original_setup_concurrency_and_cancel<F: RootFilesystem + 'stati
     let canceled = task.await.unwrap().unwrap();
     assert_eq!(canceled.status, AuthFlowStatus::Canceled);
     let mut later = request.clone();
-    later.expires_at += Duration::hours(2);
+    later.expires_at = later
+        .expires_at
+        .checked_add(time::SignedDuration::hours(2))
+        .unwrap();
     assert_eq!(
         second
             .request_original_manual_token_flow(identity, later.clone())
@@ -1132,7 +1154,10 @@ async fn verify_fs_extension_elapsed_expiry<F: RootFilesystem + 'static>(root: A
         label: CredentialAccountLabel::new("expiry-extension google token").unwrap(),
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now() + Duration::seconds(5),
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(time::SignedDuration::seconds(5))
+            .unwrap(),
     };
     *observed.fault.lock().unwrap() = Some(Fault::Before(Stage::SetupFlow));
     assert!(
@@ -1161,7 +1186,7 @@ async fn verify_fs_extension_elapsed_expiry<F: RootFilesystem + 'static>(root: A
     )
     .await;
     // Both real future timestamps have elapsed; no additional sleep is needed.
-    assert!(Utc::now() > missing_request.expires_at);
+    assert!(crate::clock::observe().unwrap() > missing_request.expires_at);
     assert!(
         owner
             .read_flow_document(&missing_scope, missing.flow_id)
@@ -1204,7 +1229,10 @@ async fn verify_fs_extension_elapsed_expiry<F: RootFilesystem + 'static>(root: A
     assert_eq!(projected.status, AuthFlowStatus::Expired);
     assert_eq!(projected.expires_at, missing_request.expires_at);
     let mut extended = missing_request.clone();
-    extended.expires_at += Duration::hours(1);
+    extended.expires_at = extended
+        .expires_at
+        .checked_add(time::SignedDuration::hours(1))
+        .unwrap();
     assert_eq!(
         owner
             .request_original_manual_token_flow(missing, extended)

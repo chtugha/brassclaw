@@ -640,7 +640,7 @@ pub(super) async fn verify(
                         && stored.get::<_, i64>(1).to_string() == revision
                         && stored.get::<_, String>(2) == "compiler-package"
                         && value
-                            == json!({"profile":profile,"generation":generation,"profile_revision":revision.parse::<u64>().map_err(invalid)?,"kind":"compiler-package","qualification":"quarantined","created_at":stored.get::<_,chrono::DateTime<chrono::Utc>>(3).to_rfc3339()}),
+                            == json!({"profile":profile,"generation":generation,"profile_revision":revision.parse::<u64>().map_err(invalid)?,"kind":"compiler-package","qualification":"quarantined","created_at":stored.try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(3).map_err(invalid)?.0.to_rfc3339()}),
                     "compiler durable original/receipt differs",
                 )?;
                 receipt = Some(format!("prefix-generation:{profile}:{generation}"));

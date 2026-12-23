@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use brassclaw_host_api::{AgentId, ProjectId, TenantId, Timestamp, UserId};
 use brassclaw_turns::TurnRunId;
-use chrono::{DateTime, SecondsFormat, Utc};
 use tokio_postgres::Row;
 
 use crate::{
@@ -732,7 +731,7 @@ impl TriggerRepository for PostgresTriggerRepository {
             .schedule
             .as_ref()
             .map(|s| {
-                s.next_slot_after(chrono::Utc::now())
+                s.next_slot_after(crate::current_time()?)
                     .map_err(|e| TriggerError::InvalidSchedule {
                         reason: e.to_string(),
                     })?
@@ -1017,9 +1016,7 @@ fn optional_text(row: &Row, field: &str) -> Result<Option<String>, TriggerError>
 }
 
 fn parse_timestamp(value: &str, field: &str) -> Result<Timestamp, TriggerError> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|value| value.with_timezone(&Utc))
-        .map_err(|error| invalid_record(field, error.to_string()))
+    Timestamp::parse_rfc3339(value).map_err(|error| invalid_record(field, error.to_string()))
 }
 
 fn parse_turn_run_id(value: &str) -> Result<TurnRunId, TriggerError> {
@@ -1027,7 +1024,7 @@ fn parse_turn_run_id(value: &str) -> Result<TurnRunId, TriggerError> {
 }
 
 fn fmt_ts(value: &Timestamp) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Nanos, true)
+    value.to_rfc3339_nanos()
 }
 
 fn source_kind_text(value: TriggerSourceKind) -> &'static str {

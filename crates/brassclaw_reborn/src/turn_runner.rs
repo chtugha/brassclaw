@@ -395,7 +395,9 @@ impl TurnRunnerWorker {
         let response = self
             .transition_port
             .recover_expired_leases(RecoverExpiredLeasesRequest {
-                now: chrono::Utc::now(),
+                now: crate::clock::now().map_err(|reason| TurnError::Unavailable {
+                    reason: reason.into(),
+                })?,
                 scope_filter: self.config.scope_filter.clone(),
             })
             .await?;
@@ -514,25 +516,36 @@ impl TurnRunnerWorker {
         // start effects. Relinquish only this explicit pre-execution condition;
         // other driver errors may have partial effects and are never retried.
         // A crashed producer leaves a visible failure after a bounded grace.
-        let exit_result = if matches!(
-            &exit_result,
+        let exit_result = match exit_result {
             Err(DriverInvocationError::DriverError(
-                AgentLoopDriverError::InputAdmissionPending
-            ))
-        ) && match &claimed {
-            ClaimedWork::Chat(chat) => {
-                chrono::Utc::now().signed_duration_since(chat.state.received_at)
-                    >= chrono::Duration::seconds(30)
-            }
-            ClaimedWork::Private(_) => false,
-        } {
-            Err(DriverInvocationError::DriverError(
-                AgentLoopDriverError::Unavailable {
-                    reason: "accepted input admission did not commit within 30 seconds".to_owned(),
+                AgentLoopDriverError::InputAdmissionPending,
+            )) => match &claimed {
+                ClaimedWork::Chat(chat) => match crate::clock::now() {
+                    Ok(now)
+                        if now.signed_duration_since(chat.state.received_at)
+                            >= time::SignedDuration::seconds(30) =>
+                    {
+                        Err(DriverInvocationError::DriverError(
+                            AgentLoopDriverError::Unavailable {
+                                reason: "accepted input admission did not commit within 30 seconds"
+                                    .to_owned(),
+                            },
+                        ))
+                    }
+                    Err(reason) => Err(DriverInvocationError::DriverError(
+                        AgentLoopDriverError::Unavailable {
+                            reason: reason.into(),
+                        },
+                    )),
+                    Ok(_) => Err(DriverInvocationError::DriverError(
+                        AgentLoopDriverError::InputAdmissionPending,
+                    )),
                 },
-            ))
-        } else {
-            exit_result
+                ClaimedWork::Private(_) => Err(DriverInvocationError::DriverError(
+                    AgentLoopDriverError::InputAdmissionPending,
+                )),
+            },
+            other => other,
         };
 
         // Apply the exit or fail/cancel the claimed run through the compatibility transition.

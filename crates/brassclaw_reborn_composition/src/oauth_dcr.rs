@@ -22,8 +22,8 @@ use brassclaw_product_adapters::AuthPromptChallengeKind;
 use brassclaw_secrets::{SecretMaterial, SecretStore};
 use brassclaw_turns::{TurnRunId, TurnScope};
 #[cfg(test)]
-use chrono::Duration as ChronoDuration;
-use chrono::Utc;
+use time::SignedDuration;
+
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
@@ -1216,7 +1216,8 @@ fn auth_scope_for_blocked_turn(
 fn challenge_view_from_flow(
     flow: &brassclaw_auth::AuthFlowRecord,
 ) -> Result<AuthChallengeView, AuthProductError> {
-    if flow.status != brassclaw_auth::AuthFlowStatus::AwaitingUser || flow.expires_at <= Utc::now()
+    if flow.status != brassclaw_auth::AuthFlowStatus::AwaitingUser
+        || flow.expires_at <= crate::clock::auth_now()?
     {
         return Err(if flow.status == brassclaw_auth::AuthFlowStatus::Canceled {
             AuthProductError::Canceled
@@ -1454,7 +1455,12 @@ mod tests {
                     account_label: CredentialAccountLabel::new("work notion").unwrap(),
                     provider_scopes: vec![],
                     update_binding: None,
-                    deadline: OAuthSetupDeadline::Exact(Utc::now() + ChronoDuration::seconds(600)),
+                    deadline: OAuthSetupDeadline::Exact(
+                        crate::clock::observe()
+                            .unwrap()
+                            .checked_add(SignedDuration::seconds(600))
+                            .unwrap(),
+                    ),
                     continuation: AuthContinuationRef::SetupOnly,
                 },
             )
@@ -1511,7 +1517,12 @@ mod tests {
                     account_label: CredentialAccountLabel::new("work notion").unwrap(),
                     provider_scopes: vec![ProviderScope::new("read").unwrap()],
                     update_binding: None,
-                    deadline: OAuthSetupDeadline::Exact(Utc::now() + ChronoDuration::seconds(600)),
+                    deadline: OAuthSetupDeadline::Exact(
+                        crate::clock::observe()
+                            .unwrap()
+                            .checked_add(SignedDuration::seconds(600))
+                            .unwrap(),
+                    ),
                     continuation: AuthContinuationRef::SetupOnly,
                 },
             )
@@ -1640,7 +1651,10 @@ mod tests {
                 let scope = sample_auth_scope();
                 let flow_id = AuthFlowId::new();
                 let label = CredentialAccountLabel::new("original notion").unwrap();
-                let expiry = Utc::now() + ChronoDuration::seconds(600);
+                let expiry = crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::seconds(600))
+                    .unwrap();
                 let request = DcrOriginalStart {
                     selected_installation: None,
                     requirement_setup: None,

@@ -5,7 +5,6 @@ use std::{
 
 use async_trait::async_trait;
 use brassclaw_turns::{GateRef, TurnBlockedGateMetadata, TurnStatus};
-use chrono::{TimeZone, Utc};
 
 use super::super::*;
 
@@ -247,7 +246,7 @@ pub(super) fn blocked_event_with(
     TurnLifecycleEvent {
         cursor: TurnEventCursor(cursor),
         scope,
-        occurred_at: Some(Utc.with_ymd_and_hms(2026, 5, 20, 1, 2, 3).unwrap()),
+        occurred_at: Some("2026-05-20T01:02:03Z".parse().unwrap()),
         owner_user_id: Some(UserId::new("owner-a").expect("user")),
         run_id,
         status,
@@ -271,7 +270,7 @@ pub(super) fn lifecycle_event(
     TurnLifecycleEvent {
         cursor: TurnEventCursor(cursor),
         scope,
-        occurred_at: Some(Utc.with_ymd_and_hms(2026, 5, 20, 1, 3, 3).unwrap()),
+        occurred_at: Some("2026-05-20T01:03:03Z".parse().unwrap()),
         owner_user_id: Some(UserId::new("owner-a").expect("user")),
         run_id,
         status,

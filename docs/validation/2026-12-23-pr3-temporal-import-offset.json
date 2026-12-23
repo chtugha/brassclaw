@@ -1,0 +1,69 @@
+{
+  "status": "Scoped legacy-import offset correction accepted natively; product, original-application and merge gates remain separate",
+  "head_context": "0a2db49b20d6888159d6066cca47a7d7e4103f8a",
+  "source": "Reviewed uncommitted migration tree; not hosted CI for the published head.",
+  "receipts": [
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-offset-correction-r2539/result.json",
+      "sha256": "2c2428e85a23da5a6dbe04ceb8570a48287e3187d3c045ce7ae604e2f1c0084e"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-offset-correction-r2539/source.json",
+      "sha256": "6152586ce52e1a427e3d404d97cf86e0abb87d0ceeafbda00e86ba2ba1de0d0d"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-offset-correction-r2539/composition-unit-0-results.json",
+      "sha256": "f8bd9e3932d11dceeea5dbd96a0705a116dedc395b53226aa0018d7871e77851"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-offset-correction-r2539/composition-unit-fixture-end.json",
+      "sha256": "be1bdb45f90f0ec29de58569ef0f3f2d46198010cdc75bc1250387df7dd404e6"
+    },
+    {
+      "path": "/Users/ollama/brassclaw-target/validation/pr3-temporal-offset-correction-r2539/strict.execution.json",
+      "sha256": "6c120528c1e99945654dd9db932b54627c77e036a65d86bf025912b23a8af8d9"
+    }
+  ],
+  "changed_source": {
+    "path": "/Volumes/SSDE/brassclaw/crates/brassclaw_reborn_composition/src/migration/timestamp.rs",
+    "sha256": "cd600a14e8ff12f3680da581dde398552b32ac2ace600e9f16d56ef3f62ed169"
+  },
+  "programme": {
+    "sha256": "9a6aec07654372c5b38fdde91feada6efb8475924d50f55507b54990a29caeaf",
+    "archive": "/Volumes/SSDE/brassclaw/target/accepted-evidence/pr3-temporal-offset-correction-r2539/composition-unit-0.test-program.gz",
+    "archive_sha256": "63a4334e313adac7ddcdc96abf4a035c32ee296d25a530f283d9407687602f07",
+    "profile": {
+      "opt_level": "1",
+      "debuginfo": 1,
+      "debug_assertions": true,
+      "overflow_checks": true,
+      "test": true
+    },
+    "features": [
+      "bedrock",
+      "default",
+      "libsql",
+      "migrate-from-libsql",
+      "postgres",
+      "root-llm-provider",
+      "skills-db",
+      "test-support"
+    ],
+    "actual_passed": [
+      "migration::timestamp::tests::legacy_timestamp_import_matches_actual_original_acceptance_and_instants",
+      "migration::timestamp::tests::legacy_import_keeps_actual_postgres_microseconds_offsets_and_leaps"
+    ]
+  },
+  "observations": {
+    "frozen_exact_wire_acceptance_refusal": 1319,
+    "paired_actual_postgres": 116
+  },
+  "strict": "cargo clippy --offline --locked -p brassclaw_reborn_composition --all-features --all-targets -- -D warnings",
+  "postgres_process_end_confirmed": true,
+  "excluded_claims": [
+    "Full Composition runtime suite",
+    "Workflow/Architecture/product execution",
+    "Old application or global task restoration",
+    "Hosted required CI or merge readiness"
+  ]
+}

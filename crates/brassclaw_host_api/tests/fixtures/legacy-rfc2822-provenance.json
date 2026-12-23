@@ -1,0 +1,173 @@
+{
+  "case_count": 3520,
+  "original_accepts": 990,
+  "original_refuses": 2530,
+  "maintained_parser_semantic_differences": 940,
+  "source": "/Volumes/SSDE/brassclaw/target/validation/pr3-rfc2822-original-probe-r2361.rs",
+  "source_sha256": "982320965cdc03dc27bf356a4bc18c0b821236f38e1059ca8e446797212a8ec0",
+  "inputs": "/Volumes/SSDE/brassclaw/target/validation/pr3-rfc2822-original-input-r2361.jsonl",
+  "inputs_sha256": "3781dd31f62e9ccc1c532555559d7251d663d753df6827a6060908814cbf4a14",
+  "vectors": "/Users/ollama/brassclaw-target/validation/pr3-rfc2822-original-probe-r2361/original-vectors.jsonl",
+  "vectors_sha256": "f137ca008d6ce1aa7262d7fa6499956fe2f754a66c96af4e40273d9308efc781",
+  "probe_executable": "/Users/ollama/brassclaw-target/validation/pr3-rfc2822-original-probe-r2361/original_probe",
+  "probe_sha256": "11ba4fa2d3fb27e1fb5377601a950ab74061740ea2e67383d3671ecf4b5d3124",
+  "libraries": {
+    "chrono": {
+      "artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "registry+https://github.com/rust-lang/crates.io-index#chrono@0.4.45",
+        "manifest_path": "/Users/ollama/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/chrono-0.4.45/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "chrono",
+          "src_path": "/Users/ollama/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/chrono-0.4.45/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "1",
+          "debuginfo": 1,
+          "debug_assertions": true,
+          "overflow_checks": true,
+          "test": false
+        },
+        "features": [
+          "alloc",
+          "clock",
+          "iana-time-zone",
+          "now",
+          "std",
+          "winapi",
+          "windows-link"
+        ],
+        "filenames": [
+          "/Users/ollama/brassclaw-target/debug/deps/libchrono-388410b930e77fd3.rlib",
+          "/Users/ollama/brassclaw-target/debug/deps/libchrono-388410b930e77fd3.rmeta"
+        ],
+        "executable": null,
+        "fresh": true
+      },
+      "library": "/Users/ollama/brassclaw-target/debug/deps/libchrono-388410b930e77fd3.rlib",
+      "sha256": "5cd529a8dbc7088dc2e6fd9a62ae2bf72b7f0ac89b4f07435f916c21d435d822"
+    },
+    "time": {
+      "artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "registry+https://github.com/rust-lang/crates.io-index#time@0.3.55",
+        "manifest_path": "/Users/ollama/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/time-0.3.55/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "time",
+          "src_path": "/Users/ollama/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/time-0.3.55/src/lib.rs",
+          "edition": "2024",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "1",
+          "debuginfo": 1,
+          "debug_assertions": true,
+          "overflow_checks": true,
+          "test": false
+        },
+        "features": [
+          "alloc",
+          "default",
+          "formatting",
+          "large-dates",
+          "parsing",
+          "std"
+        ],
+        "filenames": [
+          "/Users/ollama/brassclaw-target/debug/deps/libtime-cbd447d759c04ea9.rlib",
+          "/Users/ollama/brassclaw-target/debug/deps/libtime-cbd447d759c04ea9.rmeta"
+        ],
+        "executable": null,
+        "fresh": true
+      },
+      "library": "/Users/ollama/brassclaw-target/debug/deps/libtime-cbd447d759c04ea9.rlib",
+      "sha256": "657fc8da4d3d2e5894e76b6bec4cb80f3987437ab4aba130d2171d539170da47"
+    },
+    "serde_json": {
+      "artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.157",
+        "manifest_path": "/Users/ollama/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.157/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "serde_json",
+          "src_path": "/Users/ollama/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.157/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "1",
+          "debuginfo": 1,
+          "debug_assertions": true,
+          "overflow_checks": true,
+          "test": false
+        },
+        "features": [
+          "default",
+          "std"
+        ],
+        "filenames": [
+          "/Users/ollama/brassclaw-target/debug/deps/libserde_json-5f4940c44be7a26a.rlib",
+          "/Users/ollama/brassclaw-target/debug/deps/libserde_json-5f4940c44be7a26a.rmeta"
+        ],
+        "executable": null,
+        "fresh": false
+      },
+      "library": "/Users/ollama/brassclaw-target/debug/deps/libserde_json-5f4940c44be7a26a.rlib",
+      "sha256": "1d13c731305c6549cc93a7a4645b05daf9f96922f883157598acd1bb46a79c88"
+    }
+  },
+  "actual_compile_args": [
+    "rustc",
+    "--crate-name",
+    "pr3_rfc2822_original_probe",
+    "--edition=2024",
+    "-C",
+    "opt-level=1",
+    "-C",
+    "debuginfo=1",
+    "-C",
+    "debug-assertions=yes",
+    "-C",
+    "overflow-checks=yes",
+    "-L",
+    "dependency=/Users/ollama/brassclaw-target/debug/deps",
+    "--extern",
+    "chrono=/Users/ollama/brassclaw-target/debug/deps/libchrono-388410b930e77fd3.rlib",
+    "--extern",
+    "time=/Users/ollama/brassclaw-target/debug/deps/libtime-cbd447d759c04ea9.rlib",
+    "--extern",
+    "serde_json=/Users/ollama/brassclaw-target/debug/deps/libserde_json-5f4940c44be7a26a.rlib",
+    "/Volumes/SSDE/brassclaw/target/validation/pr3-rfc2822-original-probe-r2361.rs",
+    "-o",
+    "/Users/ollama/brassclaw-target/validation/pr3-rfc2822-original-probe-r2361/original_probe"
+  ],
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "scope": "Read-only pure legacy RFC2822 wire observations from actual compiled Chrono 0.4.45 and direct time 0.3.55 comparison. No active Chrono dependency added, no replacement implementation accepted, no provider request or clock acquisition.",
+  "frozen_fixture_sha256": "12220d901522147526445a57a5d8e636bf3cf517fd7c6fbde2025d8b7270e41a"
+}

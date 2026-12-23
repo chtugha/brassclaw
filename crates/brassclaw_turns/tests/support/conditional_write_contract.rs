@@ -26,7 +26,10 @@ pub(crate) async fn verify<F: RootFilesystem + 'static>(inner: Arc<F>) {
         reply_target_binding_ref: ReplyTargetBindingRef::new("conditional-reply").unwrap(),
         requested_run_profile: None,
         idempotency_key: IdempotencyKey::new("conditional-submit").unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         requested_run_id: None,
         parent_run_id: None,
         subagent_depth: 0,

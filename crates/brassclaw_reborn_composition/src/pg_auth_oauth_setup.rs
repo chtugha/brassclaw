@@ -37,7 +37,7 @@ impl PgAuthProductServices {
         let (flow, auth_custody) = brassclaw_auth::AuthFlowCustody::prepared_oauth_setup(
             original.clone(),
             retirement,
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         let document = StoredAuthFlow {
             flow,

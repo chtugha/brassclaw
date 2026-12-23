@@ -11,7 +11,6 @@
 //! interactions are captured by that single recorder — no engine-side env var
 //! and no second JSON file.
 
-use chrono::Utc;
 use serde::Serialize;
 use tracing::debug;
 
@@ -29,7 +28,7 @@ pub struct ExecutionTrace {
     pub messages: Vec<MessageRecord>,
     pub events: Vec<ThreadEvent>,
     pub issues: Vec<TraceIssue>,
-    pub timestamp: chrono::DateTime<Utc>,
+    pub timestamp: brassclaw_host_api::Timestamp,
 }
 
 /// A single doc record, for the trace.
@@ -71,7 +70,8 @@ pub enum IssueSeverity {
 const MESSAGE_PREVIEW_CHARS: usize = 300;
 
 /// Build a trace from a completed thread.
-pub fn build_trace(thread: &Thread) -> ExecutionTrace {
+pub fn build_trace(thread: &Thread) -> Result<ExecutionTrace, crate::types::error::EngineError> {
+    let observed_at = crate::clock::now()?;
     let messages: Vec<MessageRecord> = thread
         .messages
         .iter()
@@ -94,7 +94,7 @@ pub fn build_trace(thread: &Thread) -> ExecutionTrace {
 
     let issues = analyze_trace(thread);
 
-    ExecutionTrace {
+    Ok(ExecutionTrace {
         thread_id: thread.id,
         goal: thread.goal.clone(),
         final_state: thread.state,
@@ -103,8 +103,8 @@ pub fn build_trace(thread: &Thread) -> ExecutionTrace {
         messages,
         events: thread.events.clone(),
         issues,
-        timestamp: Utc::now(),
-    }
+        timestamp: observed_at,
+    })
 }
 
 /// Print a summary of the trace to the log.
@@ -418,6 +418,7 @@ mod tests {
             "test-user",
             ThreadConfig::default(),
         )
+        .unwrap()
     }
 
     // ── empty_call_id detection (OpenAI / Codex rejection) ───
@@ -427,10 +428,16 @@ mod tests {
     #[test]
     fn detects_empty_call_id_on_action_result() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("calling tool"));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("calling tool").unwrap())
+            .unwrap();
         // Simulate the bug: empty call_id
-        thread.add_message(ThreadMessage::action_result("", "web_search", "result"));
+        thread
+            .add_message(ThreadMessage::action_result("", "web_search", "result").unwrap())
+            .unwrap();
 
         let issues = analyze_trace(&thread);
         let empty_id_issues: Vec<_> = issues
@@ -447,20 +454,26 @@ mod tests {
     #[test]
     fn detects_none_call_id_on_action_result() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("calling tool"));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("calling tool").unwrap())
+            .unwrap();
         // Manually construct a message with None call_id
-        thread.add_message(ThreadMessage {
-            role: crate::types::message::MessageRole::ActionResult,
-            content: "result".into(),
-            provenance: crate::types::provenance::Provenance::ToolOutput {
-                action_name: "shell".into(),
-            },
-            action_call_id: None,
-            action_name: Some("shell".into()),
-            action_calls: None,
-            timestamp: chrono::Utc::now(),
-        });
+        thread
+            .add_message(ThreadMessage {
+                role: crate::types::message::MessageRole::ActionResult,
+                content: "result".into(),
+                provenance: crate::types::provenance::Provenance::ToolOutput {
+                    action_name: "shell".into(),
+                },
+                action_call_id: None,
+                action_name: Some("shell".into()),
+                action_calls: None,
+                timestamp: crate::clock::now().unwrap(),
+            })
+            .unwrap();
 
         let issues = analyze_trace(&thread);
         assert!(issues.iter().any(|i| i.category == "empty_call_id"));
@@ -470,13 +483,17 @@ mod tests {
     #[test]
     fn no_false_positive_for_valid_call_id() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("calling tool"));
-        thread.add_message(ThreadMessage::action_result(
-            "call_abc123",
-            "web_search",
-            "result",
-        ));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("calling tool").unwrap())
+            .unwrap();
+        thread
+            .add_message(
+                ThreadMessage::action_result("call_abc123", "web_search", "result").unwrap(),
+            )
+            .unwrap();
 
         let issues = analyze_trace(&thread);
         assert!(
@@ -491,19 +508,26 @@ mod tests {
     #[test]
     fn detects_tool_failures_in_events() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("ok"));
-        thread.events.push(ThreadEvent::new(
-            thread.id,
-            EventKind::ActionFailed {
-                step_id: StepId::new(),
-                action_name: "web_search".into(),
-                call_id: "call_123".into(),
-                error: "No lease for action 'web_search'".into(),
-                duration_ms: 0,
-                params_summary: None,
-            },
-        ));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("ok").unwrap())
+            .unwrap();
+        thread.events.push(
+            ThreadEvent::new(
+                thread.id,
+                EventKind::ActionFailed {
+                    step_id: StepId::new(),
+                    action_name: "web_search".into(),
+                    call_id: "call_123".into(),
+                    error: "No lease for action 'web_search'".into(),
+                    duration_ms: 0,
+                    params_summary: None,
+                },
+            )
+            .unwrap(),
+        );
 
         let issues = analyze_trace(&thread);
         let tool_errors: Vec<_> = issues
@@ -519,8 +543,12 @@ mod tests {
     #[test]
     fn detects_failed_thread_state() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("trying"));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("trying").unwrap())
+            .unwrap();
         thread.state = ThreadState::Failed;
 
         let issues = analyze_trace(&thread);
@@ -533,21 +561,28 @@ mod tests {
     #[test]
     fn detects_llm_error_from_state_changed() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("ok"));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("ok").unwrap())
+            .unwrap();
         thread.state = ThreadState::Failed;
-        thread.events.push(ThreadEvent::new(
-            thread.id,
-            EventKind::StateChanged {
-                from: ThreadState::Running,
-                to: ThreadState::Failed,
-                reason: Some(
-                    "LLM error: Provider openai_codex request failed: HTTP 400 Bad Request: \
+        thread.events.push(
+            ThreadEvent::new(
+                thread.id,
+                EventKind::StateChanged {
+                    from: ThreadState::Running,
+                    to: ThreadState::Failed,
+                    reason: Some(
+                        "LLM error: Provider openai_codex request failed: HTTP 400 Bad Request: \
                      Invalid 'input[5].call_id': empty string"
-                        .into(),
-                ),
-            },
-        ));
+                            .into(),
+                    ),
+                },
+            )
+            .unwrap(),
+        );
 
         let issues = analyze_trace(&thread);
         assert!(
@@ -563,13 +598,21 @@ mod tests {
     #[test]
     fn flags_each_empty_call_id_separately() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("parallel calls"));
-        thread.add_message(ThreadMessage::action_result("", "tool_a", "result_a"));
-        thread.add_message(ThreadMessage::action_result("", "tool_b", "result_b"));
-        thread.add_message(ThreadMessage::action_result(
-            "call_ok", "tool_c", "result_c",
-        ));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("parallel calls").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::action_result("", "tool_a", "result_a").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::action_result("", "tool_b", "result_b").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::action_result("call_ok", "tool_c", "result_c").unwrap())
+            .unwrap();
 
         let issues = analyze_trace(&thread);
         let empty_issues: Vec<_> = issues
@@ -588,18 +631,25 @@ mod tests {
     #[test]
     fn detects_code_execution_failure_from_event() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("```repl\nimport csv\n```"));
-        thread.events.push(ThreadEvent::new(
-            thread.id,
-            EventKind::CodeExecutionFailed {
-                step_id: StepId::new(),
-                category: crate::types::step::CodeExecutionFailure::RuntimeError,
-                error: "ModuleNotFoundError: No module named 'csv'".into(),
-                code_hash: Some("abc123".into()),
-                duration_ms: 42,
-            },
-        ));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("```repl\nimport csv\n```").unwrap())
+            .unwrap();
+        thread.events.push(
+            ThreadEvent::new(
+                thread.id,
+                EventKind::CodeExecutionFailed {
+                    step_id: StepId::new(),
+                    category: crate::types::step::CodeExecutionFailure::RuntimeError,
+                    error: "ModuleNotFoundError: No module named 'csv'".into(),
+                    code_hash: Some("abc123".into()),
+                    duration_ms: 42,
+                },
+            )
+            .unwrap(),
+        );
 
         let issues = analyze_trace(&thread);
         let code_issues: Vec<_> = issues
@@ -615,18 +665,25 @@ mod tests {
     #[test]
     fn vm_panic_is_error_severity() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("code"));
-        thread.events.push(ThreadEvent::new(
-            thread.id,
-            EventKind::CodeExecutionFailed {
-                step_id: StepId::new(),
-                category: crate::types::step::CodeExecutionFailure::VmPanic,
-                error: "Monty panicked: unreachable".into(),
-                code_hash: None,
-                duration_ms: 0,
-            },
-        ));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("code").unwrap())
+            .unwrap();
+        thread.events.push(
+            ThreadEvent::new(
+                thread.id,
+                EventKind::CodeExecutionFailed {
+                    step_id: StepId::new(),
+                    category: crate::types::step::CodeExecutionFailure::VmPanic,
+                    error: "Monty panicked: unreachable".into(),
+                    code_hash: None,
+                    duration_ms: 0,
+                },
+            )
+            .unwrap(),
+        );
 
         let issues = analyze_trace(&thread);
         let panic_issues: Vec<_> = issues
@@ -641,11 +698,17 @@ mod tests {
     fn fallback_message_detection_when_no_events() {
         // Threads from before instrumentation should still be detected
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("code"));
-        thread.add_message(ThreadMessage::user(
-            "[stdout]\nNameError: name 'foo' is not defined",
-        ));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("code").unwrap())
+            .unwrap();
+        thread
+            .add_message(
+                ThreadMessage::user("[stdout]\nNameError: name 'foo' is not defined").unwrap(),
+            )
+            .unwrap();
 
         let issues = analyze_trace(&thread);
         assert!(
@@ -657,22 +720,29 @@ mod tests {
     #[test]
     fn trace_serializes_approval_request_payload() {
         let mut thread = make_thread();
-        thread.add_message(ThreadMessage::system("sys"));
-        thread.add_message(ThreadMessage::assistant("installing notion"));
-        thread.events.push(ThreadEvent::new(
-            thread.id,
-            EventKind::ApprovalRequested {
-                action_name: "tool_install".into(),
-                call_id: "call_install_1".into(),
-                parameters: Some(serde_json::json!({"name": "notion", "kind": "mcp_server"})),
-                description: Some("Install an extension".into()),
-                allow_always: Some(true),
-                gate_name: Some("approval".into()),
-                params_summary: Some("notion".into()),
-            },
-        ));
+        thread
+            .add_message(ThreadMessage::system("sys").unwrap())
+            .unwrap();
+        thread
+            .add_message(ThreadMessage::assistant("installing notion").unwrap())
+            .unwrap();
+        thread.events.push(
+            ThreadEvent::new(
+                thread.id,
+                EventKind::ApprovalRequested {
+                    action_name: "tool_install".into(),
+                    call_id: "call_install_1".into(),
+                    parameters: Some(serde_json::json!({"name": "notion", "kind": "mcp_server"})),
+                    description: Some("Install an extension".into()),
+                    allow_always: Some(true),
+                    gate_name: Some("approval".into()),
+                    params_summary: Some("notion".into()),
+                },
+            )
+            .unwrap(),
+        );
 
-        let trace = build_trace(&thread);
+        let trace = build_trace(&thread).unwrap();
         // `Thread::add_message` records a `MessageAdded` event for each
         // message, so the `ApprovalRequested` event is no longer at index 0
         // — it's mixed in with the message events. Find it by kind.

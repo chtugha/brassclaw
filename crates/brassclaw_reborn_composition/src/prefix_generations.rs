@@ -875,6 +875,10 @@ fn summary(profile: &str, row: &tokio_postgres::Row) -> Result<PrefixGenerationS
         }
         .into(),
         kind,
-        created_at: row.get::<_, chrono::DateTime<chrono::Utc>>(3).to_rfc3339(),
+        created_at: row
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(3)
+            .map_err(|_| Error::Unavailable)?
+            .0
+            .to_rfc3339(),
     })
 }

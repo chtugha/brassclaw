@@ -22,6 +22,7 @@ mod capability_allow_set;
 mod capability_info;
 mod capability_port;
 mod capability_surface_filter;
+mod clock;
 mod compaction_task;
 mod filesystem_checkpoint_state;
 pub mod identity_context;

@@ -53,7 +53,8 @@ brassclaw_pg = { path = "../brassclaw_pg" }
 deadpool-postgres = "0.14"
 tokio-postgres = "0.7"
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
+brassclaw_host_api = { path = "../brassclaw_host_api" }
+time = { version = "=0.3.55", features = ["large-dates"] }
 hex = "0.4.3"
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4.5.0"

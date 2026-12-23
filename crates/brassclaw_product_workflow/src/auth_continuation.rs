@@ -313,7 +313,6 @@ mod tests {
         TurnStatus,
         runner::{BlockRunRequest, ClaimRunRequest, TurnRunTransitionPort},
     };
-    use chrono::Utc;
 
     use super::*;
 
@@ -457,7 +456,10 @@ mod tests {
                 .with_session_id(AuthSessionId::new("session-auth").unwrap()),
             continuation,
             credential_account_id: None,
-            emitted_at: Utc::now(),
+            emitted_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
         }
     }
 
@@ -490,7 +492,10 @@ mod tests {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             checkpoint_id: None,
             gate_ref: gate_ref.map(|value| GateRef::new(value).unwrap()),
             credential_requirements: Vec::new(),
@@ -670,7 +675,10 @@ mod tests {
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply-auth-real").unwrap(),
                 requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
                 idempotency_key: IdempotencyKey::new("idem-auth-real-submit").unwrap(),
-                received_at: Utc::now(),
+                received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,

@@ -1,14 +1,16 @@
+#![cfg(test)]
 //! Real PostgreSQL acceptance for the resource-store caller and upgrade.
 
 use std::sync::Arc;
 
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{ResourceScope, TenantId, UserId};
 use brassclaw_resources::{
     BudgetApprovalGate, BudgetGateError, BudgetGateId, BudgetGateOutcome, BudgetGateStatus,
     BudgetGateStore, ResourceAccount, ResourceApprovalNeeded, ResourceDimension, ResourceLimits,
     ResourceValue, pg_store::PgBudgetGateStore,
 };
-use chrono::{DateTime, Utc};
+
 use rust_decimal::Decimal;
 use rust_decimal_macros::dec;
 
@@ -17,7 +19,7 @@ const UPGRADE: &str =
     include_str!("../../brassclaw_pg/migrations/V110__exact_budget_gate_amounts.sql");
 
 fn gate(ordinal: u128) -> BudgetApprovalGate {
-    let expires_at = DateTime::from_timestamp(1_800_000_000, 123_456_789).unwrap();
+    let expires_at = Timestamp::from_timestamp(1_800_000_000, 123_456_789).unwrap();
     BudgetApprovalGate {
         id: BudgetGateId::from_uuid(uuid::Uuid::from_u128(ordinal)),
         needed: ResourceApprovalNeeded {
@@ -30,7 +32,9 @@ fn gate(ordinal: u128) -> BudgetApprovalGate {
             utilization: 0.123,
             period_end: None,
         },
-        opened_at: expires_at - chrono::Duration::hours(24),
+        opened_at: expires_at
+            .checked_sub(time::SignedDuration::hours(24))
+            .unwrap(),
         expires_at,
         status: BudgetGateStatus::Pending,
     }
@@ -57,7 +61,7 @@ async fn native_budget_gate_upgrade_restores_only_proven_rounding() {
     client.execute(
         "INSERT INTO brassclaw_budget_gates (id, tenant_id, gate_kind, requested_amount, payload, expires_at) \
          VALUES ($1, 'gate-integrity', 'usd', $2::text::numeric, $3, $4)",
-        &[&original.id.to_string(), &EXACT_AMOUNT.to_string(), &payload, &original.expires_at],
+        &[&original.id.to_string(), &EXACT_AMOUNT.to_string(), &payload, &brassclaw_pg::timestamp::PgTimestamp(original.expires_at)],
     ).await.unwrap();
     let rounded: String = client
         .query_one(
@@ -71,11 +75,11 @@ async fn native_budget_gate_upgrade_restores_only_proven_rounding() {
     let mut unchanged = gate(2);
     unchanged.needed.requested = ResourceValue::Decimal(dec!(9));
     let unchanged_payload = serde_json::to_value(&unchanged).unwrap();
-    let untouched_at: DateTime<Utc> = client.query_one(
+    let untouched_at: Timestamp = client.query_one(
         "INSERT INTO brassclaw_budget_gates (id, tenant_id, gate_kind, requested_amount, payload, expires_at) \
          VALUES ($1, 'gate-integrity', 'usd', 9, $2, $3) RETURNING updated_at",
-        &[&unchanged.id.to_string(), &unchanged_payload, &unchanged.expires_at],
-    ).await.unwrap().get(0);
+        &[&unchanged.id.to_string(), &unchanged_payload, &brassclaw_pg::timestamp::PgTimestamp(unchanged.expires_at)],
+    ).await.unwrap().try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0).unwrap().0;
     let transaction = client.transaction().await.unwrap();
     transaction.batch_execute(UPGRADE).await.unwrap();
     transaction.commit().await.unwrap();
@@ -84,14 +88,16 @@ async fn native_budget_gate_upgrade_restores_only_proven_rounding() {
         store.get(&ResourceScope::system(), original.id).unwrap(),
         Some(original.clone())
     );
-    let still_untouched: DateTime<Utc> = client
+    let still_untouched: Timestamp = client
         .query_one(
             "SELECT updated_at FROM brassclaw_budget_gates WHERE id=$1",
             &[&unchanged.id.to_string()],
         )
         .await
         .unwrap()
-        .get(0);
+        .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+        .unwrap()
+        .0;
     assert_eq!(still_untouched, untouched_at);
     client
         .execute(
@@ -157,8 +163,11 @@ async fn native_budget_gate_store_rejects_inconsistent_envelopes_without_mutatio
     store.open(&scope, integer.clone()).unwrap();
     assert_eq!(store.get(&scope, integer.id).unwrap(), Some(integer));
     let mut before_epoch = gate(4);
-    before_epoch.expires_at = DateTime::from_timestamp(946_684_799, 123_456_789).unwrap();
-    before_epoch.opened_at = before_epoch.expires_at - chrono::Duration::hours(24);
+    before_epoch.expires_at = Timestamp::from_timestamp(946_684_799, 123_456_789).unwrap();
+    before_epoch.opened_at = before_epoch
+        .expires_at
+        .checked_sub(time::SignedDuration::hours(24))
+        .unwrap();
     store.open(&scope, before_epoch.clone()).unwrap();
     assert_eq!(
         store.get(&scope, before_epoch.id).unwrap(),
@@ -191,7 +200,7 @@ async fn native_budget_gate_store_rejects_inconsistent_envelopes_without_mutatio
              expires_at=$2, requested_amount=$3::text::numeric, payload=$4 WHERE id=$1",
                 &[
                     &original.id.to_string(),
-                    &original.expires_at,
+                    &brassclaw_pg::timestamp::PgTimestamp(original.expires_at),
                     &EXACT_AMOUNT.to_string(),
                     &original_payload,
                 ],
@@ -219,7 +228,12 @@ async fn native_budget_gate_store_rejects_inconsistent_envelopes_without_mutatio
             Err(BudgetGateError::Storage { .. })
         ));
         assert!(matches!(
-            store.resolve(&scope, original.id, cancel(), Utc::now()),
+            store.resolve(
+                &scope,
+                original.id,
+                cancel(),
+                crate::clock::observe().unwrap()
+            ),
             Err(BudgetGateError::Storage { .. })
         ));
         // A terminal indexed status is outside these two pending selectors.
@@ -233,7 +247,10 @@ async fn native_budget_gate_store_rejects_inconsistent_envelopes_without_mutatio
                 assert!(matches!(
                     store.expire_pending_older_than(
                         &scope,
-                        original.expires_at + chrono::Duration::days(1)
+                        original
+                            .expires_at
+                            .checked_add(time::SignedDuration::days(1))
+                            .unwrap()
                     ),
                     Err(BudgetGateError::Storage { .. })
                 ));
@@ -250,7 +267,9 @@ async fn native_budget_gate_store_rejects_inconsistent_envelopes_without_mutatio
         assert_eq!(before, after);
     }
     let mut terminal = gate(3);
-    terminal.status = BudgetGateStatus::Expired { at: Utc::now() };
+    terminal.status = BudgetGateStatus::Expired {
+        at: crate::clock::observe().unwrap(),
+    };
     assert!(matches!(
         store.open(&scope, terminal.clone()),
         Err(BudgetGateError::Storage { .. })
@@ -274,7 +293,13 @@ async fn native_budget_gate_expiry_and_resolution_keep_one_durable_transition() 
     // deadlines are later. This is ordinary precision, not corruption.
     assert!(
         store
-            .expire_pending_older_than(&scope, first.expires_at - chrono::Duration::nanoseconds(1))
+            .expire_pending_older_than(
+                &scope,
+                first
+                    .expires_at
+                    .checked_sub(time::SignedDuration::nanoseconds(1))
+                    .unwrap()
+            )
             .unwrap()
             .is_empty()
     );
@@ -317,7 +342,12 @@ async fn native_budget_gate_expiry_and_resolution_keep_one_durable_transition() 
         let barrier = Arc::clone(&barrier);
         contenders.push(tokio::spawn(async move {
             barrier.wait().await;
-            store.resolve(&ResourceScope::system(), id, outcome, Utc::now())
+            store.resolve(
+                &ResourceScope::system(),
+                id,
+                outcome,
+                crate::clock::observe().unwrap(),
+            )
         }));
     }
     let mut winner = None;

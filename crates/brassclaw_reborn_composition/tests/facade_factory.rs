@@ -262,7 +262,12 @@ async fn local_dev_product_auth_entrypoint_redacts_manual_token_submit() {
             label: label.clone(),
             continuation: brassclaw_auth::AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
+            expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap(),
         })
         .await
         .unwrap();

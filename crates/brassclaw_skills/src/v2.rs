@@ -17,7 +17,7 @@
 // in struct fields.  Suppress the warning within this bridge module only.
 #![allow(deprecated)]
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{ActivationCriteria, GatingRequirements};
@@ -78,7 +78,7 @@ pub struct SkillMetrics {
     pub failure_count: u64,
     /// When this skill was last activated.
     #[serde(default)]
-    pub last_used: Option<DateTime<Utc>>,
+    pub last_used: Option<Timestamp>,
 }
 
 impl SkillMetrics {
@@ -127,7 +127,7 @@ pub struct SkillRevision {
     pub content_hash: String,
     /// When this snapshot was archived.
     #[serde(default)]
-    pub archived_at: Option<DateTime<Utc>>,
+    pub archived_at: Option<Timestamp>,
 }
 
 /// Metadata describing a repair that updated this skill.
@@ -149,7 +149,7 @@ pub struct SkillRepairRecord {
     pub summary: String,
     /// When the repair was applied.
     #[serde(default)]
-    pub repaired_at: Option<DateTime<Utc>>,
+    pub repaired_at: Option<Timestamp>,
 }
 
 /// Full metadata for a v2 skill.

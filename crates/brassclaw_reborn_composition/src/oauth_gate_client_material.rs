@@ -334,7 +334,7 @@ impl OAuthClientMaterialSource for GoogleOAuthGateProvider {
             NativeCallbackClientMaterial, NativeCallbackRefreshBinding,
         };
         let (original, payload) = self.original_private_material(scope, flow_id).await?;
-        if original.definition.expires_at <= Utc::now() {
+        if original.definition.expires_at <= crate::clock::auth_now()? {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
         let selected = self.selected_preparation(&original).await?;
@@ -367,7 +367,7 @@ impl OAuthClientMaterialSource for GoogleOAuthGateProvider {
         flow_id: AuthFlowId,
     ) -> Result<OAuthClientMaterial, AuthProductError> {
         let (original, payload) = self.original_private_material(scope, flow_id).await?;
-        if original.definition.expires_at <= Utc::now() {
+        if original.definition.expires_at <= crate::clock::auth_now()? {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
         payload.client.into_client_material()

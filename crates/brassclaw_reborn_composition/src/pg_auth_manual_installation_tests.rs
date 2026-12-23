@@ -44,7 +44,7 @@ impl Fixture {
             ExtensionActivationState::Installed,
             ExtensionManifestRef::new(available.package.id.clone(), Some(hash)),
             vec![],
-            Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .unwrap();
         // Only installation identity is used. This controlled Auth usage does
@@ -85,7 +85,10 @@ impl Fixture {
             label: CredentialAccountLabel::new("Managed manual fixture").unwrap(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         };
         Self {
             native,
@@ -126,7 +129,9 @@ impl Fixture {
             .await
             .unwrap();
         self.request.update_binding = Some(
-            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+                &account.projection().unwrap(),
+            ),
         );
         account
     }
@@ -232,7 +237,7 @@ async fn managed_setup_keeps_original_generation_and_refuses_new_work_after_remo
         ExtensionActivationState::Installed,
         f.installation.manifest_ref().clone(),
         vec![],
-        Utc::now(),
+        crate::clock::observe().unwrap(),
     )
     .unwrap();
     assert_eq!(
@@ -622,7 +627,7 @@ async fn managed_initial_manifest_mismatch_refuses_new_metadata_but_keeps_origin
     );
     let mismatched = f
         .installation
-        .with_manifest_ref(reference, Utc::now())
+        .with_manifest_ref(reference, crate::clock::observe().unwrap())
         .unwrap();
     assert_eq!(mismatched.generation(), f.installation.generation());
     assert_eq!(
@@ -640,7 +645,7 @@ async fn managed_initial_manifest_mismatch_refuses_new_metadata_but_keeps_origin
         .installation
         .with_manifest_ref(
             ExtensionManifestRef::new(f.installation.extension_id().clone(), None),
-            Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .unwrap();
     assert_eq!(

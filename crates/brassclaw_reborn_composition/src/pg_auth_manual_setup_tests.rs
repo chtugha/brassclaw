@@ -65,7 +65,10 @@ async fn verify_held_commit(raw_publication: bool) {
         label: CredentialAccountLabel::new("first-setup-definition").unwrap(),
         continuation: AuthContinuationRef::SetupOnly,
         update_binding: None,
-        expires_at: Utc::now() + chrono::Duration::minutes(5),
+        expires_at: crate::clock::observe()
+            .unwrap()
+            .checked_add(time::SignedDuration::minutes(5))
+            .unwrap(),
     };
     if raw_publication {
         native
@@ -169,7 +172,10 @@ async fn verify_held_commit(raw_publication: bool) {
     .await
     .expect("the original physical PostgreSQL connection must end");
     let mut retry = request.clone();
-    retry.expires_at += chrono::Duration::hours(2);
+    retry.expires_at = retry
+        .expires_at
+        .checked_add(time::SignedDuration::hours(2))
+        .unwrap();
     let original = tokio::time::timeout(
         timeout,
         native.request_original_manual_token_flow(identity, retry),

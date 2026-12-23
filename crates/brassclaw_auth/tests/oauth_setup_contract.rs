@@ -8,10 +8,13 @@ use brassclaw_auth::{
     OAuthSetupRetirement, OpaqueStateHash, PkceVerifierHash,
 };
 use brassclaw_host_api::{InvocationId, ResourceScope, SecretHandle, UserId};
-use chrono::{Duration, Utc};
+#[path = "support/clock.rs"]
+mod clock;
+use clock::observed_now;
+use time::SignedDuration as Duration;
 
 fn definition() -> OAuthSetupDefinition {
-    let now = Utc::now();
+    let now = observed_now();
     OAuthSetupDefinition {
         scope: AuthProductScope::new(
             ResourceScope::local_default(UserId::new("setup-owner").unwrap(), InvocationId::new())
@@ -32,7 +35,7 @@ fn definition() -> OAuthSetupDefinition {
         opaque_state_hash: OpaqueStateHash::new("a".repeat(64)).unwrap(),
         pkce_verifier_hash: PkceVerifierHash::new("b".repeat(64)).unwrap(),
         created_at: now,
-        expires_at: now + Duration::minutes(5),
+        expires_at: now.checked_add(Duration::minutes(5)).unwrap(),
     }
 }
 
@@ -176,7 +179,13 @@ fn original_generation_and_flow_identity_cannot_be_retargeted() {
         let mut changed = first.clone();
         match field {
             "provider" => changed.definition.provider = AuthProviderId::new("another").unwrap(),
-            "expiry" => changed.definition.expires_at += Duration::seconds(1),
+            "expiry" => {
+                changed.definition.expires_at = changed
+                    .definition
+                    .expires_at
+                    .checked_add(Duration::seconds(1))
+                    .unwrap();
+            }
             "generation" => changed.preparation.reference = "replacement-generation".into(),
             "target" => {
                 changed.definition.account_label =
@@ -199,7 +208,10 @@ fn original_generation_and_flow_identity_cannot_be_retargeted() {
         AuthProductError::CrossScopeDenied
     );
     let mut changed = flow;
-    changed.created_at += Duration::seconds(1);
+    changed.created_at = changed
+        .created_at
+        .checked_add(Duration::seconds(1))
+        .unwrap();
     assert_eq!(
         first.definition.verify_flow(&changed).unwrap_err(),
         AuthProductError::BackendConflict
@@ -436,8 +448,8 @@ async fn existing_original_cancellation_and_recovery_never_rearm_the_flow() {
         replay
     );
     let mut expired = original();
-    expired.definition.created_at = Utc::now() - Duration::minutes(2);
-    expired.definition.expires_at = Utc::now() - Duration::minutes(1);
+    expired.definition.created_at = observed_now().checked_sub(Duration::minutes(2)).unwrap();
+    expired.definition.expires_at = observed_now().checked_sub(Duration::minutes(1)).unwrap();
     let retired = auth
         .prepare_oauth_setup(expired.clone(), None)
         .await

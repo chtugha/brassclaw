@@ -88,5 +88,5 @@ pub use resource::*;
 pub use runtime::*;
 pub use runtime_policy::*;
 pub use scope::*;
-pub use timestamp::{Timestamp, checked_timestamp_from_system_time};
+pub use timestamp::{Timestamp, TimestampParseError, checked_timestamp_from_system_time};
 pub use trust::*;

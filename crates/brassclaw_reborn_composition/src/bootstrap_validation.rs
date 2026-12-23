@@ -448,6 +448,10 @@ async fn prepare_admission(
             trace.note(phase);
         }
     };
+    // Admission may persist an accepted message and a durable submit intent.
+    // Refuse missing time before either of those writes.
+    let received_at =
+        crate::clock::observe().ok_or_else(|| invalid("admission clock unavailable"))?;
     note("prepare_identity");
     let tenant = TenantId::new(NAMESPACE).map_err(invalid)?;
     let agent = AgentId::new(identity).map_err(invalid)?;
@@ -566,7 +570,7 @@ async fn prepare_admission(
                 Some(original) => original.submit_key.clone(),
                 None => IdempotencyKey::new(Uuid::new_v4().to_string()).map_err(invalid)?,
             },
-            received_at: chrono::Utc::now(),
+            received_at,
             requested_run_id: original.as_ref().map(|original| original.attempt.run_id),
             parent_run_id: None,
             subagent_depth: 0,

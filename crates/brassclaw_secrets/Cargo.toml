@@ -12,9 +12,9 @@ brassclaw_pg = { path = "../brassclaw_pg" }
 aes-gcm = "0.10"
 base64 = "0.22"
 deadpool-postgres = "0.14"
-tokio-postgres = { version = "0.7", features = ["with-chrono-0_4", "with-serde_json-1", "with-uuid-1"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-uuid-1"] }
 async-trait = "0.1"
-chrono = { version = "0.4", features = ["serde"] }
+time = "=0.3.55"
 hkdf = "0.12"
 brassclaw_filesystem = { path = "../brassclaw_filesystem" }
 brassclaw_host_api = { path = "../brassclaw_host_api" }
@@ -37,6 +37,7 @@ security-framework = "3"
 secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
 
 [dev-dependencies]
+brassclaw_filesystem = { path = "../brassclaw_filesystem", features = ["postgres"] }
 brassclaw_embedded_postgres = { path = "../brassclaw_embedded_postgres" }
 tempfile = "3"
 tokio = { version = "1", features = ["time", "rt-multi-thread"] }

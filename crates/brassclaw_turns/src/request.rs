@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -6,7 +6,7 @@ use crate::{
     SanitizedCancelReason, SourceBindingRef, TurnActor, TurnRunId, TurnScope, TurnStatus,
 };
 
-pub type TurnTimestamp = DateTime<Utc>;
+pub type TurnTimestamp = Timestamp;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

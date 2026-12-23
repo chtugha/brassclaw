@@ -258,7 +258,7 @@ async fn capability_display_preview_store_redacts_unsafe_paths_and_secrets() {
             output_bytes: Some(42),
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         })
         .await
         .unwrap()
@@ -1201,7 +1201,7 @@ async fn webui_projection_snapshot_bounds_activity_fanout_before_payload_mapping
             process_id: None,
             error_kind: None,
             last_cursor: brassclaw_events::EventCursor::new(1),
-            updated_at: chrono::Utc::now(),
+            updated_at: crate::clock::observe().unwrap(),
         }],
         capability_activities: (0..(WEBUI_PROJECTION_PAGE_LIMIT + 10))
             .map(|index| CapabilityActivityProjection {
@@ -1216,7 +1216,7 @@ async fn webui_projection_snapshot_bounds_activity_fanout_before_payload_mapping
                 output_bytes: None,
                 error_kind: None,
                 last_cursor: brassclaw_events::EventCursor::new(index as u64 + 1),
-                updated_at: chrono::Utc::now(),
+                updated_at: crate::clock::observe().unwrap(),
             })
             .collect(),
         next_cursor: cursor.clone(),

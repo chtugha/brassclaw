@@ -192,17 +192,14 @@ pub async fn prepare_and_render_product_outbound(
 
     match render_outcome {
         ProductRenderOutcome::DeliveryRecorded | ProductRenderOutcome::SynchronousResponse(_) => {
-            let status_update_error = outbound_policy
-                .update_delivery_status(UpdateDeliveryStatusRequest {
-                    delivery_id: attempt.delivery_id,
-                    scope: attempt.scope.clone(),
-                    status: OutboundDeliveryStatus::Delivered,
-                    updated_at: chrono::Utc::now(),
-                    failure_kind: None,
-                })
-                .await
-                .err()
-                .map(ProductOutboundStatusUpdateFailure::from);
+            let status_update_error = record_attempt_status(
+                outbound_policy,
+                &attempt,
+                OutboundDeliveryStatus::Delivered,
+                None,
+                crate::clock::observe(),
+            )
+            .await;
             if let Some(status_update_error) = status_update_error {
                 return Ok(ProductOutboundDeliveryOutcome::RenderedStatusUpdateFailed {
                     attempt,
@@ -243,26 +240,34 @@ async fn mark_attempt_failed(
     attempt: &OutboundDeliveryAttempt,
     failure_kind: DeliveryFailureKind,
 ) -> Option<ProductOutboundStatusUpdateFailure> {
-    outbound_policy
-        .update_delivery_status(UpdateDeliveryStatusRequest {
-            delivery_id: attempt.delivery_id,
-            scope: attempt.scope.clone(),
-            status: OutboundDeliveryStatus::Failed,
-            updated_at: chrono::Utc::now(),
-            failure_kind: Some(failure_kind),
-        })
-        .await
-        .err()
-        .map(|error| {
-            let status_update_error = ProductOutboundStatusUpdateFailure::from(error);
-            debug!(
-                delivery_id = %attempt.delivery_id,
-                failure_kind = ?failure_kind,
-                status_update_error = ?status_update_error,
-                "failed to mark outbound delivery as failed"
-            );
-            status_update_error
-        })
+    record_attempt_status(
+        outbound_policy,
+        attempt,
+        OutboundDeliveryStatus::Failed,
+        Some(failure_kind),
+        crate::clock::observe(),
+    )
+    .await
+}
+
+async fn record_attempt_status(
+    outbound_policy: &OutboundPolicyService<'_>,
+    attempt: &OutboundDeliveryAttempt,
+    status: OutboundDeliveryStatus,
+    failure_kind: Option<DeliveryFailureKind>,
+    observed_at: Option<brassclaw_host_api::Timestamp>,
+) -> Option<ProductOutboundStatusUpdateFailure> {
+    let Some(updated_at) = observed_at else {
+        return Some(ProductOutboundStatusUpdateFailure::Backend);
+    };
+    outbound_policy.update_delivery_status(UpdateDeliveryStatusRequest {
+        delivery_id: attempt.delivery_id, scope: attempt.scope.clone(), status,
+        updated_at, failure_kind,
+    }).await.err().map(|error| {
+        let failure = ProductOutboundStatusUpdateFailure::from(error);
+        debug!(delivery_id = %attempt.delivery_id, ?failure, "post-render status update unavailable");
+        failure
+    })
 }
 
 fn delivery_failure_kind_for_adapter_error(error: &ProductAdapterError) -> DeliveryFailureKind {

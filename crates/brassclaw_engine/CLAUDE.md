@@ -96,6 +96,19 @@ shared live memory and effective settings revisions have separate owners.
 A completed turn releases its task contexts without terminating the global root.
 Recorded runtime acceptance is limited; the remaining v3 gates still apply.
 
+## Checked temporal boundaries
+
+Engine records use the shared `brassclaw_host_api::Timestamp` wire contract and
+maintained `time::SignedDuration`. Mandatory observations are fallible; callers
+obtain them before modifying state, consuming a lease or publishing new dated
+metadata. Unavailable clocks are technical failures, distinct from expiry and
+authentication. Nonexpiring lease checks do not require a clock. Confirmed
+execution results retain their effect custody if an optional observer envelope
+cannot be dated; this never authorizes replay. PostgreSQL graduation cursors use
+the shared binary timestamp codec and reject invalid rows rather than treating
+them as an absent cursor. These boundaries do not change retained worker
+selection or qualify a new worker's dump compatibility.
+
 ## Build & Test
 
 ```bash
@@ -205,8 +218,10 @@ keep history, results, cancellation and replies isolated.
    effects, loads qualified definitions without effects, then invokes selected
    exports with typed data. Monty owns intermediate result handoff. Rust binding
    metadata grants no permission; actual Tool dispatch checks current policy.
-4. Only an actual No-Match uses the explicit model path. Matching/DB errors,
-   ambiguity and begun Recipe failures are errors; they never replay in Tier 2.
+4. Only an actual No-Match initially uses the explicit model path. Matching/DB
+   errors, ambiguity and begun Recipe failures remain distinct. Successfully
+   transfer the failure to the repair queue before declaring its associated
+   user query No-Match and handing it to Tier 2; retain original effect custody.
 5. The selected reply/history workflows complete through their retained host
    ports. Failures retain dispatch/effect evidence rather than replaying effects.
    Completing a task leaves the global orchestrator available for further work.

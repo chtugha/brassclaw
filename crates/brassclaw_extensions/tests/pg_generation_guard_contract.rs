@@ -78,7 +78,8 @@ prompt_doc_ref = "prompts/echo.md"
             ExtensionActivationState::Installed,
             ExtensionManifestRef::new(extension, Some(hash)),
             vec![],
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
         )
         .unwrap();
         let store = Arc::new(
@@ -343,7 +344,8 @@ async fn guard_checks_tenant_exact_identity_and_retained_incarnation() {
         ExtensionActivationState::Installed,
         f.installation.manifest_ref().clone(),
         vec![],
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap();
     assert_ne!(successor.generation(), f.installation.generation());
@@ -396,7 +398,8 @@ async fn initial_manifest_guard_observes_actual_same_generation_migration_after_
                 f.installation.extension_id().clone(),
                 Some(replacement_hash),
             ),
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
         )
         .unwrap();
     assert_eq!(successor.generation(), f.installation.generation());
@@ -572,7 +575,8 @@ async fn retained_removal_refuses_conventional_activation_restore_and_delete() {
         ExtensionActivationState::Installed,
         f.installation.manifest_ref().clone(),
         vec![],
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap();
     assert_ne!(successor.generation(), f.installation.generation());

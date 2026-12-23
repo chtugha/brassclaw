@@ -636,6 +636,13 @@ impl InstalledMontyCatalogue {
         )
         .await
         .map_err(|error| invalid(error.to_string()))?;
+        // An original worker also needs its actual native application image.
+        // Archive this captured descriptor in the already installation-bound
+        // image store before publishing any definitions that select it.
+        worker_image
+            .retain_native_companion(&image, preparation.max_native_artifact_bytes)
+            .await
+            .map_err(|_| invalid("Monty original application retention unavailable"))?;
         let memory = kernel
             .builtin(&CapabilityId::new("builtin.memory_write")?, None)
             .map_err(|error| invalid(error.to_string()))?;

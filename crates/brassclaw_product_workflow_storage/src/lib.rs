@@ -13,6 +13,8 @@ use brassclaw_filesystem::{
     RootFilesystem,
 };
 #[cfg(feature = "postgres")]
+use brassclaw_host_api::Timestamp;
+#[cfg(feature = "postgres")]
 use brassclaw_host_api::VirtualPath;
 #[cfg(feature = "postgres")]
 use brassclaw_product_workflow::IdempotencyLedger;
@@ -22,10 +24,10 @@ use brassclaw_product_workflow::{
     ProductWorkflowError,
 };
 #[cfg(feature = "postgres")]
-use chrono::{DateTime, Duration, Utc};
+use time::SignedDuration;
 
 #[cfg(feature = "postgres")]
-const DEFAULT_IN_FLIGHT_LEASE: Duration = Duration::seconds(60);
+const DEFAULT_IN_FLIGHT_LEASE: SignedDuration = SignedDuration::seconds(60);
 #[cfg(feature = "postgres")]
 const DEFAULT_LEDGER_ROOT: &str = "/engine/product_workflow/idempotency/actions";
 #[cfg(feature = "postgres")]
@@ -35,7 +37,7 @@ const ACTION_RECORD_KIND: &str = "product_workflow_action";
 struct PostgresIdempotencyLedger {
     filesystem: Arc<dyn RootFilesystem>,
     root: VirtualPath,
-    in_flight_lease: Duration,
+    in_flight_lease: SignedDuration,
 }
 
 #[cfg(feature = "postgres")]
@@ -46,7 +48,7 @@ impl PostgresIdempotencyLedger {
 
     fn with_in_flight_lease(
         filesystem: Arc<dyn RootFilesystem>,
-        in_flight_lease: Duration,
+        in_flight_lease: SignedDuration,
     ) -> Self {
         Self {
             filesystem,
@@ -58,7 +60,7 @@ impl PostgresIdempotencyLedger {
     fn with_root(
         filesystem: Arc<dyn RootFilesystem>,
         root: VirtualPath,
-        in_flight_lease: Duration,
+        in_flight_lease: SignedDuration,
     ) -> Self {
         Self {
             filesystem,
@@ -70,9 +72,12 @@ impl PostgresIdempotencyLedger {
     async fn begin_or_replay(
         &self,
         fingerprint: ActionFingerprintKey,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
     ) -> Result<IdempotencyDecision, ProductWorkflowError> {
         let path = action_path(&self.root, &fingerprint)?;
+        received_at
+            .checked_add(self.in_flight_lease)
+            .ok_or_else(|| transient("idempotency recovery deadline is out of range"))?;
         let action = ProductInboundAction::begin(fingerprint, received_at);
         match self
             .filesystem
@@ -91,7 +96,7 @@ impl PostgresIdempotencyLedger {
             if prior.is_terminal() {
                 return Ok(IdempotencyDecision::Replay(prior));
             }
-            if fresh_in_flight(&prior, received_at, self.in_flight_lease) {
+            if fresh_in_flight(&prior, received_at, self.in_flight_lease)? {
                 return Err(in_flight_error());
             }
 
@@ -163,7 +168,7 @@ impl PostgresIdempotencyLedger {
             }
 
             let mut released = current;
-            released.received_at = expired_received_at(released.received_at, self.in_flight_lease);
+            released.received_at = expired_received_at(released.received_at, self.in_flight_lease)?;
             match self
                 .filesystem
                 .put(
@@ -198,7 +203,7 @@ impl RebornPostgresIdempotencyLedger {
 
     pub fn with_in_flight_lease(
         filesystem: Arc<PostgresRootFilesystem>,
-        in_flight_lease: Duration,
+        in_flight_lease: SignedDuration,
     ) -> Self {
         Self {
             inner: PostgresIdempotencyLedger::with_in_flight_lease(filesystem, in_flight_lease),
@@ -208,7 +213,7 @@ impl RebornPostgresIdempotencyLedger {
     pub fn with_root(
         filesystem: Arc<PostgresRootFilesystem>,
         root: VirtualPath,
-        in_flight_lease: Duration,
+        in_flight_lease: SignedDuration,
     ) -> Self {
         Self {
             inner: PostgresIdempotencyLedger::with_root(filesystem, root, in_flight_lease),
@@ -222,7 +227,7 @@ impl IdempotencyLedger for RebornPostgresIdempotencyLedger {
     async fn begin_or_replay(
         &self,
         fingerprint: ActionFingerprintKey,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
     ) -> Result<IdempotencyDecision, ProductWorkflowError> {
         self.inner.begin_or_replay(fingerprint, received_at).await
     }
@@ -262,10 +267,17 @@ fn filesystem_error(operation: &'static str, error: FilesystemError) -> ProductW
 #[cfg(feature = "postgres")]
 fn fresh_in_flight(
     action: &ProductInboundAction,
-    received_at: DateTime<Utc>,
-    lease: Duration,
-) -> bool {
-    !action.is_terminal() && action.received_at + lease > received_at
+    received_at: Timestamp,
+    lease: SignedDuration,
+) -> Result<bool, ProductWorkflowError> {
+    if action.is_terminal() {
+        return Ok(false);
+    }
+    let expires_at = action
+        .received_at
+        .checked_add(lease)
+        .ok_or_else(|| transient("idempotency recovery deadline is out of range"))?;
+    Ok(expires_at > received_at)
 }
 
 #[cfg(feature = "postgres")]
@@ -274,8 +286,14 @@ fn in_flight_error() -> ProductWorkflowError {
 }
 
 #[cfg(feature = "postgres")]
-fn expired_received_at(received_at: DateTime<Utc>, lease: Duration) -> DateTime<Utc> {
-    received_at - lease - Duration::seconds(1)
+fn expired_received_at(
+    received_at: Timestamp,
+    lease: SignedDuration,
+) -> Result<Timestamp, ProductWorkflowError> {
+    received_at
+        .checked_sub(lease)
+        .and_then(|at| at.checked_sub(SignedDuration::seconds(1)))
+        .ok_or_else(|| transient("idempotency release deadline is out of range"))
 }
 
 #[cfg(feature = "postgres")]
@@ -389,4 +407,30 @@ fn hex_component(value: &str) -> String {
         encoded.push(HEX[(byte & 0x0f) as usize] as char);
     }
     encoded
+}
+
+#[cfg(all(test, feature = "postgres"))]
+mod temporal_tests {
+    use super::*;
+
+    #[test]
+    fn release_deadline_refuses_calendar_overflow_and_keeps_signed_lease_semantics() {
+        let minimum: Timestamp = "-262143-01-01T00:00:00Z".parse().unwrap();
+        assert!(matches!(
+            expired_received_at(minimum, SignedDuration::seconds(1)),
+            Err(ProductWorkflowError::Transient { .. })
+        ));
+        assert!(matches!(
+            expired_received_at(Timestamp::UNIX_EPOCH, SignedDuration::MAX),
+            Err(ProductWorkflowError::Transient { .. })
+        ));
+        assert_eq!(
+            expired_received_at(Timestamp::UNIX_EPOCH, SignedDuration::seconds(10)).unwrap(),
+            Timestamp::from_timestamp(-11, 0).unwrap()
+        );
+        assert_eq!(
+            expired_received_at(Timestamp::UNIX_EPOCH, SignedDuration::seconds(-10)).unwrap(),
+            Timestamp::from_timestamp(9, 0).unwrap()
+        );
+    }
 }

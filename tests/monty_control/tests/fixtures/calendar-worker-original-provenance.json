@@ -1,0 +1,91 @@
+{
+  "scope": "Fixed pure calendar/strptime/time method utility inputs and outcomes from the actual previous native worker, before maintained calendar replacement. Not a current writer expectation; not an application/native Tool selection or global recovery claim. Do not regenerate with the candidate.",
+  "worker_sha256": "08cd5e8592d0068752777ba89c2713ef9c45b6010f5acdff7feed33f277c5196",
+  "producer_runs": [
+    "pr3-worker-calendar-original-r2430",
+    "pr3-worker-strptime-original-r2461",
+    "pr3-worker-time-original-r2482"
+  ],
+  "protocol": 5,
+  "case_count": 3657,
+  "fixture_sha256": "9e8aca4e1f6490d5cffdfcd4de9cdede3b378a7d57a616404f93c1dbda2de85b",
+  "requests": [
+    {
+      "label": "calendar-dates",
+      "request_sha256": "38229da1ba1264e4fae515940ccfa5695d2e4ff8199331e8aad720ddeb837233",
+      "source_sha256": "5cfc2875af80f9816b6f28fc851b2c148a9423b3af9e6cb55ca44e8552557883",
+      "original_reply_json_sha256": "bf0bef6c99550e44018b89788a238808a13ae666e628a875963c96298b77276b",
+      "original_reply_frame_sha256": "85536e387ee5b3454a74fca5ffb5de729157a1e5f957a5efa8c18e1660b75a23"
+    },
+    {
+      "label": "calendar-datetimes",
+      "request_sha256": "2d30037969ac1a6a0e80fc86c0b3608f9c9cae31433f1768cbe622e6b20fdbe7",
+      "source_sha256": "94cdba35dca43a0ac38654f1d8fa60941c506a61da3c7bfd47459e812e3e46d0",
+      "original_reply_json_sha256": "581eba1d1476f703ffa40630cc415b7da1e91032751a54d3ecd94c36c0917901",
+      "original_reply_frame_sha256": "7a3826ef7e578b2e87287ae489bee4d548cca7946d67af1164eb3b83f2cbba60"
+    },
+    {
+      "label": "calendar-timedeltas",
+      "request_sha256": "0348a2f7004b9d2fdcfd0f6ce6630cb46156069b1d4bfe85ecfd55cd197b6cdc",
+      "source_sha256": "679bfdcfdbf90405bf7d69137ed435a08263a10dfcd8e64ffa25aa1c696978cc",
+      "original_reply_json_sha256": "48e3472a725ff0d1dc5748c3c098c706f739c6a0475864ea2c36da2833bd261d",
+      "original_reply_frame_sha256": "18b6a395ae7ee1b6924f9e20d1ba7e3f2b111655aad218b7e7b2e82a83c0847d"
+    },
+    {
+      "label": "calendar-strptime",
+      "request_sha256": "127c1f3a4214fbec79d6a0669911d6d0fbeae0c0d8d74bd4b15546e1f1db6841",
+      "source_sha256": "a6bec961bb3f81549089af65407f831570bdc1716a1c1bed65b539f79a77b5d9",
+      "original_reply_json_sha256": "6789cf409a55d8ebf37aa101df4326e1e6ad76df77b0336e7247b9371bfac1b2",
+      "original_reply_frame_sha256": "68db7159d40542f7291a0f1f9afa97453f250c75a09cefa2a894fb80c19a6637"
+    },
+    {
+      "label": "strptime-strptime-0",
+      "request_sha256": "07e14b52405541c14089b28263955b892f27695f6da2bb55cdd8b09b7dd16641",
+      "source_sha256": "3552251660197fccb339544160261b715969675879c26d896fcdd307c69b1fec",
+      "original_reply_json_sha256": "db54609818b3afcbc278b89e8e02a712140cf0c3d26dd2b2bd102e9aaf034496",
+      "original_reply_frame_sha256": "8cfe1c1a9784657bf308a6c087b1a049f0f17c7b2bee126807a1a7647456085a"
+    },
+    {
+      "label": "strptime-strptime-1",
+      "request_sha256": "1cf49ac1c54a1652162c02f074cf97c8e0754299427bff20acf85e01e4089c9d",
+      "source_sha256": "3552251660197fccb339544160261b715969675879c26d896fcdd307c69b1fec",
+      "original_reply_json_sha256": "e7ba919d859b3f50dc1c5f458780b7fe1015de45188af416a7c9a83b63685489",
+      "original_reply_frame_sha256": "b4adc653b8b0bf47ee11dcd2238c0a5ae07b4ed080bc3f894539cec0dd51d10d"
+    },
+    {
+      "label": "strptime-strptime-2",
+      "request_sha256": "5cc833524977cd5af4c5649d934256b2187ffeca0c9eb5e8692e7e8d95497bfd",
+      "source_sha256": "3552251660197fccb339544160261b715969675879c26d896fcdd307c69b1fec",
+      "original_reply_json_sha256": "4a90bd1bfe2774f4ef889232db299198bef01a8b83a1610e46b5e69e5c1014f6",
+      "original_reply_frame_sha256": "85daf34ca3e9c755c9cda6866a63429c3ad76536a90156a3f79dd47395008860"
+    },
+    {
+      "label": "strptime-strptime-3",
+      "request_sha256": "86bcd97d430f54b60d0681101ec0c34f61b7dd974e75bb85b04f61bd18390e82",
+      "source_sha256": "3552251660197fccb339544160261b715969675879c26d896fcdd307c69b1fec",
+      "original_reply_json_sha256": "30fc112795bf55a7711f45dc40defa292f2fad1c0abad92d7402ae42d8d94559",
+      "original_reply_frame_sha256": "4384c4535d67771913b44c33973652e0fa117eb4c9acf6432ca83eadaf9e5ae0"
+    },
+    {
+      "label": "strptime-strptime-4",
+      "request_sha256": "ff1cfdf5970b2e6683dd1ec0d577f6c2960d179314381b1f7739259ef194f032",
+      "source_sha256": "3552251660197fccb339544160261b715969675879c26d896fcdd307c69b1fec",
+      "original_reply_json_sha256": "3cd9fd5d3d0349223876b63cbff23fc88b7dfccb78b02b9fa797b5a46e251c22",
+      "original_reply_frame_sha256": "b0ffcc8accb37d2ccb4f8e1d95afd470109d116cfc0153cdcfa406d8ff3f27c4"
+    },
+    {
+      "label": "strptime-strptime-5",
+      "request_sha256": "4c42698d35d69591749afe629c364b50b7d5046502d285dbd33fc9a0324b5e84",
+      "source_sha256": "3552251660197fccb339544160261b715969675879c26d896fcdd307c69b1fec",
+      "original_reply_json_sha256": "dcf1af62312b4299bf1737ddf63d687a86ae9a59199d6467f343c1a3ee634225",
+      "original_reply_frame_sha256": "8dcd7bddf70b0cde0ea5118269aba59e599853bdaec2d503f5217c0852c57e01"
+    },
+    {
+      "label": "time-methods-time-methods",
+      "request_sha256": "eb5cf0883dfeef34491865b888d85e63f24bb03b850ab975002c9ebeecd2cc67",
+      "source_sha256": "5717be47f0bbed6ae91bef22ac353b8fbc9541c7d572c190afbb9ce0b91e57bb",
+      "original_reply_json_sha256": "76a0b16afa169633a64886325d52731b6ee7527533d8897fc14df45a537732bd",
+      "original_reply_frame_sha256": "8e8ee7bdc59161b9b34ee3600f67b6849cb69b396b1cc7fe18cb83b53c0bac2c"
+    }
+  ]
+}

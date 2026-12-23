@@ -3,9 +3,9 @@
 use std::cmp::Ordering;
 
 use brassclaw_host_api::Timestamp;
-use chrono::{Datelike, TimeZone, Timelike, Utc};
 use croner::parser::{CronParser, Seconds, Year};
 use croner::{CivilDate, CivilDateTime, CivilTime, CronDateTime, Resolution, Weekday};
+use time::{Date, Month, Time, UtcDateTime};
 
 mod grammar;
 
@@ -28,12 +28,12 @@ impl Schedule {
     pub(super) fn next_after(&self, after: Timestamp) -> Option<Timestamp> {
         // cron 0.13 starts at after + one elapsed second, then searches civil
         // fields. Keep its treatment of fractions and Chrono leap-second data.
-        let initial = after.checked_add_signed(chrono::Duration::seconds(1))?;
-        if initial.year() < 0 || initial.year() > 2100 {
+        let initial = after.checked_add_nanos(1_000_000_000)?;
+        if initial.as_utc().year() < 0 || initial.as_utc().year() > 2100 {
             return None;
         }
-        let initial = if initial.year() < 1970 {
-            Utc.with_ymd_and_hms(1970, 1, 1, 0, 0, 0).single()?
+        let initial = if initial.as_utc().year() < 1970 {
+            Timestamp::from_timestamp(0, 0)?
         } else {
             initial
         };
@@ -50,13 +50,23 @@ struct UtcSearchTime(Timestamp);
 impl CronDateTime for UtcSearchTime {
     fn to_civil(&self) -> CivilDateTime {
         CivilDateTime::new(
-            CivilDate::from_parts_unchecked(self.0.year(), self.0.month(), self.0.day()),
-            CivilTime::from_parts_unchecked(self.0.hour(), self.0.minute(), self.0.second()),
+            CivilDate::from_parts_unchecked(
+                self.0.as_utc().year(),
+                u32::from(u8::from(self.0.as_utc().month())),
+                u32::from(self.0.as_utc().day()),
+            ),
+            CivilTime::from_parts_unchecked(
+                u32::from(self.0.as_utc().hour()),
+                u32::from(self.0.as_utc().minute()),
+                u32::from(self.0.as_utc().second()),
+            ),
         )
     }
 
     fn civil_weekday(&self) -> Weekday {
-        Weekday::from_days_from_sunday(self.0.weekday().num_days_from_sunday())
+        Weekday::from_days_from_sunday(u32::from(
+            self.0.as_utc().weekday().number_days_from_sunday(),
+        ))
     }
 
     fn resolve_civil(
@@ -65,22 +75,29 @@ impl CronDateTime for UtcSearchTime {
     ) -> Result<Resolution<Self>, croner::errors::CronError> {
         let date = civil.date();
         let time = civil.time();
-        Utc.with_ymd_and_hms(
-            date.year(),
-            date.month(),
-            date.day(),
-            time.hour(),
-            time.minute(),
-            time.second(),
-        )
-        .single()
-        .map(|value| Resolution::Single(Self(value)))
-        .ok_or(croner::errors::CronError::InvalidDate)
+        let value = (|| {
+            let date = Date::from_calendar_date(
+                date.year(),
+                Month::try_from(u8::try_from(date.month()).ok()?).ok()?,
+                u8::try_from(date.day()).ok()?,
+            )
+            .ok()?;
+            let time = Time::from_hms(
+                u8::try_from(time.hour()).ok()?,
+                u8::try_from(time.minute()).ok()?,
+                u8::try_from(time.second()).ok()?,
+            )
+            .ok()?;
+            Timestamp::from_unix_nanos(UtcDateTime::new(date, time).unix_timestamp_nanos())
+        })();
+        value
+            .map(|value| Resolution::Single(Self(value)))
+            .ok_or(croner::errors::CronError::InvalidDate)
     }
 
     fn checked_add_seconds(&self, seconds: i64) -> Option<Self> {
         self.0
-            .checked_add_signed(chrono::Duration::try_seconds(seconds)?)
+            .checked_add_nanos(i128::from(seconds) * 1_000_000_000)
             .map(Self)
     }
 

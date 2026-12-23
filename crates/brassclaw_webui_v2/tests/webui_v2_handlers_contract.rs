@@ -2873,7 +2873,7 @@ fn make_projection_envelope(cursor: &str, text: &str) -> ProductOutboundEnvelope
         ProductOutboundPayload::FinalReply(FinalReplyView {
             turn_run_id: TurnRunId::new(),
             text: text.into(),
-            generated_at: chrono::Utc::now(),
+            generated_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
         }),
     )
 }
@@ -2884,7 +2884,7 @@ fn make_tool_progress_envelope(cursor: &str) -> ProductOutboundEnvelope {
         ProductOutboundPayload::Progress(ProgressUpdateView {
             turn_run_id: TurnRunId::new(),
             kind: ProgressKind::ToolRunning,
-            generated_at: chrono::Utc::now(),
+            generated_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
         }),
     )
 }
@@ -2919,7 +2919,7 @@ fn make_capability_activity_envelope(cursor: &str) -> ProductOutboundEnvelope {
             process_id: None,
             output_bytes: None,
             error_kind: None,
-            updated_at: chrono::Utc::now(),
+            updated_at: "2026-12-22T12:34:56.123456+00:00".parse().unwrap(),
         }),
     )
 }

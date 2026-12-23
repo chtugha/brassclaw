@@ -144,7 +144,7 @@ impl CallbackFixture {
                 .unwrap();
             f.request.update_binding = Some(
                 brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
-                    &account.projection(),
+                    &account.projection().unwrap(),
                 ),
             );
             f.request.update_account_snapshot = Some(account);
@@ -619,7 +619,12 @@ async fn native_callback_plaintext_origin_rewrite_cannot_rebind_sealed_publicati
         .original
         .reference();
     let mut rewritten = serde_json::to_value(&doc).unwrap();
-    let replacement = serde_json::json!(doc.flow.expires_at + chrono::Duration::minutes(1));
+    let replacement = serde_json::json!(
+        doc.flow
+            .expires_at
+            .checked_add(time::SignedDuration::minutes(1))
+            .unwrap()
+    );
     rewritten["expires_at"] = replacement.clone();
     rewritten["native_callback"]["origin"]["flow"]["expires_at"] = replacement;
     let sql = c.f.native.pool.get().await.unwrap();

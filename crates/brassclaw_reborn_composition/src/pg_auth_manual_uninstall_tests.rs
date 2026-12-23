@@ -46,7 +46,7 @@ async fn completed(ownership: CredentialOwnership) -> Fixture {
             .await
             .unwrap();
         f.request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-            &account.projection(),
+            &account.projection().unwrap(),
         ));
     } else {
         assert_eq!(ownership, CredentialOwnership::UserReusable);

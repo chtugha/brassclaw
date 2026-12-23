@@ -75,7 +75,7 @@ impl OAuthDcrProvider {
         if (state.flow.status == AuthFlowStatus::Completed
             && state.action.uninstall_cleanup.is_none())
             || (!brassclaw_auth::is_terminal_status(state.flow.status)
-                && state.flow.expires_at > Utc::now())
+                && state.flow.expires_at > crate::clock::auth_now()?)
         {
             return Ok(state.flow);
         }

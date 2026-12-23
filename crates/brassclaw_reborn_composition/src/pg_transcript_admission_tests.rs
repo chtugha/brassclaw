@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual transaction rollback and lost-COMMIT transport over canonical stores.
 use super::*;
 use brassclaw_threads::{RedactMessageRequest, SubmittedUserMessageRequest};
@@ -49,7 +50,7 @@ fn child_request(
         reply_target_binding_ref: ReplyTargetBindingRef::new("atomic-child-reply").unwrap(),
         requested_run_profile: None,
         idempotency_key: IdempotencyKey::new(uuid::Uuid::new_v4().to_string()).unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: crate::clock::observe().unwrap(),
         requested_run_id: Some(TurnRunId::new()),
         spawn_tree_descendant_cap: 1,
     }
@@ -92,7 +93,7 @@ async fn native_atomic_admission_binds_input_and_rolls_back_invalid_or_rejected_
         reply_target_binding_ref: ReplyTargetBindingRef::new("atomic-reply").unwrap(),
         requested_run_profile: None,
         idempotency_key: IdempotencyKey::new("atomic-root").unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: crate::clock::observe().unwrap(),
         requested_run_id: None,
         parent_run_id: None,
         subagent_depth: 0,

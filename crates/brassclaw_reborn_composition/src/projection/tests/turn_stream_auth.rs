@@ -25,7 +25,7 @@ async fn webui_event_stream_enriches_auth_prompt_through_projection_stream() {
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::BlockedAuth,
@@ -100,7 +100,7 @@ async fn webui_event_stream_uses_credential_requirement_for_manual_token_auth_pr
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::BlockedAuth,
@@ -167,7 +167,7 @@ async fn webui_event_stream_surfaces_auth_challenge_lookup_failure() {
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::BlockedAuth,
@@ -272,7 +272,7 @@ async fn webui_event_stream_creates_google_oauth_prompt_for_runtime_credential_g
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::BlockedAuth,
@@ -444,7 +444,7 @@ async fn webui_event_stream_creates_notion_dcr_oauth_prompt_for_runtime_credenti
             events: vec![TurnLifecycleEvent {
                 cursor: TurnEventCursor(1),
                 scope: scope.clone(),
-                occurred_at: Some(chrono::Utc::now()),
+                occurred_at: Some(crate::clock::observe().unwrap()),
                 owner_user_id: Some(user_id.clone()),
                 run_id: turn_run,
                 status: TurnStatus::BlockedAuth,

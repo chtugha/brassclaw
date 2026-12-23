@@ -293,7 +293,10 @@ async fn filesystem_turn_input_reference_keeps_original_across_reopen_and_change
         route_kind: ConversationRouteKind::Direct,
         content_ref: InboundMessageContentRef::new("thread-message:01ARZ3NDEKTSV4RRFFQ69G5FAV")
             .unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         requested_run_profile: None,
     };
     let accepted = services

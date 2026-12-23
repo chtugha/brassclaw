@@ -132,24 +132,30 @@ pub(crate) fn cap_retry_after(duration: Duration) -> Duration {
 /// Preserve the provider's actual hint. The selected retry owner applies its
 /// configured ceiling when waiting; missing/invalid hints use its backoff.
 pub fn parse_retry_after_hint(header: Option<&reqwest::header::HeaderValue>) -> Option<Duration> {
+    parse_retry_after_hint_observing(header, || crate::clock::now("retry_after").ok())
+}
+
+fn parse_retry_after_hint_observing(
+    header: Option<&reqwest::header::HeaderValue>,
+    observation: impl FnOnce() -> Option<brassclaw_host_api::Timestamp>,
+) -> Option<Duration> {
     let value = header?.to_str().ok()?.trim();
     if let Ok(seconds) = value.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
-    let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
-    Some(Duration::from_secs(
-        date.signed_duration_since(chrono::Utc::now())
-            .num_seconds()
-            .max(0) as u64,
-    ))
+    let date = brassclaw_host_api::Timestamp::parse_rfc2822(value).ok()?;
+    let seconds = date
+        .signed_duration_since(observation()?)
+        .whole_seconds()
+        .max(0);
+    Some(Duration::from_secs(u64::try_from(seconds).ok()?))
 }
 
 /// Parse a `Retry-After` header value into a capped `Duration`.
 ///
 /// Supports both delay-seconds (RFC 7231 §7.1.3) and HTTP-date formats
-/// (RFC 7231 §7.1.1 / IMF-fixdate). The implementation uses
-/// `chrono::DateTime::parse_from_rfc2822`, which also accepts RFC 2822-style
-/// dates.
+/// (RFC 7231 §7.1.1 / IMF-fixdate). The canonical Timestamp wire reader also
+/// retains the historical accepted RFC 2822-style dates.
 ///
 /// Returns `DEFAULT_RETRY_AFTER` (60 s) if the header is missing or
 /// unparseable. That "missing → 60 s" default is specifically for rate-limit
@@ -173,20 +179,9 @@ pub fn parse_retry_after(header: Option<&reqwest::header::HeaderValue>) -> Durat
 /// that [`parse_retry_after`] returns for rate-limit semantics. Unparseable
 /// values still fall back to `DEFAULT_RETRY_AFTER` (60 s).
 pub fn parse_retry_after_value(header: &reqwest::header::HeaderValue) -> Duration {
-    let parsed = header.to_str().ok().and_then(|v| {
-        if let Ok(secs) = v.trim().parse::<u64>() {
-            return Some(cap_retry_after(Duration::from_secs(secs)));
-        }
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(v.trim()) {
-            let now = chrono::Utc::now();
-            let delta = dt.signed_duration_since(now);
-            return Some(cap_retry_after(Duration::from_secs(
-                delta.num_seconds().max(0) as u64,
-            )));
-        }
-        None
-    });
-    parsed.unwrap_or(Duration::from_secs(DEFAULT_RETRY_AFTER_SECS))
+    parse_retry_after_hint(Some(header))
+        .map(cap_retry_after)
+        .unwrap_or(Duration::from_secs(DEFAULT_RETRY_AFTER_SECS))
 }
 
 const DEFAULT_RETRY_AFTER_SECS: u64 = 60;
@@ -386,6 +381,32 @@ impl LlmProvider for RetryProvider {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retry_after_date_uses_one_checked_observation_without_replacement_time() {
+        let header = reqwest::header::HeaderValue::from_static("Fri, 21 Nov 1997 09:55:06 -0600");
+        let now = brassclaw_host_api::Timestamp::parse_rfc3339("1997-11-21T15:54:36Z").unwrap();
+        assert_eq!(
+            parse_retry_after_hint_observing(Some(&header), || Some(now)),
+            Some(Duration::from_secs(30))
+        );
+        assert_eq!(
+            parse_retry_after_hint_observing(Some(&header), || None),
+            None
+        );
+        let later = now.checked_add(time::SignedDuration::seconds(60)).unwrap();
+        assert_eq!(
+            parse_retry_after_hint_observing(Some(&header), || Some(later)),
+            Some(Duration::ZERO)
+        );
+        let integer = reqwest::header::HeaderValue::from_static("123");
+        assert_eq!(
+            parse_retry_after_hint_observing(Some(&integer), || panic!(
+                "relative hint needs no wall clock"
+            )),
+            Some(Duration::from_secs(123))
+        );
+    }
+
     use super::*;
 
     use crate::testing::StubLlm;
@@ -759,8 +780,14 @@ mod tests {
 
     #[test]
     fn parse_retry_after_http_date() {
-        let future = chrono::Utc::now() + chrono::Duration::seconds(30);
-        let date_str = future.to_rfc2822();
+        let future = crate::clock::now("retry_after")
+            .unwrap()
+            .checked_add(time::SignedDuration::seconds(30))
+            .unwrap();
+        let date_str = future
+            .as_utc()
+            .format(&time::format_description::well_known::Rfc2822)
+            .unwrap();
         let val = reqwest::header::HeaderValue::from_str(&date_str).unwrap();
         let parsed = parse_retry_after(Some(&val));
         let diff = if parsed > Duration::from_secs(30) {

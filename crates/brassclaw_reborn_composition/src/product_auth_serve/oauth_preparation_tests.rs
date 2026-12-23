@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Real protected HTTP/DB/Secret original recovery before the Auth projection.
 //! Test-only issuer responses are controlled; all local durable owners are real.
 use super::*;
@@ -204,7 +205,13 @@ pub(crate) async fn verify_dcr_preparation_handoff(
             None
         };
         if mode == "expired" {
-            input["expires_at"] = json!((Utc::now() + ChronoDuration::seconds(5)).to_rfc3339());
+            input["expires_at"] = json!(
+                (crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::seconds(5))
+                    .unwrap())
+                .to_rfc3339()
+            );
         }
         backend.reject_flow(pool, id).await;
         assert!(send(&app, input.clone()).await.0.is_server_error());
@@ -241,7 +248,13 @@ pub(crate) async fn verify_dcr_preparation_handoff(
             changed["action"] = json!("cancel");
             changed[field] = match field {
                 "expires_at" => {
-                    json!((original.expires_at + ChronoDuration::seconds(1)).to_rfc3339())
+                    json!(
+                        (original
+                            .expires_at
+                            .checked_add(SignedDuration::seconds(1))
+                            .unwrap())
+                        .to_rfc3339()
+                    )
                 }
                 "requirement" => json!("a different complete requirement"),
                 _ if account.is_some() => json!({"kind":"new"}),
@@ -267,7 +280,11 @@ pub(crate) async fn verify_dcr_preparation_handoff(
             );
         }
         if mode == "expired"
-            && let Ok(remaining) = (original.expires_at - Utc::now()).to_std()
+            && let Ok(remaining) = std::time::Duration::try_from(
+                original
+                    .expires_at
+                    .signed_duration_since(crate::clock::observe().unwrap()),
+            )
         {
             tokio::time::sleep(remaining).await;
         }

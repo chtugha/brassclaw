@@ -534,7 +534,10 @@ async fn host_http_egress_preserves_actual_issuer_expiry_after_lease_consumption
     let capability_id = sample_capability_id();
     let handle = SecretHandle::new("finite-provider-access").unwrap();
     let store = Arc::new(InMemorySecretStore::new());
-    let deadline = chrono::Utc::now() + chrono::Duration::seconds(2);
+    let deadline = crate::clock::now()
+        .unwrap()
+        .checked_add_nanos(2_000_000_000)
+        .unwrap();
     store
         .put_with_expiry(
             scope.clone(),
@@ -559,7 +562,9 @@ async fn host_http_egress_preserves_actual_issuer_expiry_after_lease_consumption
     services
         .network_policy_store
         .insert(&scope, &capability_id, staged_policy());
-    let wait = (deadline - chrono::Utc::now()).to_std().unwrap_or_default();
+    let wait =
+        std::time::Duration::try_from(deadline.signed_duration_since(crate::clock::now().unwrap()))
+            .unwrap_or_default();
     tokio::time::sleep(wait + Duration::from_millis(20)).await;
     let error = configured_egress(&services)
         .execute(request_with_staged_credential(scope, capability_id, handle))

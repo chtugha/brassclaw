@@ -355,7 +355,7 @@ mod tests {
             .await
             .unwrap()
         {
-            if account.effective_status() != CredentialAccountStatus::Configured {
+            if account.effective_status().unwrap() != CredentialAccountStatus::Configured {
                 continue;
             }
             if let Some(handle) = account.access_secret {
@@ -434,7 +434,12 @@ mod tests {
                 owner_extension: None,
                 granted_extensions: vec![],
                 access_secret: Some(SecretHandle::new("expired-github-access").unwrap()),
-                access_expires_at: Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+                access_expires_at: Some(
+                    crate::clock::observe()
+                        .unwrap()
+                        .checked_sub(time::SignedDuration::seconds(1))
+                        .unwrap(),
+                ),
                 refresh_secret: None,
                 scopes: vec![],
             })

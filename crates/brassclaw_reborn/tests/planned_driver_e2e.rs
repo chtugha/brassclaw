@@ -38,7 +38,6 @@ use brassclaw_turns::{
         VisibleCapabilitySurface,
     },
 };
-use chrono::Utc;
 
 fn run_request(
     driver: &PlannedDriver,
@@ -117,7 +116,7 @@ async fn planned_driver_cancellation_short_circuits_through_adapter() {
     let driver = PlannedDriver::default_from_registry(&registry).expect("driver should build");
     let signal = LoopCancellationSignal {
         reason_kind: LoopCancelReasonKind::UserRequested,
-        requested_at: Utc::now(),
+        requested_at: std::time::SystemTime::now(),
     };
     let (host, checkpoints) = MockAgentLoopDriverHost::builder()
         .script(ScenarioScript::reply_only("should not be requested"))

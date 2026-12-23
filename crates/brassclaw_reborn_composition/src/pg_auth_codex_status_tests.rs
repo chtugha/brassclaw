@@ -173,7 +173,12 @@ async fn native_codex_status_reads_current_binding_expiry_and_original_without_e
     );
     assert_eq!(status(&revoked).access, NativeAccessStatus::Ineligible);
     changed.status = CredentialAccountStatus::Configured;
-    changed.access_expires_at = Some(Utc::now() - chrono::Duration::seconds(1));
+    changed.access_expires_at = Some(
+        crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(1))
+            .unwrap(),
+    );
     store_account(&rig, &changed).await;
     let expired = service.snapshot(caller()).await.unwrap();
     assert_eq!(status(&expired).access, NativeAccessStatus::Expired);
@@ -222,8 +227,8 @@ async fn native_codex_status_reads_current_binding_expiry_and_original_without_e
             ),
             publication: brassclaw_auth::CredentialRefreshPublication::Pending,
             published_account: None,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            created_at: crate::clock::observe().unwrap(),
+            updated_at: crate::clock::observe().unwrap(),
         };
         assert!(!historical.blocks_credential(original.refresh_secret.as_ref().unwrap()));
         let id = historical.original.id.to_string();
@@ -312,7 +317,12 @@ async fn native_codex_status_unknown_secret_lifetime_and_storage_failure_are_not
             account.scope.resource.clone(),
             account.access_secret.clone().unwrap(),
             "controlled-status-material".into(),
-            Some(Utc::now() - chrono::Duration::seconds(1)),
+            Some(
+                crate::clock::observe()
+                    .unwrap()
+                    .checked_sub(time::SignedDuration::seconds(1))
+                    .unwrap(),
+            ),
         )
         .await
         .unwrap();

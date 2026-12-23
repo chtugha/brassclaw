@@ -59,8 +59,9 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use chrono::{DateTime, Duration, Utc};
+use brassclaw_host_api::Timestamp;
 use fs2::FileExt;
+use time::SignedDuration;
 
 use brassclaw_host_api::ReservationStatus;
 use brassclaw_host_api::{
@@ -74,10 +75,10 @@ use thiserror::Error;
 
 /// Source of `now` for governor period accounting.
 ///
-/// The default [`SystemClock`] returns `Utc::now()`. Tests inject a
+/// The default [`SystemClock`] validates a supplied wall-clock observation. Tests inject a
 /// [`FakeClock`] (see test helpers) for deterministic period boundaries.
 pub trait Clock: Send + Sync + std::fmt::Debug {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Result<Timestamp, ResourceError>;
 }
 
 /// Default wall-clock implementation.
@@ -85,33 +86,34 @@ pub trait Clock: Send + Sync + std::fmt::Debug {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Result<Timestamp, ResourceError> {
+        checked_clock_observation(std::time::SystemTime::now())
     }
 }
 
 /// Test-only fixed-or-advanceable clock.
 #[derive(Debug, Clone)]
 pub struct FakeClock {
-    inner: Arc<Mutex<DateTime<Utc>>>,
+    inner: Arc<Mutex<Timestamp>>,
 }
 
 impl FakeClock {
-    pub fn new(now: DateTime<Utc>) -> Self {
+    pub fn new(now: Timestamp) -> Self {
         Self {
             inner: Arc::new(Mutex::new(now)),
         }
     }
 
-    pub fn advance(&self, by: chrono::Duration) {
+    pub fn advance(&self, by: SignedDuration) -> Result<(), ResourceError> {
         let mut guard = self
             .inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard += by;
+        *guard = guard.checked_add(by).ok_or_else(clock_error)?;
+        Ok(())
     }
 
-    pub fn set(&self, now: DateTime<Utc>) {
+    pub fn set(&self, now: Timestamp) {
         let mut guard = self
             .inner
             .lock()
@@ -121,12 +123,24 @@ impl FakeClock {
 }
 
 impl Clock for FakeClock {
-    fn now(&self) -> DateTime<Utc> {
-        *self
+    fn now(&self) -> Result<Timestamp, ResourceError> {
+        Ok(*self
             .inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
     }
+}
+
+fn clock_error() -> ResourceError {
+    ResourceError::Storage {
+        reason: "resource clock is outside the supported timestamp range".into(),
+    }
+}
+
+fn checked_clock_observation(
+    observation: std::time::SystemTime,
+) -> Result<Timestamp, ResourceError> {
+    brassclaw_host_api::checked_timestamp_from_system_time(observation).ok_or_else(clock_error)
 }
 
 /// Durable account level that can carry resource limits and ledgers.
@@ -425,7 +439,7 @@ pub struct ResourceApprovalNeeded {
     pub utilization: f64,
     /// When the current period naturally rolls over and the gate would
     /// resolve without user action. `None` for `PerInvocation`.
-    pub period_end: Option<DateTime<Utc>>,
+    pub period_end: Option<Timestamp>,
 }
 
 /// Threshold-crossing event surfaced from `reserve()`.
@@ -440,7 +454,7 @@ pub struct BudgetWarning {
     pub dimension: ResourceDimension,
     pub utilization: f64,
     pub limit: ResourceValue,
-    pub period_end: Option<DateTime<Utc>>,
+    pub period_end: Option<Timestamp>,
 }
 
 /// Resource governor errors.
@@ -1228,7 +1242,15 @@ where
         account: ResourceAccount,
         limits: ResourceLimits,
     ) -> Result<(), ResourceError> {
-        let now = self.clock.now();
+        self.set_limit_at(account, limits, self.clock.now()?)
+    }
+
+    fn set_limit_at(
+        &self,
+        account: ResourceAccount,
+        limits: ResourceLimits,
+        now: Timestamp,
+    ) -> Result<(), ResourceError> {
         self.store.update(move |snapshot| {
             set_limit_in_state(&mut snapshot.state, account, limits, now)?;
             Ok(())
@@ -1237,7 +1259,7 @@ where
 
     pub fn reserved_for(&self, account: &ResourceAccount) -> Result<ResourceTally, ResourceError> {
         let account = account.clone();
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         self.store.update(move |snapshot| {
             advance_period_if_rolled_over(&mut snapshot.state, &account, now)?;
             Ok(snapshot
@@ -1251,7 +1273,7 @@ where
 
     pub fn usage_for(&self, account: &ResourceAccount) -> Result<ResourceTally, ResourceError> {
         let account = account.clone();
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         self.store.update(move |snapshot| {
             advance_period_if_rolled_over(&mut snapshot.state, &account, now)?;
             Ok(snapshot
@@ -1280,8 +1302,8 @@ where
         account: ResourceAccount,
         limits: ResourceLimits,
     ) -> Result<(), ResourceError> {
-        let now = self.clock.now();
-        let outcome = self.try_set_limit(account.clone(), limits);
+        let now = self.clock.now()?;
+        let outcome = self.set_limit_at(account.clone(), limits, now);
         if outcome.is_ok() {
             self.event_sink
                 .emit(BudgetEvent::LimitChanged { account, at: now });
@@ -1294,7 +1316,7 @@ where
         account: ResourceAccount,
         limits: ResourceLimits,
     ) -> Result<bool, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let event_account = account.clone();
         let installed = self.store.update(move |snapshot| {
             set_limit_if_missing_in_state(&mut snapshot.state, account, limits, now)
@@ -1322,7 +1344,7 @@ where
         estimate: ResourceEstimate,
         reservation_id: ResourceReservationId,
     ) -> Result<ReservationOutcome, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let settings = self.task_settings.get().cloned();
         let result = self.store.update(move |snapshot| {
             let token_budgets_enabled = settings
@@ -1346,7 +1368,7 @@ where
         reservation_id: ResourceReservationId,
         actual: ResourceUsage,
     ) -> Result<ResourceReceipt, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let result = self.store.update(move |snapshot| {
             reconcile_in_state(&mut snapshot.state, reservation_id, actual, now)
         });
@@ -1365,7 +1387,10 @@ where
         reservation_id: ResourceReservationId,
         actual: ResourceUsage,
     ) -> Option<Result<ResourceReceipt, ResourceError>> {
-        let now = self.clock.now();
+        let now = match self.clock.now() {
+            Ok(now) => now,
+            Err(error) => return Some(Err(error)),
+        };
         let result = self.store.update(move |snapshot| {
             reconcile_retained_in_state(&mut snapshot.state, reservation_id, actual, now)
         });
@@ -1383,7 +1408,7 @@ where
         &self,
         reservation_id: ResourceReservationId,
     ) -> Result<ResourceReceipt, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let result = self
             .store
             .update(move |snapshot| release_in_state(&mut snapshot.state, reservation_id, now));
@@ -1402,7 +1427,7 @@ where
         account: &ResourceAccount,
     ) -> Result<Option<AccountSnapshot>, ResourceError> {
         let account = account.clone();
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         self.store.update_if_changed(move |snapshot| {
             let prior_anchor = snapshot.state.period_anchors.get(&account).copied();
             let result = account_snapshot_in_state(&mut snapshot.state, &account, now)?;
@@ -1457,19 +1482,33 @@ struct ResourceState {
     /// (no carry-over). Storage is best-effort and recomputed from
     /// `ResourceLimits::period` on each mutation; v1 snapshots that lack
     /// this field migrate transparently.
-    period_anchors: HashMap<ResourceAccount, DateTime<Utc>>,
+    period_anchors: HashMap<ResourceAccount, Timestamp>,
 }
 
 /// Snapshot of accumulated period-scoped spend + reserved.
 ///
 /// Returned by [`ResourceGovernor`] query helpers so callers can render
 /// utilization in UI without re-implementing the period-rollover rules.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PeriodLedger {
-    pub period_start: DateTime<Utc>,
-    pub period_end: DateTime<Utc>,
+    pub period_start: Timestamp,
+    pub period_end: Timestamp,
     pub spent: ResourceTally,
     pub reserved: ResourceTally,
+}
+
+impl Default for PeriodLedger {
+    fn default() -> Self {
+        // Historical empty projection sentinel. A failed clock observation
+        // never reaches this default or authorizes admission from it.
+        let epoch = Timestamp::UNIX_EPOCH;
+        Self {
+            period_start: epoch,
+            period_end: epoch,
+            spent: ResourceTally::default(),
+            reserved: ResourceTally::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1593,7 +1632,7 @@ struct ResourceStateSerde {
     /// v1 snapshots. v1 → v2 migration treats a missing entry as the
     /// default `BudgetPeriod::PerInvocation` semantics (no carry-over).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_anchors: Option<Vec<(ResourceAccount, DateTime<Utc>)>>,
+    period_anchors: Option<Vec<(ResourceAccount, Timestamp)>>,
 }
 
 impl Serialize for ResourceState {
@@ -1757,7 +1796,9 @@ impl InMemoryResourceGovernor {
     pub fn reserved_for(&self, account: &ResourceAccount) -> ResourceTally {
         let now = self.clock.now();
         let mut state = self.lock_state();
-        if let Err(error) = advance_period_if_rolled_over(&mut state, account, now) {
+        if let Err(error) =
+            now.and_then(|now| advance_period_if_rolled_over(&mut state, account, now))
+        {
             // These infallible tally readers retain the existing balance on a
             // bad clock/period; they never authorize work. Admission and every
             // ledger mutation use the fallible shared owner below.
@@ -1773,7 +1814,9 @@ impl InMemoryResourceGovernor {
     pub fn usage_for(&self, account: &ResourceAccount) -> ResourceTally {
         let now = self.clock.now();
         let mut state = self.lock_state();
-        if let Err(error) = advance_period_if_rolled_over(&mut state, account, now) {
+        if let Err(error) =
+            now.and_then(|now| advance_period_if_rolled_over(&mut state, account, now))
+        {
             // These infallible tally readers retain the existing balance on a
             // bad clock/period; they never authorize work. Admission and every
             // ledger mutation use the fallible shared owner below.
@@ -1806,7 +1849,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         account: ResourceAccount,
         limits: ResourceLimits,
     ) -> Result<(), ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         set_limit_in_state(&mut self.lock_state(), account.clone(), limits, now)?;
         self.event_sink
             .emit(BudgetEvent::LimitChanged { account, at: now });
@@ -1818,7 +1861,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         account: ResourceAccount,
         limits: ResourceLimits,
     ) -> Result<bool, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let installed =
             set_limit_if_missing_in_state(&mut self.lock_state(), account.clone(), limits, now)?;
         if installed {
@@ -1842,7 +1885,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         estimate: ResourceEstimate,
         reservation_id: ResourceReservationId,
     ) -> Result<ReservationOutcome, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let mut state = self.lock_state();
         let token_budgets_enabled = self
             .task_settings
@@ -1866,7 +1909,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         reservation_id: ResourceReservationId,
         actual: ResourceUsage,
     ) -> Result<ResourceReceipt, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let result = reconcile_in_state(&mut self.lock_state(), reservation_id, actual, now);
         if let Ok(receipt) = &result {
             self.event_sink.emit(BudgetEvent::Reconciled {
@@ -1883,7 +1926,10 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         reservation_id: ResourceReservationId,
         actual: ResourceUsage,
     ) -> Option<Result<ResourceReceipt, ResourceError>> {
-        let now = self.clock.now();
+        let now = match self.clock.now() {
+            Ok(now) => now,
+            Err(error) => return Some(Err(error)),
+        };
         let result =
             reconcile_retained_in_state(&mut self.lock_state(), reservation_id, actual, now);
         if let Ok((receipt, true)) = &result {
@@ -1900,7 +1946,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         &self,
         reservation_id: ResourceReservationId,
     ) -> Result<ResourceReceipt, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         let result = release_in_state(&mut self.lock_state(), reservation_id, now);
         if let Ok(receipt) = &result {
             self.event_sink.emit(BudgetEvent::Released {
@@ -1916,7 +1962,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
         &self,
         account: &ResourceAccount,
     ) -> Result<Option<AccountSnapshot>, ResourceError> {
-        let now = self.clock.now();
+        let now = self.clock.now()?;
         account_snapshot_in_state(&mut self.lock_state(), account, now)
     }
 }
@@ -1928,7 +1974,7 @@ impl ResourceGovernor for InMemoryResourceGovernor {
 fn emit_reserve_events(
     sink: &dyn BudgetEventSink,
     result: &Result<ReservationOutcome, ResourceError>,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) {
     let warnings: &[BudgetWarning] = match result {
         Ok(outcome) => &outcome.warnings,
@@ -1981,7 +2027,7 @@ fn set_limit_if_missing_in_state(
     state: &mut ResourceState,
     account: ResourceAccount,
     limits: ResourceLimits,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, ResourceError> {
     if state.limits.contains_key(&account) {
         return Ok(false);
@@ -1994,7 +2040,7 @@ fn set_limit_in_state(
     state: &mut ResourceState,
     account: ResourceAccount,
     limits: ResourceLimits,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), ResourceError> {
     // Resolve the successor before touching old spent usage, limits or anchors.
     let new_period = limits.period.clone();
@@ -2020,7 +2066,7 @@ fn set_limit_in_state(
 fn advance_period_if_rolled_over(
     state: &mut ResourceState,
     account: &ResourceAccount,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), ResourceError> {
     let Some(limits) = state.limits.get(account) else {
         return Ok(());
@@ -2066,7 +2112,7 @@ fn reserve_with_outcome_in_state(
     scope: ResourceScope,
     estimate: ResourceEstimate,
     reservation_id: ResourceReservationId,
-    now: DateTime<Utc>,
+    now: Timestamp,
     token_budgets_enabled: bool,
 ) -> Result<ReservationOutcome, ResourceError> {
     validate_estimate(&estimate)?;
@@ -2188,7 +2234,7 @@ fn reconcile_retained_in_state(
     state: &mut ResourceState,
     reservation_id: ResourceReservationId,
     actual: ResourceUsage,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(ResourceReceipt, bool), ResourceError> {
     let record = state
         .reservations
@@ -2213,7 +2259,7 @@ fn reconcile_in_state(
     state: &mut ResourceState,
     reservation_id: ResourceReservationId,
     actual: ResourceUsage,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<ResourceReceipt, ResourceError> {
     let mut record = state
         .reservations
@@ -2273,7 +2319,7 @@ fn reconcile_in_state(
 fn release_in_state(
     state: &mut ResourceState,
     reservation_id: ResourceReservationId,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<ResourceReceipt, ResourceError> {
     let mut record = state
         .reservations
@@ -2319,7 +2365,7 @@ fn release_in_state(
 fn account_snapshot_in_state(
     state: &mut ResourceState,
     account: &ResourceAccount,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Option<AccountSnapshot>, ResourceError> {
     advance_period_if_rolled_over(state, account, now)?;
     let limits = state.limits.get(account).cloned();
@@ -2347,7 +2393,11 @@ fn account_snapshot_in_state(
     // against. For Calendar/PerInvocation, `period_bounds(now)` already
     // returns the correct wall-clock-anchored window.
     let (period_start, period_end) = match (state.period_anchors.get(account), &period) {
-        (Some(end), BudgetPeriod::Rolling24h) => (*end - Duration::hours(24), *end),
+        (Some(end), BudgetPeriod::Rolling24h) => (
+            end.checked_sub(SignedDuration::hours(24))
+                .ok_or_else(clock_error)?,
+            *end,
+        ),
         _ => period_bounds(&period, now)?,
     };
     Ok(Some(AccountSnapshot {
@@ -2423,7 +2473,7 @@ fn evaluate_cascade_for_account(
     usage: &ResourceTally,
     reserved: &ResourceTally,
     requested: &ResourceTally,
-    period_end: Option<DateTime<Utc>>,
+    period_end: Option<Timestamp>,
 ) -> Result<CascadeOutcome, ResourceError> {
     // Collect warnings across every dimension first. Even if a later step
     // hard-denies or pauses, these warnings should still surface to the
@@ -2546,7 +2596,7 @@ fn check_thresholds_all_interventions(
     usage: &ResourceTally,
     reserved: &ResourceTally,
     requested: &ResourceTally,
-    period_end: Option<DateTime<Utc>>,
+    period_end: Option<Timestamp>,
 ) -> (Vec<BudgetWarning>, Option<ResourceApprovalNeeded>) {
     let mut warnings: Vec<BudgetWarning> = Vec::new();
     let mut approval: Option<ResourceApprovalNeeded> = None;
@@ -2725,7 +2775,7 @@ struct ThresholdInputs<'a, T> {
     reserved: T,
     requested: T,
     thresholds: BudgetThresholds,
-    period_end: Option<DateTime<Utc>>,
+    period_end: Option<Timestamp>,
 }
 
 fn threshold_decimal(inputs: ThresholdInputs<'_, Decimal>) -> Option<ThresholdIntervention> {
@@ -2816,6 +2866,27 @@ fn decimal_to_f64(d: Decimal) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_observation_and_clock_advance_overflow_never_substitute_time() {
+        let empty = PeriodLedger::default();
+        assert_eq!(empty.period_start.to_rfc3339(), "1970-01-01T00:00:00+00:00");
+        assert_eq!(empty.period_end, empty.period_start);
+        let observation = std::time::SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(9_000_000_000_000))
+            .unwrap();
+        assert!(matches!(
+            checked_clock_observation(observation),
+            Err(ResourceError::Storage { .. })
+        ));
+        let instant: Timestamp = "+262142-12-31T23:59:59.999999999Z".parse().unwrap();
+        let clock = FakeClock::new(instant);
+        assert!(matches!(
+            clock.advance(SignedDuration::nanoseconds(1)),
+            Err(ResourceError::Storage { .. })
+        ));
+        assert_eq!(clock.now().unwrap(), instant);
+    }
 
     #[test]
     fn atomic_snapshot_replace_overwrites_existing_file() {

@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use brassclaw_filesystem::{RootFilesystem, ScopedFilesystem};
 use brassclaw_host_api::ResourceScope;
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::cas_snapshot::{CasSnapshotStore, Snapshot};
@@ -127,7 +127,7 @@ where
     /// `None` retains every terminal gate forever (legacy behavior for
     /// tests that want to inspect resolved gates without time
     /// constraints).
-    terminal_retention: Option<chrono::Duration>,
+    terminal_retention: Option<time::SignedDuration>,
 }
 
 impl<F> std::fmt::Debug for FilesystemBudgetGateStore<F>
@@ -165,14 +165,14 @@ where
             // can tune via `with_terminal_retention`; tests that need
             // to read older terminal gates set it to `None` or a
             // larger window.
-            terminal_retention: Some(chrono::Duration::days(30)),
+            terminal_retention: Some(time::SignedDuration::days(30)),
         }
     }
 
     /// Override the retention window for terminal gates. Set to `None`
     /// to retain every terminal gate forever (legacy behavior used by
     /// audit-replay tests). Operators tune this via composition.
-    pub fn with_terminal_retention(mut self, retention: Option<chrono::Duration>) -> Self {
+    pub fn with_terminal_retention(mut self, retention: Option<time::SignedDuration>) -> Self {
         self.terminal_retention = retention;
         self
     }
@@ -188,10 +188,20 @@ where
         // never re-pruned (`get` should return what was just written).
         let wrapped = move |snapshot: &mut BudgetGateSnapshot| -> Result<T, BudgetGateError> {
             snapshot.ensure_current()?;
+            let cutoff = retention
+                .map(|retention| {
+                    crate::checked_clock_observation(std::time::SystemTime::now())
+                        .ok()
+                        .and_then(|now| now.checked_sub(retention))
+                        .ok_or_else(|| BudgetGateError::Storage {
+                            reason: "budget gate retention clock is unavailable".into(),
+                        })
+                })
+                .transpose()?;
             let value = update(snapshot)?;
             snapshot.schema_version = BudgetGateSnapshot::CURRENT_SCHEMA;
-            if let Some(retention) = retention {
-                prune_terminal_gates(snapshot, Utc::now() - retention);
+            if let Some(cutoff) = cutoff {
+                prune_terminal_gates(snapshot, cutoff);
             }
             Ok(value)
         };
@@ -216,7 +226,7 @@ where
         scope: &ResourceScope,
         id: BudgetGateId,
         outcome: BudgetGateOutcome,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Result<BudgetApprovalGate, BudgetGateError> {
         self.with_snapshot(scope, move |snapshot| {
             let gate = snapshot
@@ -244,7 +254,7 @@ where
     fn expire_pending_older_than(
         &self,
         scope: &ResourceScope,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<Vec<BudgetApprovalGate>, BudgetGateError> {
         self.with_snapshot(scope, move |snapshot| {
             let mut expired = Vec::new();
@@ -326,7 +336,7 @@ impl Snapshot for BudgetGateSnapshot {
 /// Drop terminal-status gates whose resolution timestamp is older
 /// than `cutoff`. Pending gates are never pruned. Bounds the snapshot
 /// size so hot path operations stay O(active pending).
-fn prune_terminal_gates(snapshot: &mut BudgetGateSnapshot, cutoff: DateTime<Utc>) {
+fn prune_terminal_gates(snapshot: &mut BudgetGateSnapshot, cutoff: Timestamp) {
     snapshot.gates.retain(|_, gate| match &gate.status {
         BudgetGateStatus::Pending => true,
         BudgetGateStatus::Approved { at, .. }
@@ -559,8 +569,16 @@ mod tests {
         BudgetApprovalGate {
             id: BudgetGateId::new(),
             needed: sample_needed(),
-            opened_at: Utc::now(),
-            expires_at: Utc::now() + chrono::Duration::hours(24),
+            opened_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
+            expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap()
+            .checked_add(time::SignedDuration::hours(24))
+            .unwrap(),
             status: BudgetGateStatus::Pending,
         }
     }
@@ -612,16 +630,20 @@ mod tests {
         let gate = sample_gate();
         let id = gate.id;
         store.open(&scope, gate).unwrap();
-        let resolved = store
-            .resolve(
-                &scope,
-                id,
-                BudgetGateOutcome::Cancel {
-                    by: UserId::new("alice").unwrap(),
-                },
-                Utc::now(),
-            )
-            .unwrap();
+        let resolved =
+            store
+                .resolve(
+                    &scope,
+                    id,
+                    BudgetGateOutcome::Cancel {
+                        by: UserId::new("alice").unwrap(),
+                    },
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
         assert!(matches!(
             resolved.status,
             BudgetGateStatus::Cancelled { .. }
@@ -644,10 +666,23 @@ mod tests {
         let scoped = scoped_resources_fs(Arc::clone(&backend), "tenant-fs", "alice");
         let store = FilesystemBudgetGateStore::new(scoped);
         let mut gate = sample_gate();
-        gate.expires_at = Utc::now() - chrono::Duration::hours(1);
+        gate.expires_at =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .checked_sub(time::SignedDuration::hours(1))
+                .unwrap();
         let id = gate.id;
         store.open(&scope, gate).unwrap();
-        let expired = store.expire_pending_older_than(&scope, Utc::now()).unwrap();
+        let expired =
+            store
+                .expire_pending_older_than(
+                    &scope,
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
         assert_eq!(expired.len(), 1);
         assert_eq!(expired[0].id, id);
 
@@ -667,12 +702,16 @@ mod tests {
         let scope = gate_scope("tenant-retention", "alice");
         let scoped = scoped_resources_fs(Arc::clone(&backend), "tenant-retention", "alice");
         let store = FilesystemBudgetGateStore::new(scoped)
-            .with_terminal_retention(Some(chrono::Duration::days(7)));
+            .with_terminal_retention(Some(time::SignedDuration::days(7)));
 
         let stale = sample_gate();
         let stale_id = stale.id;
         store.open(&scope, stale).unwrap();
-        let old_at = Utc::now() - chrono::Duration::days(30);
+        let old_at =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .checked_sub(time::SignedDuration::days(30))
+                .unwrap();
         store
             .resolve(
                 &scope,

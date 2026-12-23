@@ -19,7 +19,6 @@ use brassclaw_trust::{
     HostTrustPolicy, InvalidationBus, TrustDecision, TrustError, TrustPolicy, TrustPolicyInput,
     TrustProvenance,
 };
-use chrono::Utc;
 use serde_json::json;
 
 fn local_test_runtime_policy() -> brassclaw_host_api::runtime_policy::EffectiveRuntimePolicy {
@@ -400,7 +399,10 @@ fn sandbox_caller_decision() -> TrustDecision {
         effective_trust: EffectiveTrustClass::sandbox(),
         authority_ceiling: AuthorityCeiling::empty(),
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

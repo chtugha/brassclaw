@@ -38,7 +38,6 @@ hex = "0.4"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [dev-dependencies]
-chrono = { version = "0.4", features = ["serde"] }
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 # Enable test-support feature for integration tests so fakes module is compiled.
 brassclaw_product_adapters = { path = ".", features = ["test-support"] }

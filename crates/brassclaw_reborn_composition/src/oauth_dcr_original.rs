@@ -338,7 +338,7 @@ impl OAuthDcrProvider {
             .deadline
             .resolve_new(self.primitive_settings.as_ref())
             .await?;
-        if expires_at <= Utc::now() {
+        if expires_at <= crate::clock::auth_now()? {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
 
@@ -495,7 +495,7 @@ impl OAuthDcrProvider {
     ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
         let original = state.action.original.clone();
         if brassclaw_auth::is_terminal_status(state.flow.status)
-            || state.flow.expires_at <= Utc::now()
+            || state.flow.expires_at <= crate::clock::auth_now()?
         {
             return self.cleanup_original_registration(manager, state).await;
         }
@@ -653,7 +653,7 @@ impl OAuthDcrProvider {
     ) -> Result<brassclaw_auth::AuthFlowRecord, AuthProductError> {
         let original = state.action.original.clone();
         if brassclaw_auth::is_terminal_status(state.flow.status)
-            || state.flow.expires_at <= Utc::now()
+            || state.flow.expires_at <= crate::clock::auth_now()?
         {
             return self.cleanup_original_registration(manager, state).await;
         }
@@ -742,7 +742,7 @@ impl OAuthDcrProvider {
                     )
                     .await?;
                 if brassclaw_auth::is_terminal_status(published.flow.status)
-                    || published.flow.expires_at <= Utc::now()
+                    || published.flow.expires_at <= crate::clock::auth_now()?
                 {
                     return self.cleanup_original_registration(manager, published).await;
                 }
@@ -794,7 +794,7 @@ impl OAuthDcrProvider {
             )
             .await?;
         if brassclaw_auth::is_terminal_status(published.flow.status)
-            || published.flow.expires_at <= Utc::now()
+            || published.flow.expires_at <= crate::clock::auth_now()?
         {
             self.cleanup_original_registration(manager, published).await
         } else {

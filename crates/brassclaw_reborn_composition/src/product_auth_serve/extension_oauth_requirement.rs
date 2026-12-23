@@ -258,6 +258,6 @@ pub(super) async fn test_request(package: &str) -> serde_json::Value {
     serde_json::json!({
         "action":"start", "flow_id":AuthFlowId::new().to_string(), "requirement":secret.name, "target":{"kind":"new"},
         "provider":secret.provider, "account_label":account_label, "scopes":scopes, "invocation_id":invocation_id,
-        "expires_at":(Utc::now()+ChronoDuration::minutes(5)).to_rfc3339(),
+        "expires_at":(crate::clock::observe().unwrap().checked_add(SignedDuration::minutes(5)).unwrap()).to_rfc3339(),
     })
 }

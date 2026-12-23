@@ -92,7 +92,7 @@ use brassclaw_turns::{
     SubmitTurnResponse, TurnActor, TurnCapacityResource, TurnCoordinator, TurnError, TurnId,
     TurnRunId, TurnRunState, TurnScope, TurnStatus,
 };
-use chrono::Utc;
+
 use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 
@@ -417,7 +417,10 @@ impl TurnCoordinator for FakeTurnCoordinator {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             checkpoint_id: None,
             gate_ref,
             credential_requirements: Vec::new(),
@@ -511,7 +514,10 @@ impl TurnCoordinator for BlockingSubmitCoordinator {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),
@@ -5900,7 +5906,8 @@ fn facade_source_avoids_forbidden_runtime_dependencies() {
         );
     }
 
-    let _ = Utc::now();
+    let _ = brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+        .unwrap();
 }
 
 // Regression for the missing-error-path-test review (Medium): the

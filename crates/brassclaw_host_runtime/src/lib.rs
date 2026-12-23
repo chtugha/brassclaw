@@ -38,6 +38,7 @@ use thiserror::Error;
 
 mod capability_catalog;
 mod child_task_port;
+mod clock;
 mod dynamic_tool_loader;
 mod egress;
 mod extension_contracts;

@@ -555,7 +555,7 @@ async fn exercise_native_gmail_auth(allow_dispatch: bool) {
                     flow_id,
                     opaque_state_hash: callback.opaque_state_hash.clone(),
                     outcome: ProviderCallbackOutcome::Authorized {
-                        exchange: OAuthProviderExchange {
+                        exchange: Box::new(OAuthProviderExchange {
                             provider: callback.provider.clone(),
                             account_label: callback.account_label.clone(),
                             authorization_code_hash: callback.authorization_code_hash.clone(),
@@ -569,7 +569,7 @@ async fn exercise_native_gmail_auth(allow_dispatch: bool) {
                             refresh_secret: None,
                             scopes: callback.requested_scopes.clone(),
                             account_id: None,
-                        },
+                        }),
                     },
                 },
             )

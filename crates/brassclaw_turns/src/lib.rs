@@ -8,6 +8,7 @@
 
 mod admission;
 mod checkpoint_state;
+mod clock;
 mod coordinator;
 pub mod events;
 mod filesystem_store;

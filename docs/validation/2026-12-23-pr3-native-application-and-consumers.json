@@ -1,0 +1,289 @@
+{
+  "source_manifest_sha256": "45cc59926aedd8694518ee8f229939a702504593de0b06a9faec156d8aac857b",
+  "runner_sha256": "56e3cf6559637f7fffd3d9ad3f200341d61fcb150494b0a51c98e6ea87b42a9b",
+  "result_sha256": "4b46d851009e639da1c7d12c184a34dd3bd07fef2e991c9da0ae4d8842cd36e8",
+  "predecessor_result_sha256": "5bc39fbe0b5a311e5bb50274f7ebfb2aa9984e7931906fc3845eec755b760881",
+  "source_boundary_sha256": "4504f1221d307e7c252f398a812c97d3fa74d9acf77261b79e9f248211238a7d",
+  "fresh_passed": 3,
+  "retained_passed": 63,
+  "covered_cases": 66,
+  "failed_after_correction": 0,
+  "ignored": 0,
+  "unavailable": 0,
+  "strict_six_packages_all_targets_all_features": true,
+  "workspace_format": true,
+  "programmes": [
+    {
+      "origin": "pr3-native-product-final-r2585",
+      "target": "brassclaw_host_runtime",
+      "features": [
+        "default",
+        "postgres",
+        "test-support"
+      ],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "56faef01032ad0a03cf02567d0b41fa4241a3397f4934aead8fedef8d2a682ff",
+      "archive_sha256": "e31d5951fa309acbbb8cb24c2c2df5523668c293b8853f6d75b4809d8edb4ea7",
+      "passed": [
+        "native_image::retention::tests::packaged_retention_refuses_invalid_capacity_and_an_unbound_original",
+        "native_image::retention::tests::retained_packaged_collision_or_corruption_is_never_replaced_or_substituted",
+        "native_image::retention::tests::retained_packaged_original_survives_owner_and_source_replacement",
+        "native_image::tests::actual_native_verifier_rejects_oversized_output_without_truncation",
+        "native_image::tests::another_signed_executable_cannot_impersonate_this_process",
+        "native_image::tests::invalid_capacity_never_returns_a_native_identity",
+        "native_image::tests::packaged_artifact_copy_is_bounded_and_does_not_alias_source"
+      ],
+      "failed": [
+        "native_image::tests::actual_loaded_executable_is_retained_and_corruption_is_rejected"
+      ],
+      "execution_log_sha256": "36cad7c9fa49c37c84c9cc1dfcd5cc110dc66dda1eff4f79c4ab44bc9c23bba7",
+      "owned_processes_sha256": "8904f5f6e65c2834e91a95fd30512c6191f346d56574e349caa7345a1ce0307f"
+    },
+    {
+      "origin": "pr3-native-product-final-r2585",
+      "target": "brassclaw_reborn_composition",
+      "features": [
+        "bedrock",
+        "default",
+        "libsql",
+        "migrate-from-libsql",
+        "postgres",
+        "root-llm-provider",
+        "skills-db",
+        "test-support"
+      ],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "f239886e6ac9124067ad786e0627ba60e9fcc055d7e5d60bfeb1e1f36f15a271",
+      "archive_sha256": "392d6955fcd82c5eb1cd4b45cf2a72f7ff3f40a3b2b65b3893542d972f36c5ee",
+      "passed": [
+        "runtime::tests::source_inspection_tests::native_source_inspection_is_registered_nonexecuting_and_uses_live_limits_and_policy",
+        "runtime::tests::source_inspection_tests::native_startup_refuses_an_unusable_original_worker_archive"
+      ],
+      "failed": [
+        "runtime::tests::source_inspection_tests::native_startup_refuses_a_corrupt_original_application_before_catalogue_publication"
+      ],
+      "execution_log_sha256": "58135e7ed7faed2a6045448b2d94ddfd9d25597088a80f77250db66f98e9b56c",
+      "owned_processes_sha256": "849146aff17c95d52277c0ff953427747404cd54e51fc93d710c252b901bb303"
+    },
+    {
+      "origin": "pr3-native-product-final-r2585",
+      "target": "brassclaw_reborn_cli",
+      "features": [
+        "default",
+        "libsql",
+        "migrate-from-libsql",
+        "postgres",
+        "root-llm-provider",
+        "skills-db"
+      ],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "eec316325e0abf225ff21a0bec83d8c1c88fb259f4a25d58b5a22f73842baf88",
+      "archive_sha256": "0fa9fc2f37299ade1941281b431bf228abcd9e505bb92122ee967ff5e5e70c8c",
+      "passed": [
+        "commands::traces::tests::acknowledged_trace_receipt_survives_unavailable_optional_clock",
+        "commands::traces::tests::cli_credit_notice_message_includes_delayed_and_event_totals",
+        "commands::traces::tests::cli_credit_sync_resets_notice_when_explanation_changes_without_credit_delta",
+        "commands::traces::tests::cli_enqueue_accepts_policy_matching_envelope_capture",
+        "commands::traces::tests::cli_enqueue_rejects_capture_fields_disallowed_by_policy_before_write",
+        "commands::traces::tests::cli_enqueue_rejects_tool_payloads_disallowed_by_policy_before_write",
+        "commands::traces::tests::cli_trace_upload_preflight_keeps_preview_local_but_gates_queue_intents",
+        "commands::traces::tests::credit_notice_action_flags_parse_through_cli",
+        "commands::traces::tests::credit_notice_flags_parse_through_cli",
+        "commands::traces::tests::list_submissions_summary_flag_parses_through_cli",
+        "commands::traces::tests::local_credit_summary_includes_delayed_ledger_totals",
+        "commands::traces::tests::opt_in_invite_code_defaults_to_none_when_absent",
+        "commands::traces::tests::opt_in_invite_code_flag_parses_through_cli",
+        "commands::traces::tests::opt_in_persists_invite_code_when_set",
+        "commands::traces::tests::opt_in_upload_claim_issuer_flags_parse_through_cli",
+        "commands::traces::tests::opt_in_user_scope_flag_parses_through_cli",
+        "commands::traces::tests::opt_in_writes_runtime_owner_policy_and_normalizes_selected_tools",
+        "commands::traces::tests::queue_status_diagnostics_reports_invite_code_configured",
+        "commands::traces::tests::queue_status_flags_parse_through_cli",
+        "commands::traces::tests::redaction_summary_handles_empty_and_counts",
+        "commands::traces::tests::returned_trace_status_survives_unavailable_optional_clock",
+        "commands::traces::tests::trace_scope_arg_maps_to_consent_scope"
+      ],
+      "failed": [],
+      "execution_log_sha256": "ab4b006ec2b8e9314390f15bf801bfcade1d4216ddf8a1a06c6ea69865ff2989",
+      "owned_processes_sha256": "7f50495ce5c27f7e938c564f53f02c9d020c3b17f50e05b1c6ed823d2716084f"
+    },
+    {
+      "origin": "pr3-native-product-final-r2585",
+      "target": "reborn_composition_boundaries",
+      "features": [],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "1734086bb8968f64e44df146237992460a60b516255445d5126b3adea35d9dc6",
+      "archive_sha256": "7b4c64e5e39c9b5ccab278acd57ee28f22aca8f1bfe4280c113713a317b300d6",
+      "passed": [
+        "composition_crate_installs_installed_tier_only_through_registrar",
+        "composition_public_api_is_facade_shaped",
+        "composition_root_is_workspace_member",
+        "no_substrate_crate_depends_on_composition_root"
+      ],
+      "failed": [],
+      "execution_log_sha256": "7c0bf82f0c32829a421cbb777650684760ed7aa72707786d17b2ea658bd4da72",
+      "owned_processes_sha256": "460a098eebea7361570f5d1c03882f6ebdd99fd4f98fc2d02867932ac881366e"
+    },
+    {
+      "origin": "pr3-native-product-final-r2585",
+      "target": "reborn_dependency_boundaries",
+      "features": [],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "5b707e9360e0d3c1ed4e32323652304de0d713412d5adb9c89f4e8dc1e4eae15",
+      "archive_sha256": "4b0967a716a1d590810a8f3130c44742a640d04e757c283deaa46a5a6dc12de5",
+      "passed": [
+        "collect_forbidden_reborn_auth_file_uses_allows_reborn_tracing_targets",
+        "collect_forbidden_reborn_auth_file_uses_detects_violation",
+        "collect_forbidden_uses_allows_reborn_tracing_targets",
+        "collect_forbidden_uses_detects_violation",
+        "conversation_trusted_trigger_classifier_stays_out_of_root_exports",
+        "conversation_trusted_trigger_submitter_stays_conversation_or_composition_owned",
+        "conversation_trusted_trigger_submitter_stays_out_of_root_exports",
+        "native_executable_artifact_boundary_keeps_unrelated_reads_forbidden",
+        "native_memory_counter_boundary_keeps_application_state_reads_forbidden",
+        "phase_4_deleted_wasm_and_script_paths",
+        "production_scanners_require_a_real_file_test_gate_regardless_of_filename",
+        "provider_library_uses_only_supplied_catalogue_snapshot",
+        "reborn_boot_config_file_layout_is_pinned",
+        "reborn_boundary_rules_active_crates_are_workspace_members",
+        "reborn_cli_binary_crate_stays_separate_from_v1_root",
+        "reborn_crate_dependency_boundaries_hold",
+        "reborn_host_runtime_services_do_not_expose_lower_substrate_handles",
+        "reborn_internal_crate_keeps_directory_of_modules_lib_rs",
+        "reborn_loop_support_llm_wiring_stays_out_of_root_src",
+        "reborn_product_api_crates_do_not_bind_http_ingress",
+        "reborn_product_auth_contract_stays_reborn_native",
+        "reborn_runtime_http_egress_has_single_network_boundary",
+        "reborn_turns_public_surface_keeps_runner_api_explicit",
+        "reborn_turns_public_surface_uses_turn_ids_not_runtime_or_process_ids",
+        "reborn_virtual_roots_match_storage_placement_contract",
+        "retired_host_trusted_ingress_token_crate_stays_removed",
+        "trusted_trigger_submit_request_minting_stays_worker_owned",
+        "untrusted_ingress_paths_cannot_submit_host_trusted_inbound"
+      ],
+      "failed": [
+        "no_direct_fs_reads_outside_migration_path"
+      ],
+      "execution_log_sha256": "70271ca95b46ef019c434fa2ffca9d5eb535414a09e11430a7fafd06bdf19a05",
+      "owned_processes_sha256": "54b14c4d5b45aa935559cc0988c18ee740a406773aaff84a1c1f18c7bcefbca1"
+    },
+    {
+      "origin": "pr3-native-product-final-r2588",
+      "target": "brassclaw_host_runtime",
+      "features": [
+        "default",
+        "postgres",
+        "test-support"
+      ],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "99dd547d473cfea1f93948594bc3e3c1587ac60568e8567d2503b21cb25fbb70",
+      "archive_sha256": "a08bf52b97847d1691d8893618fd9f0b9814345ce4907aa5d866f8ec1eda57ec",
+      "passed": [
+        "native_image::tests::actual_loaded_executable_is_retained_and_corruption_is_rejected"
+      ],
+      "failed": [],
+      "execution_log_sha256": "3ddfa2a544599f8ea14004cb3a5202f99fb79201b7620404704f7fa691244fa6",
+      "owned_processes_sha256": "b2f7100343a73953fb00f480827e1d1e239259b1fdd1cfd93ce274645bc7ef90"
+    },
+    {
+      "origin": "pr3-native-product-final-r2588",
+      "target": "brassclaw_reborn_composition",
+      "features": [
+        "bedrock",
+        "default",
+        "libsql",
+        "migrate-from-libsql",
+        "postgres",
+        "root-llm-provider",
+        "skills-db",
+        "test-support"
+      ],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "6f1094e6ae73ab65eb8eca180d0e7bfb2fe1840e38ab3c3048f3c5a4104c436d",
+      "archive_sha256": "20e30087055cd5784bcadd2ce578d363546ca716587e2c5286a3a57217ace664",
+      "passed": [
+        "runtime::tests::source_inspection_tests::native_startup_refuses_a_corrupt_original_application_before_catalogue_publication"
+      ],
+      "failed": [],
+      "execution_log_sha256": "db4af684350b482cb43bf30055eb45cc3c499438f2f64ffa7327fde434dc6c35",
+      "owned_processes_sha256": "5f0dab87f939bc92496c57df819d29e3a7d4bb7bcc73fd83e0be5455448a99b9"
+    },
+    {
+      "origin": "pr3-native-product-final-r2588",
+      "target": "reborn_dependency_boundaries",
+      "features": [],
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": true
+      },
+      "programme_sha256": "5b707e9360e0d3c1ed4e32323652304de0d713412d5adb9c89f4e8dc1e4eae15",
+      "archive_sha256": "baccb26d6bbb452a31ba3382d224ff4c9121f4a46dcc3995f97345201c22b58f",
+      "passed": [
+        "no_direct_fs_reads_outside_migration_path"
+      ],
+      "failed": [],
+      "execution_log_sha256": "be4b62b8124969292fd3cb9f0cef137e9abcf17d67a7f5a149b9704b101f3daf",
+      "owned_processes_sha256": "2b2943b2a4b04cb48ce477bb251fc65c222564960ea7621eeb87e234e2a7449b"
+    }
+  ],
+  "reused_tui_passed": 181,
+  "reused_ingress_passed": 138,
+  "base_context": "0a2db49b20d6888159d6066cca47a7d7e4103f8a",
+  "scope": "Reviewed uncommitted native archival and selected consumer tree, not hosted CI for the base context. Prior 63 applicable named successes plus exactly three freshly corrected failures cover 66 cases. Root fixtures and final hosted required checks remain separate.",
+  "native_batch": "pr3-native-product-corrections-20261223-r2588",
+  "predecessor_batch": "pr3-native-product-final-20261223-r2585",
+  "notification_and_process_end": {
+    "build_exit_code": 0,
+    "signal": null,
+    "error": null,
+    "final_rpc_accepted": true,
+    "actual_chat_receipt_received": true,
+    "screen_socket_absent": true
+  },
+  "limits": "No compatible new-process native vtable, authored catalogue base upgrade, arbitrary fatal-crash recovery, public uninstall or main merge acceptance is established by these local tests."
+}

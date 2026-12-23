@@ -25,10 +25,10 @@ use brassclaw_reborn_webui_ingress::{
     EmailUserDirectory, InMemorySessionStore, OAuthError, OAuthProvider, OAuthProviderName,
     OAuthRouterConfig, OAuthUserProfile, SessionStore, webui_v2_auth_router,
 };
-use chrono::Duration as ChronoDuration;
 use http_body_util::BodyExt;
 use parking_lot::Mutex;
 use serde::Deserialize;
+use time::SignedDuration;
 use tower::ServiceExt;
 
 /// Test-double provider that captures the args the router hands it and
@@ -146,7 +146,7 @@ fn build_router(
         providers,
         "https://gateway.example",
     )
-    .with_session_lifetime(ChronoDuration::hours(1));
+    .with_session_lifetime(SignedDuration::hours(1));
     webui_v2_auth_router(config).router
 }
 
@@ -1061,7 +1061,7 @@ mod user_directory_branches {
             vec![provider as Arc<dyn OAuthProvider>],
             "https://gateway.example",
         )
-        .with_session_lifetime(ChronoDuration::hours(1));
+        .with_session_lifetime(SignedDuration::hours(1));
         (webui_v2_auth_router(config).router, store_inner)
     }
 
@@ -1135,8 +1135,8 @@ mod session_store_failure {
     use brassclaw_reborn_webui_ingress::{
         SessionRecord, SessionStore, SessionStoreError, UserDirectory,
     };
-    use chrono::Duration as ChronoDuration;
     use secrecy::SecretString;
+    use time::SignedDuration;
 
     struct AlwaysFailCreate;
 
@@ -1146,7 +1146,7 @@ mod session_store_failure {
             &self,
             _tenant_id: TenantId,
             _user_id: UserId,
-            _lifetime: ChronoDuration,
+            _lifetime: SignedDuration,
         ) -> Result<SecretString, SessionStoreError> {
             Err(SessionStoreError::Backend("simulated outage".into()))
         }
@@ -1170,7 +1170,7 @@ mod session_store_failure {
             vec![provider as Arc<dyn OAuthProvider>],
             "https://gateway.example",
         )
-        .with_session_lifetime(ChronoDuration::hours(1));
+        .with_session_lifetime(SignedDuration::hours(1));
         webui_v2_auth_router(config).router
     }
 
@@ -1236,8 +1236,8 @@ mod logout_revoke_failure {
     use brassclaw_reborn_webui_ingress::{
         SessionRecord, SessionStore, SessionStoreError, UserDirectory,
     };
-    use chrono::Duration as ChronoDuration;
     use secrecy::SecretString;
+    use time::SignedDuration;
 
     struct RevokeAlwaysFails;
 
@@ -1247,7 +1247,7 @@ mod logout_revoke_failure {
             &self,
             _tenant_id: TenantId,
             _user_id: UserId,
-            _lifetime: ChronoDuration,
+            _lifetime: SignedDuration,
         ) -> Result<SecretString, SessionStoreError> {
             unreachable!("test does not drive create_session")
         }
@@ -1274,7 +1274,7 @@ mod logout_revoke_failure {
             vec![provider as Arc<dyn OAuthProvider>],
             "https://gateway.example",
         )
-        .with_session_lifetime(ChronoDuration::hours(1));
+        .with_session_lifetime(SignedDuration::hours(1));
         webui_v2_auth_router(config).router
     }
 

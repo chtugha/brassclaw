@@ -11,20 +11,21 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
+use brassclaw_host_api::Timestamp;
+use time::SignedDuration;
 
 use crate::{
     ActionFingerprintKey, IdempotencyDecision, IdempotencyLedger, ProductInboundAction,
     ProductWorkflowError,
 };
 
-const DEFAULT_IN_FLIGHT_LEASE: Duration = Duration::seconds(60);
+const DEFAULT_IN_FLIGHT_LEASE: SignedDuration = SignedDuration::seconds(60);
 
 /// Local in-memory implementation of [`IdempotencyLedger`].
 #[derive(Clone)]
 pub struct InMemoryIdempotencyLedger {
     state: Arc<Mutex<InMemoryIdempotencyState>>,
-    in_flight_lease: Duration,
+    in_flight_lease: SignedDuration,
     max_settled_entries: Option<NonZeroUsize>,
 }
 
@@ -39,7 +40,7 @@ impl InMemoryIdempotencyLedger {
         Self::with_in_flight_lease(DEFAULT_IN_FLIGHT_LEASE)
     }
 
-    pub fn with_in_flight_lease(in_flight_lease: Duration) -> Self {
+    pub fn with_in_flight_lease(in_flight_lease: SignedDuration) -> Self {
         Self {
             state: Arc::new(Mutex::new(InMemoryIdempotencyState::default())),
             in_flight_lease,
@@ -59,7 +60,7 @@ impl InMemoryIdempotencyLedger {
     /// and tests can model the same recovery contract a durable ledger needs.
     pub fn expire_in_flight_before(
         &self,
-        cutoff: DateTime<Utc>,
+        cutoff: Timestamp,
     ) -> Result<usize, ProductWorkflowError> {
         let mut state = self.lock_state()?;
         let before = state.in_flight.len();
@@ -91,14 +92,26 @@ impl IdempotencyLedger for InMemoryIdempotencyLedger {
     async fn begin_or_replay(
         &self,
         fingerprint: ActionFingerprintKey,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
     ) -> Result<IdempotencyDecision, ProductWorkflowError> {
         let mut state = self.lock_state()?;
         if let Some(prior) = state.settled.get(&fingerprint) {
             return Ok(IdempotencyDecision::Replay(prior.clone()));
         }
+        // Validate the new reservation's finite recovery deadline before any
+        // map mutation. A range error is not an expired old reservation.
+        received_at
+            .checked_add(self.in_flight_lease)
+            .ok_or_else(|| ProductWorkflowError::Transient {
+                reason: "idempotency recovery deadline is out of range".into(),
+            })?;
         if let Some(in_flight) = state.in_flight.get(&fingerprint) {
-            let expires_at = in_flight.received_at + self.in_flight_lease;
+            let expires_at = in_flight
+                .received_at
+                .checked_add(self.in_flight_lease)
+                .ok_or_else(|| ProductWorkflowError::Transient {
+                    reason: "idempotency recovery deadline is out of range".into(),
+                })?;
             if expires_at > received_at {
                 return Err(ProductWorkflowError::Transient {
                     reason: "idempotency fingerprint already in flight; retry after recovery lease"
@@ -168,5 +181,57 @@ fn trim_settled_entries(
             return;
         };
         state.settled.remove(&oldest);
+    }
+}
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+    use crate::SourceBindingKey;
+    use brassclaw_product_adapters::{
+        AdapterInstallationId, ExternalActorRef, ExternalEventId, ProductAdapterId,
+        ProductInboundAck,
+    };
+
+    #[tokio::test]
+    async fn deadline_range_failure_keeps_reservation_and_terminal_replay() {
+        let ledger = InMemoryIdempotencyLedger::with_in_flight_lease(SignedDuration::seconds(10));
+        let fingerprint = ActionFingerprintKey::new(
+            ProductAdapterId::new("clock_adapter").unwrap(),
+            AdapterInstallationId::new("clock_installation").unwrap(),
+            ExternalActorRef::new("clock", "actor", Option::<String>::None).unwrap(),
+            SourceBindingKey::new("space:0:;conversation:5:clock;topic:0:;").unwrap(),
+            ExternalEventId::new("clock-event").unwrap(),
+        );
+        let IdempotencyDecision::New(mut action) = ledger
+            .begin_or_replay(fingerprint.clone(), Timestamp::UNIX_EPOCH)
+            .await
+            .unwrap()
+        else {
+            panic!("first reservation missing");
+        };
+        let maximum: Timestamp = "+262142-12-31T23:59:59Z".parse().unwrap();
+        assert!(matches!(
+            ledger.begin_or_replay(fingerprint.clone(), maximum).await,
+            Err(ProductWorkflowError::Transient { .. })
+        ));
+        assert_eq!(
+            ledger
+                .lock_state()
+                .unwrap()
+                .in_flight
+                .get(&fingerprint)
+                .unwrap()
+                .action_id,
+            action.action_id
+        );
+        action.settle(ProductInboundAck::NoOp);
+        ledger.settle(action.clone()).await.unwrap();
+        let IdempotencyDecision::Replay(replayed) =
+            ledger.begin_or_replay(fingerprint, maximum).await.unwrap()
+        else {
+            panic!("terminal outcome was not replayed");
+        };
+        assert_eq!(replayed, action);
     }
 }

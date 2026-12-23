@@ -16,7 +16,7 @@ use brassclaw_turns::{
         TurnRunTransitionPort,
     },
 };
-use chrono::{Duration as ChronoDuration, TimeZone, Utc};
+use time::SignedDuration;
 
 fn scope(thread: &str) -> TurnScope {
     TurnScope::new(
@@ -41,7 +41,7 @@ fn submit_request(thread: &str, idempotency_key: &str) -> SubmitTurnRequest {
         reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
         requested_run_profile: Some(RunProfileRequest::new("default").unwrap()),
         idempotency_key: IdempotencyKey::new(idempotency_key).unwrap(),
-        received_at: Utc.with_ymd_and_hms(2026, 5, 5, 12, 0, 0).unwrap(),
+        received_at: "2026-05-05T12:00:00Z".parse().unwrap(),
         requested_run_id: None,
         parent_run_id: None,
         subagent_depth: 0,
@@ -152,7 +152,12 @@ async fn event_publishing_transition_port_publishes_expired_lease_terminal_event
 
     let empty = transition_port
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now() + ChronoDuration::seconds(LEASE_EXPIRY_OFFSET_SECS),
+            now: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp")
+            .checked_add(SignedDuration::seconds(LEASE_EXPIRY_OFFSET_SECS))
+            .unwrap(),
             scope_filter: None,
         })
         .await
@@ -195,7 +200,12 @@ async fn event_publishing_transition_port_publishes_expired_lease_terminal_event
 
     let recovered = transition_port
         .recover_expired_leases(RecoverExpiredLeasesRequest {
-            now: Utc::now() + ChronoDuration::seconds(LEASE_EXPIRY_OFFSET_SECS),
+            now: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp")
+            .checked_add(SignedDuration::seconds(LEASE_EXPIRY_OFFSET_SECS))
+            .unwrap(),
             scope_filter: None,
         })
         .await

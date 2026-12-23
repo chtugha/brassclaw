@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{
     CapabilityGrant, CapabilityGrantId, CapabilityId, CapabilitySet, CorrelationId, EffectKind,
     ExecutionContext, ExtensionId, GrantConstraints, InvocationId, MountView, NetworkPolicy,
@@ -27,7 +28,7 @@ use brassclaw_triggers::{
     TrustedTriggerSubmitRequest,
 };
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::{DateTime, Utc};
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -98,7 +99,7 @@ impl RebornWebuiAutomationFacade {
             CapabilityId::new(capability_id).map_err(|_| internal_invariant())?,
             ResourceEstimate::default(),
             input,
-            trigger_trust_decision(),
+            trigger_trust_decision()?,
         );
 
         match tokio::time::timeout(
@@ -375,7 +376,14 @@ impl AutomationProductFacade for RebornWebuiAutomationFacade {
             ));
         }
 
-        let fire_slot = Utc::now();
+        let fire_slot = crate::clock::observe().ok_or_else(|| {
+            services_error(
+                RebornServicesErrorCode::Unavailable,
+                RebornServicesErrorKind::ServiceUnavailable,
+                503,
+                true,
+            )
+        })?;
         let identity = TriggerFireIdentity::new(caller.tenant_id.clone(), trigger_id, fire_slot);
         let fire = TriggerFire {
             identity,
@@ -437,15 +445,15 @@ struct RawAutomationRecord {
     schedule: RawAutomationSchedule,
     state: RebornAutomationState,
     #[serde(default)]
-    next_run_at: Option<DateTime<Utc>>,
+    next_run_at: Option<Timestamp>,
     #[serde(default)]
-    last_run_at: Option<DateTime<Utc>>,
+    last_run_at: Option<Timestamp>,
     #[serde(default)]
     last_status: Option<RebornAutomationRunStatus>,
     #[serde(default)]
     is_active: bool,
     #[serde(default)]
-    created_at: Option<DateTime<Utc>>,
+    created_at: Option<Timestamp>,
     #[serde(default)]
     prompt: Option<String>,
     #[serde(default)]
@@ -671,16 +679,24 @@ fn trigger_execution_context(
     Ok(context)
 }
 
-fn trigger_trust_decision() -> TrustDecision {
-    TrustDecision {
+fn trigger_trust_decision() -> Result<TrustDecision, RebornServicesError> {
+    let evaluated_at = crate::clock::observe().ok_or_else(|| {
+        services_error(
+            RebornServicesErrorCode::Unavailable,
+            RebornServicesErrorKind::ServiceUnavailable,
+            503,
+            true,
+        )
+    })?;
+    Ok(TrustDecision {
         effective_trust: EffectiveTrustClass::user_trusted(),
         authority_ceiling: AuthorityCeiling {
             allowed_effects: trigger_allowed_effects(),
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: chrono::Utc::now(),
-    }
+        evaluated_at,
+    })
 }
 
 fn trigger_allowed_effects() -> Vec<EffectKind> {

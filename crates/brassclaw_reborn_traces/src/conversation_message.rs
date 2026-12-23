@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use uuid::Uuid;
 
 /// A single message in a conversation. Re-exported from the legacy
@@ -9,5 +9,5 @@ pub struct ConversationMessage {
     pub id: Uuid,
     pub role: String,
     pub content: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }

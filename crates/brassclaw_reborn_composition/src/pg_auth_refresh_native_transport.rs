@@ -58,7 +58,7 @@ impl HostHttpOriginalCustody for RefreshCustodian<'_> {
                 transport,
                 RawResponse {
                     request_started_at: transport.request_started_at,
-                    received_at: Utc::now(),
+                    received_at: crate::clock::observe(),
                     response,
                 },
             )
@@ -231,7 +231,7 @@ impl PgAuthProductServices {
                 return Err(AuthProductError::BackendConflict);
             }
         }
-        let started = Utc::now();
+        let started = crate::clock::auth_now()?;
         #[derive(Serialize)]
         struct RequestOriginal<'a> {
             request_started_at: brassclaw_auth::Timestamp,
@@ -275,7 +275,9 @@ impl PgAuthProductServices {
         response: RawResponse,
     ) -> Result<(), AuthProductError> {
         if response.request_started_at != transport.request_started_at
-            || response.received_at < response.request_started_at
+            || response
+                .received_at
+                .is_some_and(|received| received < response.request_started_at)
         {
             return Err(AuthProductError::BackendConflict);
         }

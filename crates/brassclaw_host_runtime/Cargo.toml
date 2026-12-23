@@ -14,8 +14,8 @@ brassclaw_common = { path = "../brassclaw_common", version = "0.4.2" }
 async-trait = "0.1"
 base64 = "0.22.1"
 bollard = "0.20"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tz-rs = "=0.7.3"
+time = { version = "=0.3.55", features = ["large-dates", "formatting", "parsing"] }
 deadpool-postgres = { version = "0.14", optional = true }
 futures-util = "0.3"
 dirs = "6"
@@ -68,6 +68,10 @@ security-framework = "3"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
+flate2 = "1"
+brassclaw_pg = { path = "../brassclaw_pg" }
+brassclaw_embedded_postgres = { path = "../brassclaw_embedded_postgres" }
+brassclaw_filesystem = { path = "../brassclaw_filesystem", features = ["postgres"] }
 brassclaw_event_projections = { path = "../brassclaw_event_projections" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-postgres = "0.7"

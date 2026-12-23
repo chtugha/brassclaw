@@ -117,7 +117,15 @@ pub async fn run_code_audit(
     use crate::types::step::LlmResponse;
 
     let prompt = code_audit_prompt(component_title, component_content);
-    let messages = vec![ThreadMessage::user(prompt)];
+    let message = match ThreadMessage::user(prompt) {
+        Ok(message) => message,
+        Err(_) => {
+            return CodeAuditResult::AuditError {
+                reason: "audit clock unavailable".into(),
+            };
+        }
+    };
+    let messages = vec![message];
 
     let config = LlmCallConfig {
         temperature: Some(0.0),

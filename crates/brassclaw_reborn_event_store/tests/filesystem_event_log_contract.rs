@@ -50,7 +50,10 @@ fn audit_for(scope: &ResourceScope, status: &str) -> AuditEnvelope {
         event_id: AuditEventId::new(),
         correlation_id: CorrelationId::new(),
         stage: AuditStage::After,
-        timestamp: chrono::Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
         tenant_id: scope.tenant_id.clone(),
         user_id: scope.user_id.clone(),
         agent_id: scope.agent_id.clone(),

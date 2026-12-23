@@ -23,7 +23,6 @@ use brassclaw_filesystem::{
     ScopedFilesystem,
 };
 use brassclaw_host_api::ScopedPath;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use brassclaw_turns::{
@@ -90,7 +89,7 @@ where
             kind,
             payload: RedactedCheckpointPayload::new(request.into_payload_bytes())
                 .map_err(|reason| TurnError::InvalidRequest { reason })?,
-            created_at: Utc::now(),
+            created_at: crate::clock::now()?,
         };
         let stored = StoredCheckpointStateRecord::from_record(&record);
         let path = state_record_path(&record.scope, &state_ref)?;

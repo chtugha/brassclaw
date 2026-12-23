@@ -21,7 +21,6 @@ use brassclaw_network::{
 use brassclaw_resources::{InMemoryResourceGovernor, ResourceGovernor};
 use brassclaw_secrets::{InMemorySecretStore, SecretMaterial, SecretStore};
 use brassclaw_trust::{AuthorityCeiling, EffectiveTrustClass, TrustDecision, TrustProvenance};
-use chrono::Utc;
 use serde_json::json;
 
 fn local_test_runtime_policy() -> brassclaw_host_api::runtime_policy::EffectiveRuntimePolicy {
@@ -341,7 +340,10 @@ fn trust_decision_with_dispatch_authority() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

@@ -15,6 +15,7 @@ use std::{
 
 use async_trait::async_trait;
 use brassclaw_hooks::middleware::HookGateRefFactory;
+use brassclaw_host_api::Timestamp;
 use brassclaw_host_api::{ApprovalRequestId, CapabilityId, UserId, sha256_digest_token};
 use brassclaw_turns::{
     LoopGateRef,
@@ -24,7 +25,7 @@ use brassclaw_turns::{
         LoopRunContext, VisibleCapabilityRequest, VisibleCapabilitySurface,
     },
 };
-use chrono::{DateTime, Duration, Utc};
+use time::SignedDuration as Duration;
 
 tokio::task_local! {
     static HOOK_GATE_INVOCATION: HookGateInvocationMetadata;
@@ -148,8 +149,8 @@ pub struct HookGateReservationRequest {
     pub capability_id: CapabilityId,
     pub arguments_digest: String,
     pub reason: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 /// Router-owned reservation returned for an issued hook gate ref.
@@ -162,8 +163,8 @@ pub struct HookGateReservation {
     pub capability_id: CapabilityId,
     pub arguments_digest: String,
     pub reason: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 /// Request to consume a previously issued hook gate ref.
@@ -231,7 +232,7 @@ pub struct HookGateResolution {
     pub actor: HookGateActorBinding,
     pub capability_id: CapabilityId,
     pub arguments_digest: String,
-    pub resolved_at: DateTime<Utc>,
+    pub resolved_at: Timestamp,
 }
 
 /// Minimal host-router seam used by the Reborn hook gate-ref factory.
@@ -281,7 +282,7 @@ impl RouterBackedHookGateRefFactory {
     where
         F: Fn() -> HookGateReservationContext + Send + Sync + 'static,
     {
-        if reservation_ttl <= Duration::zero() {
+        if reservation_ttl <= Duration::ZERO {
             return Err(HookGateError::InvalidTtl);
         }
         // henrypark133 must-fix #1: cap to keep unresolved reservations
@@ -302,6 +303,15 @@ impl RouterBackedHookGateRefFactory {
         kind: HookGateKind,
         reason: &str,
     ) -> Result<LoopGateRef, AgentLoopHostError> {
+        self.mint_observing(kind, reason, crate::clock::now).await
+    }
+
+    async fn mint_observing(
+        &self,
+        kind: HookGateKind,
+        reason: &str,
+        observe: impl FnOnce() -> Result<Timestamp, &'static str> + Send,
+    ) -> Result<LoopGateRef, AgentLoopHostError> {
         // henrypark133 must-fix #2: cap reason text before it crosses
         // into router state. The reason is operator-facing and may be
         // persisted; an unbounded string is a memory + display surface
@@ -317,9 +327,9 @@ impl RouterBackedHookGateRefFactory {
         }
         let metadata =
             current_hook_gate_invocation().ok_or(HookGateError::MissingInvocationMetadata)?;
-        let now = Utc::now();
+        let now = observe().map_err(|reason| HookGateError::Backend(reason.into()))?;
         let expires_at = now
-            .checked_add_signed(self.reservation_ttl)
+            .checked_add(self.reservation_ttl)
             .ok_or(HookGateError::InvalidTtl)?;
         let context = (self.context_source)();
         let request = HookGateReservationRequest {
@@ -489,7 +499,17 @@ impl HookGateRouter for InMemoryHookGateRouter {
         &self,
         request: HookGateResolutionRequest,
     ) -> Result<HookGateResolution, HookGateError> {
-        let resolved_at = Utc::now();
+        self.resolve_observing(request, crate::clock::now)
+    }
+}
+
+impl InMemoryHookGateRouter {
+    fn resolve_observing(
+        &self,
+        request: HookGateResolutionRequest,
+        observe: impl FnOnce() -> Result<Timestamp, &'static str>,
+    ) -> Result<HookGateResolution, HookGateError> {
+        let resolved_at = observe().map_err(|reason| HookGateError::Backend(reason.into()))?;
         let mut reservations = self.reservations_guard()?;
         let state = reservations
             .get_mut(request.gate_ref.as_str())
@@ -555,7 +575,7 @@ impl HookGateRouter for InMemoryHookGateRouter {
 #[derive(Debug, Clone)]
 struct InMemoryReservation {
     reservation: HookGateReservation,
-    consumed_at: Option<DateTime<Utc>>,
+    consumed_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -579,11 +599,11 @@ pub enum HookGateError {
     },
     AlreadyConsumed {
         gate_ref: LoopGateRef,
-        consumed_at: DateTime<Utc>,
+        consumed_at: Timestamp,
     },
     Expired {
         gate_ref: LoopGateRef,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     },
     KindMismatch {
         gate_ref: LoopGateRef,
@@ -788,4 +808,92 @@ fn same_run_context(left: &LoopRunContext, right: &LoopRunContext) -> bool {
         && left.thread_id == right.thread_id
         && left.turn_id == right.turn_id
         && left.run_id == right.run_id
+}
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+    use brassclaw_turns::run_profile::LoopRunInfoPort;
+
+    #[tokio::test]
+    async fn unavailable_gate_observation_neither_reserves_nor_consumes_a_gate() {
+        let (host, _) =
+            brassclaw_agent_loop::test_support::MockAgentLoopDriverHost::builder().build();
+        let context = host.run_context().clone();
+        let actor = HookGateActorBinding::new(UserId::new("gate-clock-actor").unwrap());
+        let router = Arc::new(InMemoryHookGateRouter::new());
+        let factory_context = HookGateReservationContext::new(context.clone(), actor.clone());
+        let factory = RouterBackedHookGateRefFactory::try_new(
+            router.clone(),
+            Duration::hours(1),
+            move || factory_context.clone(),
+        )
+        .unwrap();
+        let metadata = HookGateInvocationMetadata {
+            capability_id: CapabilityId::new("clock.gate").unwrap(),
+            arguments_digest: format!("sha256:{}", "a".repeat(64)),
+        };
+        let outside = std::time::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(9_000_000_000_000))
+            .unwrap();
+        let maximum: Timestamp = "+262142-12-31T23:59:59.999999999Z".parse().unwrap();
+        for observation in [crate::clock::observe(outside), Ok(maximum)] {
+            let result = HOOK_GATE_INVOCATION
+                .scope(
+                    metadata.clone(),
+                    factory.mint_observing(HookGateKind::Approval, "clock regression", move || {
+                        observation
+                    }),
+                )
+                .await;
+            assert!(result.is_err());
+            assert!(router.reservations_guard().unwrap().is_empty());
+        }
+        let instant: Timestamp = "2026-01-02T03:04:05Z".parse().unwrap();
+        let gate_ref = HOOK_GATE_INVOCATION
+            .scope(
+                metadata.clone(),
+                factory.mint_observing(HookGateKind::Approval, "clock regression", || Ok(instant)),
+            )
+            .await
+            .unwrap();
+        let request = HookGateResolutionRequest {
+            gate_ref: gate_ref.clone(),
+            expected_kind: Some(HookGateKind::Approval),
+            actor,
+            run_context: context,
+            capability_id: metadata.capability_id,
+            arguments_digest: metadata.arguments_digest,
+        };
+        let original = router
+            .reservations_guard()
+            .unwrap()
+            .get(gate_ref.as_str())
+            .unwrap()
+            .clone();
+        assert!(matches!(
+            router.resolve_observing(request.clone(), || crate::clock::observe(outside)),
+            Err(HookGateError::Backend(_))
+        ));
+        {
+            let reservations = router.reservations_guard().unwrap();
+            let retained = reservations.get(gate_ref.as_str()).unwrap();
+            assert_eq!(retained.reservation, original.reservation);
+            assert_eq!(retained.consumed_at, None);
+        }
+        let resolved_at = instant.checked_add(Duration::seconds(1)).unwrap();
+        let resolution = router
+            .resolve_observing(request, || Ok(resolved_at))
+            .unwrap();
+        assert_eq!(resolution.resolved_at, resolved_at);
+        assert_eq!(
+            router
+                .reservations_guard()
+                .unwrap()
+                .get(gate_ref.as_str())
+                .unwrap()
+                .consumed_at,
+            Some(resolved_at)
+        );
+    }
 }

@@ -72,8 +72,6 @@ use brassclaw_trust::{
     HostTrustPolicy, TrustDecision, TrustProvenance,
 };
 use brassclaw_turns::TurnRunId;
-#[cfg(feature = "test-support")]
-use chrono::{DateTime, Datelike, TimeZone, Utc};
 use serde_json::{Value, json};
 
 #[path = "first_party_builtin_tools/native_gmail.rs"]
@@ -909,11 +907,54 @@ async fn builtin_trigger_create_rejects_sub_minute_schedule_before_persistence()
 
 #[cfg(feature = "test-support")]
 #[tokio::test]
+async fn builtin_trigger_unavailable_clock_refuses_before_repository_mutation() {
+    struct UnavailableClock;
+    impl TriggerManagementClock for UnavailableClock {
+        fn now(
+            &self,
+        ) -> Result<brassclaw_host_api::Timestamp, brassclaw_host_runtime::FirstPartyCapabilityError>
+        {
+            Err(brassclaw_host_runtime::FirstPartyCapabilityError::new(
+                brassclaw_host_api::RuntimeDispatchErrorKind::Backend,
+            ))
+        }
+    }
+    let repository = Arc::new(InMemoryTriggerRepository::default());
+    let runtime =
+        runtime_with_trigger_repository_and_clock(repository.clone(), Arc::new(UnavailableClock));
+    let context = execution_context([TRIGGER_CREATE_CAPABILITY_ID]);
+    let error = invoke_with_context(
+        &runtime,
+        TRIGGER_CREATE_CAPABILITY_ID,
+        json!({
+            "name":"unavailable clock", "prompt":"original prompt", "cron":"0 8 * * *"
+        }),
+        context.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error, RuntimeFailureKind::Backend);
+    assert!(
+        repository
+            .list_triggers(context.resource_scope.tenant_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[cfg(feature = "test-support")]
+#[tokio::test]
 async fn builtin_trigger_create_rejects_schedule_with_no_future_slot_before_persistence() {
     let repository = Arc::new(InMemoryTriggerRepository::default());
-    let future_year = Utc::now().year() + 1;
-    let after_schedule_expires = Utc
-        .with_ymd_and_hms(future_year + 1, 1, 1, 0, 0, 0)
+    let future_year =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .expect("test timestamp")
+            .as_utc()
+            .year()
+            + 1;
+    let after_schedule_expires = format!("{}-01-01T00:00:00Z", future_year + 1)
+        .parse()
         .unwrap();
     let runtime = runtime_with_trigger_repository_and_clock(
         repository.clone(),
@@ -1947,11 +1988,17 @@ async fn memory_write_daily_log_uses_named_zone_date_and_keeps_strict_names() {
         memory_mounts(MountPermissions::read_write_list_delete()),
     );
     for (zone, seconds) in [("Etc/GMT-14", 14 * 3600), ("Etc/GMT+12", -12 * 3600)] {
-        let offset = chrono::FixedOffset::east_opt(seconds).unwrap();
-        let before = chrono::Utc::now()
-            .with_timezone(&offset)
-            .format("daily/%Y-%m-%d.md")
-            .to_string();
+        let offset = time::UtcOffset::from_whole_seconds(seconds).unwrap();
+        let daily_format =
+            time::format_description::parse_strftime_borrowed("daily/%Y-%m-%d.md").unwrap();
+        let before =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .as_utc()
+                .checked_to_offset(offset)
+                .unwrap()
+                .format(&daily_format)
+                .unwrap();
         let output = invoke_with_context(
             &runtime,
             MEMORY_WRITE_CAPABILITY_ID,
@@ -1962,10 +2009,14 @@ async fn memory_write_daily_log_uses_named_zone_date_and_keeps_strict_names() {
         )
         .await
         .unwrap();
-        let after = chrono::Utc::now()
-            .with_timezone(&offset)
-            .format("daily/%Y-%m-%d.md")
-            .to_string();
+        let after =
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap()
+                .as_utc()
+                .checked_to_offset(offset)
+                .unwrap()
+                .format(&daily_format)
+                .unwrap();
         let path = output["path"].as_str().unwrap();
         assert!(path == before || path == after, "{zone}: {output}");
         let stored = invoke_with_context(
@@ -2736,13 +2787,10 @@ async fn builtin_time_rejects_local_date_overflow_without_poisoning_runtime() {
     let runtime = runtime();
     for (input, zone) in [
         (
-            chrono::DateTime::<chrono::Utc>::MAX_UTC.to_rfc3339(),
+            "+262142-12-31T23:59:59.999999999+00:00".to_string(),
             "Etc/GMT-14",
         ),
-        (
-            chrono::DateTime::<chrono::Utc>::MIN_UTC.to_rfc3339(),
-            "Etc/GMT+12",
-        ),
+        ("-262143-01-01T00:00:00+00:00".to_string(), "Etc/GMT+12"),
     ] {
         let error = invoke_with_context(
             &runtime,
@@ -5528,12 +5576,15 @@ impl TriggerCreateHook for FailingTriggerCreateHook {
 
 #[derive(Debug)]
 #[cfg(feature = "test-support")]
-struct FixedTriggerClock(DateTime<Utc>);
+struct FixedTriggerClock(brassclaw_host_api::Timestamp);
 
 #[cfg(feature = "test-support")]
 impl TriggerManagementClock for FixedTriggerClock {
-    fn now(&self) -> DateTime<Utc> {
-        self.0
+    fn now(
+        &self,
+    ) -> Result<brassclaw_host_api::Timestamp, brassclaw_host_runtime::FirstPartyCapabilityError>
+    {
+        Ok(self.0)
     }
 }
 
@@ -6717,7 +6768,10 @@ fn trust_decision() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: chrono::Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

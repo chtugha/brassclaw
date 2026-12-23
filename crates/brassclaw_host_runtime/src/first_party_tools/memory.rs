@@ -18,7 +18,6 @@ use brassclaw_memory::{
     PromptWriteSafetyEventKind, PromptWriteSafetyEventSink, RepositoryMemoryBackend,
     content_bytes_sha256,
 };
-use chrono::Utc;
 use serde_json::{Value, json};
 
 use crate::{FirstPartyCapabilityError, FirstPartyCapabilityRequest, FirstPartyCapabilityResult};
@@ -129,7 +128,9 @@ impl PromptWriteSafetyEventSink for AuditPromptWriteSafetyEventSink {
                 PromptWriteSafetyEventKind::Rejected => AuditStage::Denied,
                 _ => AuditStage::After,
             },
-            timestamp: Utc::now(),
+            timestamp: crate::clock::now().ok_or_else(|| {
+                MemoryEventSinkError::new("prompt-write safety audit clock unavailable")
+            })?,
             tenant_id: resource_scope.tenant_id,
             user_id: resource_scope.user_id,
             agent_id: resource_scope.agent_id,
@@ -999,8 +1000,8 @@ fn resolve_target_path(target: &str, input: &Value) -> Result<String, FirstParty
                     .and_then(Value::as_str)
                     .unwrap_or("UTC"),
             )?;
-            let now = super::time::local_datetime(Utc::now(), timezone)?;
-            Ok(format!("daily/{}.md", now.format("%Y-%m-%d")))
+            let date = super::time::local_date_now(timezone)?;
+            Ok(format!("daily/{date}.md"))
         }
         path => Ok(path.to_string()),
     }

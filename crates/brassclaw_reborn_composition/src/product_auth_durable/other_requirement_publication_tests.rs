@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual record backends and encrypted secrets; issuer return data is a fixture.
 use super::*;
 use brassclaw_auth::{CredentialSelectionInput, OAuthCallbackAdmission, OAuthCallbackPublication};
@@ -68,11 +69,11 @@ async fn flow<F: RootFilesystem + 'static>(
     expired: bool,
 ) -> AuthFlowRecord {
     let oauth = accounts.is_none();
-    let now = Utc::now();
+    let now = crate::clock::observe().unwrap();
     let expires_at = if expired {
-        now - Duration::seconds(1)
+        now.checked_sub(time::SignedDuration::seconds(1)).unwrap()
     } else {
-        now + Duration::minutes(5)
+        now.checked_add(time::SignedDuration::minutes(5)).unwrap()
     };
     auth.create_flow(NewAuthFlow {
         requirement_setup: Some(Box::new(
@@ -85,7 +86,10 @@ async fn flow<F: RootFilesystem + 'static>(
         challenge: if let Some(accounts) = accounts {
             AuthChallenge::AccountSelectionRequired {
                 provider: AuthProviderId::new("manual-provider").unwrap(),
-                accounts: accounts.iter().map(CredentialAccount::projection).collect(),
+                accounts: accounts
+                    .iter()
+                    .map(|account| account.projection().unwrap())
+                    .collect(),
             }
         } else {
             AuthChallenge::OAuthUrl {

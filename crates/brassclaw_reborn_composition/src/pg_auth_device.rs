@@ -164,7 +164,7 @@ impl PgAuthProductServices {
         material: SecretString,
     ) -> Result<NativeDeviceLoginAction, AuthProductError> {
         definition.validate()?;
-        if definition.created_at > Utc::now() {
+        if definition.created_at > crate::clock::auth_now()? {
             return Err(AuthProductError::BackendConflict);
         }
         let mut client = self.pool.get().await.map_err(pool_err)?;
@@ -213,7 +213,7 @@ impl PgAuthProductServices {
         {
             return Err(AuthProductError::BackendConflict);
         }
-        if original.definition.expires_at <= Utc::now() {
+        if original.definition.expires_at <= crate::clock::auth_now()? {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
         let flow = original.awaiting_flow()?;
@@ -359,10 +359,10 @@ impl PgAuthProductServices {
             tx.rollback().await.map_err(db_err)?;
             return Ok(NativeDeviceAdmission::Original(Box::new(actual)));
         }
-        if Utc::now() >= actual.expiry() {
+        if crate::clock::auth_now()? >= actual.expiry() {
             document.flow.status = AuthFlowStatus::Expired;
             document.flow.error = Some(brassclaw_auth::AuthErrorCode::UnknownOrExpiredFlow);
-            document.flow.updated_at = Utc::now();
+            document.flow.updated_at = crate::clock::auth_now()?;
             super::callback::save_flow(&tx, &document, revision).await?;
             let actual = action(&document)?.clone();
             tx.commit().await.map_err(db_err)?;
@@ -373,7 +373,7 @@ impl PgAuthProductServices {
             .device_login
             .as_mut()
             .ok_or(AuthProductError::BackendConflict)?
-            .claim(id, Utc::now())?;
+            .claim(id, crate::clock::auth_now()?)?;
         let Some(request) = request else {
             let actual = action(&document)?.clone();
             tx.rollback().await.map_err(db_err)?;
@@ -517,7 +517,7 @@ impl brassclaw_host_runtime::HostHttpOriginalCustody for NativeDeviceCustodian<'
             serde_json::from_str(original.expose_secret()).map_err(|_| CustodyError)?;
         let raw = NativeDeviceRawResponse {
             request_started_at: transport.request_started_at,
-            received_at: Utc::now(),
+            received_at: crate::clock::observe(),
             response,
         };
         self.auth
@@ -553,7 +553,7 @@ impl PgAuthProductServices {
         {
             return Err(AuthProductError::BackendConflict);
         }
-        let request_started_at = Utc::now();
+        let request_started_at = crate::clock::auth_now()?;
         if request_started_at >= current.expiry() {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
@@ -598,7 +598,7 @@ impl PgAuthProductServices {
         super::callback::save_flow(&tx, &document, revision).await?;
         tx.commit().await.map_err(db_err)?;
         // Slow commit/ACK must not grant another issuer request after expiry.
-        if Utc::now() >= expiry {
+        if crate::clock::auth_now()? >= expiry {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
         Ok(selected)
@@ -611,7 +611,8 @@ impl PgAuthProductServices {
 #[serde(deny_unknown_fields)]
 struct NativeDeviceRawResponse {
     request_started_at: Timestamp,
-    received_at: Timestamp,
+    #[serde(deserialize_with = "super::http_original::required_optional_observation")]
+    received_at: Option<Timestamp>,
     response: NativeDeviceNetworkOriginal,
 }
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -668,13 +669,9 @@ fn source_from(metadata: &SecretCustodyMetadata) -> SecretCustodySource {
     }
 }
 fn checked_after(at: Timestamp, seconds: u64) -> Result<Timestamp, AuthProductError> {
-    at.checked_add_signed(
-        chrono::Duration::try_seconds(
-            i64::try_from(seconds).map_err(|_| AuthProductError::BackendConflict)?,
-        )
-        .ok_or(AuthProductError::BackendConflict)?,
-    )
-    .ok_or(AuthProductError::BackendConflict)
+    let seconds = i64::try_from(seconds).map_err(|_| AuthProductError::BackendConflict)?;
+    at.checked_add(time::SignedDuration::seconds(seconds))
+        .ok_or(AuthProductError::BackendConflict)
 }
 fn device_outcome(
     action: &NativeDeviceLoginAction,
@@ -683,7 +680,11 @@ fn device_outcome(
     response: OAuthSetupMaterialReference,
 ) -> Result<NativeDeviceOutcome, AuthProductError> {
     use brassclaw_auth::NativeDeviceRequestKind;
-    if raw.request_started_at < request.submitted_at || raw.received_at < raw.request_started_at {
+    if raw.request_started_at < request.submitted_at
+        || raw
+            .received_at
+            .is_some_and(|received| received < raw.request_started_at)
+    {
         return Err(AuthProductError::BackendConflict);
     }
     let status = raw.response.status;
@@ -713,7 +714,12 @@ fn device_outcome(
                 response,
                 issuer_expires_at,
                 expires_at,
-                next_poll_at: checked_after(raw.received_at, interval)?.min(expires_at),
+                next_poll_at: checked_after(
+                    raw.received_at
+                        .ok_or(AuthProductError::BackendUnavailable)?,
+                    interval,
+                )?
+                .min(expires_at),
                 interval_secs: interval,
             })
         }
@@ -746,12 +752,15 @@ fn device_outcome(
                 let delay = match value.parse::<u64>() {
                     Ok(seconds) => seconds,
                     Err(_) => {
-                        let date = chrono::DateTime::parse_from_rfc2822(value)
+                        let date = brassclaw_host_api::Timestamp::parse_rfc2822(value)
                             .map_err(|_| AuthProductError::MalformedCallback)?;
                         u64::try_from(
-                            date.signed_duration_since(raw.received_at)
-                                .num_seconds()
-                                .max(0),
+                            date.signed_duration_since(
+                                raw.received_at
+                                    .ok_or(AuthProductError::BackendUnavailable)?,
+                            )
+                            .whole_seconds()
+                            .max(0),
                         )
                         .map_err(|_| AuthProductError::BackendConflict)?
                     }
@@ -760,7 +769,12 @@ fn device_outcome(
             }
             Ok(NativeDeviceOutcome::Pending {
                 response,
-                next_poll_at: checked_after(raw.received_at, interval)?.min(action.expiry()),
+                next_poll_at: checked_after(
+                    raw.received_at
+                        .ok_or(AuthProductError::BackendUnavailable)?,
+                    interval,
+                )?
+                .min(action.expiry()),
                 interval_secs: interval,
             })
         }
@@ -908,7 +922,9 @@ impl PgAuthProductServices {
                 _ => None,
             };
         }
-        document.flow.updated_at = Utc::now();
+        if let Some(observed_at) = crate::clock::observe() {
+            document.flow.updated_at = observed_at;
+        }
         super::callback::save_flow(tx, document, revision).await
     }
     async fn known_native_device_return(
@@ -1006,7 +1022,7 @@ impl PgAuthProductServices {
                     serde_json::to_vec(&serde_json::json!({"client_id":original.definition.client.client_id})).map_err(|_|AuthProductError::BackendUnavailable)?)),
                 NativeDeviceRequestKind::Poll=>{
                     let raw=raw_from_material(&material)?;
-                    let parsed=brassclaw_llm::parse_codex_device_start(&raw.response.body,raw.received_at).map_err(|_|AuthProductError::MalformedCallback)?;
+                    let parsed=brassclaw_llm::parse_codex_device_start(&raw.response.body,raw.received_at.ok_or(AuthProductError::BackendUnavailable)?).map_err(|_|AuthProductError::MalformedCallback)?;
                     let (device,user,_,_,_)=parsed.into_native_parts();
                     Ok((format!("{auth}/api/accounts/deviceauth/token"),"application/json",
                         serde_json::to_vec(&serde_json::json!({"device_auth_id":device.expose_secret(),"user_code":user.expose_secret()}))
@@ -1086,7 +1102,7 @@ impl PgAuthProductServices {
         if action.original != *original || action.requests.last() != Some(&dispatch.request) {
             return Err(AuthProductError::BackendConflict);
         }
-        if Utc::now() >= action.expiry() {
+        if crate::clock::auth_now()? >= action.expiry() {
             return Err(AuthProductError::UnknownOrExpiredFlow);
         }
         if document.flow.status != AuthFlowStatus::Completing {
@@ -1103,7 +1119,8 @@ impl PgAuthProductServices {
         tx: &tokio_postgres::Transaction<'_>,
         original: &NativeDeviceLoginOriginal,
     ) -> Result<NativeDeviceReady, AuthProductError> {
-        self.native_device_ready_at(tx, original, Utc::now()).await
+        self.native_device_ready_at(tx, original, crate::clock::auth_now()?)
+            .await
     }
     async fn native_device_ready_at(
         &self,
@@ -1244,7 +1261,9 @@ impl PgAuthProductServices {
         if action.original != *original {
             return Err(AuthProductError::BackendConflict);
         }
-        if document.flow.status != AuthFlowStatus::AwaitingUser || Utc::now() >= action.expiry() {
+        if document.flow.status != AuthFlowStatus::AwaitingUser
+            || crate::clock::auth_now()? >= action.expiry()
+        {
             return Ok(None);
         }
         let request = action
@@ -1269,8 +1288,12 @@ impl PgAuthProductServices {
             .read_native_device_original_in_transaction(&tx, &source_from(&actual))
             .await?;
         let raw = raw_from_material(&material)?;
-        let parsed = brassclaw_llm::parse_codex_device_start(&raw.response.body, raw.received_at)
-            .map_err(|_| AuthProductError::MalformedCallback)?;
+        let parsed = brassclaw_llm::parse_codex_device_start(
+            &raw.response.body,
+            raw.received_at
+                .ok_or(AuthProductError::BackendUnavailable)?,
+        )
+        .map_err(|_| AuthProductError::MalformedCallback)?;
         let (_, user_code, verification_uri, _, _) = parsed.into_native_parts();
         let challenge = NativeDeviceChallenge {
             user_code,
@@ -1295,7 +1318,7 @@ impl PgAuthProductServices {
         ready: &NativeDeviceReady,
         published: &CredentialAccount,
     ) -> Result<AuthFlowRecord, AuthProductError> {
-        self.finish_native_device_at(tx, ready, published, Utc::now())
+        self.finish_native_device_at(tx, ready, published, crate::clock::auth_now()?)
             .await
     }
     async fn finish_native_device_at(

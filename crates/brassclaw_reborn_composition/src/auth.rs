@@ -35,7 +35,7 @@ use brassclaw_auth::{
 };
 use brassclaw_product_adapters::AuthPromptChallengeKind;
 use brassclaw_product_workflow::ProductAuthTurnGateResumeDispatcher;
-use chrono::Utc;
+
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
@@ -830,15 +830,15 @@ impl RebornProductAuthServices {
     /// authenticated originals; a policy edit never retimes an accepted flow.
     pub(crate) async fn validate_standalone_oauth_expiry(
         &self,
-        expiry: chrono::DateTime<Utc>,
+        expiry: brassclaw_host_api::Timestamp,
     ) -> Result<(), AuthProductError> {
         let limits = crate::oauth_provider_client::acknowledged_oauth_limits(
             self.primitive_settings.as_ref(),
         )
         .await?;
-        let now = Utc::now();
+        let now = crate::clock::auth_now()?;
         let maximum = now
-            .checked_add_signed(chrono::Duration::seconds(i64::from(
+            .checked_add(time::SignedDuration::seconds(i64::from(
                 limits.oauth_setup_max_ttl_secs,
             )))
             .ok_or(AuthProductError::BackendUnavailable)?;
@@ -864,13 +864,13 @@ impl RebornProductAuthServices {
     /// the complete request and keeps its first expiry on every repeat/CAS race.
     pub(crate) async fn manual_token_setup_expiry(
         &self,
-    ) -> Result<chrono::DateTime<Utc>, AuthProductError> {
+    ) -> Result<brassclaw_host_api::Timestamp, AuthProductError> {
         let limits = crate::oauth_provider_client::acknowledged_oauth_limits(
             self.primitive_settings.as_ref(),
         )
         .await?;
-        Utc::now()
-            .checked_add_signed(chrono::Duration::seconds(i64::from(
+        crate::clock::auth_now()?
+            .checked_add(time::SignedDuration::seconds(i64::from(
                 limits.manual_token_setup_ttl_secs,
             )))
             .ok_or(AuthProductError::BackendUnavailable)
@@ -880,13 +880,13 @@ impl RebornProductAuthServices {
     /// A missing/unacknowledged configured owner must never choose a default.
     pub(crate) async fn extension_manual_token_setup_expiry(
         &self,
-    ) -> Result<chrono::DateTime<Utc>, AuthProductError> {
+    ) -> Result<brassclaw_host_api::Timestamp, AuthProductError> {
         let limits = crate::oauth_provider_client::acknowledged_oauth_limits(
             self.primitive_settings.as_ref(),
         )
         .await?;
-        Utc::now()
-            .checked_add_signed(chrono::Duration::seconds(i64::from(
+        crate::clock::auth_now()?
+            .checked_add(time::SignedDuration::seconds(i64::from(
                 limits.extension_manual_token_setup_ttl_secs,
             )))
             .ok_or(AuthProductError::BackendUnavailable)
@@ -1548,7 +1548,7 @@ impl RebornProductAuthServices {
                                             flow_id: request.flow_id,
                                             opaque_state_hash: request.opaque_state_hash,
                                             outcome: ProviderCallbackOutcome::Authorized {
-                                                exchange,
+                                                exchange: Box::new(exchange),
                                             },
                                         },
                                     )
@@ -1659,7 +1659,7 @@ impl RebornProductAuthServices {
         else {
             return Err(AuthProductError::UnknownOrExpiredFlow.into());
         };
-        if record.expires_at <= Utc::now() {
+        if record.expires_at <= crate::clock::auth_now()? {
             return Err(AuthProductError::UnknownOrExpiredFlow.into());
         }
         Ok(record.provider)
@@ -1740,7 +1740,7 @@ impl RebornProductAuthServices {
                 return Err(AuthProductError::CrossScopeDenied);
             }
             Some(CredentialAccountUpdateBinding::from_projection(
-                &account.projection(),
+                &account.projection()?,
             ))
         } else {
             None
@@ -2045,18 +2045,19 @@ impl RebornProductAuthServices {
             return Ok(None);
         };
         request.verify_preparation(&original)?;
-        let restored = if request.cancel_preparation || original.expires_at <= chrono::Utc::now() {
-            let reason = if request.cancel_preparation {
-                brassclaw_auth::DcrCleanupReason::Canceled
+        let restored =
+            if request.cancel_preparation || original.expires_at <= crate::clock::auth_now()? {
+                let reason = if request.cancel_preparation {
+                    brassclaw_auth::DcrCleanupReason::Canceled
+                } else {
+                    brassclaw_auth::DcrCleanupReason::Expired
+                };
+                self.flow_manager
+                    .retire_dcr_preparation(original, reason)
+                    .await?
             } else {
-                brassclaw_auth::DcrCleanupReason::Expired
+                self.flow_manager.prepare_dcr_registration(original).await?
             };
-            self.flow_manager
-                .retire_dcr_preparation(original, reason)
-                .await?
-        } else {
-            self.flow_manager.prepare_dcr_registration(original).await?
-        };
         request.verify_preparation(&restored.action.original)?;
         Ok(Some(restored.flow))
     }
@@ -2245,7 +2246,9 @@ impl RebornProductAuthServices {
             identity, &original, &requested, &flow,
         )
         .map_err(RebornManualTokenError::from)?;
-        if flow.status == AuthFlowStatus::AwaitingUser && flow.expires_at <= Utc::now() {
+        if flow.status == AuthFlowStatus::AwaitingUser
+            && flow.expires_at <= crate::clock::auth_now()?
+        {
             return Err(AuthProductError::UnknownOrExpiredFlow.into());
         }
         let Some(AuthChallenge::ManualTokenRequired {
@@ -2389,7 +2392,7 @@ impl RebornProductAuthServices {
         if completed.continuation_emitted_at.is_some() {
             return Ok(completed);
         }
-        let emitted_at = Utc::now();
+        let emitted_at = crate::clock::auth_now()?;
         let event = AuthContinuationEvent {
             flow_id: completed.id,
             scope: completed.scope.clone(),

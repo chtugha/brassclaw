@@ -305,10 +305,8 @@ impl PgTurnStateStore {
         if request.scope_filter.is_some() {
             return Ok(None);
         }
-        let ttl = self
-            .limits
-            .runner_lease_ttl
-            .num_microseconds()
+        let ttl = i64::try_from(self.limits.runner_lease_ttl.whole_microseconds())
+            .ok()
             .filter(|v| *v > 0)
             .ok_or_else(invalid)?;
         let mut client = self.pool.get().await.map_err(map_pg_pool)?;
@@ -371,10 +369,8 @@ impl PgTurnStateStore {
         &self,
         claimed: &ClaimedPrivateWork,
     ) -> Result<crate::private_work::WorkHeartbeat, TurnError> {
-        let ttl = self
-            .limits
-            .runner_lease_ttl
-            .num_microseconds()
+        let ttl = i64::try_from(self.limits.runner_lease_ttl.whole_microseconds())
+            .ok()
             .filter(|v| *v > 0)
             .ok_or_else(invalid)?;
         let lease = serde_json::to_vec(&claimed.lease_token).map_err(|_| invalid())?;

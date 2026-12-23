@@ -255,13 +255,13 @@ name = "brassclaw_host_api"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "chrono",
  "rust_decimal",
  "serde",
  "serde_json",
  "serde_stacker",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "time",
  "uuid",
  "zeroize",
 ]
@@ -280,6 +280,8 @@ dependencies = [
 name = "brassclaw_pg"
 version = "0.1.0"
 dependencies = [
+ "brassclaw_host_api",
+ "bytes",
  "deadpool-postgres",
  "refinery",
  "rustls",
@@ -300,13 +302,13 @@ dependencies = [
  "brassclaw_filesystem",
  "brassclaw_host_api",
  "brassclaw_pg",
- "chrono",
  "deadpool-postgres",
  "fs2",
  "rust_decimal",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tokio-postgres",
  "tracing",
@@ -1675,7 +1677,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "851ca9db4932932d69f3ea811b1abe63087a0f740a47692619dd40d4899b68be"
 dependencies = [
  "bytes",
- "chrono",
  "fallible-iterator",
  "postgres-protocol",
  "serde_core",

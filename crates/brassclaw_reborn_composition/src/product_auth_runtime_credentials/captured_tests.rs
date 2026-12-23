@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual Auth and SecretStore owners; source metadata never grants access.
 use super::super::RuntimeCredentialAccountSelectionService;
 use super::*;
@@ -116,13 +117,16 @@ impl Fixture {
                 provider: provider.clone(),
                 challenge: AuthChallenge::AccountSelectionRequired {
                     provider,
-                    accounts: vec![account.projection()],
+                    accounts: vec![account.projection().unwrap()],
                 },
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
                 opaque_state_hash: None,
                 pkce_verifier_hash: None,
-                expires_at: chrono::Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();

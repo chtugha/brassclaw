@@ -31,6 +31,8 @@
 // this crate's dependency tree without first redesigning `__regex_match__`
 // to enforce a wall-clock matching budget.
 
+mod clock;
+
 pub mod capability;
 pub mod executor;
 pub mod gate;
@@ -485,8 +487,10 @@ pub(crate) mod tests {
             DocType::Note,
             "legacy",
             "a",
-        );
-        let current = MemoryDoc::new(project_id, shared_owner_id(), DocType::Note, "current", "b");
+        )
+        .unwrap();
+        let current =
+            MemoryDoc::new(project_id, shared_owner_id(), DocType::Note, "current", "b").unwrap();
         legacy.id = DocId::new();
         let store = InMemoryStore::with_docs(vec![legacy, current]);
 
@@ -518,7 +522,8 @@ pub(crate) mod tests {
             DocType::Skill,
             "my-shared-skill",
             "content",
-        );
+        )
+        .unwrap();
         // A non-skill shared doc in project B — must NOT appear in results.
         let shared_note = MemoryDoc::new(
             project_b,
@@ -526,7 +531,8 @@ pub(crate) mod tests {
             DocType::Note,
             "some-note",
             "note content",
-        );
+        )
+        .unwrap();
         // Alice's own skill in project A — must NOT appear in list_skills_global
         // (that path is for shared/admin skills only).
         let alice_skill = MemoryDoc::new(
@@ -535,7 +541,8 @@ pub(crate) mod tests {
             DocType::Skill,
             "alice-skill",
             "alice content",
-        );
+        )
+        .unwrap();
 
         let store = InMemoryStore::with_docs(vec![shared_skill.clone(), shared_note, alice_skill]);
 
@@ -564,14 +571,16 @@ pub(crate) mod tests {
             DocType::Skill,
             "shared-skill",
             "shared content",
-        );
+        )
+        .unwrap();
         let alice_skill = MemoryDoc::new(
             project_a,
             "alice",
             DocType::Skill,
             "alice-skill",
             "alice content",
-        );
+        )
+        .unwrap();
 
         let store = InMemoryStore::with_docs(vec![shared_skill.clone(), alice_skill.clone()]);
 
@@ -596,3 +605,9 @@ pub(crate) mod tests {
         );
     }
 }
+
+// Reuse the existing supervised, dedicated PostgreSQL fixture; no runtime
+// Engine -> Reborn dependency and no installed-instance qualification path.
+#[cfg(all(test, feature = "skills-db"))]
+#[path = "../../brassclaw_reborn/tests/common/native_pg.rs"]
+mod native_pg;

@@ -24,7 +24,6 @@ use brassclaw_threads::{
     SessionThreadService, SummaryKind, SummaryModelContextPolicy, ThreadHistoryRequest,
     ThreadScope, UpdateAssistantDraftRequest,
 };
-use chrono::Utc;
 
 #[path = "common/inbound_atomic.rs"]
 mod inbound_atomic;
@@ -270,7 +269,10 @@ async fn filesystem_store_persists_preview_history_while_hiding_it_from_context(
         .unwrap();
     assert_eq!(first.message_id, duplicate.message_id);
     let mut changed_time = original_preview.clone();
-    changed_time.updated_at += chrono::Duration::seconds(1);
+    changed_time.updated_at = changed_time
+        .updated_at
+        .checked_add(time::SignedDuration::seconds(1))
+        .unwrap();
     let mut changed_payload = original_preview.clone();
     changed_payload.output_preview = Some("foreign preview".into());
     for (run, preview) in [
@@ -1160,7 +1162,10 @@ fn preview_envelope(invocation_id: InvocationId) -> CapabilityDisplayPreviewEnve
         output_bytes: Some(5),
         result_ref: Some("result:demo-preview".to_string()),
         truncated: false,
-        updated_at: Utc::now(),
+        updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("controlled test observation is representable"),
     })
     .unwrap()
 }

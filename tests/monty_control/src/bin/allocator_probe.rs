@@ -1,5 +1,8 @@
 //! Real isolated allocator worker; the application never installs this allocator
 //! without the required process/ownership supervisor.
+#[path = "../retained_calendar.rs"]
+mod retained_calendar;
+
 use monty::MontyRun;
 use monty_types::{CompileOptions, PrintWriter, ResourceTracker};
 
@@ -17,6 +20,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("unrepresentable memory budget was not rejected".into());
     }
     match mode.as_str() {
+        "retained-calendar" => {
+            retained_calendar::run()?;
+            println!("restored original idle and suspended calendar state");
+        }
         "overflow" => println!("finite budget overflow rejected"),
         "memory" => {
             // The rejected settings must preserve the previous finite ceiling.

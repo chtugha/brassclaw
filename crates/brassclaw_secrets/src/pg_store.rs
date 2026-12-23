@@ -51,7 +51,6 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use brassclaw_host_api::{ResourceScope, SecretHandle, Timestamp};
 use brassclaw_pg::PgPool;
-use chrono::Utc;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -367,7 +366,7 @@ impl PgSecretStore {
                 handle: handle.clone(),
             })?;
         let secret_expires_at = record.value.secret_expires_at();
-        if secret_expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+        if crate::clock::expired(secret_expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         let record_reference = self.encrypted_record_reference(
@@ -435,11 +434,7 @@ impl PgSecretStore {
             .lease_selected_in_transaction(&transaction, scope, handle, expected)
             .await?;
         transaction.commit().await.map_err(map_pg_error)?;
-        if lease
-            .as_ref()
-            .and_then(|lease| lease.secret_expires_at)
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(lease.as_ref().and_then(|lease| lease.secret_expires_at))? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(lease)
@@ -455,10 +450,7 @@ impl PgSecretStore {
         let selected = self
             .consume_selected_in_transaction(transaction, scope, lease_id)
             .await?;
-        if selected
-            .expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(selected.expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(selected.material)
@@ -512,10 +504,7 @@ impl PgSecretStore {
         if record.value.secret_expires_at() != payload.secret_expires_at {
             return Err(SecretStoreError::LeaseRevoked { lease_id });
         }
-        if payload
-            .secret_expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(payload.secret_expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         let material = record.value.into_runtime_material().ok_or_else(|| {
@@ -1934,10 +1923,7 @@ impl SecretStore for PgSecretStore {
             .consume_selected_in_transaction(&transaction, scope, lease_id)
             .await?;
         transaction.commit().await.map_err(map_pg_error)?;
-        if material
-            .expires_at
-            .is_some_and(|expiry| expiry <= Utc::now())
-        {
+        if crate::clock::expired(material.expires_at)? {
             return Err(SecretStoreError::SecretExpired);
         }
         Ok(material.material)
@@ -2015,10 +2001,7 @@ impl SecretStore for PgSecretStore {
                     id: lease_id,
                     scope: payload.scope,
                     handle: payload.handle,
-                    status: if payload
-                        .secret_expires_at
-                        .is_some_and(|expiry| expiry <= Utc::now())
-                    {
+                    status: if crate::clock::expired(payload.secret_expires_at)? {
                         SecretLeaseStatus::Expired
                     } else {
                         SecretLeaseStatus::Active

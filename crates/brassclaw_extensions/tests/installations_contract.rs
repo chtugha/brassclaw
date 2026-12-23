@@ -6,7 +6,6 @@ use brassclaw_extensions::{
     ManifestHash, ManifestSource, ManifestV2Error,
 };
 use brassclaw_host_api::{ExtensionId, HostPortCatalog};
-use chrono::Utc;
 
 fn extension_id(value: &str) -> ExtensionId {
     ExtensionId::new(value).unwrap()
@@ -65,7 +64,8 @@ fn installation(hash: &str) -> ExtensionInstallation {
         ExtensionActivationState::Installed,
         ExtensionManifestRef::new(extension_id("acme-tools"), Some(manifest_hash(hash))),
         vec![],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap()
 }
@@ -77,7 +77,8 @@ fn installation_with_manifest_hash(hash: Option<&str>) -> ExtensionInstallation 
         ExtensionActivationState::Installed,
         ExtensionManifestRef::new(extension_id("acme-tools"), hash.map(manifest_hash)),
         vec![],
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap()
 }
@@ -106,23 +107,27 @@ fn installed_legacy_top_level_capabilities_are_rejected() {
 async fn upsert_installation_rejects_unknown_manifest() {
     let store = InMemoryExtensionInstallationStore::default();
 
-    let err = store
-        .upsert_installation(
-            ExtensionInstallation::new(
-                installation_id("missing-prod"),
-                extension_id("missing-tools"),
-                ExtensionActivationState::Installed,
-                ExtensionManifestRef::new(
+    let err =
+        store
+            .upsert_installation(
+                ExtensionInstallation::new(
+                    installation_id("missing-prod"),
                     extension_id("missing-tools"),
-                    Some(manifest_hash("sha256:missing")),
-                ),
-                vec![],
-                Utc::now(),
+                    ExtensionActivationState::Installed,
+                    ExtensionManifestRef::new(
+                        extension_id("missing-tools"),
+                        Some(manifest_hash("sha256:missing")),
+                    ),
+                    vec![],
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
             )
-            .unwrap(),
-        )
-        .await
-        .unwrap_err();
+            .await
+            .unwrap_err();
 
     assert!(matches!(
         err,
@@ -166,7 +171,10 @@ async fn upsert_manifest_and_installation_replaces_coherent_manifest_hash_pair()
                         extension_id("acme-tools"),
                         Some(manifest_hash("sha256:new")),
                     ),
-                    Utc::now(),
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
         )
@@ -235,7 +243,7 @@ async fn missing_installation_mutations_return_not_found() {
     ));
 
     let health_err = store
-        .update_health(&missing, ExtensionHealthSnapshot::healthy())
+        .update_health(&missing, ExtensionHealthSnapshot::healthy().unwrap())
         .await
         .unwrap_err();
     assert!(matches!(
@@ -284,9 +292,9 @@ fn extension_health_message_redacts_public_renderings() {
     let snapshot = ExtensionHealthSnapshot::new(
         ExtensionHealthStatus::Degraded,
         Some(message),
-        chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc),
+        "2026-01-01T00:00:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap(),
     );
 
     assert_eq!(
@@ -352,9 +360,9 @@ fn extension_installation_identifiers_reject_empty_and_control_chars() {
 
 #[test]
 fn new_installation_uses_updated_at_for_initial_health_timestamp() {
-    let updated_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
+    let updated_at = "2026-01-01T00:00:00Z"
+        .parse::<brassclaw_host_api::Timestamp>()
+        .unwrap();
 
     let installation = ExtensionInstallation::new(
         installation_id("acme-tools-prod"),
@@ -528,12 +536,12 @@ async fn unsupported_durable_removal_refuses_without_disabling_or_deleting() {
 
 #[tokio::test]
 async fn enabled_installations_sort_by_updated_at_desc_then_id() {
-    let older = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    let newer = chrono::DateTime::parse_from_rfc3339("2026-01-02T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
+    let older = "2026-01-01T00:00:00Z"
+        .parse::<brassclaw_host_api::Timestamp>()
+        .unwrap();
+    let newer = "2026-01-02T00:00:00Z"
+        .parse::<brassclaw_host_api::Timestamp>()
+        .unwrap();
     let store = InMemoryExtensionInstallationStore::default();
     store.upsert_manifest(manifest("sha256:abc")).await.unwrap();
 

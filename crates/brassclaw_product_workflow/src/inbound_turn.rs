@@ -9,6 +9,7 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use brassclaw_host_api::Timestamp;
 #[cfg(test)]
 use brassclaw_host_api::UserId;
 use brassclaw_product_adapters::{
@@ -23,7 +24,6 @@ use brassclaw_turns::{
     AcceptedMessageRef, SubmitTurnRequest, SubmitTurnResponse, TurnActor, TurnCoordinator,
     TurnError, TurnRunId, TurnScope,
 };
-use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::binding::{
@@ -399,7 +399,7 @@ async fn submit_or_replay_accepted_message<T, C>(
     turn_coordinator: &C,
     replay: AcceptedInboundMessageReplay,
     submit_idempotency_key: String,
-    received_at: DateTime<Utc>,
+    received_at: Timestamp,
     prepared: &PreparedUserMessage,
 ) -> Result<InboundTurnOutcome, ProductWorkflowError>
 where
@@ -430,7 +430,7 @@ impl ProductInboundTurnHandoff {
     fn from_replay(
         replay: AcceptedInboundMessageReplay,
         submit_idempotency_key: String,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
     ) -> Result<Self, ProductWorkflowError> {
         let binding = binding_from_replay(&replay)?;
         let thread_scope = replay.scope.clone();
@@ -446,7 +446,7 @@ impl ProductInboundTurnHandoff {
     fn from_replay_with_prepared(
         replay: AcceptedInboundMessageReplay,
         submit_idempotency_key: String,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
         prepared: &PreparedUserMessage,
     ) -> Result<Self, ProductWorkflowError> {
         Self::from_replay_parts(
@@ -461,7 +461,7 @@ impl ProductInboundTurnHandoff {
     fn from_replay_parts(
         replay: AcceptedInboundMessageReplay,
         submit_idempotency_key: String,
-        received_at: DateTime<Utc>,
+        received_at: Timestamp,
         binding: ResolvedBinding,
         thread_scope: ThreadScope,
     ) -> Result<Self, ProductWorkflowError> {
@@ -552,7 +552,7 @@ struct AcceptedProductInboundTurn {
     source_binding_id: String,
     reply_target_binding_id: String,
     idempotency_key_raw: String,
-    received_at: DateTime<Utc>,
+    received_at: Timestamp,
 }
 
 impl AcceptedProductInboundTurn {
@@ -767,7 +767,6 @@ mod tests {
         ProductTriggerReason, UserMessagePayload,
     };
     use brassclaw_threads::ThreadScope;
-    use chrono::TimeZone;
 
     use crate::action::SourceBindingKey;
 
@@ -991,8 +990,8 @@ mod tests {
         }
     }
 
-    fn received_at() -> DateTime<Utc> {
-        Utc.timestamp_opt(0, 0).single().unwrap()
+    fn received_at() -> Timestamp {
+        brassclaw_host_api::Timestamp::UNIX_EPOCH
     }
 
     fn tenant_id() -> TenantId {

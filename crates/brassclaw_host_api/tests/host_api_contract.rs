@@ -1230,7 +1230,7 @@ fn system_principals_distinguish_host_runtime_from_named_services() {
 fn audit_envelope_serializes_redacted_summary_shape() {
     let ctx = sample_context();
     let envelope = AuditEnvelope::denied(
-        chrono::Utc::now(),
+        "2020-06-07T08:09:10.123Z".parse().unwrap(),
         &ctx,
         AuditStage::Denied,
         ActionSummary {

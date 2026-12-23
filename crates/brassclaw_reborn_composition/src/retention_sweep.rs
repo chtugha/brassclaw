@@ -23,8 +23,6 @@
 use std::sync::Arc;
 
 use brassclaw_pg::PgPool;
-#[cfg(all(feature = "postgres", feature = "root-llm-provider"))]
-use chrono::Timelike as _;
 use tokio::time::{Duration, interval};
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -247,7 +245,7 @@ pub fn spawn_idle_improvement_sweep(
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(POLL_INTERVAL);
         // Track which calendar date the sweep last ran — one run per day.
-        let mut last_run_date: Option<chrono::NaiveDate> = None;
+        let mut last_run_date: Option<time::Date> = None;
 
         loop {
             ticker.tick().await;
@@ -259,8 +257,16 @@ pub fn spawn_idle_improvement_sweep(
                 continue;
             }
 
-            let now_local = chrono::Local::now();
-            let today = now_local.date_naive();
+            let Some(now) = crate::clock::observe() else {
+                tracing::debug!("idle sweep clock unavailable");
+                continue;
+            };
+            let Ok(offset) = time::UtcOffset::local_offset_at(now.as_utc().into()) else {
+                tracing::debug!("idle sweep local offset unavailable");
+                continue;
+            };
+            let now_local = now.as_utc().to_offset(offset);
+            let today = now_local.date();
 
             // Already ran today?
             if last_run_date == Some(today) {
@@ -268,7 +274,7 @@ pub fn spawn_idle_improvement_sweep(
             }
 
             // Gate 1: server-local time must be ≥ improve_start_hour.
-            if now_local.hour() < config.improve_start_hour as u32 {
+            if u32::from(now_local.hour()) < config.improve_start_hour as u32 {
                 continue;
             }
 

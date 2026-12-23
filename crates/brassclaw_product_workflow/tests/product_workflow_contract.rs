@@ -56,7 +56,7 @@ use brassclaw_turns::{
     RunProfileVersion, SubmitTurnRequest, SubmitTurnResponse, ThreadBusy, TurnActor,
     TurnCoordinator, TurnError, TurnId, TurnRunId, TurnRunState, TurnScope, TurnStatus,
 };
-use chrono::{Duration, Utc};
+use time::SignedDuration;
 
 fn sample_envelope(event_suffix: &str) -> ProductInboundEnvelope {
     sample_envelope_with_payload(
@@ -103,7 +103,8 @@ fn sample_envelope_with_context(
     let context = TrustedInboundContext::from_verified_evidence(
         adapter_id,
         installation_id,
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &evidence,
     )
     .expect("verified");
@@ -310,7 +311,10 @@ impl AuthInteractionService for RecordingAuthInteractionService {
                 provider: brassclaw_auth::AuthProviderId::new("gmail").expect("provider"),
                 summary: "Authentication required".to_string(),
                 challenge: None,
-                expires_at: Utc::now(),
+                expires_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .unwrap(),
             }],
         })
     }
@@ -4028,8 +4032,10 @@ async fn concrete_product_workflow_replays_binding_access_denied_rejection() {
 
 #[tokio::test]
 async fn in_memory_idempotency_ledger_reclaims_expired_in_flight_actions() {
-    let ledger = InMemoryIdempotencyLedger::with_in_flight_lease(Duration::seconds(10));
-    let received_at = Utc::now();
+    let ledger = InMemoryIdempotencyLedger::with_in_flight_lease(SignedDuration::seconds(10));
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = ActionFingerprintKey::new(
         ProductAdapterId::new("test_adapter").expect("valid"),
         AdapterInstallationId::new("install_alpha").expect("valid"),
@@ -4047,13 +4053,21 @@ async fn in_memory_idempotency_ledger_reclaims_expired_in_flight_actions() {
         IdempotencyDecision::New(_)
     ));
     let duplicate = ledger
-        .begin_or_replay(fingerprint.clone(), received_at + Duration::seconds(5))
+        .begin_or_replay(
+            fingerprint.clone(),
+            received_at.checked_add(SignedDuration::seconds(5)).unwrap(),
+        )
         .await
         .expect_err("fresh in-flight action blocks duplicate dispatch");
     assert!(duplicate.to_string().contains("in flight"));
     assert!(matches!(
         ledger
-            .begin_or_replay(fingerprint, received_at + Duration::seconds(11))
+            .begin_or_replay(
+                fingerprint,
+                received_at
+                    .checked_add(SignedDuration::seconds(11))
+                    .unwrap()
+            )
             .await
             .expect("expired reservation is reclaimed"),
         IdempotencyDecision::New(_)
@@ -4063,9 +4077,11 @@ async fn in_memory_idempotency_ledger_reclaims_expired_in_flight_actions() {
 #[tokio::test]
 async fn in_memory_idempotency_ledger_allows_only_one_concurrent_reservation() {
     let ledger = Arc::new(InMemoryIdempotencyLedger::with_in_flight_lease(
-        Duration::seconds(10),
+        SignedDuration::seconds(10),
     ));
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = ActionFingerprintKey::new(
         ProductAdapterId::new("test_adapter").expect("valid"),
         AdapterInstallationId::new("install_alpha").expect("valid"),
@@ -4117,8 +4133,10 @@ async fn in_memory_idempotency_ledger_allows_only_one_concurrent_reservation() {
 
 #[tokio::test]
 async fn in_memory_idempotency_ledger_ignores_stale_releases_after_reclaim() {
-    let ledger = InMemoryIdempotencyLedger::with_in_flight_lease(Duration::seconds(10));
-    let received_at = Utc::now();
+    let ledger = InMemoryIdempotencyLedger::with_in_flight_lease(SignedDuration::seconds(10));
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = ActionFingerprintKey::new(
         ProductAdapterId::new("test_adapter").expect("valid"),
         AdapterInstallationId::new("install_alpha").expect("valid"),
@@ -4137,7 +4155,12 @@ async fn in_memory_idempotency_ledger_ignores_stale_releases_after_reclaim() {
         IdempotencyDecision::Replay(_) => panic!("expected first reservation"),
     };
     let second = match ledger
-        .begin_or_replay(fingerprint.clone(), received_at + Duration::seconds(11))
+        .begin_or_replay(
+            fingerprint.clone(),
+            received_at
+                .checked_add(SignedDuration::seconds(11))
+                .unwrap(),
+        )
         .await
         .expect("expired reservation is reclaimed")
     {
@@ -4151,7 +4174,12 @@ async fn in_memory_idempotency_ledger_ignores_stale_releases_after_reclaim() {
         .expect("stale release is ignored");
     assert!(
         ledger
-            .begin_or_replay(fingerprint.clone(), received_at + Duration::seconds(12))
+            .begin_or_replay(
+                fingerprint.clone(),
+                received_at
+                    .checked_add(SignedDuration::seconds(12))
+                    .unwrap()
+            )
             .await
             .expect_err("new reservation stays protected after stale release")
             .to_string()
@@ -4167,7 +4195,12 @@ async fn in_memory_idempotency_ledger_ignores_stale_releases_after_reclaim() {
     assert!(stale_settle_err.to_string().contains("superseded"));
     assert!(
         ledger
-            .begin_or_replay(fingerprint.clone(), received_at + Duration::seconds(12))
+            .begin_or_replay(
+                fingerprint.clone(),
+                received_at
+                    .checked_add(SignedDuration::seconds(12))
+                    .unwrap()
+            )
             .await
             .expect_err("new reservation stays protected after stale settle")
             .to_string()
@@ -4189,7 +4222,12 @@ async fn in_memory_idempotency_ledger_ignores_stale_releases_after_reclaim() {
     assert!(stale_after_current_err.to_string().contains("superseded"));
     assert!(matches!(
         ledger
-            .begin_or_replay(fingerprint, received_at + Duration::seconds(12))
+            .begin_or_replay(
+                fingerprint,
+                received_at
+                    .checked_add(SignedDuration::seconds(12))
+                    .unwrap()
+            )
             .await
             .expect("settled action replays"),
         IdempotencyDecision::Replay(_)
@@ -4198,8 +4236,10 @@ async fn in_memory_idempotency_ledger_ignores_stale_releases_after_reclaim() {
 
 #[tokio::test]
 async fn in_memory_idempotency_ledger_rejects_settle_after_expiry_without_reclaim() {
-    let ledger = InMemoryIdempotencyLedger::with_in_flight_lease(Duration::seconds(10));
-    let received_at = Utc::now();
+    let ledger = InMemoryIdempotencyLedger::with_in_flight_lease(SignedDuration::seconds(10));
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = ActionFingerprintKey::new(
         ProductAdapterId::new("test_adapter").expect("valid"),
         AdapterInstallationId::new("install_alpha").expect("valid"),
@@ -4219,7 +4259,11 @@ async fn in_memory_idempotency_ledger_rejects_settle_after_expiry_without_reclai
     };
     assert_eq!(
         ledger
-            .expire_in_flight_before(received_at + Duration::seconds(11))
+            .expire_in_flight_before(
+                received_at
+                    .checked_add(SignedDuration::seconds(11))
+                    .unwrap()
+            )
             .expect("expired"),
         1
     );
@@ -4655,7 +4699,9 @@ async fn deferred_busy_is_not_settled_and_retry_can_submit_same_message() {
 #[tokio::test]
 async fn fake_ledger_expiration_reclaims_in_flight_fingerprint() {
     let ledger = FakeIdempotencyLedger::new();
-    let received_at = Utc::now();
+    let received_at =
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap();
     let fingerprint = ActionFingerprintKey::new(
         ProductAdapterId::new("test_adapter").expect("valid"),
         AdapterInstallationId::new("install_alpha").expect("valid"),
@@ -4676,7 +4722,8 @@ async fn fake_ledger_expiration_reclaims_in_flight_fingerprint() {
     assert!(matches!(duplicate, ProductWorkflowError::Transient { .. }));
 
     assert_eq!(
-        ledger.expire_in_flight_before(received_at + Duration::seconds(1)),
+        ledger
+            .expire_in_flight_before(received_at.checked_add(SignedDuration::seconds(1)).unwrap()),
         1
     );
     let reclaimed = ledger
@@ -4769,7 +4816,8 @@ async fn unsupported_action_is_settled_as_terminal_rejection() {
     let context = TrustedInboundContext::from_verified_evidence(
         envelope.adapter_id().clone(),
         envelope.installation_id().clone(),
-        Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ProtocolAuthEvidence::test_verified(
             AuthRequirement::SharedSecretHeader {
                 header_name: "X-Secret".into(),

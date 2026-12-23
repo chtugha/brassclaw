@@ -987,7 +987,7 @@ async fn explicit_original_refresh_rejects_changed_body_and_keeps_exact_publishe
     let stale = restarted.refresh_account(request.clone()).await.unwrap();
     assert!(!stale.refreshed);
     assert_eq!(stale.original, result.original);
-    assert_eq!(stale.account, revoked.projection());
+    assert_eq!(stale.account, revoked.projection().unwrap());
     let serialized = serde_json::to_string(&stale).unwrap();
     assert!(!serialized.contains("original-result-refresh"));
     assert!(!serialized.contains("original-result-access"));
@@ -1090,7 +1090,7 @@ mod host_instance_state_contract {
         resource.agent_id = None;
         resource.project_id = None;
         let owner = AuthProductScope::new(resource, AuthSurface::SetupAdmin);
-        let now = Utc::now();
+        let now = observed_now();
         let account = CredentialAccount {
             id: CredentialAccountId::new(),
             scope: owner.clone(),
@@ -1130,7 +1130,7 @@ mod host_instance_state_contract {
     fn host_instance_metadata_never_enables_generic_system_refresh() {
         let (mut account, prepared) = preparation();
         assert!(matches!(
-            CredentialRefreshAction::begin(&mut account, &[], prepared.clone(), Utc::now()),
+            CredentialRefreshAction::begin(&mut account, &[], prepared.clone(), observed_now()),
             Err(AuthProductError::CrossScopeDenied)
         ));
         let CredentialRefreshAdmission::Dispatch(action) =
@@ -1138,7 +1138,7 @@ mod host_instance_state_contract {
                 &mut account,
                 &[],
                 prepared.clone(),
-                Utc::now(),
+                observed_now(),
             )
             .unwrap()
         else {
@@ -1174,7 +1174,7 @@ mod host_instance_state_contract {
                 &mut reserved,
                 &[],
                 reserved_prepared,
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::CrossScopeDenied)
         ));
@@ -1204,7 +1204,7 @@ mod host_instance_state_contract {
                 &mut account,
                 &[],
                 prepared.clone(),
-                Utc::now(),
+                observed_now(),
             )
             .unwrap()
         else {
@@ -1215,7 +1215,7 @@ mod host_instance_state_contract {
                 &mut account,
                 &[action.clone()],
                 prepared.clone(),
-                Utc::now()
+                observed_now()
             )
             .unwrap(),
             CredentialRefreshAdmission::Original(_)
@@ -1227,7 +1227,7 @@ mod host_instance_state_contract {
                 &mut account,
                 &[action.clone()],
                 alternate,
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::BackendConflict)
         ));
@@ -1242,8 +1242,8 @@ mod host_instance_state_contract {
                 scopes: vec![],
             }),
         };
-        action.record_result(completion, Utc::now()).unwrap();
-        action.publish(&mut account, Utc::now()).unwrap();
+        action.record_result(completion, observed_now()).unwrap();
+        action.publish(&mut account, observed_now()).unwrap();
         assert_eq!(account.access_secret, Some(destinations.access_secret));
         assert_eq!(account.refresh_secret, Some(destinations.refresh_secret));
         assert_eq!(action.publication, CredentialRefreshPublication::Applied);
@@ -1253,7 +1253,7 @@ mod host_instance_state_contract {
                 &mut account,
                 &[action],
                 prepared,
-                Utc::now()
+                observed_now()
             )
             .unwrap(),
             CredentialRefreshAdmission::Original(_)
@@ -1271,7 +1271,7 @@ mod host_instance_state_contract {
                 &mut account.clone(),
                 &[],
                 extension,
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::CrossScopeDenied)
         ));
@@ -1284,7 +1284,7 @@ mod host_instance_state_contract {
                     &mut account.clone(),
                     &[],
                     wrong_surface,
-                    Utc::now()
+                    observed_now()
                 ),
                 Err(AuthProductError::CrossScopeDenied)
             ));
@@ -1298,7 +1298,7 @@ mod host_instance_state_contract {
                 &mut account.clone(),
                 &[],
                 session,
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::CrossScopeDenied)
         ));
@@ -1315,7 +1315,7 @@ mod host_instance_state_contract {
                 &mut account.clone(),
                 &[],
                 empty_source,
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::BackendConflict)
         ));
@@ -1326,7 +1326,7 @@ mod host_instance_state_contract {
                 &mut account.clone(),
                 &[],
                 wrong_source,
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::CrossScopeDenied)
         ));
@@ -1337,7 +1337,7 @@ mod host_instance_state_contract {
                 &mut account.clone(),
                 &[],
                 revoked,
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::CredentialMissing)
         ));
@@ -1353,12 +1353,13 @@ mod host_instance_state_contract {
                 &mut scoped,
                 &[],
                 scoped_prepared.clone(),
-                Utc::now()
+                observed_now()
             ),
             Err(AuthProductError::CrossScopeDenied)
         ));
         assert!(matches!(
-            CredentialRefreshAction::begin(&mut scoped, &[], scoped_prepared, Utc::now()).unwrap(),
+            CredentialRefreshAction::begin(&mut scoped, &[], scoped_prepared, observed_now())
+                .unwrap(),
             CredentialRefreshAdmission::Dispatch(_)
         ));
     }
@@ -1367,8 +1368,13 @@ mod host_instance_state_contract {
         let (mut account, prepared) = preparation();
         let before = account.clone();
         let CredentialRefreshAdmission::Dispatch(mut action) =
-            CredentialRefreshAction::begin_host_instance(&mut account, &[], prepared, Utc::now())
-                .unwrap()
+            CredentialRefreshAction::begin_host_instance(
+                &mut account,
+                &[],
+                prepared,
+                observed_now(),
+            )
+            .unwrap()
         else {
             panic!("initial metadata admission")
         };
@@ -1381,10 +1387,10 @@ mod host_instance_state_contract {
                         brassclaw_auth::CredentialRefreshStopReason::HostPreparationFailed,
                     ),
                 },
-                Utc::now(),
+                observed_now(),
             )
             .unwrap();
-        action.publish(&mut account, Utc::now()).unwrap();
+        action.publish(&mut account, observed_now()).unwrap();
         assert_eq!(account, before);
         assert!(!action.receipt().unwrap().confirmed_refresh());
         assert_eq!(
@@ -1410,7 +1416,7 @@ mod refresh_invocation_contract {
         let mut owner = scope("refresh-invocation-owner");
         owner.resource.thread_id =
             Some(brassclaw_host_api::ThreadId::new("retained-thread").unwrap());
-        let now = Utc::now();
+        let now = observed_now();
         let account = CredentialAccount {
             id: CredentialAccountId::new(),
             scope: owner.clone(),
@@ -1453,7 +1459,7 @@ mod refresh_invocation_contract {
         let (mut account, prepared) = preparation();
         let original_account = account.clone();
         let CredentialRefreshAdmission::Dispatch(mut action) =
-            CredentialRefreshAction::begin(&mut account, &[], prepared.clone(), Utc::now())
+            CredentialRefreshAction::begin(&mut account, &[], prepared.clone(), observed_now())
                 .unwrap()
         else {
             panic!("initial next-invocation dispatch metadata");
@@ -1485,10 +1491,10 @@ mod refresh_invocation_contract {
                         scopes: account.scopes.clone(),
                     }),
                 },
-                Utc::now(),
+                observed_now(),
             )
             .unwrap();
-        action.publish(&mut account, Utc::now()).unwrap();
+        action.publish(&mut account, observed_now()).unwrap();
         assert_eq!(action.publication, CredentialRefreshPublication::Applied);
         assert_eq!(account.scope, original_account.scope);
         assert_ne!(account.access_secret, original_account.access_secret);
@@ -1521,7 +1527,7 @@ mod refresh_invocation_contract {
         for candidate in denied {
             let mut current = account.clone();
             assert!(matches!(
-                CredentialRefreshAction::begin(&mut current, &[], candidate, Utc::now()),
+                CredentialRefreshAction::begin(&mut current, &[], candidate, observed_now()),
                 Err(AuthProductError::CrossScopeDenied)
             ));
             assert_eq!(current, account);
@@ -1534,15 +1540,52 @@ mod refresh_invocation_contract {
         for requester in [None, Some(ExtensionId::new("foreign-extension").unwrap())] {
             selected.original.requester_extension = requester;
             assert!(matches!(
-                CredentialRefreshAction::begin(&mut owned, &[], selected.clone(), Utc::now()),
+                CredentialRefreshAction::begin(&mut owned, &[], selected.clone(), observed_now()),
                 Err(AuthProductError::CrossScopeDenied)
             ));
             assert_eq!(owned, selected.expected_account);
         }
         selected.original.requester_extension = owned.owner_extension.clone();
         assert!(matches!(
-            CredentialRefreshAction::begin(&mut owned, &[], selected, Utc::now()).unwrap(),
+            CredentialRefreshAction::begin(&mut owned, &[], selected, observed_now()).unwrap(),
             CredentialRefreshAdmission::Dispatch(_)
         ));
+    }
+    #[test]
+    fn returned_refresh_is_retained_without_a_new_date_or_account_publication() {
+        let (mut account, prepared) = preparation();
+        let before = account.clone();
+        let now = observed_now();
+        let CredentialRefreshAdmission::Dispatch(mut action) =
+            CredentialRefreshAction::begin(&mut account, &[], prepared, now).unwrap()
+        else {
+            panic!("initial dispatch")
+        };
+        let (_, source) = action.provider_dispatch().unwrap();
+        let completion = CredentialRefreshCompletion {
+            dispatched: action.clone(),
+            outcome: CredentialRefreshOutcome::Returned(OAuthProviderRefresh {
+                provider: account.provider.clone(),
+                access_secret: source.destinations.access_secret,
+                access_expires_at: None,
+                refresh_secret: Some(source.destinations.refresh_secret),
+                scopes: account.scopes.clone(),
+            }),
+        };
+        action.record_result(completion.clone(), None).unwrap();
+        assert!(matches!(
+            action.outcome,
+            CredentialRefreshOutcome::Returned(_)
+        ));
+        assert_eq!(action.updated_at, now);
+        assert_eq!(action.publication, CredentialRefreshPublication::Pending);
+        assert_eq!(account, before);
+        let stored = serde_json::to_value(&action).unwrap();
+        action.record_result(completion.clone(), None).unwrap();
+        assert_eq!(serde_json::to_value(&action).unwrap(), stored);
+        assert!(action.provider_dispatch().is_err());
+        action.publish(&mut account, observed_now()).unwrap();
+        assert_eq!(action.publication, CredentialRefreshPublication::Applied);
+        assert_ne!(account.access_secret, before.access_secret);
     }
 }

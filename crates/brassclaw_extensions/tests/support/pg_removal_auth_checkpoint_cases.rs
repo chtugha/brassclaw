@@ -171,7 +171,8 @@ async fn native_auth_checkpoint_retains_progress_and_requires_separate_settlemen
         ExtensionActivationState::Installed,
         f.installation.manifest_ref().clone(),
         vec![],
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap();
     f.store
@@ -515,7 +516,8 @@ async fn native_auth_checkpoint_tracked_upgrade_preserves_old_originals_and_conf
         ExtensionActivationState::Installed,
         old.manifest_ref().clone(),
         vec![],
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
     )
     .unwrap();
     f.store

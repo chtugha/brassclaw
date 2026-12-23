@@ -33,7 +33,6 @@ use brassclaw_turns::{
     SubmitTurnRequest, SubmitTurnResponse, TurnActor, TurnCoordinator, TurnError, TurnId,
     TurnRunId, TurnRunState, TurnScope, TurnStatus,
 };
-use chrono::Utc;
 
 #[derive(Default)]
 struct FakeReadModel {
@@ -386,7 +385,10 @@ impl TurnCoordinator for FakeTurnCoordinator {
             resolved_run_profile_id: RunProfileId::default_profile(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .unwrap(),
             checkpoint_id: None,
             gate_ref: self.gate_ref.lock().expect("lock").clone(),
             credential_requirements: Vec::new(),

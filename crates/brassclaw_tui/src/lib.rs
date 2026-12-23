@@ -39,6 +39,7 @@ mod layout;
 mod render;
 mod spinner;
 mod theme;
+mod timestamp;
 mod widgets;
 
 pub use app::{TuiAppConfig, TuiAppHandle, start_tui};

@@ -1,0 +1,69 @@
+{
+  "scope": "848 exact old TUI timestamp-reader observations and comparison against the actual candidate reader and timestamp module. Uses complete real reported library artifacts from the resource-stopped parent; no full parent build claim. No worker/generation/application recovery claim.",
+  "producer_run": "pr3-tui-calendar-original-r2469",
+  "original_function_sha256": "939cd3c49ab4341fb5b853a622c78218f804956684d8794d8f6deff3bef6c104",
+  "original_probe_sha256": "e43283f69e39dd770ef1c1bc07ac91c058273105bb7fc357cc16428a4030239f",
+  "candidate_function_sha256": "1620e8013542c64c551dcda29424ac7949ce23ed08d4243c5e6b284670e38dc4",
+  "timestamp_module_sha256": "fe5c386816e7f3a1307890d04a07b137916b300f50459646f417730270e7c540",
+  "cases": 848,
+  "accepted": 240,
+  "refused": 608,
+  "original_observations_sha256": "3e4177cae491afd428475deb1b0850bdb5146a9a584fbb0ea6bbcc7ebcd21500",
+  "old_libraries": {
+    "tracing": {
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#tracing@0.1.44",
+      "sha256": "1e7eb5780accbfec2c847900d8aae28ad485d46a8f42dcf404053fe5287b4b68",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    },
+    "serde_json": {
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.157",
+      "sha256": "cbda1be7479061c00838f0223e36ef29f2c177bd864a59b267786c8cbb7c1181",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    },
+    "time": {
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#time@0.3.55",
+      "sha256": "cb38f4a47f48adef2b8a89fb4f0094f77e8d18d72d6f97755dd2df6ce25b0654",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    },
+    "chrono": {
+      "package_id": "registry+https://github.com/rust-lang/crates.io-index#chrono@0.4.45",
+      "sha256": "2b8690f171f47336500b59269ba215c47b83e6c3df5a03f84439aff93ae36b7f",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    },
+    "brassclaw_host_api": {
+      "package_id": "path+file:///Volumes/SSDE/brassclaw/crates/brassclaw_host_api#0.1.0",
+      "sha256": "d432e67edd2a32883709db4b9a1b2b523ee0e4033d58c769120f68619886f827",
+      "profile": {
+        "opt_level": "1",
+        "debuginfo": 1,
+        "debug_assertions": true,
+        "overflow_checks": true,
+        "test": false
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual protected route/facade + in-memory owners; not native PG acceptance.
 #[cfg(feature = "postgres")]
 #[path = "oauth_usage_tests.rs"]
@@ -478,7 +479,13 @@ pub(crate) async fn verify_google_original_lifecycle(
         ),
         (
             "expires_at",
-            json!((Utc::now() + ChronoDuration::minutes(4)).to_rfc3339()),
+            json!(
+                (crate::clock::observe()
+                    .unwrap()
+                    .checked_add(SignedDuration::minutes(4))
+                    .unwrap())
+                .to_rfc3339()
+            ),
         ),
     ] {
         let mut mutation = original.clone();

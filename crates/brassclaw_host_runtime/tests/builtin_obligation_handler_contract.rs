@@ -1395,7 +1395,10 @@ fn trust_decision() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: chrono::Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 
@@ -2026,7 +2029,12 @@ mod captured_credential_material_tests {
         .unwrap();
         // Represent the already-selected issuer deadline after a wait without
         // sleeping or extending the independently live underlying store record.
-        selected.access_expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
+        selected.access_expires_at = Some(
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .expect("test timestamp")
+                .checked_sub_nanos(1_000_000_000)
+                .unwrap(),
+        );
         reject_selected_source(selected, store, context).await;
     }
 }

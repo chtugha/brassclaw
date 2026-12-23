@@ -322,7 +322,7 @@ Some integrations use literal UI blocks such as `[[choice_set]]...[[/choice_set]
             return false;
         }
 
-        messages.insert(0, ThreadMessage::system(system_prompt));
+        messages.insert(0, ThreadMessage::system(system_prompt).unwrap());
         true
     }
 
@@ -667,7 +667,10 @@ Some integrations use literal UI blocks such as `[[choice_set]]...[[/choice_set]
             None,
             None,
         );
-        let mut messages = vec![ThreadMessage::system(old_prompt), ThreadMessage::user("hi")];
+        let mut messages = vec![
+            ThreadMessage::system(old_prompt).unwrap(),
+            ThreadMessage::user("hi").unwrap(),
+        ];
 
         assert!(upsert_codeact_system_prompt(
             &mut messages,
@@ -714,8 +717,8 @@ Some integrations use literal UI blocks such as `[[choice_set]]...[[/choice_set]
         );
         let new_prompt = build_codeact_system_prompt_inner(false, &[], &[], None, None);
         let mut messages = vec![
-            ThreadMessage::system(legacy_prompt),
-            ThreadMessage::user("resume me"),
+            ThreadMessage::system(legacy_prompt).unwrap(),
+            ThreadMessage::user("resume me").unwrap(),
         ];
 
         assert!(upsert_codeact_system_prompt(

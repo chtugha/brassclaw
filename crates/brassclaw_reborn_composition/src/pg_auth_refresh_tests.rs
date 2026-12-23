@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Native PostgreSQL metadata CAS through independent product-auth owners.
 use super::*;
 use brassclaw_auth::{
@@ -176,7 +177,7 @@ async fn native_account_lookup_and_list_redact_rejected_database_values() {
         ))
         .await
         .unwrap();
-    assert_eq!(listed.accounts, vec![account.projection()]);
+    assert_eq!(listed.accounts, vec![account.projection().unwrap()]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -271,7 +272,10 @@ async fn native_atomic_refresh_fence_rejects_revocation_and_wrong_update_identit
 }
 
 fn oauth_flow(scope: AuthProductScope) -> NewAuthFlow {
-    let expires_at = Utc::now() + chrono::Duration::minutes(5);
+    let expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_add(time::SignedDuration::minutes(5))
+        .unwrap();
     NewAuthFlow {
         requirement_setup: None,
         id: Some(AuthFlowId::new()),
@@ -345,7 +349,7 @@ async fn native_direct_auth_operations_and_lists_preserve_every_scope_dimension(
         ));
         assert!(matches!(
             service
-                .mark_continuation_dispatched(&other, flow.id, Utc::now())
+                .mark_continuation_dispatched(&other, flow.id, crate::clock::observe().unwrap())
                 .await,
             Err(AuthProductError::CrossScopeDenied)
         ));
@@ -460,7 +464,7 @@ async fn native_stable_owner_flow_queries_keep_original_invocations_and_bound_se
         .unwrap();
     let mut first = oauth_flow(scope.clone());
     first.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-        &account.projection(),
+        &account.projection().unwrap(),
     ));
     first.continuation = AuthContinuationRef::TurnGateResume {
         turn_run_ref: TurnRunRef::new("original-run").unwrap(),
@@ -507,9 +511,12 @@ async fn native_stable_owner_flow_queries_keep_original_invocations_and_bound_se
             label: account.label.clone(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: Some(CredentialAccountUpdateBinding::from_projection(
-                &account.projection(),
+                &account.projection().unwrap(),
             )),
-            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -539,7 +546,10 @@ async fn native_manual_cancellation_selects_only_its_interaction_and_fences_aban
                 label: CredentialAccountLabel::new(name).unwrap(),
                 continuation: AuthContinuationRef::SetupOnly,
                 update_binding: None,
-                expires_at: Utc::now() + chrono::Duration::minutes(5),
+                expires_at: crate::clock::observe()
+                    .unwrap()
+                    .checked_add(time::SignedDuration::minutes(5))
+                    .unwrap(),
             })
             .await
             .unwrap();
@@ -611,7 +621,7 @@ async fn native_callback_failure_and_continuation_ack_keep_validated_original_st
         .unwrap();
     assert!(matches!(
         service
-            .mark_continuation_dispatched(&scope, flow.id, Utc::now())
+            .mark_continuation_dispatched(&scope, flow.id, crate::clock::observe().unwrap())
             .await,
         Err(AuthProductError::FlowAlreadyTerminal)
     ));
@@ -658,13 +668,19 @@ async fn native_callback_failure_and_continuation_ack_keep_validated_original_st
         .write_flow(&completed, Some(revision))
         .await
         .unwrap();
-    let first_at = Utc::now();
+    let first_at = crate::clock::observe().unwrap();
     let first = service
         .mark_continuation_dispatched(&scope, flow.id, first_at)
         .await
         .unwrap();
     let repeated = service
-        .mark_continuation_dispatched(&scope, flow.id, first_at + chrono::Duration::seconds(1))
+        .mark_continuation_dispatched(
+            &scope,
+            flow.id,
+            first_at
+                .checked_add(time::SignedDuration::seconds(1))
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(first, repeated);
@@ -704,7 +720,7 @@ async fn native_credential_selection_requires_advertised_and_current_eligible_ac
     let mut selection = oauth_flow(scope.clone());
     selection.challenge = AuthChallenge::AccountSelectionRequired {
         provider: first.provider.clone(),
-        accounts: vec![first.projection()],
+        accounts: vec![first.projection().unwrap()],
     };
     let selection = service.create_flow(selection).await.unwrap();
     assert!(matches!(
@@ -783,9 +799,12 @@ async fn native_credential_selection_requires_advertised_and_current_eligible_ac
     let mut expired = oauth_flow(scope.clone());
     expired.challenge = AuthChallenge::AccountSelectionRequired {
         provider: first.provider.clone(),
-        accounts: vec![first.projection()],
+        accounts: vec![first.projection().unwrap()],
     };
-    expired.expires_at = Utc::now() - chrono::Duration::seconds(1);
+    expired.expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_sub(time::SignedDuration::seconds(1))
+        .unwrap();
     let expired = service.create_flow(expired).await.unwrap();
     assert!(matches!(
         service
@@ -824,7 +843,10 @@ async fn native_manual_abandon_surfaces_each_failed_transition_and_preserves_ret
             label: CredentialAccountLabel::new("abandon").unwrap(),
             continuation: AuthContinuationRef::SetupOnly,
             update_binding: None,
-            expires_at: Utc::now() + chrono::Duration::minutes(5),
+            expires_at: crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::minutes(5))
+                .unwrap(),
         })
         .await
         .unwrap();
@@ -1835,7 +1857,9 @@ mod durable_callback_custody {
             dispatched: Some(action.clone()),
             flow_id: action.original.flow_id,
             opaque_state_hash: action.original.opaque_state_hash.clone(),
-            outcome: ProviderCallbackOutcome::Authorized { exchange },
+            outcome: ProviderCallbackOutcome::Authorized {
+                exchange: Box::new(exchange),
+            },
         }
     }
 
@@ -1959,7 +1983,7 @@ mod durable_callback_custody {
             .unwrap();
         let mut request = oauth_flow(owner.clone());
         request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-            &account.projection(),
+            &account.projection().unwrap(),
         ));
         let before_edit = backend.create_flow(request).await.unwrap();
         let revoked = backend
@@ -1995,7 +2019,7 @@ mod durable_callback_custody {
             .unwrap();
         let mut request = oauth_flow(owner.clone());
         request.update_binding = Some(CredentialAccountUpdateBinding::from_projection(
-            &second_account.projection(),
+            &second_account.projection().unwrap(),
         ));
         let after_edit = backend.create_flow(request).await.unwrap();
         let original = dispatched(
@@ -2092,7 +2116,10 @@ mod durable_callback_custody {
             .unwrap();
         // Exercise real persisted expiry using the original exact revision,
         // rather than a short scheduling-sensitive wall-clock startup deadline.
-        expired_document.flow.expires_at = Utc::now() - chrono::Duration::seconds(1);
+        expired_document.flow.expires_at = crate::clock::observe()
+            .unwrap()
+            .checked_sub(time::SignedDuration::seconds(1))
+            .unwrap();
         backend
             .write_flow_document(&expired_document, Some(revision))
             .await
@@ -2203,7 +2230,7 @@ mod durable_callback_custody {
             );
             assert!(matches!(
                 backend
-                    .mark_continuation_dispatched(&owner, flow.id, Utc::now())
+                    .mark_continuation_dispatched(&owner, flow.id, crate::clock::observe().unwrap())
                     .await,
                 Err(AuthProductError::FlowAlreadyTerminal)
             ));
@@ -2231,7 +2258,7 @@ mod durable_callback_custody {
         assert_eq!(denied.error, Some(AuthErrorCode::ProviderDenied));
         assert!(matches!(
             backend
-                .mark_continuation_dispatched(&owner, flow.id, Utc::now())
+                .mark_continuation_dispatched(&owner, flow.id, crate::clock::observe().unwrap())
                 .await,
             Err(AuthProductError::FlowAlreadyTerminal)
         ));

@@ -35,10 +35,10 @@ use brassclaw_reborn_webui_ingress::{
     EmailUserDirectory, GitHubOAuthConfig, GitHubProvider, InMemorySessionStore, OAuthProvider,
     OAuthRouterConfig, SessionStore, webui_v2_auth_router,
 };
-use chrono::Duration as ChronoDuration;
 use http_body_util::BodyExt;
 use secrecy::SecretString;
 use serde::Deserialize;
+use time::SignedDuration;
 use tower::ServiceExt;
 
 mod support;
@@ -151,7 +151,7 @@ fn build_router(
         providers,
         "https://gateway.example",
     )
-    .with_session_lifetime(ChronoDuration::hours(1));
+    .with_session_lifetime(SignedDuration::hours(1));
     webui_v2_auth_router(config).router
 }
 

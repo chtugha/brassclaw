@@ -21,7 +21,10 @@ pub(crate) async fn verify<F: RootFilesystem + 'static>(inner: Arc<F>) {
         approval_prompt_target: None,
         auth_prompt_target: None,
         default_modality: None,
-        updated_at: chrono::Utc::now(),
+        updated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         updated_by: user,
     };
     backend.support(false, false);

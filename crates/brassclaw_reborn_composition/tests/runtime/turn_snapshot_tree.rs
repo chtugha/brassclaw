@@ -30,7 +30,10 @@ async fn root(store: &PgTurnStateStore, scope: TurnScope) -> TurnRunId {
                 reply_target_binding_ref: ReplyTargetBindingRef::new("reply:fixture").unwrap(),
                 requested_run_profile: None,
                 idempotency_key: IdempotencyKey::new("root").unwrap(),
-                received_at: chrono::Utc::now(),
+                received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                    std::time::SystemTime::now(),
+                )
+                .unwrap(),
                 requested_run_id: None,
                 parent_run_id: None,
                 subagent_depth: 0,
@@ -55,7 +58,10 @@ fn child(parent: TurnRunId, thread: &str) -> SubmitChildRunRequest {
         reply_target_binding_ref: ReplyTargetBindingRef::new("reply:fixture").unwrap(),
         requested_run_profile: None,
         idempotency_key: IdempotencyKey::new(thread).unwrap(),
-        received_at: chrono::Utc::now(),
+        received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         requested_run_id: None,
         spawn_tree_descendant_cap: 1,
     }

@@ -32,7 +32,7 @@ brassclaw_host_api = { path = "../brassclaw_host_api" }
 brassclaw_skills = { path = "../brassclaw_skills", version = "0.3.0", default-features = false }
 brassclaw_pg = { path = "../brassclaw_pg", version = "0.1.0", optional = true }
 tokio-postgres = { version = "0.7", optional = true }
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "=0.3.55", features = ["large-dates"] }
 # Verified v1.0.0 plus the versioned control extension; both application
 # consumers share exactly these sources. See vendor/monty-control/BRASSCLAW.md.
 monty = { path = "../../vendor/monty-control/crates/monty" }

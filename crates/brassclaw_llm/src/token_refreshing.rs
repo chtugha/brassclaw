@@ -77,15 +77,19 @@ impl TokenRefreshingProvider {
     /// This helper is only used by the explicit File path. Host calls return
     /// through their own immutable snapshot before entering this helper.
     async fn ensure_fresh_token(&self) -> Result<(), LlmError> {
-        if self.file_session()?.needs_refresh().await {
+        if self.file_session()?.needs_refresh().await? {
             match self.file_session()?.refresh_tokens().await {
                 Ok(()) => {
                     if let Err(e) = self.update_inner_token().await {
+                        if matches!(e, LlmError::ConfigurationChanged { .. }) {
+                            return Err(e);
+                        }
                         tracing::debug!(
                             "Pre-emptive token update failed: {e}, will retry on auth failure"
                         );
                     }
                 }
+                Err(e @ LlmError::ConfigurationChanged { .. }) => return Err(e),
                 Err(e) => {
                     tracing::debug!(
                         "Pre-emptive token refresh failed: {e}, will retry on auth failure"

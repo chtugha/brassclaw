@@ -94,7 +94,9 @@ async fn native_dcr_callback_fixture_with_ownership(
             .await
             .unwrap();
         f.request.update_binding = Some(
-            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&account.projection()),
+            brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+                &account.projection().unwrap(),
+            ),
         );
     }
     let first = f.prepare(&f.request).await.unwrap();

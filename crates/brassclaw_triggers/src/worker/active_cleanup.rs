@@ -8,7 +8,7 @@ use super::{
 
 struct ActiveLookupItem {
     record: TriggerRecord,
-    fire_slot: chrono::DateTime<chrono::Utc>,
+    fire_slot: brassclaw_host_api::Timestamp,
     record_cursor: ActiveTriggerScanCursor,
     run_id: brassclaw_turns::TurnRunId,
     result_index: usize,

@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use brassclaw_host_api::Timestamp;
 use reqwest::Client;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ use crate::host::{
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SessionData {
     pub session_token: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     #[serde(default)]
     pub auth_provider: Option<String>,
 }
@@ -437,7 +437,7 @@ impl SessionManager {
     async fn save_session(&self, token: &str, auth_provider: Option<&str>) -> Result<(), LlmError> {
         let session = SessionData {
             session_token: token.to_string(),
-            created_at: Utc::now(),
+            created_at: crate::clock::now("nearai")?,
             auth_provider: auth_provider.map(String::from),
         };
 
@@ -786,7 +786,7 @@ mod tests {
     fn test_session_data_serde_roundtrip_with_auth_provider() {
         let original = SessionData {
             session_token: TEST_SESSION_NEARAI_ABC.to_string(),
-            created_at: Utc::now(),
+            created_at: crate::clock::now("nearai").unwrap(),
             auth_provider: Some("github".to_string()),
         };
         let json = serde_json::to_string(&original).unwrap();
@@ -800,7 +800,7 @@ mod tests {
     fn test_session_data_serde_roundtrip_without_auth_provider() {
         let original = SessionData {
             session_token: TEST_SESSION_NEARAI_XYZ.to_string(),
-            created_at: Utc::now(),
+            created_at: crate::clock::now("nearai").unwrap(),
             auth_provider: None,
         };
         let json = serde_json::to_string(&original).unwrap();

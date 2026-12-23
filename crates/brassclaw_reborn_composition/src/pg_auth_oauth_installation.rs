@@ -188,7 +188,7 @@ impl PgAuthProductServices {
             // Take the actual flow row before account/secret locks. This exact
             // definition is transaction-local until its authenticated private
             // original and complete custody envelope have also been written.
-            let flow = definition.awaiting_flow(Utc::now())?;
+            let flow = definition.awaiting_flow(crate::clock::auth_now()?)?;
             let pending = StoredAuthFlow::new(flow, definition.update_account_snapshot.clone())?
                 .with_requirement_setup(definition.requirement_setup.clone())?;
             match installation {
@@ -212,7 +212,7 @@ impl PgAuthProductServices {
                 .await.map_err(|_| AuthProductError::BackendUnavailable)?.is_some() {
                 return Err(AuthProductError::BackendConflict);
             }
-            if definition.expires_at <= Utc::now() {
+            if definition.expires_at <= crate::clock::auth_now()? {
                 return Err(AuthProductError::UnknownOrExpiredFlow);
             }
             let context = definition.preparation_context();
@@ -227,7 +227,7 @@ impl PgAuthProductServices {
                 definition: definition.clone(),
                 preparation: OAuthSetupMaterialReference { handle: metadata.handle, reference: metadata.reference },
             };
-            let (flow, auth_custody) = brassclaw_auth::AuthFlowCustody::prepared_oauth_setup(original, None, Utc::now())?;
+            let (flow, auth_custody) = brassclaw_auth::AuthFlowCustody::prepared_oauth_setup(original, None, crate::clock::auth_now()?)?;
             let document = StoredAuthFlow { flow, auth_custody, manual_installation: None, fs_callback_publication: None, native_callback: None };
             callback::save_flow(&transaction, &document, 0).await?;
             transaction.commit().await.map_err(db_err)?;

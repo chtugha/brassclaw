@@ -578,7 +578,7 @@ async fn admitted_in_scope(
             reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
             requested_run_profile: None,
             idempotency_key: IdempotencyKey::new(format!("native-{name}")).unwrap(),
-            received_at: chrono::Utc::now(),
+            received_at: crate::clock::observe().unwrap(),
             requested_run_id: None,
             parent_run_id: None,
             subagent_depth: 0,
@@ -1406,12 +1406,17 @@ async fn native_worker_without_monty_fails_original_run_without_model_fallback()
 async fn thread_identity_and_timestamps(
     pool: &PgPool,
     thread: &ThreadId,
-) -> (Value, chrono::DateTime<chrono::Utc>) {
+) -> (Value, brassclaw_host_api::Timestamp) {
     let row = pool.get().await.unwrap().query_one(
         "SELECT jsonb_build_object('id',id,'tenant_id',tenant_id,'user_id',user_id,'agent_id',agent_id,'project_id',project_id,'created_by',created_by_actor_id,'created_at',created_at,'deleted_at',deleted_at),updated_at FROM brassclaw_session_threads WHERE id=$1",
         &[&thread.as_str()],
     ).await.unwrap();
-    (row.get(0), row.get(1))
+    (
+        row.get(0),
+        row.try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(1)
+            .unwrap()
+            .0,
+    )
 }
 
 #[tokio::test]
@@ -2195,7 +2200,9 @@ async fn unsubmitted_cancellation_retains_exact_proof_until_database_acknowledge
         .unwrap();
     assert_eq!(row.get::<_, String>(0), "reserved");
     assert!(
-        row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+        row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+            .unwrap()
+            .map(|at| at.0)
             .is_none()
     );
     assert!(row.get::<_, Option<Value>>(2).is_none());
@@ -2217,7 +2224,9 @@ async fn unsubmitted_cancellation_retains_exact_proof_until_database_acknowledge
         .unwrap();
     assert_eq!(row.get::<_, String>(0), "settled");
     assert!(
-        row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+        row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+            .unwrap()
+            .map(|at| at.0)
             .is_none()
     );
     assert_eq!(
@@ -2292,7 +2301,9 @@ async fn unsubmitted_cancellation_retains_exact_proof_until_database_acknowledge
         .unwrap();
     assert_eq!(row.get::<_, String>(0), "settled");
     assert!(
-        row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+        row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+            .unwrap()
+            .map(|at| at.0)
             .is_none()
     );
     assert_eq!(
@@ -3930,7 +3941,9 @@ async fn rejected_admission_keeps_proof_across_a_committed_but_lost_database_rep
         .unwrap();
     assert_eq!(row.get::<_, String>(0), "settled");
     assert!(
-        row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+        row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+            .unwrap()
+            .map(|at| at.0)
             .is_none()
     );
     assert_eq!(
@@ -4041,7 +4054,9 @@ async fn global_driver_repeated_rejections_release_attempt_capacity_without_canc
             .await
             .unwrap();
         assert!(
-            row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(0)
+            row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(0)
+                .unwrap()
+                .map(|at| at.0)
                 .is_none()
         );
         assert_eq!(
@@ -4163,7 +4178,9 @@ async fn global_driver_settles_queued_value_rejection_before_releasing_its_reten
         .unwrap();
     assert_eq!(row.get::<_, String>(0), "settled");
     assert!(
-        row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
+        row.try_get::<_, Option<brassclaw_pg::timestamp::PgTimestamp>>(1)
+            .unwrap()
+            .map(|at| at.0)
             .is_none()
     );
     assert_eq!(

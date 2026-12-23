@@ -479,7 +479,6 @@ mod tests {
         SubmitTurnRequest, SubmitTurnResponse, ThreadBusy, TurnCapacityResource, TurnCoordinator,
         TurnError, TurnId, TurnRunId, TurnRunState, TurnScope, TurnStatus,
     };
-    use chrono::{TimeZone, Utc};
 
     use super::{classify_trusted_trigger_inbound_error, submit_trusted_trigger_outcome};
     use crate::types::TrustedInboundTurnRequest;
@@ -577,7 +576,10 @@ mod tests {
         let (mut retry_request, agent_id, project_id) = original.into_parts();
         retry_request.content_ref =
             InboundMessageContentRef::new("thread-message:01ARZ3NDEKTSV4RRFFQ69G5FAW").unwrap();
-        retry_request.received_at += chrono::Duration::seconds(1);
+        retry_request.received_at = retry_request
+            .received_at
+            .checked_add_nanos(1_000_000_000)
+            .unwrap();
         let retry = TrustedInboundTurnRequest::new(retry_request, agent_id, project_id);
         let accepted = inbound
             .handle_inbound_turn_with_trusted_scope(retry.clone())
@@ -724,7 +726,9 @@ mod tests {
 
     #[test]
     fn submit_trusted_trigger_outcome_preserves_received_at_for_accepted_and_replayed_fires() {
-        let submitted_at = Utc.with_ymd_and_hms(2026, 5, 6, 12, 30, 0).unwrap();
+        let submitted_at = "2026-05-06T12:30:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap();
         let run_id = TurnRunId::new();
 
         let accepted = trusted_trigger_response(run_id, MessageIdempotencyStatus::Inserted, false);
@@ -762,7 +766,9 @@ mod tests {
 
     #[test]
     fn submit_trusted_trigger_outcome_rejects_missing_turn_submission() {
-        let submitted_at = Utc.with_ymd_and_hms(2026, 5, 6, 12, 30, 0).unwrap();
+        let submitted_at = "2026-05-06T12:30:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap();
         let run_id = TurnRunId::new();
         let mut response =
             trusted_trigger_response(run_id, MessageIdempotencyStatus::Inserted, false);
@@ -917,7 +923,9 @@ mod tests {
             ReplyTargetBindingRef::new("trusted-trigger-outcome-reply").unwrap();
         let accepted_message_ref =
             AcceptedMessageRef::new("message:trusted-trigger-outcome").unwrap();
-        let received_at = Utc.with_ymd_and_hms(2026, 5, 6, 12, 0, 0).unwrap();
+        let received_at = "2026-05-06T12:00:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap();
         InboundTurnResponse {
             resolution: ConversationBindingResolution {
                 tenant_id: tenant_id.clone(),
@@ -961,7 +969,9 @@ mod tests {
         trusted_agent_id: Option<AgentId>,
         trusted_project_id: Option<ProjectId>,
     ) -> TrustedInboundTurnRequest {
-        let fire_slot = Utc.with_ymd_and_hms(2026, 5, 6, 12, 0, 0).unwrap();
+        let fire_slot = "2026-05-06T12:00:00Z"
+            .parse::<brassclaw_host_api::Timestamp>()
+            .unwrap();
         TrustedInboundTurnRequest::new(
             InboundTurnRequest {
                 tenant_id: tenant(),

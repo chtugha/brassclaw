@@ -1,12 +1,13 @@
 //! Existing worker lifecycle participant. Original discovery is read-only;
 //! only genuine delivered observations reach their existing review owner.
+use brassclaw_host_api::Timestamp;
 use brassclaw_pg::PgPool;
 use brassclaw_product_workflow::{ReviewWorkStatus, ReviewWorkView};
 use brassclaw_turns::{
     private_work::{PrivateExecutionContext, PrivateWorkRequest, PrivateWorkStatus},
     run_profile::{AgentLoopDriverError, PrivateWorkReconciliationPort},
 };
-use chrono::{DateTime, Utc};
+
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use tokio_postgres::Transaction;
@@ -16,9 +17,9 @@ pub(crate) struct ReviewWorkReconciler {
     pool: Arc<PgPool>,
     catalogue: Arc<crate::installed_monty_catalogue::InstalledMontyCatalogue>,
     context: PrivateExecutionContext,
-    cursor: tokio::sync::Mutex<Option<(DateTime<Utc>, Uuid)>>,
-    case_cursor: tokio::sync::Mutex<Option<(DateTime<Utc>, Uuid)>>,
-    phase_cursor: tokio::sync::Mutex<Option<(DateTime<Utc>, Uuid)>>,
+    cursor: tokio::sync::Mutex<Option<(Timestamp, Uuid)>>,
+    case_cursor: tokio::sync::Mutex<Option<(Timestamp, Uuid)>>,
+    phase_cursor: tokio::sync::Mutex<Option<(Timestamp, Uuid)>>,
 }
 fn invalid() -> AgentLoopDriverError {
     AgentLoopDriverError::Failed {
@@ -63,7 +64,7 @@ impl ReviewWorkReconciler {
                 WHERE ($1::timestamptz IS NULL OR (c.recorded_at,c.case_id)>($1,$2::uuid))
                 AND EXISTS(SELECT 1 FROM brassclaw_monty_private_deliveries d WHERE d.work_id=c.case_id)
                 AND NOT EXISTS(SELECT 1 FROM reborn_original_pure_case_settlements s WHERE s.case_id=c.case_id)
-                ORDER BY c.recorded_at,c.case_id LIMIT $3",&[&after_time,&after_id,&capacity]).await.map_err(|_|unavailable())
+                ORDER BY c.recorded_at,c.case_id LIMIT $3",&[&after_time.map(brassclaw_pg::timestamp::PgTimestamp),&after_id,&capacity]).await.map_err(|_|unavailable())
         }).await.map_err(|_|unavailable())??;
         if rows.is_empty() {
             *cursor = None;
@@ -72,7 +73,12 @@ impl ReviewWorkReconciler {
         let mut first_error = None;
         for row in rows {
             let id: Uuid = row.get(1);
-            *cursor = Some((row.get(0), id));
+            *cursor = Some((
+                row.try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+                    .map_err(|_| unavailable())?
+                    .0,
+                id,
+            ));
             let result = match serde_json::from_value::<PrivateExecutionContext>(row.get(2)) {
                 Err(_) => Err(invalid()),
                 Ok(context) => {
@@ -129,7 +135,7 @@ impl ReviewWorkReconciler {
                 WHERE p.phase='q1' AND ($1::timestamptz IS NULL OR (p.recorded_at,p.submission_id)>($1,$2::uuid))
                 AND NOT EXISTS(SELECT 1 FROM reborn_component_review_phase_confirmations c
                     WHERE c.submission_id=p.submission_id AND c.phase=p.phase)
-                ORDER BY p.recorded_at,p.submission_id LIMIT $3",&[&after_time,&after_id,&capacity])
+                ORDER BY p.recorded_at,p.submission_id LIMIT $3",&[&after_time.map(brassclaw_pg::timestamp::PgTimestamp),&after_id,&capacity])
                 .await.map_err(|_|unavailable())
         }).await.map_err(|_|unavailable())??;
         if rows.is_empty() {
@@ -139,7 +145,12 @@ impl ReviewWorkReconciler {
         let mut first_error = None;
         for row in rows {
             let id: Uuid = row.get(1);
-            *cursor = Some((row.get(0), id));
+            *cursor = Some((
+                row.try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+                    .map_err(|_| unavailable())?
+                    .0,
+                id,
+            ));
             let result = async {
                 // The producer reads genuine positive originals and fresh queue
                 // CAS. Existing settled/cancelled Work is never submitted again.
@@ -217,7 +228,7 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
                             AND cardinality(q.queue_ids)=1 AND NOT EXISTS(
                                 SELECT 1 FROM reborn_component_review_phase_qualifications p
                                 WHERE p.submission_id=r.submission_id AND p.phase='q1')))
-                ORDER BY r.requested_at,r.submission_id LIMIT $3",&[&after_time,&after_id,&capacity]).await.map_err(|_|unavailable())
+                ORDER BY r.requested_at,r.submission_id LIMIT $3",&[&after_time.map(brassclaw_pg::timestamp::PgTimestamp),&after_id,&capacity]).await.map_err(|_|unavailable())
         }).await.map_err(|_|unavailable())??;
         if rows.is_empty() {
             *cursor = None;
@@ -226,7 +237,12 @@ impl PrivateWorkReconciliationPort for ReviewWorkReconciler {
         let mut first_error = independent_error;
         for row in rows {
             let id: Uuid = row.get(1);
-            *cursor = Some((row.get(0), id));
+            *cursor = Some((
+                row.try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+                    .map_err(|_| unavailable())?
+                    .0,
+                id,
+            ));
 
             // Phase 1: read-only inspection within the deadline budget.
             // All required state is read under a single RepeatableRead snapshot.

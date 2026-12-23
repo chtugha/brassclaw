@@ -18,7 +18,6 @@ use brassclaw_host_api::{
     CapabilitySet, CorrelationId, DenyReason, ExtensionId, InvocationId, MountView, ProcessId,
     ProjectId, ResourceScope, RuntimeKind, ScopedPath, TenantId, ThreadId, TrustClass, UserId,
 };
-use chrono::Utc;
 
 /// Stale event cursor position used in cursor-rebase / staleness tests.
 const STALE_CURSOR: u64 = 99;
@@ -38,7 +37,8 @@ async fn replay_audit_projection_preserves_valid_capability_targets() {
     };
 
     log.append(AuditEnvelope::denied(
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::Denied,
         ActionSummary::from_action(&action),
@@ -74,7 +74,8 @@ async fn replay_audit_projection_does_not_expose_unsafe_action_targets() {
     };
 
     log.append(AuditEnvelope::denied(
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::Denied,
         ActionSummary::from_action(&action),
@@ -110,7 +111,8 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
         estimated_resources: Default::default(),
     };
     let mut safe_audit = AuditEnvelope::denied(
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -124,7 +126,8 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
     log.append(safe_audit).await.unwrap();
 
     let mut unsafe_audit = AuditEnvelope::denied(
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -138,7 +141,8 @@ async fn replay_audit_projection_preserves_only_safe_obligation_status_labels() 
     log.append(unsafe_audit).await.unwrap();
 
     let mut duplicate_audit = AuditEnvelope::denied(
-        chrono::Utc::now(),
+        brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+            .unwrap(),
         &ctx,
         AuditStage::After,
         ActionSummary::from_action(&action),
@@ -285,7 +289,8 @@ async fn event_stream_manager_surfaces_domain_rebase_for_stale_resume_cursors() 
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -347,7 +352,8 @@ async fn event_stream_manager_resume_without_cursor_returns_initial_snapshots() 
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -530,7 +536,8 @@ async fn event_stream_manager_audit_resume_returns_updates_for_valid_cursor() {
 
     let first = audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Before,
             ActionSummary::from_action(&action),
@@ -540,7 +547,8 @@ async fn event_stream_manager_audit_resume_returns_updates_for_valid_cursor() {
         .unwrap();
     audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -586,7 +594,8 @@ async fn event_stream_manager_audit_resume_rebases_stale_cursor_to_snapshot() {
 
     audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -657,7 +666,8 @@ async fn event_stream_manager_resume_snapshot_serialization_remains_metadata_onl
 
     audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -695,7 +705,8 @@ async fn event_stream_manager_routes_audit_projection_and_preserves_no_exposure_
 
     audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -735,7 +746,8 @@ async fn event_stream_manager_rejects_cross_scope_audit_resume_cursors() {
 
     audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx_a,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -745,7 +757,8 @@ async fn event_stream_manager_rejects_cross_scope_audit_resume_cursors() {
         .unwrap();
     let foreign_entry = audit_log
         .append(AuditEnvelope::denied(
-            chrono::Utc::now(),
+            brassclaw_host_api::checked_timestamp_from_system_time(std::time::SystemTime::now())
+                .unwrap(),
             &ctx_b,
             AuditStage::Denied,
             ActionSummary::from_action(&action),
@@ -1817,7 +1830,10 @@ async fn replay_projection_re_sanitizes_unsanitized_runtime_events_from_custom_b
     let raw = "raw failure /tmp/private-host-path SECRET_PROJECTION_SENTINEL_sk_live";
     let unsanitized = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::ProcessFailed,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2521,7 +2537,10 @@ async fn hook_runtime_events_project_with_sanitized_hook_metadata() {
     // decision emitted, failure recorded.
     let dispatched = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDispatched,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2540,7 +2559,10 @@ async fn hook_runtime_events_project_with_sanitized_hook_metadata() {
     };
     let decision = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDecisionEmitted,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2559,7 +2581,10 @@ async fn hook_runtime_events_project_with_sanitized_hook_metadata() {
     };
     let failed = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookFailed,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2637,7 +2662,10 @@ async fn non_hook_runtime_events_project_with_no_hook_metadata() {
     let scope = scope_for_thread(ThreadId::new("thread-non-hook").unwrap());
     let dispatch_succeeded = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::DispatchSucceeded,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2703,7 +2731,10 @@ async fn hook_runtime_events_do_not_alter_run_status_projection() {
     // 1. Drive the run to `Completed` via a terminal lifecycle event …
     let loop_completed = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::LoopCompleted,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2725,7 +2756,10 @@ async fn hook_runtime_events_do_not_alter_run_status_projection() {
     // `Failed` (HookFailed) or back to `Running` (HookDecisionEmitted).
     let hook_failed_after_completion = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookFailed,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2744,7 +2778,10 @@ async fn hook_runtime_events_do_not_alter_run_status_projection() {
     };
     let hook_decision_after_completion = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDecisionEmitted,
         scope: scope.clone(),
         parent_invocation_id: None,
@@ -2806,7 +2843,10 @@ async fn hook_only_runtime_events_default_run_status_to_running() {
 
     let dispatched = RuntimeEvent {
         event_id: RuntimeEventId::new(),
-        timestamp: Utc::now(),
+        timestamp: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .unwrap(),
         kind: RuntimeEventKind::HookDispatched,
         scope: scope.clone(),
         parent_invocation_id: None,

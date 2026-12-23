@@ -2,7 +2,7 @@ mod support;
 
 use support::legacy_capability_fixture_to_v2;
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use brassclaw_approvals::LeaseApproval;
@@ -15,7 +15,10 @@ use brassclaw_events::{InMemoryDurableAuditLog, InMemoryDurableEventLog};
 use brassclaw_extensions::{
     ExtensionManifest, ExtensionPackage, ExtensionRegistry, ManifestSource,
 };
-use brassclaw_filesystem::{InMemoryBackend, LocalFilesystem, ScopedFilesystem};
+use brassclaw_filesystem::{PostgresRootFilesystem, ScopedFilesystem};
+
+#[path = "../../brassclaw_reborn/tests/common/native_pg.rs"]
+mod native_pg;
 use brassclaw_host_api::*;
 use brassclaw_host_runtime::{
     CapabilitySurfaceVersion, HostRuntime, HostRuntimeServices, RuntimeCapabilityOutcome,
@@ -38,7 +41,6 @@ use brassclaw_trust::{
     AdminConfig, AdminEntry, AuthorityCeiling, EffectiveTrustClass, HostTrustAssignment,
     HostTrustPolicy, TrustDecision, TrustProvenance,
 };
-use chrono::Utc;
 use serde_json::{Value, json};
 
 fn in_memory_event_stores() -> RebornEventStores {
@@ -50,18 +52,13 @@ fn in_memory_event_stores() -> RebornEventStores {
 
 #[tokio::test]
 async fn approval_resume_survives_filesystem_service_restart_and_consumes_lease_once() {
-    let temp = tempfile::tempdir().unwrap();
-    let engine_root = temp.path().join("engine");
+    let pg = native_pg::NativePostgres::start().await;
+    PostgresRootFilesystem::new(pg.pool.as_ref().clone())
+        .run_migrations()
+        .await
+        .unwrap();
     let shared_events = in_memory_event_stores();
-    // Capability leases are an authority-bearing store requiring versioned
-    // CAS on claim/consume/revoke; `LocalFilesystem` does not support
-    // `CasExpectation::Version` and fails closed rather than downgrading
-    // (see AGENTS.md Capability Lease Authority Invariants, rule 5). Back
-    // the lease store with a shared `InMemoryBackend` instead so restart
-    // durability is simulated by reusing the same backing store across
-    // service-graph rebuilds, without relying on an unsupported backend.
-    let lease_backend = Arc::new(InMemoryBackend::new());
-    let first = durable_services(&engine_root, shared_events.clone(), &lease_backend).await;
+    let first = durable_services(pg.pool.as_ref(), shared_events.clone()).await;
     let first_runtime = first.services.host_runtime_for_local_testing();
     let context = execution_context_without_grants_for_scope(sample_scope(InvocationId::new()));
     let scope = context.resource_scope.clone();
@@ -83,7 +80,7 @@ async fn approval_resume_survives_filesystem_service_restart_and_consumes_lease_
     )
     .await;
 
-    let second = durable_services(&engine_root, shared_events.clone(), &lease_backend).await;
+    let second = durable_services(pg.pool.as_ref(), shared_events.clone()).await;
     assert_blocked_run(
         second.run_state.as_ref(),
         &scope,
@@ -134,7 +131,7 @@ async fn approval_resume_survives_filesystem_service_restart_and_consumes_lease_
         CapabilityLeaseStatus::Consumed
     );
 
-    let third = durable_services(&engine_root, shared_events.clone(), &lease_backend).await;
+    let third = durable_services(pg.pool.as_ref(), shared_events.clone()).await;
     let completed_run = third
         .run_state
         .get(&scope, context.invocation_id)
@@ -196,9 +193,12 @@ async fn approval_resume_survives_filesystem_service_restart_and_consumes_lease_
 
 #[tokio::test]
 async fn process_result_and_output_survive_filesystem_service_restart_with_scope_filtering() {
-    let temp = tempfile::tempdir().unwrap();
-    let engine_root = temp.path().join("engine");
-    let first_services = filesystem_process_services(&engine_root);
+    let pg = native_pg::NativePostgres::start().await;
+    PostgresRootFilesystem::new(pg.pool.as_ref().clone())
+        .run_migrations()
+        .await
+        .unwrap();
+    let first_services = filesystem_process_services(pg.pool.as_ref());
     let manager = first_services.background_manager(Arc::new(SuccessProcessExecutor));
     let invocation_id = InvocationId::new();
     let scope = sample_scope(invocation_id);
@@ -216,7 +216,7 @@ async fn process_result_and_output_survive_filesystem_service_restart_with_scope
     )
     .await;
 
-    let restarted_services = filesystem_process_services(&engine_root);
+    let restarted_services = filesystem_process_services(pg.pool.as_ref());
     let host = restarted_services.host();
     let status = host
         .status(&scope, process_id)
@@ -261,48 +261,39 @@ async fn process_result_and_output_survive_filesystem_service_restart_with_scope
 }
 
 type DurableProcessServices = ProcessServices<
-    FilesystemProcessStore<LocalFilesystem>,
-    FilesystemProcessResultStore<LocalFilesystem>,
+    FilesystemProcessStore<PostgresRootFilesystem>,
+    FilesystemProcessResultStore<PostgresRootFilesystem>,
 >;
 
 type DurableHostRuntimeServices = HostRuntimeServices<
-    LocalFilesystem,
+    PostgresRootFilesystem,
     InMemoryResourceGovernor,
-    FilesystemProcessStore<LocalFilesystem>,
-    FilesystemProcessResultStore<LocalFilesystem>,
+    FilesystemProcessStore<PostgresRootFilesystem>,
+    FilesystemProcessResultStore<PostgresRootFilesystem>,
 >;
 
 struct DurableServices {
     services: DurableHostRuntimeServices,
-    run_state: Arc<FilesystemRunStateStore<LocalFilesystem>>,
-    approval_requests: Arc<FilesystemApprovalRequestStore<LocalFilesystem>>,
-    capability_leases: Arc<FilesystemCapabilityLeaseStore<InMemoryBackend>>,
+    run_state: Arc<FilesystemRunStateStore<PostgresRootFilesystem>>,
+    approval_requests: Arc<FilesystemApprovalRequestStore<PostgresRootFilesystem>>,
+    capability_leases: Arc<FilesystemCapabilityLeaseStore<PostgresRootFilesystem>>,
     events: RebornEventStores,
 }
 
 async fn durable_services(
-    engine_root: &Path,
+    pool: &brassclaw_pg::PgPool,
     event_stores: RebornEventStores,
-    lease_backend: &Arc<InMemoryBackend>,
 ) -> DurableServices {
-    // `run_state`/`approval_requests` take `Arc<ScopedFilesystem<F>>` over
-    // `LocalFilesystem` (run_state migrated in commit 475588153; capability
-    // lease in 34e3c68cb) to exercise real on-disk durability across
-    // restarts. Capability leases are an authority-bearing store whose
-    // claim/consume/revoke paths require `CasExpectation::Version`, which
-    // `LocalFilesystem` does not support (fails closed rather than
-    // downgrading — see AGENTS.md Capability Lease Authority Invariants,
-    // rule 5). The lease store is instead backed by a shared
-    // `InMemoryBackend` passed in by the caller, so durability across
-    // "restarts" is simulated by reusing the same backing store across
-    // service-graph rebuilds.
-    let scoped_fs = scoped_engine_filesystem(engine_root);
+    // All four authority-bearing stores require real versioned CAS. Rebuild
+    // independent adapter/service owners over the same dedicated PostgreSQL
+    // filesystem; no in-memory lease substitute or unsupported local-byte CAS.
+    let scoped_fs = scoped_engine_filesystem(pool);
     let run_state = Arc::new(FilesystemRunStateStore::new(Arc::clone(&scoped_fs)));
     let approval_requests = Arc::new(FilesystemApprovalRequestStore::new(Arc::clone(&scoped_fs)));
-    let leases_scoped_fs = scoped_leases_filesystem(lease_backend);
+    let leases_scoped_fs = scoped_engine_filesystem(pool);
     let capability_leases = Arc::new(FilesystemCapabilityLeaseStore::new(leases_scoped_fs));
     let services = base_services(
-        engine_root,
+        pool,
         event_stores.clone(),
         Arc::new(ApprovalThenGrantAuthorizer),
     )
@@ -320,16 +311,16 @@ async fn durable_services(
 }
 
 fn base_services(
-    engine_root: &Path,
+    pool: &brassclaw_pg::PgPool,
     event_stores: RebornEventStores,
     authorizer: Arc<dyn TrustAwareCapabilityDispatchAuthorizer>,
 ) -> DurableHostRuntimeServices {
     HostRuntimeServices::new(
         Arc::new(registry_with_manifest(SCRIPT_MANIFEST)),
-        Arc::new(mounted_engine_filesystem(engine_root)),
+        Arc::new(PostgresRootFilesystem::new(pool.clone())),
         Arc::new(InMemoryResourceGovernor::new()),
         authorizer,
-        filesystem_process_services(engine_root),
+        filesystem_process_services(pool),
         CapabilitySurfaceVersion::new("surface-v1").unwrap(),
     )
     .with_trust_policy(Arc::new(local_manifest_trust_policy(
@@ -346,9 +337,9 @@ fn base_services(
     .with_mcp_runtime(Arc::new(EchoMcpExecutor))
 }
 
-fn filesystem_process_services(engine_root: &Path) -> DurableProcessServices {
+fn filesystem_process_services(pool: &brassclaw_pg::PgPool) -> DurableProcessServices {
     let scoped = Arc::new(ScopedFilesystem::with_fixed_view(
-        Arc::new(mounted_engine_filesystem(engine_root)),
+        Arc::new(PostgresRootFilesystem::new(pool.clone())),
         durable_mount_view(),
     ));
     ProcessServices::filesystem(scoped)
@@ -384,59 +375,14 @@ fn durable_mount_view() -> MountView {
     .unwrap()
 }
 
-/// Build a fresh [`ScopedFilesystem`] over a [`LocalFilesystem`] rooted at
-/// `engine_root`. The restart contract spawns multiple service graphs against
-/// the same on-disk root, so each call here constructs a distinct
-/// `ScopedFilesystem` over a freshly-mounted `LocalFilesystem`; identity of
-/// the wrapping struct is irrelevant — durability lives on disk, and the
-/// per-path lock map is process-global by design.
-fn scoped_engine_filesystem(engine_root: &Path) -> Arc<ScopedFilesystem<LocalFilesystem>> {
+/// A new adapter owner shares only the durable database, not store instances.
+fn scoped_engine_filesystem(
+    pool: &brassclaw_pg::PgPool,
+) -> Arc<ScopedFilesystem<PostgresRootFilesystem>> {
     Arc::new(ScopedFilesystem::with_fixed_view(
-        Arc::new(mounted_engine_filesystem(engine_root)),
+        Arc::new(PostgresRootFilesystem::new(pool.clone())),
         durable_mount_view(),
     ))
-}
-
-/// Build a [`ScopedFilesystem`] for the capability lease store over a
-/// shared [`InMemoryBackend`], reusing the caller's `Arc` so state persists
-/// across simulated service-graph "restarts" within the same test process.
-/// `InMemoryBackend` is used instead of `LocalFilesystem` because lease
-/// claim/consume/revoke requires `CasExpectation::Version`, which
-/// `LocalFilesystem` does not support (see AGENTS.md Capability Lease
-/// Authority Invariants, rule 5).
-fn scoped_leases_filesystem(
-    backend: &Arc<InMemoryBackend>,
-) -> Arc<ScopedFilesystem<InMemoryBackend>> {
-    Arc::new(ScopedFilesystem::with_fixed_view(
-        Arc::clone(backend),
-        durable_mount_view(),
-    ))
-}
-
-fn mounted_engine_filesystem(engine_root: &Path) -> LocalFilesystem {
-    std::fs::create_dir_all(engine_root).unwrap();
-    let mut filesystem = LocalFilesystem::new();
-    // Backend mount for `/engine` plus the consumer-store virtual roots
-    // exposed via `durable_mount_view`. Each top-level root resolves to a
-    // sibling subdirectory under `engine_root` so durable-restart fixtures
-    // can reopen the same on-disk tree across service graphs.
-    for root in [
-        "/engine",
-        "/processes",
-        "/authorization",
-        "/run-state",
-        "/approvals",
-    ] {
-        let host_dir = engine_root.join(root.trim_start_matches('/'));
-        std::fs::create_dir_all(&host_dir).unwrap();
-        filesystem
-            .mount_local(
-                VirtualPath::new(root).unwrap(),
-                HostPath::from_path_buf(host_dir),
-            )
-            .unwrap();
-    }
-    filesystem
 }
 
 async fn block_for_approval(
@@ -714,7 +660,10 @@ fn trust_decision_with_dispatch_authority() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::Default,
-        evaluated_at: Utc::now(),
+        evaluated_at: brassclaw_host_api::checked_timestamp_from_system_time(
+            std::time::SystemTime::now(),
+        )
+        .expect("test timestamp"),
     }
 }
 

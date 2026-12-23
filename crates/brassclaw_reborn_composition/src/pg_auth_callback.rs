@@ -206,7 +206,7 @@ impl PgAuthProductServices {
             &mut document.flow,
             current.as_ref().map(|(account, _)| account),
             request,
-            Utc::now(),
+            crate::clock::auth_now()?,
         );
         match result {
             Ok(OAuthCallbackAdmission::Dispatch(state)) => {
@@ -278,16 +278,19 @@ impl PgAuthProductServices {
             .oauth_callback
             .as_mut()
             .ok_or(AuthProductError::BackendUnavailable)?;
+        let observed_at = crate::clock::observe();
         action.record_result(
             OAuthCallbackCompletion {
                 dispatched,
                 outcome,
             },
-            Utc::now(),
+            observed_at,
         )?;
         if document.flow.status == AuthFlowStatus::CallbackReceived {
             document.flow.status = AuthFlowStatus::Completing;
-            document.flow.updated_at = Utc::now();
+            if let Some(observed_at) = observed_at {
+                document.flow.updated_at = observed_at;
+            }
         }
         if document != before {
             save_flow(&transaction, &document, revision).await?;
@@ -365,7 +368,7 @@ impl PgAuthProductServices {
         let account = action.publish(
             &mut document.flow,
             current.as_ref().map(|(account, _)| account),
-            Utc::now(),
+            crate::clock::auth_now()?,
         )?;
         let result = OAuthCallbackState {
             flow: document.flow.clone(),
@@ -405,7 +408,8 @@ impl PgAuthProductServices {
         let mut client = self.pool.get().await.map_err(pool_err)?;
         let transaction = client.transaction().await.map_err(db_err)?;
         let (mut document, revision) = locked_flow(&transaction, scope, flow_id).await?;
-        let prepared = prepare_callback_flow(&mut document.flow, scope, state, Utc::now());
+        let prepared =
+            prepare_callback_flow(&mut document.flow, scope, state, crate::clock::auth_now()?);
         if let Err(error) = prepared {
             if document.flow.status == AuthFlowStatus::Expired {
                 save_flow(&transaction, &document, revision).await?;
@@ -426,7 +430,7 @@ impl PgAuthProductServices {
         }
         document.flow.status = AuthFlowStatus::Failed;
         document.flow.error = Some(error);
-        document.flow.updated_at = Utc::now();
+        document.flow.updated_at = crate::clock::auth_now()?;
         save_flow(&transaction, &document, revision).await?;
         transaction.commit().await.map_err(db_err)?;
         Ok(document.flow)
@@ -460,7 +464,7 @@ impl PgAuthProductServices {
                         input.flow_id,
                         &input.opaque_state_hash,
                         dispatched,
-                        OAuthCallbackOutcome::Returned(exchange),
+                        OAuthCallbackOutcome::Returned(*exchange),
                     )
                     .await?;
                 self.reconcile_callback_original(scope, &reference)

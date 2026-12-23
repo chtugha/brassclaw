@@ -1795,7 +1795,10 @@ mod tests {
             resolved_run_profile_id: RunProfileId::new("default").unwrap(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),
@@ -1821,7 +1824,10 @@ mod tests {
             resolved_run_profile_id: RunProfileId::new("default").unwrap(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),
@@ -1862,7 +1868,10 @@ mod tests {
             lease_expires_at: None,
             last_heartbeat_at: None,
             claim_count: 0,
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             parent_run_id,
             subagent_depth,
             spawn_tree_root_run_id,
@@ -1902,7 +1911,10 @@ mod tests {
             lease_expires_at: None,
             last_heartbeat_at: None,
             claim_count: 0,
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             parent_run_id: None,
             subagent_depth: 1,
             spawn_tree_root_run_id: None,
@@ -1915,7 +1927,13 @@ mod tests {
         TurnLifecycleEvent {
             cursor: EventCursor(1),
             scope,
-            occurred_at: Some(chrono::Utc::now()),
+            occurred_at:
+                Some(
+                    brassclaw_host_api::checked_timestamp_from_system_time(
+                        std::time::SystemTime::now(),
+                    )
+                    .expect("test timestamp"),
+                ),
             owner_user_id: None,
             run_id,
             status: TurnStatus::Completed,
@@ -2379,7 +2397,10 @@ mod tests {
             resolved_run_profile_id: RunProfileId::new("default").unwrap(),
             resolved_run_profile_version: RunProfileVersion::new(1),
             resolved_model_route: None,
-            received_at: chrono::Utc::now(),
+            received_at: brassclaw_host_api::checked_timestamp_from_system_time(
+                std::time::SystemTime::now(),
+            )
+            .expect("test timestamp"),
             checkpoint_id: None,
             gate_ref: None,
             credential_requirements: Vec::new(),

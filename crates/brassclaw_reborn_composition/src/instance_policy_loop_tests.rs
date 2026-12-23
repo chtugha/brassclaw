@@ -165,7 +165,7 @@ async fn native_model_tool_adapter_uses_instance_policy_without_scoped_grants() 
                 max_resource_ceiling: None,
             },
             provenance: TrustProvenance::Default,
-            evaluated_at: chrono::Utc::now(),
+            evaluated_at: crate::clock::observe().unwrap(),
         },
     )]);
     let io = Arc::new(PgCapabilityIo::new(rig.pool.clone()));

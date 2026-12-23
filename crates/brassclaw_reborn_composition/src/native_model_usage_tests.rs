@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual retained kernel + PostgreSQL + operator-selected live model candidate.
 //! Not catalogue activation, a global Recipe cutover or installed-system QA.
 use crate::test_loopback_http as loopback_http;
@@ -685,7 +686,7 @@ fn trust() -> TrustDecision {
             max_resource_ceiling: None,
         },
         provenance: TrustProvenance::AdminConfig,
-        evaluated_at: chrono::Utc::now(),
+        evaluated_at: crate::clock::observe().unwrap(),
     }
 }
 

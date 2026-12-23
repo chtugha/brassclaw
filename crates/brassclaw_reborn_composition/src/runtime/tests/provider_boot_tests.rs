@@ -2071,7 +2071,7 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
             methods: vec![NetworkMethod::Get],
         }],
         redacted_metadata: RedactedJson::new(serde_json::json!({})),
-        updated_at: chrono::Utc::now(),
+        updated_at: crate::clock::observe().unwrap(),
     };
     // Use the real issuer to construct a validated session, then exercise the
     // PostgreSQL persistence/consumption owner, not a substitute store.
@@ -2086,7 +2086,12 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
         account_id: account.id.clone(),
         method: NetworkMethod::Get,
         url: "https://api.example.com/v1/models".into(),
-        expires_at: Some(chrono::Utc::now() + chrono::Duration::seconds(60)),
+        expires_at: Some(
+            crate::clock::observe()
+                .unwrap()
+                .checked_add(time::SignedDuration::seconds(60))
+                .unwrap(),
+        ),
         max_uses: Some(1),
     };
     let session = issuer.create_session(request.clone()).unwrap();
@@ -2099,14 +2104,14 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
     let id = session.correlation_id();
     let first = tokio::spawn(async move {
         first_store
-            .consume_session_use(&first_owner, id, chrono::Utc::now())
+            .consume_session_use(&first_owner, id, crate::clock::observe().unwrap())
             .await
     });
     let second_store = store.clone();
     let second_owner = owner.clone();
     let second = tokio::spawn(async move {
         second_store
-            .consume_session_use(&second_owner, id, chrono::Utc::now())
+            .consume_session_use(&second_owner, id, crate::clock::observe().unwrap())
             .await
     });
     let observer = rig.pool.get().await.unwrap();
@@ -2130,13 +2135,15 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
         Some(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
     assert!(matches!(
-        store.validate_session(&owner, id, chrono::Utc::now()).await,
+        store
+            .validate_session(&owner, id, crate::clock::observe().unwrap())
+            .await,
         Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
     store.issue_session(session.clone()).await.unwrap();
     assert!(matches!(
         store
-            .consume_session_use(&owner, id, chrono::Utc::now())
+            .consume_session_use(&owner, id, crate::clock::observe().unwrap())
             .await,
         Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
@@ -2153,7 +2160,7 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
     assert!(copied.get_session(&owner, id).await.is_err());
     assert!(
         copied
-            .consume_session_use(&owner, id, chrono::Utc::now())
+            .consume_session_use(&owner, id, crate::clock::observe().unwrap())
             .await
             .is_err()
     );
@@ -2226,36 +2233,61 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
     observer.execute("UPDATE brassclaw_secrets SET ciphertext = $2 WHERE tenant_id = 'physical-broker-a' AND scope = $1 AND name = 'session'", &[&legacy_session_key, &encoded]).await.unwrap();
     observer.batch_execute("CREATE FUNCTION reject_native_credential_use() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.tenant_id = 'physical-broker-a' AND OLD.name = 'session' THEN RAISE EXCEPTION 'deliberate credential consumption rejection'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_native_credential_use BEFORE UPDATE ON brassclaw_secrets FOR EACH ROW EXECUTE FUNCTION reject_native_credential_use();").await.unwrap();
     let rejected = store
-        .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+        .consume_session_use(
+            &owner,
+            legacy_session.correlation_id(),
+            crate::clock::observe().unwrap(),
+        )
         .await;
     observer.batch_execute("DROP TRIGGER reject_native_credential_use ON brassclaw_secrets; DROP FUNCTION reject_native_credential_use();").await.unwrap();
     assert!(rejected.is_err());
     assert_eq!(observer.query_one("SELECT ciphertext FROM brassclaw_secrets WHERE tenant_id = 'physical-broker-a' AND scope = $1", &[&legacy_session_key]).await.unwrap().get::<_, String>(0), encoded);
     store
-        .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+        .consume_session_use(
+            &owner,
+            legacy_session.correlation_id(),
+            crate::clock::observe().unwrap(),
+        )
         .await
         .unwrap();
     assert!(observer.query_one("SELECT ciphertext FROM brassclaw_secrets WHERE tenant_id = 'physical-broker-a' AND scope = $1", &[&legacy_session_key]).await.unwrap().get::<_, String>(0).starts_with("v2:"));
     store
-        .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+        .consume_session_use(
+            &owner,
+            legacy_session.correlation_id(),
+            crate::clock::observe().unwrap(),
+        )
         .await
         .unwrap();
     assert!(matches!(
         store
-            .consume_session_use(&owner, legacy_session.correlation_id(), chrono::Utc::now())
+            .consume_session_use(
+                &owner,
+                legacy_session.correlation_id(),
+                crate::clock::observe().unwrap()
+            )
             .await,
         Err(CredentialBrokerError::SessionUseLimitExceeded { .. })
     ));
     let expired = issuer
         .create_session(CredentialSessionRequest {
-            expires_at: Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+            expires_at: Some(
+                crate::clock::observe()
+                    .unwrap()
+                    .checked_sub(time::SignedDuration::seconds(1))
+                    .unwrap(),
+            ),
             ..request
         })
         .unwrap();
     store.issue_session(expired.clone()).await.unwrap();
     assert!(matches!(
         store
-            .consume_session_use(&owner, expired.correlation_id(), chrono::Utc::now())
+            .consume_session_use(
+                &owner,
+                expired.correlation_id(),
+                crate::clock::observe().unwrap()
+            )
             .await,
         Err(CredentialBrokerError::SessionExpired { .. })
     ));
@@ -2289,7 +2321,7 @@ async fn native_pg_credential_sessions_fence_last_use_and_reissuance() {
         .consume_session_use(
             &system_account.scope,
             system_session.correlation_id(),
-            chrono::Utc::now(),
+            crate::clock::observe().unwrap(),
         )
         .await
         .unwrap();
@@ -4724,7 +4756,7 @@ async fn native_live_memory_embedding_uses_registered_tools_and_current_db_selec
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };
@@ -6099,7 +6131,7 @@ async fn native_live_coding_limits_reach_retained_primitives_from_webui_settings
                     max_resource_ceiling: None,
                 },
                 provenance: TrustProvenance::AdminConfig,
-                evaluated_at: chrono::Utc::now(),
+                evaluated_at: crate::clock::observe().unwrap(),
             },
         )
     };
@@ -6702,7 +6734,7 @@ async fn native_coding_primitives_protect_structured_entries_on_both_backends() 
                         max_resource_ceiling: None,
                     },
                     provenance: TrustProvenance::AdminConfig,
-                    evaluated_at: chrono::Utc::now(),
+                    evaluated_at: crate::clock::observe().unwrap(),
                 },
             )
         };

@@ -5,12 +5,13 @@
 // settlement. This receipt grants no Tool permission and supplies no automatic
 // retry. Lost/uncertain admissions require explicit recovery, never deletion.
 
+use brassclaw_host_api::Timestamp;
 use brassclaw_pg::PgPool;
 use brassclaw_turns::{
     AcceptedMessageRef, SourceBindingRef, TurnId, TurnPersistenceSnapshot, TurnScope, TurnStatus,
     run_profile::{AgentLoopDriverError, LoopRunContext, MontyTaskAttempt},
 };
-use chrono::{DateTime, Utc};
+
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
@@ -602,11 +603,13 @@ impl PgMontyAdmission {
             .ok_or_else(|| failed("monty_admission_fenced"))?;
         let snapshot: TurnPersistenceSnapshot = serde_json::from_value(row.get::<_, Value>(0))
             .map_err(|_| failed("monty_admission_snapshot_invalid"))?;
-        let now: DateTime<Utc> = transaction
+        let now: Timestamp = transaction
             .query_one("SELECT clock_timestamp()", &[])
             .await
             .map_err(|_| failed("monty_admission_database_failed"))?
-            .get(0);
+            .try_get::<_, brassclaw_pg::timestamp::PgTimestamp>(0)
+            .map_err(|_| failed("monty_admission_database_failed"))?
+            .0;
         let run = snapshot
             .runs
             .iter()

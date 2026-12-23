@@ -366,10 +366,13 @@ impl DcrRegistrationAction {
 
     /// Record replies even after cancellation/expiry: the effect already began.
     /// No cancellation/error may erase the exact original response identity.
+    /// The issuer result already exists. A missing new clock observation
+    /// leaves the last genuine metadata date intact; it cannot erase the reply,
+    /// create another dispatch or certify account/challenge publication.
     pub fn record_result(
         &mut self,
         completion: DcrRegistrationCompletion,
-        now: Timestamp,
+        observed_at: impl Into<Option<Timestamp>>,
     ) -> Result<(), AuthProductError> {
         if self.original != completion.dispatched.original
             || self.created_at != completion.dispatched.created_at
@@ -412,7 +415,9 @@ impl DcrRegistrationAction {
             return Err(AuthProductError::BackendConflict);
         }
         self.outcome = completion.outcome;
-        self.updated_at = now;
+        if let Some(observed_at) = observed_at.into() {
+            self.updated_at = observed_at;
+        }
         Ok(())
     }
 }
@@ -500,17 +505,35 @@ impl AuthFlowCustody {
         })
     }
 
+    /// Retain the exact already-returned issuer result independently of a
+    /// fresh expiry/publication observation. No flow transition, cleanup claim
+    /// or challenge publication is authorized by this metadata-only operation.
+    pub fn retain_dcr_result(
+        &mut self,
+        flow: &AuthFlowRecord,
+        completion: DcrRegistrationCompletion,
+        observed_at: Option<Timestamp>,
+    ) -> Result<DcrRegistrationState, AuthProductError> {
+        let state = self
+            .dcr_original_state(flow, &completion.dispatched.original)?
+            .ok_or(AuthProductError::BackendConflict)?;
+        let mut action = state.action;
+        action.record_result(completion, observed_at)?;
+        self.dcr_registration = Some(action.clone());
+        Ok(DcrRegistrationState {
+            flow: flow.clone(),
+            action,
+        })
+    }
+
     pub fn record_dcr_result(
         &mut self,
         flow: &mut AuthFlowRecord,
         completion: DcrRegistrationCompletion,
         now: Timestamp,
     ) -> Result<DcrRegistrationState, AuthProductError> {
-        let state = self
-            .dcr_original_state(flow, &completion.dispatched.original)?
-            .ok_or(AuthProductError::BackendConflict)?;
+        let state = self.retain_dcr_result(flow, completion, Some(now))?;
         let mut action = state.action;
-        action.record_result(completion, now)?;
         if action.publication == DcrChallengePublication::Pending
             && (crate::is_terminal_status(flow.status) || flow.expires_at <= now)
         {

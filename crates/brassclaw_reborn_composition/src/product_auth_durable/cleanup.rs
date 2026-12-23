@@ -62,7 +62,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
             None
         };
         if added || document.account != original_account {
-            document.account.updated_at = Utc::now();
+            if let Some(observed_at) = crate::clock::observe() {
+                document.account.updated_at = observed_at;
+            }
             match self.write_account_document(&document, version.cas()).await {
                 Ok(after) => version = after,
                 Err(error) => {
@@ -143,7 +145,9 @@ impl<F: RootFilesystem> FilesystemAuthProductServices<F> {
         document.account.access_secret = None;
         document.account.access_expires_at = None;
         document.account.refresh_secret = None;
-        document.account.updated_at = Utc::now();
+        if let Some(observed_at) = crate::clock::observe() {
+            document.account.updated_at = observed_at;
+        }
         if let Err(error) = self.write_account_document(&document, version.cas()).await {
             let Some((actual, _)) = self.read_account_document(account_scope, id).await? else {
                 return Err(error);

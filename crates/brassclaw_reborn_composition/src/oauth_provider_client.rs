@@ -67,8 +67,8 @@ impl OAuthSetupDeadline {
             Self::Exact(expiry) => Ok(expiry),
             Self::GateDefault => {
                 let limits = acknowledged_oauth_limits(source).await?;
-                chrono::Utc::now()
-                    .checked_add_signed(chrono::Duration::seconds(i64::from(
+                crate::clock::auth_now()?
+                    .checked_add(time::SignedDuration::seconds(i64::from(
                         limits.turn_gate_oauth_setup_ttl_secs,
                     )))
                     .ok_or(AuthProductError::BackendUnavailable)
@@ -767,7 +767,7 @@ impl AuthProviderClient for HostOAuthProviderClient {
             request.authorization_code.expose_secret(),
             request.pkce_verifier.expose_secret(),
         );
-        let request_started_at = chrono::Utc::now();
+        let request_started_at = crate::clock::auth_now()?;
         let token_response = self
             .execute_token_request(
                 callback_scope.clone(),
@@ -854,7 +854,7 @@ impl AuthProviderClient for HostOAuthProviderClient {
             material.client_secret.as_ref(),
             refresh_token.expose_secret(),
         );
-        let request_started_at = chrono::Utc::now();
+        let request_started_at = crate::clock::auth_now()?;
         let token_response = self
             .execute_token_request(refresh_scope.clone(), &material.token_endpoint, body, true)
             .await?;
@@ -955,10 +955,10 @@ fn access_deadline(
     };
     let duration = i64::try_from(seconds)
         .ok()
-        .and_then(chrono::Duration::try_seconds)
+        .map(time::SignedDuration::seconds)
         .ok_or(AuthProductError::TokenExchangeFailed)?;
     request_started_at
-        .checked_add_signed(duration)
+        .checked_add(duration)
         .map(Some)
         .ok_or(AuthProductError::TokenExchangeFailed)
 }

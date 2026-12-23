@@ -67,6 +67,7 @@ mod credential_cleanup_custody_tests;
 pub mod db_config;
 mod default_system_prompt;
 // Ownership candidate remains isolated until the global-hosting lifecycle gate.
+mod clock;
 #[cfg(feature = "postgres")]
 pub(crate) mod docplan_dissector;
 mod error;

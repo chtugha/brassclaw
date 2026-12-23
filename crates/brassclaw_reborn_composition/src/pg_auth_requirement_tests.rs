@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Actual native transactions; no credential generation/issuer call is replayed.
 use super::*;
 use crate::runtime::test_pg::native_pg::NativePostgres;
@@ -106,7 +107,10 @@ async fn flow(
     accounts: Option<&[CredentialAccount]>,
 ) -> AuthFlowRecord {
     let oauth = accounts.is_none();
-    let expires_at = Utc::now() + chrono::Duration::minutes(5);
+    let expires_at = crate::clock::observe()
+        .unwrap()
+        .checked_add(time::SignedDuration::minutes(5))
+        .unwrap();
     let id = AuthFlowId::new();
     auth.create_flow(NewAuthFlow {
         requirement_setup: Some(Box::new(
@@ -119,7 +123,10 @@ async fn flow(
         challenge: if let Some(accounts) = accounts {
             AuthChallenge::AccountSelectionRequired {
                 provider: AuthProviderId::new("requirement-provider").unwrap(),
-                accounts: accounts.iter().map(CredentialAccount::projection).collect(),
+                accounts: accounts
+                    .iter()
+                    .map(|account| account.projection().unwrap())
+                    .collect(),
             }
         } else {
             AuthChallenge::OAuthUrl {
@@ -471,7 +478,7 @@ async fn native_oauth_requirement_uses_retained_return_through_publication_failu
                 flow_id: initial.id,
                 opaque_state_hash: initial.opaque_state_hash.clone().unwrap(),
                 outcome: ProviderCallbackOutcome::Authorized {
-                    exchange: exchange.clone()
+                    exchange: Box::new(exchange.clone()),
                 },
             }
         )
@@ -599,7 +606,7 @@ async fn native_auth_wait_retains_pg_claim_on_resume_and_fences_missing_cancel_a
                     reply_target_binding_ref: ReplyTargetBindingRef::new("reply-web").unwrap(),
                     requested_run_profile: None,
                     idempotency_key: IdempotencyKey::new(label).unwrap(),
-                    received_at: Utc::now(),
+                    received_at: crate::clock::observe().unwrap(),
                     requested_run_id: None,
                     parent_run_id: None,
                     subagent_depth: 0,
@@ -704,7 +711,10 @@ async fn native_auth_wait_retains_pg_claim_on_resume_and_fences_missing_cancel_a
             assert!(reopened.resume_turn(input).await.is_err());
             let recovery = reopened
                 .recover_expired_leases(RecoverExpiredLeasesRequest {
-                    now: Utc::now() + chrono::Duration::days(1),
+                    now: crate::clock::observe()
+                        .unwrap()
+                        .checked_add(time::SignedDuration::days(1))
+                        .unwrap(),
                     scope_filter: Some(scope.clone()),
                 })
                 .await

@@ -350,8 +350,11 @@ async fn native_dcr_local_retirement_preserves_shared_reusable_and_system_materi
         .await
         .unwrap()
         .unwrap();
-    f.request.update_binding =
-        Some(brassclaw_auth::CredentialAccountUpdateBinding::from_projection(&system.projection()));
+    f.request.update_binding = Some(
+        brassclaw_auth::CredentialAccountUpdateBinding::from_projection(
+            &system.projection().unwrap(),
+        ),
+    );
     let state = f.returned(f.prepare(&f.request).await.unwrap()).await;
     f.finish(state.clone()).await.unwrap();
     let original = state.action.original;
